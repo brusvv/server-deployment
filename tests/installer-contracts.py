@@ -24,6 +24,19 @@ def require(path: str, fragment: str, reason: str) -> None:
         raise AssertionError(f"{reason}: expected {fragment!r} in {path}")
 
 
+
+
+def read_management_ui() -> str:
+    files = [ROOT / "installer" / "manage.sh"]
+    files.extend(sorted((ROOT / "installer" / "management" / "menus").glob("*.sh")))
+    return "\n".join(path.read_text(encoding="utf-8") for path in files)
+
+
+def require_ui(fragment: str, reason: str) -> None:
+    source = read_management_ui()
+    if fragment not in source:
+        raise AssertionError(f"{reason}: expected {fragment!r} in management TUI modules")
+
 def require_order(path: str, fragments: list[str], reason: str) -> None:
     source = read(path)
     cursor = 0
@@ -40,8 +53,8 @@ def main() -> None:
     require("modules/01-system.sh", "apt-get -o Dpkg::Use-Pty=0 update -qq", "system package output must remain compact")
     require("installer/main.sh", "_installer_stage_header", "profile stages must have a consistent numbered heading")
     require("installer/main.sh", "bar_width=10", "profile runner must display per-stage progress")
-    require("installer/main.sh", "Stage $stage: completed.", "profile runner must localize stage results to English")
-    require("installer/main.sh", "Результат этапа $stage: успешно.", "profile runner must retain Russian stage results")
+    require("installer/main.sh", "Stage $stage_label: completed.", "profile runner must localize stage results to English")
+    require("installer/main.sh", "Этап «$stage_label»: успешно.", "profile runner must retain Russian stage results")
     require("modules/02-remnawave.sh", 'ui_path_value="Ваш выбор: 1 → 1"', "Russian eGamesAPI navigation path must be explicit")
     require("modules/02-remnawave.sh", 'ui_path_value="Selection: 1 → 1"', "English eGamesAPI navigation path must be explicit")
     require("modules/02-remnawave.sh", '_ui_color "1;36" "$ui_path_value"', "eGamesAPI navigation path must be highlighted")
@@ -68,17 +81,19 @@ def main() -> None:
     require("installer/manage.sh", 'export STATE_DIR="${STATE_DIR:-/var/lib/server-deployment}"', "management helpers must share the configured state path")
     require("modules/10-uninstall-self.sh", 'rm -rf --one-file-system -- /var/log/server-deployment "$STATE_DIR"', "self-removal must remove the same configured state directory")
     require("installer/manage.sh", 'lib/remnawave_api.py" configure', "shared API credentials must be manageable after installation")
-    require("installer/manage.sh", "manage_backups_menu", "backup actions must be grouped under one Backups entry")
-    require("installer/manage.sh", "manage_diagnostics_menu", "server audit and preflight must share Diagnostics & Audit")
-    require("installer/manage.sh", 'manage_run "$(_menu_t manage_validate)" bash "$ROOT_DIR/install.sh" --check', "Diagnostics must preserve the read-only configuration preflight")
-    require("installer/manage.sh", "manage_routing_menu", "routing tools must remain grouped separately from general diagnostics")
-    require("installer/manage.sh", 'configure-route-inspector', "Route Inspector API credentials must remain inside Routing & Protection")
-    require("installer/manage.sh", "manage_network_services_menu", "WARP/MASQUE and Shadowsocks Bridge must share Network Services")
+    require_ui("manage_backups_menu", "backup actions must be grouped under one Backups entry")
+    require_ui("manage_diagnostics_menu", "server audit and preflight must share Diagnostics & Audit")
+    require_ui('manage_run "$(_menu_t manage_validate)" management_action system.validate', "Diagnostics must preserve the read-only configuration preflight through the shared dispatcher")
+    require_ui("manage_routing_menu", "routing tools must remain grouped separately from general diagnostics")
+    require_ui('configure-route-inspector', "Route Inspector API credentials must remain inside Routing & Protection")
+    require_ui("manage_network_services_menu", "WARP/MASQUE and Shadowsocks Bridge must share Network Services")
+    require_ui('lib/routing/haproxy_xray_inbound.py" menu', "SNI management must expose the managed Config Profile loopback inbound workflow")
+    require("lib/routing/haproxy_xray_inbound.py", "sockopt[\"acceptProxyProtocol\"] = True", "The managed inbound must explicitly require HAProxy PROXY protocol")
     require("lib/domain_route_inspector.py", "def read_config(path: Path, container: str | None)", "Inspector must retain guarded local/container config reading")
     require("lib/domain_route_inspector.py", "testRoute", "Inspector must call the live Xray RoutingService TestRoute")
     require("lib/domain_route_inspector.py", "PublishResult: false", "Inspector must not publish synthetic routing statistics")
     require("lib/domain_route_inspector.py", "unix-abstract:///", "Inspector must use RemnaNode's local abstract socket, not an exposed TCP port")
-    require("installer/manage.sh", 'lib/domain_route_inspector.py"', "Domain Route Inspector must run locally from Manage")
+    require_ui("management_action routing.domain.inspect.full", "Domain Route Inspector must use the shared read-only action from Manage")
     require_order(
         "install.sh",
         ["run_stage remnawave 02-remnawave.sh", "run_optional_stage api 11-remnawave-api.sh", "run_optional_stage proxy-stack 15-proxy-stack.sh"],
@@ -88,6 +103,9 @@ def main() -> None:
     require("checks/remnawave-container-audit.sh", "State.Health", "container audit must inspect Docker health")
     require("install.sh", 'SD_FORCE_COLOR_LOGS=1 bash "$ROOT_DIR/modules/$file"', "piped child stages must preserve colored live output")
     require("lib/common.sh", 'SD_FORCE_COLOR_LOGS:-0', "logger must support color when stage output is piped")
+    require("lib/common.sh", 'TERM:-}" != "dumb"', "shared output must disable ANSI colors on dumb terminals")
+    require("installer/menu.sh", "_installer_stage_list", "profile confirmation must display localized stage names")
+    require("installer/menu.sh", "_menu_style \'1;37\'", "installer menu titles must use the shared color palette")
     require("install.sh", "git clone --filter=blob:none --no-checkout", "server bootstrap must use a partial clone")
     require("install.sh", 'sparse-checkout set --no-cone "/*" "!*.md" "!/docs/"', "server checkout must omit Markdown files and documentation")
     require("install.sh", "remote.origin.partialclonefilter blob:none", "existing server checkouts must filter future Markdown blobs")
@@ -111,7 +129,8 @@ def main() -> None:
         ["if (( READY == 0 )); then", "exit 10"],
         "unready HAProxy backend must be handled as optional skip",
     )
-    require("modules/05-haproxy.sh", 'confirm_tty "Apply the selected port layout', "HAProxy port layout must require operator confirmation")
+    require("modules/05-haproxy.sh", 'prompt="$(_ui_prompt_text', "HAProxy confirmation must use the shared Readline-safe prompt renderer")
+    require("modules/05-haproxy.sh", 'confirm_tty "$(sd_msg "Apply the selected port layout', "HAProxy port layout must retain localized operator confirmation")
     require("modules/05-haproxy.sh", "Using the recommended port layout discovered", "normal HAProxy setup must auto-discover ports without a manual picker")
     require("modules/03-network-adapter.sh", "selected Remnawave Config Profile", "network adapter must expose profile selection")
 

@@ -5,8 +5,10 @@ from __future__ import annotations
 import base64
 import copy
 import json
+import os
 from pathlib import Path
 import stat
+import subprocess
 import sys
 import tempfile
 import uuid as uuidlib
@@ -17,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
 import remnawave_api  # noqa: E402
+import routing.whitelist.dlc as dlc_module  # noqa: E402
 from routing.common.models import NetworkRule  # noqa: E402
 from routing import client_whitelist_lifecycle as lifecycle  # noqa: E402
 from routing.whitelist.api import (  # noqa: E402
@@ -35,6 +38,7 @@ from routing.whitelist.api import (  # noqa: E402
     load_template_selectors,
     load_xray_proxy_tag,
     preview_client_whitelist,
+    _operator_text,
 )
 from routing.whitelist.dlc import (  # noqa: E402
     ExpandedClientList,
@@ -521,6 +525,12 @@ with tempfile.TemporaryDirectory() as temp:
     assert dynamic_info["dynamic_proxy_panel_ready"] is True
     assert dynamic_info["remnawave_directives"]["addVirtualHostAsOutbound"] is True
     assert dynamic_info["mode"] == "READ_ONLY_CLIENT_SUBSCRIPTION_TEMPLATE"
+    # The inspection result is operator-facing and must never serialize the
+    # shared API credential or any authorization header.
+    serialized_inspection = json.dumps(dynamic_info, ensure_ascii=False)
+    assert "test-token-not-a-real-secret" not in serialized_inspection
+    assert "Authorization" not in serialized_inspection
+    assert "token" not in dynamic_info
     assert dynamic_info["required_outbounds"]["direct"]["valid"] is True
     assert dynamic_info["required_outbounds"]["block"]["valid"] is True
     assert dynamic_info["proxy_resolution"] == {
@@ -905,5 +915,137 @@ with tempfile.TemporaryDirectory() as temp:
     patches_after = len([call for call in fake.calls if call[0] == "PATCH"])
     assert patches_after == patches_before
     assert lifecycle.status(lifecycle_state)["status"] == "ACTIVE"
+
+# Interactive apply confirmation follows the selected installer language.
+_original_language = os.environ.get("SD_LANGUAGE")
+try:
+    os.environ["SD_LANGUAGE"] = "ru"
+    assert _operator_text(
+        "This will PATCH the five discovered Remnawave Subscription Templates.",
+        "Будут изменены через PATCH пять обнаруженных Subscription Templates Remnawave.",
+    ).startswith("Будут изменены")
+    assert _operator_text("Type APPLY to continue: ", "Введи APPLY, чтобы продолжить: ") == "Введи APPLY, чтобы продолжить: "
+    os.environ["SD_LANGUAGE"] = "en"
+    assert _operator_text("Type APPLY to continue: ", "Введи APPLY, чтобы продолжить: ") == "Type APPLY to continue: "
+finally:
+    if _original_language is None:
+        os.environ.pop("SD_LANGUAGE", None)
+    else:
+        os.environ["SD_LANGUAGE"] = _original_language
+
+# Direct API helper CLI help follows the selected language and accepts ru_RU.
+for locale, expected, forbidden in (
+    ("ru", "Управление обнаружением шаблонов Remnawave", "Manage Remnawave Client Whitelist API"),
+    ("ru_RU", "Управление обнаружением шаблонов Remnawave", "Manage Remnawave Client Whitelist API"),
+    ("en", "Manage Remnawave Client Whitelist API", "Управление обнаружением шаблонов"),
+):
+    env = os.environ.copy()
+    env["SD_LANGUAGE"] = locale
+    help_result = subprocess.run(
+        [sys.executable, str(ROOT / "lib" / "routing" / "whitelist" / "api.py"), "--help"],
+        text=True, capture_output=True, check=False, env=env,
+    )
+    assert help_result.returncode == 0, help_result.stderr
+    assert expected in help_result.stdout
+    assert forbidden not in help_result.stdout
+
+# A non-TTY template selection must also surface a localized refusal.
+env = os.environ.copy()
+env["SD_LANGUAGE"] = "ru_RU"
+selection = subprocess.run(
+    [sys.executable, str(ROOT / "lib" / "routing" / "whitelist" / "api.py"), "select-templates"],
+    text=True, capture_output=True, check=False, env=env,
+)
+assert selection.returncode != 0
+assert "select-templates требует интерактивного терминала" in selection.stderr
+assert "requires an interactive TTY" not in selection.stderr
+
+
+# Local artifact/sidecar publication is one journaled resource. Inject a
+# failure after the first replace and verify the exact original pair returns.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    artifact_path = build_artifact(root)
+    sidecar_path = Path(str(artifact_path) + ".manifest.json")
+    original_artifact = artifact_path.read_bytes()
+    original_sidecar = sidecar_path.read_bytes()
+    expanded = load_generated_expansion(artifact_path)
+    replacement = ExpandedClientList(
+        suffix_domains=expanded.suffix_domains + ("transaction-test.invalid",),
+        exact_domains=expanded.exact_domains,
+        networks=expanded.networks,
+        source_metadata=copy.deepcopy(expanded.source_metadata),
+    )
+    replacement.source_metadata["expected_expansion"]["combined_suffix_domains"] = len(replacement.suffix_domains)
+    replacement.source_metadata["expected_expansion"]["total_domains"] = len(replacement.suffix_domains) + len(replacement.exact_domains)
+    original_replace = dlc_module.os.replace
+    failed = {"done": False}
+    def fail_second_publication(src, dst):
+        if Path(dst) == sidecar_path and not failed["done"]:
+            failed["done"] = True
+            raise OSError("injected sidecar publication failure")
+        return original_replace(src, dst)
+    dlc_module.os.replace = fail_second_publication
+    try:
+        raises(dlc_module.DLCExpansionError, write_expansion, artifact_path, replacement)
+    finally:
+        dlc_module.os.replace = original_replace
+    assert failed["done"]
+    assert artifact_path.read_bytes() == original_artifact
+    assert sidecar_path.read_bytes() == original_sidecar
+    assert load_generated_expansion(artifact_path)
+    assert not dlc_module._tx_journal_path(artifact_path).exists()
+
+# A missing rollback backup is never treated as success: the recovery journal
+# remains visible and the operation fails closed for a later explicit retry.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    artifact_path = build_artifact(root)
+    sidecar_path = Path(str(artifact_path) + ".manifest.json")
+    expanded = load_generated_expansion(artifact_path)
+    replacement = ExpandedClientList(
+        suffix_domains=expanded.suffix_domains + ("recovery-test.invalid",),
+        exact_domains=expanded.exact_domains,
+        networks=expanded.networks,
+        source_metadata=copy.deepcopy(expanded.source_metadata),
+    )
+    replacement.source_metadata["expected_expansion"]["combined_suffix_domains"] = len(replacement.suffix_domains)
+    replacement.source_metadata["expected_expansion"]["total_domains"] = len(replacement.suffix_domains) + len(replacement.exact_domains)
+    original_replace = dlc_module.os.replace
+    original_restore = dlc_module._tx_restore
+    seen = {"publication": False}
+    def fail_publication_and_restore(src, dst):
+        if Path(dst) == sidecar_path and not seen["publication"]:
+            seen["publication"] = True
+            raise OSError("injected sidecar publication failure")
+        return original_replace(src, dst)
+    def fail_restore(target, entry):
+        raise OSError("injected rollback failure")
+    dlc_module.os.replace = fail_publication_and_restore
+    dlc_module._tx_restore = fail_restore
+    try:
+        raises(dlc_module.WhitelistArtifactRecoveryRequired, write_expansion, artifact_path, replacement)
+    finally:
+        dlc_module.os.replace = original_replace
+        dlc_module._tx_restore = original_restore
+    journal = dlc_module._tx_journal_path(artifact_path)
+    assert journal.is_file()
+    journal_doc = json.loads(journal.read_text(encoding="utf-8"))
+    assert journal_doc["phase"] == "RECOVERY_REQUIRED"
+    # Retry reconciliation with the original restore implementation.
+    dlc_module.recover_expansion_transaction(artifact_path)
+    assert load_generated_expansion(artifact_path)
+    assert not journal.exists()
+
+# Repeated publication of identical expanded data is a semantic no-op for the
+# artifact hash and remains readable; every run gets a fresh provenance time.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    artifact_path = build_artifact(root)
+    expanded = load_generated_expansion(artifact_path)
+    digest1 = write_expansion(artifact_path, expanded)
+    digest2 = write_expansion(artifact_path, expanded)
+    assert digest1 == digest2
+    assert load_generated_expansion(artifact_path)
 
 print("Client Whitelist API discovery, preview, apply, rollback and lifecycle tests passed.")

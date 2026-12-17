@@ -16,6 +16,11 @@ import subprocess
 import sys
 import tempfile
 
+
+def _operator_text(english: str, russian: str) -> str:
+    return russian if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru") else english
+
+
 ORIGINAL = r'''    if [ -n "$panel_ip" ] && { [ "$host" = "$panel_ip" ] || [ "$host_ip" = "$panel_ip" ]; }; then
         echo -e "${COLOR_RED}${LANG[SR_SAME_BOX]}${COLOR_RESET}"
         return 1
@@ -46,54 +51,65 @@ def backup_path(target: Path) -> Path:
     return candidate
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=_operator_text(
+        "Apply a narrow, fail-closed eGamesAPI Panel + local-Exit compatibility patch.",
+        "Применить узкий fail-closed патч совместимости Panel + local-Exit для eGamesAPI.",
+    ))
     action = parser.add_mutually_exclusive_group(required=True)
-    action.add_argument("--check", action="store_true", help="check patch context only (read-only)")
-    action.add_argument("--apply", action="store_true", help="apply after typed confirmation")
-    parser.add_argument("module", type=Path, help="absolute path to eGamesAPI server_routing.sh")
+    action.add_argument("--check", action="store_true", help=_operator_text(
+        "check patch context only (read-only)", "проверить контекст патча без изменений"
+    ))
+    action.add_argument("--apply", action="store_true", help=_operator_text(
+        "apply after typed confirmation", "применить после подтверждения вводом"
+    ))
+    parser.add_argument("module", type=Path, help=_operator_text(
+        "absolute path to eGamesAPI server_routing.sh",
+        "абсолютный путь к server_routing.sh eGamesAPI",
+    ))
     args = parser.parse_args()
 
     target = args.module
     if not target.is_absolute():
-        parser.error("module path must be absolute")
+        parser.error(_operator_text("module path must be absolute",
+                                    "путь к module должен быть абсолютным"))
     if target.is_symlink() or not target.is_file():
-        print(f"ERROR: refusing missing file or symlink: {target}", file=sys.stderr)
+        print(f"{_operator_text('ERROR: refusing missing file or symlink', 'ОШИБКА: файл отсутствует или является symlink')}: {target}", file=sys.stderr)
         return 2
 
     try:
         original_text = target.read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:
-        print(f"ERROR: cannot read module: {exc}", file=sys.stderr)
+        print(f"{_operator_text('ERROR: cannot read module', 'ОШИБКА: не удалось прочитать модуль')}: {exc}", file=sys.stderr)
         return 2
 
     if original_text.count(PATCHED) == 1:
-        print(f"OK: compatibility patch is already present: {target}")
+        print(f"{_operator_text('OK: compatibility patch is already present', 'ГОТОВО: патч совместимости уже установлен')}: {target}")
         return 0
     if PATCHED in original_text:
-        print("ERROR: patched context appears more than once; refusing ambiguity.", file=sys.stderr)
+        print(_operator_text("ERROR: patched context appears more than once; refusing ambiguity.", "ОШИБКА: изменённый контекст встречается несколько раз; неоднозначный патч запрещён."), file=sys.stderr)
         return 2
     count = original_text.count(ORIGINAL)
     if count != 1:
         print(
-            f"ERROR: expected exactly one known SR_SAME_BOX block, found {count}. "
-            "The installed eGamesAPI module differs; no changes made.",
+            f"{_operator_text('ERROR: expected exactly one known SR_SAME_BOX block, found', 'ОШИБКА: ожидался ровно один известный блок SR_SAME_BOX, найдено')} {count}. "
+            + _operator_text("The installed eGamesAPI module differs; no changes made.", "Установленный модуль eGamesAPI отличается от ожидаемого; изменения не внесены."),
             file=sys.stderr,
         )
         return 2
 
-    print("OK: exact eGamesAPI same-box guard found.")
-    print("The proposed exception requires a matching registered Node, active profile, and connected state.")
+    print(_operator_text("OK: exact eGamesAPI same-box guard found.", "ГОТОВО: найден точный same-box guard eGamesAPI."))
+    print(_operator_text("The proposed exception requires a matching registered Node, active profile, and connected state.", "Исключение разрешено только для совпадающего зарегистрированного Node с активным профилем и подключённым состоянием."))
     if args.check:
-        print("CHECK ONLY: no file or backup was changed.")
+        print(_operator_text("CHECK ONLY: no file or backup was changed.", "ТОЛЬКО ПРОВЕРКА: файлы и резервные копии не изменялись."))
         return 0
 
-    print(f"Target: {target}")
+    print(f"{_operator_text('Target', 'Целевой файл')}: {target}")
     try:
-        answer = input("Type APPLY to create a backup and patch this module: ")
+        answer = input(_operator_text("Type APPLY to create a backup and patch this module: ", "Введите APPLY, чтобы создать резервную копию и изменить модуль: "))
     except EOFError:
         answer = ""
     if answer != "APPLY":
-        print("Cancelled; no changes made.")
+        print(_operator_text("Cancelled; no changes made.", "Отменено; изменения не внесены."))
         return 0
 
     new_text = original_text.replace(ORIGINAL, PATCHED, 1)
@@ -123,15 +139,15 @@ def main() -> int:
             raise RuntimeError("patched module failed bash -n: " + syntax.stderr.strip())
         os.replace(temp_name, target)
         temp_name = None
-        print(f"APPLIED: {target}")
-        print(f"BACKUP: {backup}")
-        print("No Node, profile, inbound, firewall, or service was changed.")
+        print(f"{_operator_text('APPLIED', 'ПРИМЕНЕНО')}: {target}")
+        print(f"{_operator_text('BACKUP', 'РЕЗЕРВНАЯ КОПИЯ')}: {backup}")
+        print(_operator_text("No Node, profile, inbound, firewall, or service was changed.", "Node, профиль, inbound, firewall и службы не изменялись."))
         return 0
     except Exception as exc:  # keep the original module untouched on pre-replace failures
-        print(f"ERROR: patch failed: {exc}", file=sys.stderr)
-        print("The original module was not replaced.", file=sys.stderr)
+        print(f"{_operator_text('ERROR: patch failed', 'ОШИБКА: не удалось применить патч')}: {exc}", file=sys.stderr)
+        print(_operator_text("The original module was not replaced.", "Исходный модуль не заменён."), file=sys.stderr)
         if backup.exists():
-            print(f"Backup retained: {backup}", file=sys.stderr)
+            print(f"{_operator_text('Backup retained', 'Резервная копия сохранена')}: {backup}", file=sys.stderr)
         return 1
     finally:
         if temp_name:

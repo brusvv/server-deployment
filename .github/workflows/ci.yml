@@ -9,7 +9,7 @@ on:
 
 concurrency:
   group: shell-checks-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -30,6 +30,21 @@ jobs:
 
       - name: Install ShellCheck
         run: |
+          # The hosted image may contain an unrelated Microsoft APT source.
+          # It is not needed for this job and has intermittently returned 403,
+          # which makes apt-get update fail before ShellCheck can be installed.
+          apt_sources=()
+          [[ -f /etc/apt/sources.list ]] && apt_sources+=(/etc/apt/sources.list)
+          for source in /etc/apt/sources.list.d/*; do
+            [[ -f "$source" ]] && apt_sources+=("$source")
+          done
+          for source in "${apt_sources[@]}"; do
+            if grep -q 'packages.microsoft.com' "$source"; then
+              echo "::notice::Disabling unrelated Microsoft APT source: $source"
+              sudo mv "$source" "${source}.disabled"
+            fi
+          done
+
           sudo apt-get update
           sudo apt-get install --yes shellcheck
           python3 -m pip install --disable-pip-version-check PyYAML
@@ -40,7 +55,7 @@ jobs:
   integration-regression:
     name: Integration and filesystem regressions
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -49,6 +64,45 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.x"
+
+      - name: Install HAProxy and archive tools for PROXY acceptance
+        run: |
+          apt_sources=()
+          [[ -f /etc/apt/sources.list ]] && apt_sources+=(/etc/apt/sources.list)
+          for source in /etc/apt/sources.list.d/*; do
+            [[ -f "$source" ]] && apt_sources+=("$source")
+          done
+          for source in "${apt_sources[@]}"; do
+            if grep -q 'packages.microsoft.com' "$source"; then
+              echo "::notice::Disabling unrelated Microsoft APT source: $source"
+              sudo mv "$source" "${source}.disabled"
+            fi
+          done
+          sudo apt-get update
+          sudo apt-get install --yes haproxy unzip
+
+      - name: Install latest official Xray core and verify published SHA-256
+        run: |
+          workdir="$(mktemp -d)"
+          trap 'rm -rf "$workdir"' EXIT
+          base="https://github.com/XTLS/Xray-core/releases/latest/download"
+          curl --fail --location --retry 3 "$base/Xray-linux-64.zip" -o "$workdir/xray.zip"
+          curl --fail --location --retry 3 "$base/Xray-linux-64.zip.dgst" -o "$workdir/xray.dgst"
+          expected="$(awk -F'= ' '/^SHA2-256= / {print $2}' "$workdir/xray.dgst")"
+          [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || {
+            echo "Could not read official Xray SHA2-256 digest" >&2
+            cat "$workdir/xray.dgst"
+            exit 1
+          }
+          actual="$(sha256sum "$workdir/xray.zip" | awk '{print $1}')"
+          [[ "$actual" == "$expected" ]] || {
+            echo "Xray archive SHA-256 mismatch" >&2
+            exit 1
+          }
+          unzip -q "$workdir/xray.zip" xray -d "$workdir"
+          install -m 0755 "$workdir/xray" "$RUNNER_TEMP/xray"
+          echo "XRAY_BIN=$RUNNER_TEMP/xray" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/xray" version
 
       - name: Run integration/local regression suite
         run: bash tests/ci-integration.sh

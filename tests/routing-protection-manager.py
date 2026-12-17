@@ -9,6 +9,7 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import stat
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -211,7 +212,11 @@ with tempfile.TemporaryDirectory() as temp:
         result = pm.ensure_pinned_dlc_checkout(repo_dir)
     assert result == repo_dir / "data"
     assert commands[0][0:3] == ["git", "clone", "--filter=blob:none"]
-    assert commands[1][-3:] == ["checkout", "--detach", MANIFEST["dlc"]["commit"]]
+    fetch_command = ["git", "-C", str(repo_dir), "fetch", "--quiet", "origin", MANIFEST["dlc"]["commit"]]
+    checkout_command = ["git", "-C", str(repo_dir), "checkout", "--detach", MANIFEST["dlc"]["commit"]]
+    assert fetch_command in commands
+    assert checkout_command in commands
+    assert commands.index(fetch_command) < commands.index(checkout_command)
 
 with tempfile.TemporaryDirectory() as temp:
     repo_dir = Path(temp) / "pre-existing"
@@ -240,7 +245,7 @@ with tempfile.TemporaryDirectory() as temp:
     subprocess.run(["git", "-C", str(seed), "config", "user.name", "DLC test"], check=True)
     subprocess.run(["git", "-C", str(seed), "config", "user.email", "dlc-test@example.invalid"], check=True)
     (seed / "data").mkdir()
-    (seed / "data" / "youtube").write_text("domain:old.example.net\\n", encoding="utf-8")
+    (seed / "data" / "youtube").write_text("domain:old.example.net\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(seed), "add", "data/youtube"], check=True)
     subprocess.run(["git", "-C", str(seed), "commit", "-m", "old DLC"], check=True, capture_output=True)
     old_commit = subprocess.run(
@@ -253,7 +258,7 @@ with tempfile.TemporaryDirectory() as temp:
     subprocess.run(["git", "--git-dir", str(upstream), "symbolic-ref", "HEAD", "refs/heads/main"], check=True)
 
     (seed / "data" / "youtube").write_text(
-        "domain:old.example.net\\ndomain:new.example.net\\n", encoding="utf-8"
+        "domain:old.example.net\ndomain:new.example.net\n", encoding="utf-8"
     )
     subprocess.run(["git", "-C", str(seed), "add", "data/youtube"], check=True)
     subprocess.run(["git", "-C", str(seed), "commit", "-m", "new DLC"], check=True, capture_output=True)
@@ -279,6 +284,177 @@ with tempfile.TemporaryDirectory() as temp:
     assert head == new_commit
     assert "new.example.net" in (checkout / "data" / "youtube").read_text(encoding="utf-8")
 
+
+# Pinned DLC preparation serializes the checkout lifecycle and fetches the exact object
+# before the fast-forward ancestry check.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    upstream = root / "upstream.git"
+    seed = root / "seed"
+    checkout = root / "checkout"
+    commands = []
+    subprocess.run(["git", "init", "--bare", str(upstream)], check=True, capture_output=True)
+    subprocess.run(["git", "init", str(seed)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(seed), "config", "user.name", "DLC lock test"], check=True)
+    subprocess.run(["git", "-C", str(seed), "config", "user.email", "dlc-lock@example.invalid"], check=True)
+    (seed / "data").mkdir()
+    (seed / "data" / "youtube").write_text("domain:old.example.net\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(seed), "add", "data/youtube"], check=True)
+    subprocess.run(["git", "-C", str(seed), "commit", "-m", "old pin"], check=True, capture_output=True)
+    old_pin = subprocess.run(["git", "-C", str(seed), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    subprocess.run(["git", "-C", str(seed), "branch", "-M", "main"], check=True)
+    subprocess.run(["git", "-C", str(seed), "remote", "add", "origin", str(upstream)], check=True)
+    subprocess.run(["git", "-C", str(seed), "push", "-u", "origin", "main"], check=True, capture_output=True)
+    subprocess.run(["git", "--git-dir", str(upstream), "symbolic-ref", "HEAD", "refs/heads/main"], check=True)
+
+    (seed / "data" / "youtube").write_text("domain:old.example.net\ndomain:new.example.net\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(seed), "add", "data/youtube"], check=True)
+    subprocess.run(["git", "-C", str(seed), "commit", "-m", "new pin"], check=True, capture_output=True)
+    new_pin = subprocess.run(["git", "-C", str(seed), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    subprocess.run(["git", "-C", str(seed), "push", "origin", "main"], check=True, capture_output=True)
+    subprocess.run(["git", "clone", "--no-checkout", str(upstream), str(checkout)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(checkout), "checkout", "--detach", old_pin], check=True, capture_output=True)
+
+    newer_manifest = copy.deepcopy(MANIFEST)
+    newer_manifest["dlc"]["repository"] = str(upstream)
+    newer_manifest["dlc"]["commit"] = new_pin
+    real_run = subprocess.run
+
+    def record_git(command, **kwargs):
+        if command and command[0] == "git" and "-C" in command:
+            commands.append(command[command.index("-C") + 2:])
+        return real_run(command, **kwargs)
+
+    with (
+        patch.object(pm, "load_source_manifest", return_value=newer_manifest),
+        patch.object(pm.subprocess, "run", side_effect=record_git),
+    ):
+        data = pm.ensure_pinned_dlc_checkout(checkout)
+
+    head = real_run(["git", "-C", str(checkout), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    assert data == checkout / "data"
+    assert head == new_pin
+    assert commands.index(["fetch", "--quiet", "origin", new_pin]) < commands.index(["merge-base", "--is-ancestor", old_pin, new_pin])
+    assert ["checkout", "--quiet", "--detach", new_pin] in commands
+    lock_path = checkout.parent / ("." + checkout.name + ".lock")
+    assert lock_path.is_file()
+    assert stat.S_IMODE(lock_path.stat().st_mode) == 0o600
+
+# Dirty pinned DLC checkouts fail before any fetch/checkout and leave their files untouched.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    upstream = root / "upstream.git"
+    seed = root / "seed"
+    checkout = root / "checkout"
+    subprocess.run(["git", "init", "--bare", str(upstream)], check=True, capture_output=True)
+    subprocess.run(["git", "init", str(seed)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(seed), "config", "user.name", "DLC dirty test"], check=True)
+    subprocess.run(["git", "-C", str(seed), "config", "user.email", "dlc-dirty@example.invalid"], check=True)
+    (seed / "data").mkdir()
+    (seed / "data" / "tag").write_text("domain:one.example.net\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(seed), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(seed), "commit", "-m", "initial"], check=True, capture_output=True)
+    pin = subprocess.run(["git", "-C", str(seed), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    subprocess.run(["git", "-C", str(seed), "branch", "-M", "main"], check=True)
+    subprocess.run(["git", "-C", str(seed), "remote", "add", "origin", str(upstream)], check=True)
+    subprocess.run(["git", "-C", str(seed), "push", "-u", "origin", "main"], check=True, capture_output=True)
+    subprocess.run(["git", "--git-dir", str(upstream), "symbolic-ref", "HEAD", "refs/heads/main"], check=True)
+    subprocess.run(["git", "clone", str(upstream), str(checkout)], check=True, capture_output=True)
+    (checkout / "operator-change.txt").write_text("preserve me", encoding="utf-8")
+    dirty_manifest = copy.deepcopy(MANIFEST)
+    dirty_manifest["dlc"]["repository"] = str(upstream)
+    dirty_manifest["dlc"]["commit"] = "f" * 40
+    with patch.object(pm, "load_source_manifest", return_value=dirty_manifest):
+        try:
+            pm.ensure_pinned_dlc_checkout(checkout)
+        except pm.ProtectionManagerError as exc:
+            message = str(exc).lower()
+            assert "local modifications" in message or "локальн" in message
+        else:
+            raise AssertionError("dirty DLC checkout unexpectedly accepted")
+    assert (checkout / "operator-change.txt").read_text(encoding="utf-8") == "preserve me"
+
+# A failed checkout followed by a failed restore is surfaced as recovery-required.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    upstream = root / "upstream.git"
+    seed = root / "seed"
+    checkout = root / "checkout"
+    subprocess.run(["git", "init", "--bare", str(upstream)], check=True, capture_output=True)
+    subprocess.run(["git", "init", str(seed)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(seed), "config", "user.name", "DLC recovery test"], check=True)
+    subprocess.run(["git", "-C", str(seed), "config", "user.email", "dlc-recovery@example.invalid"], check=True)
+    (seed / "data").mkdir()
+    (seed / "data" / "tag").write_text("domain:old.example.net\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(seed), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(seed), "commit", "-m", "old pin"], check=True, capture_output=True)
+    old_pin = subprocess.run(["git", "-C", str(seed), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    subprocess.run(["git", "-C", str(seed), "branch", "-M", "main"], check=True)
+    subprocess.run(["git", "-C", str(seed), "remote", "add", "origin", str(upstream)], check=True)
+    subprocess.run(["git", "-C", str(seed), "push", "-u", "origin", "main"], check=True, capture_output=True)
+    subprocess.run(["git", "--git-dir", str(upstream), "symbolic-ref", "HEAD", "refs/heads/main"], check=True)
+    (seed / "data" / "tag").write_text("domain:old.example.net\ndomain:new.example.net\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(seed), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(seed), "commit", "-m", "new pin"], check=True, capture_output=True)
+    new_pin = subprocess.run(["git", "-C", str(seed), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    subprocess.run(["git", "-C", str(seed), "push", "origin", "main"], check=True, capture_output=True)
+    subprocess.run(["git", "clone", "--no-checkout", str(upstream), str(checkout)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(checkout), "checkout", "--detach", old_pin], check=True, capture_output=True)
+    newer_manifest = copy.deepcopy(MANIFEST)
+    newer_manifest["dlc"]["repository"] = str(upstream)
+    newer_manifest["dlc"]["commit"] = new_pin
+    original_run = subprocess.run
+    injected_failures = {"new_checkout": 0, "restore": 0}
+
+    def inject_checkout_failure(command, **kwargs):
+        # Match the Git invocation structurally instead of relying on the
+        # exact spelling of the checkout path passed through the helper.
+        if (
+            isinstance(command, (list, tuple))
+            and len(command) >= 7
+            and command[0] == "git"
+            and command[1] == "-C"
+            and Path(command[2]).resolve() == checkout.resolve()
+            and command[3:6] == ["checkout", "--quiet", "--detach"]
+        ):
+            target_commit = command[6]
+            if target_commit == new_pin and injected_failures["new_checkout"] == 0:
+                injected_failures["new_checkout"] += 1
+                failure = subprocess.CompletedProcess(
+                    command, 1, "", "injected checkout failure"
+                )
+            elif target_commit == old_pin:
+                injected_failures["restore"] += 1
+                failure = subprocess.CompletedProcess(
+                    command, 1, "", "injected restore failure"
+                )
+            else:
+                failure = None
+            if failure is not None:
+                # subprocess.run(check=True) raises; returning a non-zero
+                # CompletedProcess would incorrectly simulate success.
+                if kwargs.get("check"):
+                    raise subprocess.CalledProcessError(
+                        failure.returncode,
+                        command,
+                        output=failure.stdout,
+                        stderr=failure.stderr,
+                    )
+                return failure
+        return original_run(command, **kwargs)
+
+    with (
+        patch.object(pm, "load_source_manifest", return_value=newer_manifest),
+        patch.object(pm.subprocess, "run", side_effect=inject_checkout_failure),
+    ):
+        try:
+            pm.ensure_pinned_dlc_checkout(checkout)
+        except pm.DLCCheckoutRecoveryRequired as exc:
+            assert exc.recovery_reference == str(checkout)
+            assert str(checkout) in str(exc)
+        else:
+            raise AssertionError("failed rollback did not require recovery")
+    assert injected_failures == {"new_checkout": 1, "restore": 1}, injected_failures
 
 # The manager CLI intentionally has no apply/disable action in this first increment.
 with contextlib.redirect_stderr(io.StringIO()):
@@ -390,10 +566,32 @@ with patch.object(source_auto_update, "synchronize_active_client_templates", ret
     assert result["panel_changed"] is None
     assert result["template_sync_required"] is True
     assert "client-update" in result["follow_up"]
-    report = source_auto_update.make_report(result)
+    with patch.dict(source_auto_update.os.environ, {"SD_LANGUAGE": "en"}):
+        report = source_auto_update.make_report(result)
     assert "Template synchronization failed" in report
     assert "Panel changed: None" in report
 
+
+# A successful local artifact build plus an ordinary Panel sync failure is partial.
+with patch.object(pm, "build_whitelist_artifact", return_value={
+    "mode": "LOCAL_ARTIFACT_BUILT",
+    "output": "/tmp/generated/client-whitelist.txt",
+    "sha256": "b" * 64,
+    "panel_changed": False,
+}), \
+     patch.object(pm.client_protection, "sync_active_client_whitelist",
+                  side_effect=RuntimeError("Panel API unavailable")), \
+     patch.object(pm.client_whitelist_lifecycle, "status",
+                  return_value={"status": "ACTIVE"}):
+    result = pm.update_whitelist_and_templates(
+        output="/tmp/generated/client-whitelist.txt",
+    )
+    assert result["mode"] == "PARTIAL"
+    assert result["artifact"]["mode"] == "LOCAL_ARTIFACT_BUILT"
+    assert result["template_sync"]["mode"] == "FAILED"
+    assert result["template_sync"]["status"] == "ACTIVE"
+    assert result["panel_changed"] is False
+    assert "artifact is already updated" in result["follow_up"]
 
 # A locally generated artifact is reported separately from an unsuccessful Panel sync.
 with patch.object(pm, "build_whitelist_artifact", return_value={
@@ -409,11 +607,74 @@ with patch.object(pm, "build_whitelist_artifact", return_value={
     result = pm.update_whitelist_and_templates(
         output="/tmp/generated/client-whitelist.txt",
     )
-    assert result["mode"] == "TEMPLATE_SYNC_FAILED"
+    assert result["mode"] == "RECOVERY_REQUIRED"
     assert result["artifact"]["mode"] == "LOCAL_ARTIFACT_BUILT"
     assert result["template_sync"]["status"] == "RECOVERY_REQUIRED"
     assert result["panel_changed"] is None
     assert result["firewall_changed"] is False
-    assert "rerun client-update" in result["follow_up"]
+    assert "before any retry" in result["follow_up"]
+
+# Interactive provider prompts share the same RU/EN language contract.
+_original_language = pm.os.environ.get("SD_LANGUAGE")
+try:
+    pm.os.environ["SD_LANGUAGE"] = "ru"
+    assert pm._operator_text("Provider", "Источник") == "Источник"
+    assert pm._operator_text("Custom GitHub repository", "Собственный репозиторий GitHub") == "Собственный репозиторий GitHub"
+    pm.os.environ["SD_LANGUAGE"] = "ru_RU"
+    assert pm._operator_text("Provider", "Источник") == "Источник"
+    pm.os.environ["SD_LANGUAGE"] = "en"
+    assert pm._operator_text("Provider", "Источник") == "Provider"
+
+    class TtyIO(io.StringIO):
+        def isatty(self):
+            return True
+
+    # client-update is a legacy direct menu route: keep its backend root/TTY gate
+    # until the action is moved behind the shared dispatcher.
+    with patch.object(pm.os, "geteuid", return_value=1000), \
+         patch.object(pm.sys, "stdin", TtyIO()), \
+         patch.object(pm.sys, "stdout", TtyIO()), \
+         patch.object(pm, "update_whitelist_and_templates", side_effect=AssertionError("must not run")):
+        assert pm.main(["client-update"]) == 1
+    with patch.object(pm.os, "geteuid", return_value=0), \
+         patch.object(pm.sys, "stdin", io.StringIO()), \
+         patch.object(pm.sys, "stdout", TtyIO()), \
+         patch.object(pm, "update_whitelist_and_templates", side_effect=AssertionError("must not run")):
+        assert pm.main(["client-update"]) == 1
+    with patch.object(pm.os, "geteuid", return_value=0), \
+         patch.object(pm.sys, "stdin", TtyIO()), \
+         patch.object(pm.sys, "stdout", TtyIO()), \
+         patch.object(pm, "update_whitelist_and_templates", return_value={
+             "mode": "RECOVERY_REQUIRED",
+             "template_sync": {"mode": "FAILED", "status": "RECOVERY_REQUIRED"},
+         }):
+        assert pm.main(["client-update"]) == 2
+    with patch.object(pm.os, "geteuid", return_value=0), \
+         patch.object(pm.sys, "stdin", TtyIO()), \
+         patch.object(pm.sys, "stdout", TtyIO()), \
+         patch.object(pm, "update_whitelist_and_templates", return_value={
+             "mode": "PARTIAL",
+             "template_sync": {"mode": "FAILED", "status": "ACTIVE"},
+         }):
+        assert pm.main(["client-update"]) == 3
+
+    for language, expected_heading in (("en", "Client Whitelist domain source provider:"), ("ru", "Источник доменов Client Whitelist:")):
+        pm.os.environ["SD_LANGUAGE"] = language
+        menu_output = TtyIO()
+        with patch.object(pm.sys, "stdin", TtyIO("")), patch.object(pm.sys, "stdout", menu_output), patch.object(pm.os, "geteuid", return_value=0):
+            result = pm.select_domain_source_provider(input_fn=lambda prompt: "0")
+        assert result.status.value == "cancelled"
+        assert result.exit_code == 130
+        output_text = menu_output.getvalue()
+        assert expected_heading in output_text
+        if language == "en":
+            assert "Источник доменов Client Whitelist:" not in output_text
+        else:
+            assert "Client Whitelist domain source provider:" not in output_text
+finally:
+    if _original_language is None:
+        pm.os.environ.pop("SD_LANGUAGE", None)
+    else:
+        pm.os.environ["SD_LANGUAGE"] = _original_language
 
 print("Routing Protection manager read-only and local preparation tests passed.")

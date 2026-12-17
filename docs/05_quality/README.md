@@ -6,7 +6,9 @@
 - [TEST_CATALOG.md](TEST_CATALOG.md) — inventory of existing tests, CI grouping, gaps and update plan.
 - [DEFECT_BACKLOG.md](DEFECT_BACKLOG.md) — centralized register of defects found during testing; fixes are grouped into batches and closed only after regression verification.
 - [INSTALLER_AUDIT_FINDINGS.md](INSTALLER_AUDIT_FINDINGS.md) — source-review findings and dependency version policy.
+- [DISPOSABLE_VM_REHEARSAL.md](DISPOSABLE_VM_REHEARSAL.md) — isolated MTProxyL/HAProxy WEB rehearsal, fault injection, protocol acceptance and rollback procedure.
 - [HAPROXY_MTPROXYL_ACCEPTANCE_PLAN.md](HAPROXY_MTPROXYL_ACCEPTANCE_PLAN.md) — detailed HAProxy/MTProxyL runtime and rollback acceptance.
+- [SNI_CUTOVER_MANAGER_DESIGN.md](SNI_CUTOVER_MANAGER_DESIGN.md) — staged SNI :443 handover design, pinned MTProxyL shared-WEB topology, hard gates and rollback contract.
 - [ACCEPTANCE_EVIDENCE_TEMPLATE.md](ACCEPTANCE_EVIDENCE_TEMPLATE.md) — template for recording a test run against an exact commit.
 
 Machine-readable test inventory: `tests/test-manifest.json`; it is checked against CI suite membership by `tests/validate-test-manifest.py`.

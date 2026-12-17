@@ -8,6 +8,7 @@
 - [04 — Platform](04_platform/README.md) — branch workflow, installation/runtime and backup operations.
 - [05 — Quality](05_quality/README.md) — validation plan, test catalog, lifecycle and evidence template.
 - [06 — History](06_history/README.md) — branch audit, decisions and dated baseline.
+- [07 — Repository audit](07_repository_audit/README.md) — repository-wide source audit, architecture review, optimization plan and refactoring roadmap.
 
 ## Documentation conventions
 

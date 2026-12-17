@@ -2,6 +2,7 @@
 """Regression tests for the temporary eGamesAPI language/domain prefill patch."""
 from __future__ import annotations
 
+import os
 import pathlib
 import subprocess
 import sys
@@ -22,10 +23,18 @@ reading() {
 }
 '''
 
+API_MODULE = '''get_public_key() {
+    sed -i "s|SECRET_KEY=\\\"PUBLIC KEY FROM REMNAWAVE-PANEL\\\"|SECRET_KEY=\\\"$pubkey\\\"|g" "$target_dir/docker-compose.yml"
+}
+'''
+
 MODULE = '''install_panel_node() {
+    local domain_url="127.0.0.1:3000" token="admin.jwt" target_dir="/opt/remnawave"
     reading "Panel domain" PANEL_DOMAIN
     reading "Subscription domain" SUB_DOMAIN
     reading "Node domain" SELFSTEAL_DOMAIN
+    # Create API token for subscription page
+    create_api_token "$domain_url" "$token" "$target_dir"
 }
 '''
 
@@ -35,6 +44,8 @@ def main() -> None:
         root = pathlib.Path(tmp)
         (root / "src" / "caddy").mkdir(parents=True)
         (root / "src" / "nginx").mkdir(parents=True)
+        (root / "src" / "api").mkdir(parents=True)
+        (root / "src" / "api" / "remnawave_api.sh").write_text(API_MODULE, encoding="utf-8")
         (root / "install_remnawave.sh").write_text(INSTALLER, encoding="utf-8")
         for backend in ("caddy", "nginx"):
             (root / "src" / backend / "install_panel_node.sh").write_text(
@@ -49,21 +60,39 @@ def main() -> None:
         )
         assert result.returncode == 0, result.stderr
         patched = (root / "install_remnawave.sh").read_text(encoding="utf-8")
-        assert 'if [[ "${SD_LANGUAGE:-}" == "en" || "${SD_LANGUAGE:-}" == "ru" ]]' in patched
-        assert 'set_language "$SD_LANGUAGE"' in patched
+        assert 'case "${SD_LANGUAGE:-}" in' in patched and 'ru*) set_language "ru"; return 0 ;;' in patched
+        assert 'set_language "ru"' in patched and 'set_language "en"' in patched
         assert 'preset="${!var:-}"' in patched
         assert 'printf -v "$var" \'%s\' "$preset"' in patched
         assert patched.count("reading() {") == 1
 
+        api_module = (root / "src" / "api" / "remnawave_api.sh").read_text(encoding="utf-8")
+        assert "SECRET_KEY=\\\"$pubkey\\\"" not in api_module
+        assert 'python3 "$SERVER_DEPLOYMENT_SECRET_HELPER" "$target_dir/docker-compose.yml"' in api_module
+        assert "Server Deployment Node secret helper is unavailable" in api_module
+
+        # Both supported eGamesAPI backends provision the single scoped
+        # Server Deployment token while the installer still holds its ADMIN JWT.
+        for backend in ("caddy", "nginx"):
+            module = (root / "src" / backend / "install_panel_node.sh").read_text(encoding="utf-8")
+            assert 'printf \'%s\\n\' "$token" | python3 "$SERVER_DEPLOYMENT_API_HELPER" configure-from-admin-jwt' in module
+            assert 'name "server-deployment"' not in module
+            assert "wildcard remnawave-reverse-proxy token" in module
+            assert "set +x" in module
+            assert "return 0" not in module
+            assert module.index('create_api_token "$domain_url" "$token" "$target_dir"') < module.index("}")
+
         # The Server Deployment wrapper must localize its own prompts and map
         # the public config key SUBSCRIPTION_DOMAIN to eGamesAPI's SUB_DOMAIN.
         wrapper = (ROOT / "modules" / "02-remnawave.sh").read_text(encoding="utf-8")
-        assert 'if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]' in wrapper
+        assert 'if [[ "${SD_LANGUAGE:-ru}" == ru* ]]' in wrapper
         assert "Домен панели Remnawave" in wrapper
         assert "Домен страницы подписок" in wrapper
         assert "Домен Node Selfsteal" in wrapper
         assert 'SUB_DOMAIN="$SUBSCRIPTION_DOMAIN"' in wrapper
-        assert "export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE" in wrapper
+        assert 'SERVER_DEPLOYMENT_API_HELPER="$SD_ROOT/lib/remnawave_api.py"' in wrapper
+        assert 'SERVER_DEPLOYMENT_SECRET_HELPER="$SD_ROOT/lib/remnanode-secret.py"' in wrapper
+        assert "export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE SERVER_DEPLOYMENT_API_HELPER SERVER_DEPLOYMENT_SECRET_HELPER" in wrapper
 
         # A changed upstream anchor must fail closed rather than fuzzy-patch.
         (root / "install_remnawave.sh").write_text(
@@ -78,6 +107,23 @@ def main() -> None:
         )
         assert result.returncode != 0
         assert "expected exactly one patch anchor" in result.stderr
+
+    # Diagnostics respect the same SD_LANGUAGE selected by the installer.
+    for language, expected in (
+        ("ru", "Использование: egamesapi-prefill.py"),
+        ("ru_RU", "Использование: egamesapi-prefill.py"),
+        ("en", "Usage: egamesapi-prefill.py"),
+    ):
+        env = dict(os.environ, SD_LANGUAGE=language)
+        result = subprocess.run(
+            [sys.executable, str(PATCHER)],
+            text=True,
+            capture_output=True,
+            check=False,
+            env=env,
+        )
+        assert result.returncode == 2
+        assert expected in result.stderr
 
     print("eGamesAPI prefill patch regression passed.")
 

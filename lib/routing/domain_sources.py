@@ -169,27 +169,78 @@ def render_source_document(manifest: dict[str, Any]) -> dict[str, Any]:
     })
 
 
+_READ_FROM_PATH = object()
+
+
 def load_source_override(
-    path: str | Path = DEFAULT_OVERRIDE_FILE,
+    path: str | Path = DEFAULT_OVERRIDE_FILE, *, raw_content: bytes | None | object = _READ_FROM_PATH,
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Load operator overrides and return their raw SHA-256; missing means use defaults."""
     source = Path(path)
     for component in (source, *source.parents):
         if component.is_symlink():
             raise DomainSourceError(f"symlink in domain source override path: {component}")
-    if not source.exists():
-        return None, None
-    try:
-        info = source.stat()
-        if not stat.S_ISREG(info.st_mode):
-            raise DomainSourceError("domain source override must be a regular file")
-        if stat.S_IMODE(info.st_mode) != 0o600:
-            raise DomainSourceError("domain source override must have mode 0600")
-        if stat.S_IMODE(source.parent.stat().st_mode) & 0o077:
-            raise DomainSourceError("domain source override directory must have mode 0700")
-        if info.st_size <= 0 or info.st_size > _MAX_FILE_BYTES:
+    if raw_content is _READ_FROM_PATH:
+        try:
+            parent_info = source.parent.stat()
+            if stat.S_IMODE(parent_info.st_mode) & 0o077:
+                raise DomainSourceError("domain source override directory must have mode 0700")
+            descriptor = os.open(
+                source,
+                os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0),
+            )
+        except FileNotFoundError:
+            return None, None
+        except DomainSourceError:
+            raise
+        except OSError as exc:
+            raise DomainSourceError(f"cannot safely open domain source overrides: {exc}") from exc
+        try:
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode):
+                raise DomainSourceError("domain source override must be a regular file")
+            if stat.S_IMODE(info.st_mode) != 0o600:
+                raise DomainSourceError("domain source override must have mode 0600")
+            if info.st_size <= 0 or info.st_size > _MAX_FILE_BYTES:
+                raise DomainSourceError("domain source override is empty or exceeds 256 KiB")
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = os.read(descriptor, min(65536, _MAX_FILE_BYTES + 1 - total))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+                if total > _MAX_FILE_BYTES:
+                    raise DomainSourceError("domain source override exceeds 256 KiB")
+            raw = b"".join(chunks)
+        except DomainSourceError:
+            raise
+        except OSError as exc:
+            raise DomainSourceError(f"cannot read domain source overrides: {exc}") from exc
+        finally:
+            os.close(descriptor)
+    else:
+        raw = raw_content
+        if raw is None:
+            return None, None
+        if not isinstance(raw, bytes) or not raw or len(raw) > _MAX_FILE_BYTES:
             raise DomainSourceError("domain source override is empty or exceeds 256 KiB")
-        raw = source.read_bytes()
+        try:
+            info = source.stat(follow_symlinks=False)
+        except FileNotFoundError:
+            info = None
+        if info is not None and (
+            not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600
+        ):
+            raise DomainSourceError("domain source override must be a regular file with mode 0600")
+        try:
+            parent_info = source.parent.stat()
+        except FileNotFoundError:
+            parent_info = None
+        if parent_info is not None and stat.S_IMODE(parent_info.st_mode) & 0o077:
+            raise DomainSourceError("domain source override directory must have mode 0700")
+    try:
         parsed = yaml.load(raw.decode("utf-8"), Loader=_UniqueSafeLoader)
     except DomainSourceError:
         raise
@@ -228,9 +279,10 @@ def apply_source_override(
     manifest: dict[str, Any],
     *,
     path: str | Path = DEFAULT_OVERRIDE_FILE,
+    raw_content: bytes | None | object = _READ_FROM_PATH,
 ) -> dict[str, Any]:
     """Return a copy of the base manifest with operator values overlaid."""
-    overrides, digest = load_source_override(path)
+    overrides, digest = load_source_override(path, raw_content=raw_content)
     if overrides is None:
         return copy.deepcopy(manifest)
     return apply_source_document(manifest, overrides, digest=digest, path=path)
@@ -270,6 +322,13 @@ def write_source_override(
             os.fsync(directory_fd)
         finally:
             os.close(directory_fd)
+        final_info = target.stat()
+        if (
+            target.read_bytes() != content
+            or not stat.S_ISREG(final_info.st_mode)
+            or stat.S_IMODE(final_info.st_mode) != 0o600
+        ):
+            raise DomainSourceError("domain source override failed final read-back or permission verification")
     except Exception:
         try:
             os.unlink(temporary)

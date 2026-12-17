@@ -21,19 +21,10 @@ def fixture(tmp: pathlib.Path):
         "#!/usr/bin/env bash\nexit 0\n", encoding="utf-8"
     )
     (root / "bin" / "ss").chmod(0o700)
-    (root / "lib" / "common.sh").write_text(
-        """#!/usr/bin/env bash
-set -Eeuo pipefail
-require_root() { :; }
-die() { printf 'ERROR: %s\\n' "$*" >&2; exit 1; }
-warn() { printf 'WARN: %s\\n' "$*" >&2; }
-info() { printf 'INFO: %s\\n' "$*" >&2; }
-err() { printf 'ERROR: %s\\n' "$*" >&2; }
-confirm() { return 0; }
-""", encoding="utf-8")
-    module = root / "modules" / "04-mtproxyl.sh"
-    module.write_bytes((ROOT / "modules" / "04-mtproxyl.sh").read_bytes())
-    installer = tmp / "fake-mtproxyl-installer.sh"
+    # The fixture uses the exact pinned-wrapper path required by the module,
+    # but substitutes a harmless fake installer so no upstream code runs.
+    (root / "scripts").mkdir()
+    installer = root / "scripts" / "mtproxyl-bootstrap-wrapper.sh"
     installer.write_text(
         """#!/usr/bin/env bash
 set -Eeuo pipefail
@@ -42,6 +33,26 @@ if [[ -t 1 ]]; then printf 'tty' > "$HANDOFF_RESULT"; else printf 'not-tty' > "$
 exit "${HANDOFF_EXIT_CODE:-0}"
 """, encoding="utf-8")
     installer.chmod(0o700)
+    discovery = root / "scripts" / "mtproxyl_release_discovery.py"
+    discovery.write_text(
+        "print('1.8.21')" + chr(10), encoding="utf-8"
+    )
+    (root / "lib" / "common.sh").write_text(
+        """#!/usr/bin/env bash
+set -Eeuo pipefail
+require_root() { :; }
+die() { printf 'ERROR: %s\\n' "$*" >&2; exit 1; }
+warn() { printf 'WARN: %s\\n' "$*" >&2; }
+info() { printf 'INFO: %s\\n' "$*" >&2; }
+err() { printf 'ERROR: %s\\n' "$*" >&2; }
+sd_msg() {
+  local en="$1" ru="$2"
+  if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
+}
+confirm() { return 0; }
+""", encoding="utf-8")
+    module = root / "modules" / "04-mtproxyl.sh"
+    module.write_bytes((ROOT / "modules" / "04-mtproxyl.sh").read_bytes())
     return root, module, installer
 
 

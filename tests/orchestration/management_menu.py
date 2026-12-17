@@ -14,17 +14,27 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
-def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
+
+def management_source() -> str:
+    files = [ROOT / "installer" / "manage.sh"]
+    files.extend(sorted((ROOT / "installer" / "management" / "menus").glob("*.sh")))
+    return "\n".join(path.read_text(encoding="utf-8") for path in files)
+
+def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n"):
     with tempfile.TemporaryDirectory(prefix="management-menu-test-") as tmp:
         fixture = pathlib.Path(tmp)
-        for directory in ("installer/lang", "lib", "config", "modules", "checks"):
+        for directory in ("installer/lang", "installer/management/menus", "lib", "config", "modules", "checks"):
             (fixture / directory).mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / "installer" / "manage.sh", fixture / "installer" / "manage.sh")
+        for menu_file in (ROOT / "installer" / "management" / "menus").glob("*.sh"):
+            shutil.copy(menu_file, fixture / "installer" / "management" / "menus" / menu_file.name)
+        shutil.copy(ROOT / "installer" / "management-actions.sh", fixture / "installer" / "management-actions.sh")
         shutil.copy(ROOT / "installer" / "menu.sh", fixture / "installer" / "menu.sh")
         shutil.copy(ROOT / "installer" / "lang" / "en.sh", fixture / "installer" / "lang" / "en.sh")
         shutil.copy(ROOT / "installer" / "lang" / "ru.sh", fixture / "installer" / "lang" / "ru.sh")
         shutil.copy(ROOT / "lib" / "common.sh", fixture / "lib" / "common.sh")
         shutil.copy(ROOT / "lib" / "config.sh", fixture / "lib" / "config.sh")
+        shutil.copy(ROOT / "lib" / "system_overview.py", fixture / "lib" / "system_overview.py")
         shutil.copy(ROOT / "lib" / "haproxy_bootstrap_manager.py", fixture / "lib" / "haproxy_bootstrap_manager.py")
         (fixture / "config" / "ports.env").write_text('SS_BRIDGE_ENABLED="0"\nSS_BRIDGE_PORT="9999"\n', encoding="utf-8")
         (fixture / "config" / "services.env").write_text(
@@ -40,13 +50,26 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
             encoding="utf-8",
         )
         env = os.environ.copy()
-        env["SD_LANGUAGE"] = language
+        fake_bin = fixture / "bin"
+        fake_bin.mkdir()
+        docker = fake_bin / "docker"
+        docker.write_text("#!/usr/bin/env bash\nif [[ \"$1 $2\" == \"info --format\" ]]; then echo 27.1.0; else echo 2.29.1; fi\n", encoding="utf-8")
+        docker.chmod(0o755)
+        env["PATH"] = str(fake_bin) + os.pathsep + env.get("PATH", "")
+        if language is None:
+            env.pop("SD_LANGUAGE", None)
+            env["SUDO_USER"] = ""
+            env["XDG_CONFIG_HOME"] = str(fixture / "xdg")
+        else:
+            env["SD_LANGUAGE"] = language
         pid, fd = pty.fork()
         if pid == 0:
             if os.geteuid() != 0:
-                os.execvpe("sudo", ["sudo", "-n", "env", f"SD_LANGUAGE={language}", "bash", str(fixture / "installer" / "manage.sh")], env)
+                os.execvpe("sudo", ["sudo", "-n", "env", f"SD_LANGUAGE={language or ''}", "SUDO_USER=", f"XDG_CONFIG_HOME={env.get('XDG_CONFIG_HOME', str(fixture / 'xdg'))}", f"PATH={env['PATH']}", "bash", str(fixture / "installer" / "manage.sh")], env)
             os.execvpe("bash", ["bash", str(fixture / "installer" / "manage.sh")], env)
-        os.write(fd, inputs)
+        send_after_prompt = language is None
+        if not send_after_prompt:
+            os.write(fd, inputs)
         output = bytearray()
         status = None
         deadline = time.time() + 10
@@ -59,6 +82,10 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                 if not chunk:
                     break
                 output.extend(chunk)
+                if send_after_prompt and b"Your choice [1/2]:" in output:
+                    time.sleep(0.05)
+                    os.write(fd, inputs)
+                    send_after_prompt = False
             except OSError:
                 break
             waited, status = os.waitpid(pid, os.WNOHANG)
@@ -66,7 +93,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                 break
         else:
             os.kill(pid, 9)
-            raise AssertionError("management menu timed out")
+            raise AssertionError("management menu timed out: " + bytes(output).decode(errors="replace"))
         try:
             waited, final_status = os.waitpid(pid, os.WNOHANG)
             if waited == pid:
@@ -76,31 +103,52 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         except ChildProcessError:
             pass
         rendered = bytes(output).decode(errors="replace")
-        assert status is not None and os.waitstatus_to_exitcode(status) == 0, rendered
+        assert status is not None, rendered
+        exit_code = os.waitstatus_to_exitcode(status)
+        plain = re.sub(r"\x1b\[[0-9;]*m", "", rendered)
+        if language is None:
+            assert exit_code == 0, rendered
+            assert "LANGUAGE SELECTION" in plain, rendered
+            assert "SERVER MANAGEMENT" not in plain, rendered
+            return
+        assert exit_code == 0, rendered
         expected = "SERVER MANAGEMENT" if language == "en" else "УПРАВЛЕНИЕ СЕРВЕРОМ"
         assert expected in rendered, rendered
         plain = re.sub(r"\x1b\[[0-9;]*m", "", rendered)
+        manage_source = management_source()
+        ru_dictionary = (ROOT / "installer" / "lang" / "ru.sh").read_text(encoding="utf-8")
+        en_dictionary = (ROOT / "installer" / "lang" / "en.sh").read_text(encoding="utf-8")
+        assert "manage_backup_path_prompt" in manage_source
+        assert "Backup path or filename [latest]" not in manage_source
+        assert "Путь или имя резервной копии [latest]" in ru_dictionary
+        assert "Backup path or filename [latest]" in en_dictionary
         top_labels = (
             ["Backups", "Diagnostics & Audit", "Routing & Protection", "Network Services", "Data Transfer & Migration",
-             "Shared Remnawave API credentials", "External management panels", "Uninstall"]
+             "Configure shared Server Deployment API token", "External management panels", "Uninstall"]
             if language == "en"
             else ["Резервные копии", "Диагностика и аудит", "Маршрутизация и защита", "Сетевые компоненты",
-                  "Перенос и миграция данных", "Общие учётные данные Remnawave API", "Внешние панели управления", "Удаление"]
+                  "Перенос и миграция данных", "Настроить общий API-токен Server Deployment", "Внешние панели управления", "Удаление"]
         )
         positions = [plain.index(label) for label in top_labels]
         assert positions == sorted(positions), plain
+        assert "[1–9/0]" in plain, plain
         if inputs == b"0\n":
             assert ("Create a backup" if language == "en" else "Создать резервную копию") not in plain, plain
             assert ("List backups" if language == "en" else "Список резервных копий") not in plain, plain
             assert ("Restore from backup" if language == "en" else "Восстановить из резервной копии") not in plain, plain
+        if inputs.startswith(b"9"):
+            overview_title = "Overview" if language == "en" else "Обзор"
+            assert overview_title in plain, plain
+            assert "UNKNOWN" in plain, plain
         if inputs.startswith(b"1"):
             backup_actions = (
-                ["Create a backup", "List backups", "Restore from backup"]
+                ["Create a backup", "List backups"]
                 if language == "en"
-                else ["Создать резервную копию", "Список резервных копий", "Восстановить из резервной копии"]
+                else ["Создать резервную копию", "Список резервных копий"]
             )
             assert all(label in plain for label in backup_actions), plain
-            assert "[1/2/3/0]" in plain, plain
+            assert ("Restore from backup" if language == "en" else "Восстановить из резервной копии") not in plain, plain
+            assert "[1/2/0]" in plain, plain
         if inputs.startswith(b"2"):
             diagnostic_actions = (
                 ["Server / cascade audit", "Configuration and preflight checks"]
@@ -123,7 +171,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                 else ["Открыть меню eGamesAPI / Remnawave", "Открыть меню MTProxyL / Telemt"]
             )
             assert all(label in plain for label in external_labels), plain
-            manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
+            manage_source = management_source()
             assert "/usr/local/bin/remnawave_reverse" in manage_source
             assert 'manage_external_panel_launch "$(_menu_t manage_mtproxyl_menu)" mtproxyl' in manage_source
         if inputs.startswith(b"5"):
@@ -144,10 +192,10 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
         if inputs.startswith(b"3\n4"):
             diagnostics_labels = (
                 ["Full route diagnostics (read-only)", "Quick route checks",
-                 "Configure read-only Route Inspector API token"]
+                 "Configure shared Server Deployment API token"]
                 if language == "en"
                 else ["Подробный отчёт по маршруту (только чтение)", "Быстрые проверки маршрута",
-                      "Настроить read-only API-токен валидатора"]
+                      "Настроить общий API-токен Server Deployment"]
             )
             assert all(label in plain for label in diagnostics_labels), plain
         if inputs.startswith(b"3\n5"):
@@ -160,7 +208,7 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                       "Просмотреть активные источники доменов Whitelist"]
             )
             assert all(label in plain for label in domain_labels), plain
-            manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
+            manage_source = management_source()
             assert 'python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-update' in manage_source
             assert 'ACTIVE:3) manage_run "$(_menu_t manage_client_protection_update)"' not in manage_source
             assert 'ACTIVE:6) manage_run "$(_menu_t manage_client_whitelist_reconcile)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-reconcile-state' in manage_source
@@ -179,14 +227,14 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                  "Inspect Xray JSON Template and outbound tags (read-only)"]
                 if language == "en"
                 else ["Управление Response Rules, HWID и параметрами выдачи подписки",
-                      "Проверить Xray JSON Template и outbound-теги (read-only)"]
+                      "Проверить шаблон Xray JSON и outbound-теги (только чтение)"]
             )
             assert all(label in plain for label in subscription_labels), plain
         if inputs.startswith(b"3\n2"):
             lifecycle_labels = (
-                ["Client Whitelist status", "Configure dedicated Client Whitelist API token"]
+                ["Client Whitelist status", "Configure shared Server Deployment API token"]
                 if language == "en"
-                else ["Состояние Client Whitelist", "Настроить отдельный API-токен Client Whitelist"]
+                else ["Состояние Client Whitelist", "Настроить общий API-токен Server Deployment"]
             )
             assert all(label in plain for label in lifecycle_labels), plain
         if inputs.startswith(b"3\n3"):
@@ -198,13 +246,16 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                  "List saved Xray Server Guard backups",
                  "Manual ALLOW status: rule priority and DNS"]
                 if language == "en"
-                else ["Проверить Config Profile (read-only)", "Предпросмотр Xray Server Guard",
+                else ["Проверить Config Profile (только чтение)", "Предпросмотр Xray Server Guard",
                       "Список резервных копий Xray Server Guard",
                       "Статус ручных ALLOW: приоритет правил и DNS"]
             )
             assert all(label in plain for label in xray_labels), plain
-            manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
-            assert 'manage_run "$(_menu_t manage_routing_server_guard_allowlist_status)" python3 "$ROOT_DIR/lib/routing/server_guard.py" allowlist-status' in manage_source
+            manage_source = management_source()
+            assert 'manage_run "$(_menu_t manage_routing_server_guard_allowlist_status)" management_action protection.xrayserverguard.allowlist.inspect' in manage_source
+            assert 'manage_run "$(_menu_t manage_routing_server_guard_backups)" management_action protection.xrayserverguard.backups.list' in manage_source
+            assert 'management_action protection.xrayserverguard.rollbackpreview' in manage_source
+            assert 'python3 "$ROOT_DIR/lib/routing/server_guard.py" allowlist-status' not in manage_source
         if inputs.startswith(b"3\n3\n2"):
             nft_labels = (
                 ["Preview nftables Guard"]
@@ -212,8 +263,11 @@ def run_management_menu(language: str = "en", inputs: bytes = b"0\n"):
                 else ["Предпросмотр nftables Guard"]
             )
             assert all(label in plain for label in nft_labels), plain
-            manage_source = (ROOT / "installer" / "manage.sh").read_text(encoding="utf-8")
+            manage_source = management_source()
             assert "rules_file_exists" in manage_source and "hook_file_exists" in manage_source
+            assert 'management_action protection.nftablesguard.preview' in manage_source
+            assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" preview' not in manage_source
+            assert 'python3 "$ROOT_DIR/lib/routing/protection_manager.py" nftables-guard-preview' not in manage_source
         if inputs.startswith(b"4"):
             network_labels = (
                 ["Cloudflare WARP / MASQUE", "Configure Shadowsocks Bridge",
@@ -233,6 +287,7 @@ def run():
         run_management_menu(language, b"3\n0\n0\n")
         run_management_menu(language, b"5\n0\n0\n")
         run_management_menu(language, b"7\n0\n0\n")
+        run_management_menu(language, b"9\n0\n0\n")
         run_management_menu(language, b"4\n0\n0\n")
         run_management_menu(language, b"3\n4\n0\n0\n0\n")
         run_management_menu(language, b"3\n5\n0\n0\n0\n")
@@ -242,6 +297,8 @@ def run():
         run_management_menu(language, b"3\n3\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n1\n\n0\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n")
+    run_management_menu("ru_RU", b"0\n")
+    run_management_menu(None, b"\x04")
     print("Installer management menu tests passed.")
 
 

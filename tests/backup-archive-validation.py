@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import io
+import os
 import pathlib
 import subprocess
 import sys
 import tarfile
 import tempfile
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 VALIDATOR = ROOT / "lib" / "backup_archive.py"
@@ -31,6 +33,9 @@ def make_archive(path: pathlib.Path, entries: list[tuple[str, bytes, str]]) -> N
                 info.type = tarfile.LNKTYPE
                 info.linkname = payload.decode()
                 archive.addfile(info)
+            elif kind == "fifo":
+                info.type = tarfile.FIFOTYPE
+                archive.addfile(info)
             else:
                 if kind == "suid_file":
                     info.mode = 0o4755
@@ -38,17 +43,25 @@ def make_archive(path: pathlib.Path, entries: list[tuple[str, bytes, str]]) -> N
                 archive.addfile(info, io.BytesIO(payload))
 
 
-def check_cli(path: pathlib.Path, expected: bool) -> None:
+def check_cli(path: pathlib.Path, expected: bool, language: str | None = None) -> None:
+    env = os.environ.copy()
+    if language is not None:
+        env["SD_LANGUAGE"] = language
     result = subprocess.run(
         [sys.executable, str(VALIDATOR), str(path), *ALLOWED],
         capture_output=True,
         text=True,
         check=False,
+        env=env,
     )
     assert (result.returncode == 0) is expected, (
         f"{path.name}: expected valid={expected}, got {result.returncode}\n"
         f"stdout: {result.stdout}\nstderr: {result.stderr}"
     )
+    if expected and language == "ru":
+        assert "Проверка архива прошла успешно" in result.stdout
+    if expected and language == "en":
+        assert "Archive validation passed" in result.stdout
 
 
 def expect_rejected(archive: pathlib.Path, roots: list[str], filesystem_root: pathlib.Path | None = None) -> None:
@@ -60,6 +73,33 @@ def expect_rejected(archive: pathlib.Path, roots: list[str], filesystem_root: pa
     except ArchiveValidationError:
         return
     raise AssertionError(f"Unsafe archive unexpectedly accepted: {archive.name}")
+
+
+
+def test_resource_limits(folder: pathlib.Path) -> None:
+    import backup_archive
+
+    small = folder / "resource-small.tar.gz"
+    make_archive(small, [("opt/remnawave/a", b"1234", "file")])
+    with mock.patch.object(backup_archive, "MAX_ARCHIVE_BYTES", small.stat().st_size - 1):
+        expect_rejected(small, ["/opt/remnawave"])
+    with mock.patch.object(backup_archive, "MAX_SINGLE_FILE_BYTES", 3):
+        expect_rejected(small, ["/opt/remnawave"])
+    with mock.patch.object(backup_archive, "MAX_TOTAL_FILE_BYTES", 3):
+        expect_rejected(small, ["/opt/remnawave"])
+
+    multiple = folder / "resource-members.tar.gz"
+    make_archive(multiple, [
+        ("opt/remnawave/a", b"a", "file"),
+        ("opt/remnawave/b", b"b", "file"),
+    ])
+    with mock.patch.object(backup_archive, "MAX_MEMBER_COUNT", 1):
+        expect_rejected(multiple, ["/opt/remnawave"])
+
+    long_path = folder / "resource-path.tar.gz"
+    make_archive(long_path, [("opt/remnawave/long-name", b"x", "file")])
+    with mock.patch.object(backup_archive, "MAX_MEMBER_PATH_BYTES", 8):
+        expect_rejected(long_path, ["/opt/remnawave"])
 
 
 def main() -> None:
@@ -74,6 +114,8 @@ def main() -> None:
         ])
         # Tar directory entries may follow their descendants; order is not a safety boundary.
         check_cli(valid, True)
+        check_cli(valid, True, language="en")
+        check_cli(valid, True, language="ru")
 
         malicious = [
             ("../etc/cron.d/pwned", b"x", "file"),
@@ -81,11 +123,29 @@ def main() -> None:
             ("etc/cron.d/pwned", b"x", "file"),
             ("opt/remnawave/link", b"../../etc", "symlink"),
             ("opt/remnawave/hardlink", b"opt/remnawave/docker-compose.yml", "hardlink"),
+            ("opt/remnawave/fifo", b"", "fifo"),
         ]
         for index, entry in enumerate(malicious):
             archive = folder / f"bad-{index}.tar.gz"
             make_archive(archive, [entry])
             check_cli(archive, False)
+        bad_path = folder / "bad-0.tar.gz"
+        denied_ru = subprocess.run(
+            [sys.executable, str(VALIDATOR), str(bad_path), *ALLOWED],
+            capture_output=True, text=True, check=False,
+            env=dict(os.environ, SD_LANGUAGE="ru"),
+        )
+        assert denied_ru.returncode == 1
+        assert denied_ru.stderr.startswith("ОШИБКА: ")
+        assert "Недопустимый путь в архиве" in denied_ru.stderr
+
+        usage_ru = subprocess.run(
+            [sys.executable, str(VALIDATOR)],
+            capture_output=True, text=True, check=False,
+            env=dict(os.environ, SD_LANGUAGE="ru"),
+        )
+        assert usage_ru.returncode == 2
+        assert usage_ru.stderr.startswith("Использование: ")
 
         duplicate = folder / "duplicate.tar.gz"
         make_archive(duplicate, [
@@ -97,6 +157,20 @@ def main() -> None:
         empty = folder / "empty.tar.gz"
         make_archive(empty, [])
         check_cli(empty, False)
+
+        # Malformed gzip/tar input must fail closed instead of escaping the CLI.
+        malformed = folder / "malformed.tar.gz"
+        malformed.write_bytes(b"not a gzip archive")
+        check_cli(malformed, False)
+
+        # Invalid policy must be rejected before the archive path is opened.
+        with mock.patch("backup_archive.os.open", side_effect=AssertionError("archive opened")):
+            try:
+                validate_archive(str(valid), [])
+            except ArchiveValidationError:
+                pass
+            else:
+                raise AssertionError("Missing allowed roots were unexpectedly accepted")
 
         archive_link = folder / "archive-link.tar.gz"
         archive_link.symlink_to(valid)
@@ -123,6 +197,42 @@ def main() -> None:
         destination_link_archive = folder / "destination-link.tar.gz"
         make_archive(destination_link_archive, [("opt/remnawave/config.yml", b"replacement", "file")])
         expect_rejected(destination_link_archive, ["/opt/remnawave"], filesystem_root)
+
+
+        # Symlinks are rejected even when their lexical target appears in an allowed root.
+        for index, target in enumerate((".", "missing-target", "nested/../target")):
+            archive = folder / f"symlink-{index}.tar.gz"
+            make_archive(archive, [("opt/remnawave/link", target.encode(), "symlink")])
+            expect_rejected(archive, ["/opt/remnawave"])
+
+        test_resource_limits(folder)
+
+        # A regular archive member cannot be an ancestor of another member.
+        collision = folder / "file-directory-collision.tar.gz"
+        make_archive(collision, [
+            ("opt/remnawave/node", b"file", "file"),
+            ("opt/remnawave/node/child", b"payload", "file"),
+        ])
+        expect_rejected(collision, ["/opt/remnawave"])
+
+        # The restore root itself must not be a symlink.
+        root_link_target = folder / "real-restore-root"
+        root_link_target.mkdir()
+        root_link = folder / "restore-root-link"
+        root_link.symlink_to(root_link_target, target_is_directory=True)
+        root_link_archive = folder / "restore-root-link.tar.gz"
+        make_archive(root_link_archive, [("opt/remnawave/file", b"x", "file")])
+        expect_rejected(root_link_archive, ["/opt/remnawave"], root_link)
+
+        # Existing nested symlink chains are rejected before extraction.
+        chain_root = folder / "chain-filesystem"
+        chain_target = folder / "chain-target"
+        chain_root.mkdir()
+        chain_target.mkdir()
+        (chain_root / "first").symlink_to(chain_target, target_is_directory=True)
+        chain_archive = folder / "nested-symlink-chain.tar.gz"
+        make_archive(chain_archive, [("first/second/payload", b"x", "file")])
+        expect_rejected(chain_archive, ["/first"], chain_root)
 
         # A symlink in a destination parent component must also be rejected.
         parent_root = folder / "parent-filesystem"

@@ -1,0 +1,478 @@
+#!/usr/bin/env python3
+import io
+import json
+import pathlib
+import tempfile
+import unittest
+from unittest.mock import patch
+from contextlib import redirect_stdout
+import urllib.error
+
+import scripts.mtproxyl_release_discovery as release_discovery
+
+from scripts.mtproxyl_compatibility import CompatibilityRegistryError, load_registry, verified_version
+
+from scripts.mtproxyl_release_discovery import (
+    API_URL, discover, DiscoveryError, choose_verified_version, find_verified_version,
+)
+
+
+def release(tag, assets, **extra):
+    return {"tag_name": tag, "draft": False, "prerelease": False, "assets": assets, **extra}
+
+
+class _TTYInput(io.StringIO):
+    def isatty(self):
+        return True
+
+
+def asset(name, digest, size=100, tag=None):
+    version = name.removeprefix("mtproxyl-").removesuffix(".tar.gz")
+    release_tag = tag or f"v{version}"
+    return {"name": name, "digest": digest, "size": size,
+            "browser_download_url": (
+                f"https://github.com/Liafanx/MTProxyL/releases/download/{release_tag}/{name}"
+            )}
+
+
+class ReleaseDiscoveryTests(unittest.TestCase):
+    def test_resolve_version_uses_dynamic_release_metadata_not_registry(self):
+        commit = "a" * 40
+        record = {
+            "version": "1.8.25",
+            "status": "verified",
+            "release_commit": commit,
+            "digest": "sha256:" + "b" * 64,
+        }
+        stdout = io.StringIO()
+        with patch.object(release_discovery, "discover", return_value=[record]), \
+             redirect_stdout(stdout):
+            result = release_discovery.main(["--resolve-version", "1.8.25"])
+        self.assertEqual(result, 0)
+        self.assertEqual(stdout.getvalue().strip(), commit + " " + "b" * 64)
+
+    def test_resolve_version_rejects_versions_absent_from_discovery(self):
+        stdout = io.StringIO()
+        with patch.object(release_discovery, "discover", return_value=[]), \
+             redirect_stdout(stdout):
+            result = release_discovery.main(["--resolve-version", "9.9.9"])
+        self.assertEqual(result, 2)
+
+    def test_api_rate_limit_falls_back_to_atom_git_and_checksum_sidecar(self):
+        commit = "0a236e5ad68688972b5c752cd8ba736ffd065dfd"
+        tag = "v1.8.24"
+        feed = (
+            '<feed xmlns="http://www.w3.org/2005/Atom">'
+            '<entry><link href="https://github.com/Liafanx/MTProxyL/releases/tag/v1.8.24"/>'
+            '</entry></feed>'
+        ).encode()
+
+        def fetch(url):
+            if url == API_URL:
+                raise urllib.error.HTTPError(url, 403, "rate limit exceeded", {}, None)
+            if url == release_discovery.FEED_URL:
+                return feed
+            if url.endswith("/mtproxyl-1.8.24.tar.gz.sha256"):
+                return (("a" * 64) + "  mtproxyl-1.8.24.tar.gz\n").encode()
+            if url.endswith(f"/{commit}/install.sh"):
+                return b"reviewed installer"
+            raise OSError("unexpected URL: " + url)
+
+        with patch.object(release_discovery, "_git_tag_commits", return_value={tag: commit}), \
+             patch.object(release_discovery, "_git_blob_sha", return_value=release_discovery.BOOTSTRAP_INSTALLER_BLOB):
+            result = discover(fetch)
+
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["version"], "1.8.24")
+        self.assertEqual(result[0]["status"], "verified")
+        self.assertEqual(result[0]["release_commit"], commit)
+        self.assertEqual(result[0]["digest"], "sha256:" + "a" * 64)
+
+    def fetch_payload(self, payload):
+        seen = []
+        def fetch(url):
+            seen.append(url)
+            if url == API_URL:
+                response = payload
+            elif url.endswith("/git/ref/tags/v1.8.21") or url.endswith("/git/ref/tags/1.8.21"):
+                response = {"object": {"sha": "fe4365674bb23bb9555724dc278ea20d6985c98d", "type": "tag"}}
+            elif url.endswith("/git/tags/fe4365674bb23bb9555724dc278ea20d6985c98d"):
+                response = {"object": {"sha": "10b789b29a079be295a3bf850660832716a8bb83", "type": "commit"}}
+            elif url.endswith("/contents/install.sh?ref=10b789b29a079be295a3bf850660832716a8bb83"):
+                response = {"sha": "c91373ffcebefdc5938233bd2fe7e0fb6ce926f1"}
+            else:
+                raise OSError("unexpected URL: " + url)
+            return json.dumps(response).encode()
+        return fetch, seen
+
+    def test_only_exact_asset_name_is_selected_and_verified_pin_passes(self):
+        digest = "sha256:9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3"
+        item = release("v1.8.21", [
+            asset("mtproxyl-1.8.22.tar.gz", digest),
+            asset("mtproxyl-1.8.21.tar.gz", digest),
+        ])
+        fetch, seen = self.fetch_payload([item])
+        result = discover(fetch)
+        self.assertEqual(seen, [API_URL,
+            "https://api.github.com/repos/Liafanx/MTProxyL/git/ref/tags/v1.8.21",
+            "https://api.github.com/repos/Liafanx/MTProxyL/git/tags/fe4365674bb23bb9555724dc278ea20d6985c98d",
+            "https://api.github.com/repos/Liafanx/MTProxyL/contents/install.sh?ref=10b789b29a079be295a3bf850660832716a8bb83"])
+        self.assertEqual(result[0]["asset"], "mtproxyl-1.8.21.tar.gz")
+        self.assertEqual(result[0]["status"], "verified")
+
+    def test_exact_asset_name_with_wrong_release_url_is_blocked(self):
+        digest = "sha256:9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3"
+        wrong_url = asset("mtproxyl-1.8.21.tar.gz", digest)
+        wrong_url["browser_download_url"] = (
+            "https://github.com/Liafanx/MTProxyL/releases/download/v1.8.22/"
+            "mtproxyl-1.8.21.tar.gz"
+        )
+        fetch, _ = self.fetch_payload([release("v1.8.21", [wrong_url])])
+        result = discover(fetch)
+        self.assertEqual(result[0]["status"], "blocked")
+
+    def test_release_with_neighbor_version_asset_is_blocked(self):
+        digest = "sha256:9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3"
+        fetch, _ = self.fetch_payload([release("v1.8.21", [asset("mtproxyl-1.8.22.tar.gz", digest)])])
+        result = discover(fetch)
+        self.assertEqual(result[0]["status"], "blocked")
+        self.assertIsNone(result[0]["asset"])
+
+    def test_release_with_unresolvable_tag_is_blocked(self):
+        digest = "sha256:" + "a" * 64
+        fetch, _ = self.fetch_payload([release("v1.8.24", [asset("mtproxyl-1.8.24.tar.gz", digest)])])
+        result = discover(fetch)
+        self.assertEqual(result[0]["status"], "blocked")
+        self.assertIsNone(result[0]["release_commit"])
+
+    def test_new_stable_release_is_available_without_registry_entry(self):
+        digest = "sha256:" + "a" * 64
+        commit = "0a236e5ad68688972b5c752cd8ba736ffd065dfd"
+        payload = [release("v1.8.24", [asset("mtproxyl-1.8.24.tar.gz", digest)])]
+        def fetch(url):
+            if url == API_URL:
+                response = payload
+            elif url.endswith("/git/ref/tags/v1.8.24"):
+                response = {"object": {"sha": commit, "type": "commit"}}
+            elif url.endswith("/contents/install.sh?ref=" + commit):
+                response = {"sha": "c91373ffcebefdc5938233bd2fe7e0fb6ce926f1"}
+            else:
+                raise OSError("unexpected URL: " + url)
+            return json.dumps(response).encode()
+        result = discover(fetch)
+        self.assertEqual(result[0]["status"], "verified")
+        self.assertEqual(result[0]["release_commit"], commit)
+        self.assertEqual(result[0]["digest"], digest)
+
+    def test_release_with_changed_bootstrap_installer_blob_is_blocked(self):
+        digest = "sha256:" + "b" * 64
+        commit = "0a236e5ad68688972b5c752cd8ba736ffd065dfd"
+        payload = [release("v1.8.24", [asset("mtproxyl-1.8.24.tar.gz", digest)])]
+        def fetch(url):
+            if url == API_URL:
+                response = payload
+            elif url.endswith("/git/ref/tags/v1.8.24"):
+                response = {"object": {"sha": commit, "type": "commit"}}
+            elif url.endswith("/contents/install.sh?ref=" + commit):
+                response = {"sha": "0" * 40}
+            else:
+                raise OSError("unexpected URL: " + url)
+            return json.dumps(response).encode()
+        result = discover(fetch)
+        self.assertEqual(result[0]["status"], "blocked")
+        self.assertIsNone(result[0]["release_commit"])
+
+    def test_unprefixed_release_tag_is_resolved_as_itself(self):
+        digest = "sha256:9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3"
+        fetch, seen = self.fetch_payload([release("1.8.21", [
+            asset("mtproxyl-1.8.21.tar.gz", digest, tag="1.8.21")
+        ])])
+        result = discover(fetch)
+        self.assertIn("https://api.github.com/repos/Liafanx/MTProxyL/git/ref/tags/1.8.21", seen)
+        self.assertNotIn("https://api.github.com/repos/Liafanx/MTProxyL/git/ref/tags/v1.8.21", seen)
+        self.assertEqual(result[0]["status"], "verified")
+
+    def test_malformed_assets_are_blocked_not_crashed(self):
+        fetch, _ = self.fetch_payload([release("v1.8.21", None)])
+        result = discover(fetch)
+        self.assertEqual(result[0]["status"], "blocked")
+        self.assertIsNone(result[0]["asset"])
+
+    def test_malformed_asset_sizes_are_blocked_not_crashed(self):
+        digest = "sha256:9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3"
+        for invalid_size in ("100", None, True, 0, -1):
+            with self.subTest(size=invalid_size):
+                malformed = asset("mtproxyl-1.8.21.tar.gz", digest)
+                malformed["size"] = invalid_size
+                fetch, _ = self.fetch_payload([release("v1.8.21", [malformed])])
+                result = discover(fetch)
+                self.assertEqual(result[0]["status"], "blocked")
+
+    def test_tag_commit_mismatch_blocks_known_version(self):
+        digest = "sha256:9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3"
+        fetch, _ = self.fetch_payload([release("v1.8.21", [
+            asset("mtproxyl-1.8.21.tar.gz", digest)
+        ])])
+        original = fetch
+        def wrong_tag(url):
+            if url.endswith("/git/tags/fe4365674bb23bb9555724dc278ea20d6985c98d"):
+                return json.dumps({"object": {"sha": "0" * 40, "type": "commit"}}).encode()
+            return original(url)
+        self.assertEqual(discover(wrong_tag)[0]["status"], "blocked")
+
+    def test_duplicate_semver_release_tags_are_blocked(self):
+        digest = "sha256:9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3"
+        payload = [
+            release("v1.8.21", [asset("mtproxyl-1.8.21.tar.gz", digest)]),
+            release("1.8.21", [asset("mtproxyl-1.8.21.tar.gz", digest)]),
+        ]
+        fetch, _ = self.fetch_payload(payload)
+        result = discover(fetch)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["status"], "blocked")
+        self.assertIn("multiple stable release tags", result[0]["reason"])
+
+    def test_release_digest_metadata_becomes_install_time_download_anchor(self):
+        fetch, _ = self.fetch_payload([release("v1.8.21", [
+            asset("mtproxyl-1.8.21.tar.gz", "sha256:" + "0" * 64)
+        ])])
+        result = discover(fetch)[0]
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(result["digest"], "sha256:" + "0" * 64)
+
+    def test_duplicate_exact_assets_block_version(self):
+        digest = "sha256:9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3"
+        fetch, _ = self.fetch_payload([release("v1.8.21", [
+            asset("mtproxyl-1.8.21.tar.gz", digest),
+            asset("mtproxyl-1.8.21.tar.gz", digest),
+        ])])
+        self.assertEqual(discover(fetch)[0]["status"], "blocked")
+
+    def test_draft_prerelease_and_non_semver_are_ignored(self):
+        payload = [
+            release("v9.0.0", [], draft=True),
+            release("v9.0.1", [], prerelease=True),
+            release("nightly", []),
+        ]
+        fetch, _ = self.fetch_payload(payload)
+        self.assertEqual(discover(fetch), [])
+
+    def test_shared_registry_contains_only_reviewed_baseline(self):
+        registry = load_registry()
+        self.assertEqual(list(registry["versions"]), ["1.8.21", "1.8.22", "1.8.23", "1.8.24"])
+        self.assertEqual(verified_version("1.8.21", registry)["commit"],
+                         "10b789b29a079be295a3bf850660832716a8bb83")
+        self.assertEqual(verified_version("1.8.24", registry)["commit"],
+                         "0a236e5ad68688972b5c752cd8ba736ffd065dfd")
+        with self.assertRaises(CompatibilityRegistryError):
+            verified_version("1.8.25", registry)
+
+    def test_malformed_registry_schema_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = pathlib.Path(temp) / "registry.json"
+            path.write_text(json.dumps({"schema_version": 99}), encoding="utf-8")
+            with self.assertRaises(CompatibilityRegistryError):
+                load_registry(path)
+
+    def test_verified_entry_requires_complete_source_pin_set(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = pathlib.Path(temp) / "registry.json"
+            payload = load_registry()
+            del payload["versions"]["1.8.21"]["web_source_blobs"]["lib/front.sh"]
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            with self.assertRaises(CompatibilityRegistryError):
+                load_registry(path)
+
+    def test_menu_selection_only_accepts_verified_releases(self):
+        releases = [
+            {"version": "1.8.24", "status": "blocked"},
+            {"version": "1.8.21", "status": "verified"},
+        ]
+        self.assertEqual(choose_verified_version(releases, "2"), "1.8.21")
+        self.assertIsNone(choose_verified_version(releases, "0"))
+        with self.assertRaises(ValueError):
+            choose_verified_version(releases, "1")
+        with self.assertRaises(ValueError):
+            choose_verified_version(releases, "3")
+
+    def test_manual_version_accepts_only_verified_stable_release(self):
+        releases = [
+            {"version": "1.8.24", "status": "verified"},
+            {"version": "1.8.23", "status": "blocked"},
+            {"version": "1.8.22", "status": "verified"},
+        ]
+        self.assertEqual(find_verified_version(releases, "1.8.24"), "1.8.24")
+        self.assertEqual(find_verified_version(releases, "v1.8.22"), "1.8.22")
+        with self.assertRaises(ValueError):
+            find_verified_version(releases, "1.8.23")
+        with self.assertRaises(ValueError):
+            find_verified_version(releases, "9.9.9")
+        with self.assertRaises(ValueError):
+            find_verified_version(releases, "latest")
+
+    def test_resolve_version_accepts_new_discovered_release_outside_registry(self):
+        commit = "a" * 40
+        record = {
+            "version": "1.8.25",
+            "status": "verified",
+            "release_commit": commit,
+            "digest": "sha256:" + "b" * 64,
+        }
+        stdout = io.StringIO()
+        with patch.object(release_discovery, "discover", return_value=[record]), \
+             redirect_stdout(stdout):
+            result = release_discovery.main(["--resolve-version", "1.8.25"])
+        self.assertEqual(result, 0)
+        self.assertEqual(stdout.getvalue().strip(), commit + " " + "b" * 64)
+
+    def test_choose_uses_dynamic_discovery_for_new_stable_releases(self):
+        record = {
+            "version": "1.8.25",
+            "status": "verified",
+            "release_commit": "a" * 40,
+            "digest": "sha256:" + "b" * 64,
+        }
+        stdout = io.StringIO()
+        with patch.object(release_discovery, "discover", return_value=[record]), \
+             patch.object(release_discovery.sys, "stdin", _TTYInput("1\n")), \
+             redirect_stdout(stdout):
+            result = release_discovery.main(["--choose"])
+        self.assertEqual(result, 0)
+        self.assertEqual(stdout.getvalue().strip(), "1.8.25")
+
+    def test_choose_manual_version_can_select_new_discovered_release(self):
+        records = [
+            {"version": "1.8.25", "status": "verified",
+             "release_commit": "a" * 40, "digest": "sha256:" + "b" * 64},
+            {"version": "1.8.24", "status": "verified",
+             "release_commit": "c" * 40, "digest": "sha256:" + "d" * 64},
+        ]
+        stdout = io.StringIO()
+        with patch.object(release_discovery, "discover", return_value=records), \
+             patch.object(release_discovery.sys, "stdin", _TTYInput("3\n1.8.25\n")), \
+             redirect_stdout(stdout):
+            result = release_discovery.main(["--choose"])
+        self.assertEqual(result, 0)
+        self.assertEqual(stdout.getvalue().strip(), "1.8.25")
+
+    def test_api_failure_is_not_an_empty_release_list(self):
+        def fail(_url):
+            raise OSError("offline")
+        with self.assertRaises(DiscoveryError):
+            discover(fail)
+
+    def test_non_array_response_is_rejected(self):
+        fetch, _ = self.fetch_payload({"message": "rate limited"})
+        with self.assertRaises(DiscoveryError):
+            discover(fetch)
+
+
+
+class PinnedInstallerPatchTests(unittest.TestCase):
+    def test_patch_adds_registry_digest_check_and_remains_valid_bash(self):
+        import subprocess
+        from scripts.mtproxyl_pinned_installer import patch_installer
+        source = """#!/bin/bash
+    got=$(sha256sum "${tmp}/a.tar.gz" | awk '{print $1}')
+"""
+        digest = "a" * 64
+        patched = patch_installer(source, digest)
+        self.assertIn('MTPROXYL_EXPECTED_ARCHIVE_SHA256', patched)
+        self.assertIn('archive does not match the reviewed MTProxyL SHA-256 pin', patched)
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "installer.sh"
+            path.write_text(patched, encoding="utf-8")
+            checked = subprocess.run(["bash", "-n", str(path)], capture_output=True, text=True)
+            self.assertEqual(checked.returncode, 0, checked.stderr)
+
+    def test_patched_installer_rejects_archive_digest_mismatch_at_runtime(self):
+        import hashlib
+        import os
+        import subprocess
+        from scripts.mtproxyl_pinned_installer import ANCHOR, patch_installer
+        source = """#!/usr/bin/env bash
+install_from_archive() {
+    local tmp="$1" sum="$2" got
+""" + ANCHOR + """
+    [ "$got" = "$sum" ] || { echo sidecar-mismatch >&2; return 2; }
+    echo ARCHIVE_ACCEPTED
+}
+install_from_archive "$TEST_TMP" "$TEST_SUM"
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            archive_dir = pathlib.Path(directory) / "archive"
+            archive_dir.mkdir()
+            archive = archive_dir / "a.tar.gz"
+            archive.write_bytes(b"test archive bytes")
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            script = pathlib.Path(directory) / "installer.sh"
+            script.write_text(patch_installer(source, digest), encoding="utf-8")
+            env = os.environ.copy()
+            env["TEST_TMP"] = str(archive_dir)
+            env["TEST_SUM"] = digest
+            env["MTPROXYL_EXPECTED_ARCHIVE_SHA256"] = "0" * 64
+            rejected = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
+            self.assertEqual(rejected.returncode, 2, rejected.stdout + rejected.stderr)
+            self.assertNotIn("ARCHIVE_ACCEPTED", rejected.stdout)
+            self.assertIn("archive does not match the reviewed MTProxyL SHA-256 pin", rejected.stderr)
+
+            accepted_dir = pathlib.Path(directory) / "archive-accepted"
+            accepted_dir.mkdir()
+            (accepted_dir / "a.tar.gz").write_bytes(b"test archive bytes")
+            env["TEST_TMP"] = str(accepted_dir)
+            env["MTPROXYL_EXPECTED_ARCHIVE_SHA256"] = digest
+            accepted = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
+            self.assertEqual(accepted.returncode, 0, accepted.stdout + accepted.stderr)
+            self.assertIn("ARCHIVE_ACCEPTED", accepted.stdout)
+
+    def test_patch_rejects_missing_or_ambiguous_anchor(self):
+        from scripts.mtproxyl_pinned_installer import InstallerPatchError, patch_installer, ANCHOR
+        with self.assertRaises(InstallerPatchError):
+            patch_installer("#!/bin/bash", "a" * 64)
+        with self.assertRaises(InstallerPatchError):
+            patch_installer(ANCHOR + "\n" + ANCHOR, "a" * 64)
+
+    def test_patch_rejects_malformed_digest(self):
+        from scripts.mtproxyl_pinned_installer import InstallerPatchError, patch_installer, ANCHOR
+        with self.assertRaises(InstallerPatchError):
+            patch_installer(ANCHOR, "not-a-sha256")
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class TelemtLatestResolverPatchTests(unittest.TestCase):
+    def test_latest_resolver_uses_atom_then_git_tags_without_rest_api(self):
+        from scripts.mtproxyl_pinned_installer import patch_binengine
+        source = """binengine_latest_version() {
+    local _tag
+    _tag=$(curl -fsS --max-time 15 "https://api.github.com/repos/${TELEMT_GITHUB}/releases/latest" 2>/dev/null)
+    [ -n "$_tag" ] && { echo "$_tag"; return 0; }
+    curl -fsS --max-time 15 "https://api.github.com/repos/${TELEMT_GITHUB}/releases?per_page=1"
+}
+
+binengine_installed() { :; }
+"""
+        patched = patch_binengine(source)
+        self.assertIn("releases.atom", patched)
+        self.assertRegex(patched, r"git(?: -c versionsort\.suffix=-)? ls-remote --tags")
+        self.assertNotIn("api.github.com/repos/${TELEMT_GITHUB}/releases/latest", patched)
+
+    def test_latest_resolver_patch_rejects_missing_or_ambiguous_function(self):
+        from scripts.mtproxyl_pinned_installer import InstallerPatchError, patch_binengine
+        with self.assertRaises(InstallerPatchError):
+            patch_binengine("binengine_installed() { :; }")
+        duplicate = "binengine_latest_version() { :; }\\n" * 2
+        with self.assertRaises(InstallerPatchError):
+            patch_binengine(duplicate)
+
+    def test_bootstrap_patch_injects_runtime_hook_once(self):
+        from scripts.mtproxyl_pinned_installer import (
+            ENGINE_HOOK_ANCHOR, InstallerPatchError, patch_bootstrap_installer
+        )
+        from scripts.mtproxyl_pinned_installer import ANCHOR
+        source = ANCHOR + "\\n" + ENGINE_HOOK_ANCHOR + "_files"
+        result = patch_bootstrap_installer(source, "a" * 64)
+        self.assertIn("MTPROXYL_BINENGINE_PATCHER", result)
+        with self.assertRaises(InstallerPatchError):
+            patch_bootstrap_installer(source + ENGINE_HOOK_ANCHOR, "a" * 64)

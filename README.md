@@ -184,7 +184,19 @@ Open the bilingual management menu independently:
 sudo ./manage.sh
 ```
 
-The menu exposes guarded operations: create/list/restore project backups, configure shared Remnawave API credentials and WARP/MASQUE, run the read-only cascade audit for VPS A or B, configure local Shadowsocks Bridge settings, run read-only preflight checks, and manage installed components. The **Routing & Protection** submenu provides status and previews for Client Whitelist, Xray Server RU Guard and nftables RU Guard, pinned DLC preparation, local whitelist-artifact generation, local source editing, and source auto-update controls. Auto-update refreshes only local source pins and generated files; it does not update Panel templates, Config Profiles or nftables. Large source diffs require explicit approval. The menu also exposes a guarded rollback of the latest local source promotion; it does not revert live Panel or firewall state. Client Whitelist uses a separate least-privilege API token; it does not broaden the Config Profile token. Live APPLY remains in the component CLIs and requires separate typed confirmation. Backup restoration and bridge configuration require explicit interactive confirmation. The bridge wizard saves desired local settings only; it does not create live eGamesAPI routing, inbounds, outbounds or firewall rules.
+The root `manage.sh` also provides a small non-interactive, read-only CLI. It does not require a TTY:
+
+```bash
+sudo ./manage.sh --help
+sudo ./manage.sh routing status --json
+sudo ./manage.sh ingress haproxy-bootstrap status
+sudo ./manage.sh ingress haproxy-bootstrap status --json
+sudo ./manage.sh ingress mtproxyl inspect
+```
+
+These initial commands reuse the existing component inspectors. Mutating operations are intentionally not exposed through the shared CLI yet; use the component workflows and their own confirmations. Calling `manage.sh` without arguments continues to open the interactive menu.
+
+The menu exposes guarded operations: create/list project backups (restore remains disabled), configure shared Remnawave API credentials and WARP/MASQUE, run the read-only cascade audit for VPS A or B, configure local Shadowsocks Bridge settings, run read-only preflight checks, and manage installed components. The **Routing & Protection** submenu provides status and previews for Client Whitelist, Xray Server RU Guard and nftables RU Guard, pinned DLC preparation, local whitelist-artifact generation, local source editing, and source auto-update controls. Auto-update refreshes only local source pins and generated files; it does not update Panel templates, Config Profiles or nftables. Large source diffs require explicit approval. The menu also exposes a guarded rollback of the latest local source promotion; it does not revert live Panel or firewall state. Client Whitelist uses a separate least-privilege API token; it does not broaden the Config Profile token. Live APPLY remains in the component CLIs and requires separate typed confirmation. Backup restoration is currently unavailable; bridge configuration requires explicit interactive confirmation. The bridge wizard saves desired local settings only; it does not create live eGamesAPI routing, inbounds, outbounds or firewall rules.
 
 ## Installation workflow
 
@@ -429,24 +441,22 @@ Do not commit live `.env` files, domain inventories that reveal infrastructure, 
 
 ## Backups
 
-Project backups are application/configuration file archives, not full VPS or database backups. The management menu and CLI support separate archive output and browse directories:
+Project backups are application/configuration file archives, not full VPS or database backups.
 
+Available commands:
 - Create archive: `sudo ./install.sh backup create`
-- List and validate archives: `sudo ./install.sh backup list`
-- Validate one archive without restoring: `sudo ./install.sh backup validate /path/to/archive.tar.gz`
-- Restore one archive: `sudo ./install.sh backup restore /path/to/archive.tar.gz`
-- Interactive management: `sudo ./manage.sh` → Create / List / Restore backup
+- List archives: `sudo ./install.sh backup list`
+- Validate an archive without applying it: `sudo ./install.sh backup validate /path/to/archive.tar.gz`
 
-Configure the directories in `config/services.env`:
+**Restore is temporarily disabled.** The previous direct extraction path could leave a partially restored system and did not provide transaction-safe rollback. The restore command now validates the archive and then fails closed without changing destination files. It will remain unavailable until staged no-follow application, a durable operation journal, rollback and fault-injection coverage are implemented.
 
-- `BACKUP_DIR` — destination for newly created archives and pre-restore safety copies.
-- `BACKUP_SOURCE_DIR` — directory scanned for archives to inspect and restore. It defaults to `BACKUP_DIR`; set it to a separate mount or archive repository when desired.
+Configure archive output and browse directories in the current `config/services.env`:
+- `BACKUP_DIR` — destination for newly created archives.
+- `BACKUP_SOURCE_DIR` — directory scanned for archives; defaults to `BACKUP_DIR`.
 
-The archive inventory reports number, filename, size, modification date (UTC), format and structural validation status. The manager displays the selected archive's metadata and validates it before offering a separate restore-confirmation step. Selecting an archive never starts extraction. The restore command validates it again immediately before the explicit confirmation.
+Creation uses unique names, restrictive directory/file permissions and validates archive paths and entry types before publishing. The validator rejects traversal, out-of-scope paths, duplicate entries, symbolic/hard links, special files, privileged permission bits and unsafe existing destination symlinks. Structural validation is not an application/database compatibility check.
 
-Creation uses unique names, restrictive directory/file permissions and deduplicates nested configured paths. Restore rejects traversal, out-of-scope paths, duplicate entries, unsafe symbolic/hard links, special files, privileged permission bits and unsafe existing destination symlinks. A pre-restore archive is created in `BACKUP_DIR` before extraction. Extraction does not restore archived ownership or privileged permission bits, restart services, restore Docker volumes or databases, or validate application health. If extraction fails, the pre-restore archive is retained for manual recovery; the filesystem may be partially restored.
-
-The default directories are both `/var/backups/server-deployment`. The backup scope is the configured Remnawave, MTProxyL/HAProxy and repository config paths. It excludes Docker named volumes, PostgreSQL/Valkey data, `/etc/letsencrypt`, full `/etc`, firewall state and the VPS disk. Maintain provider snapshots and independent database/volume backups, and perform restore drills on disposable VMs.
+The default directories are both `/var/backups/server-deployment`. The backup scope is the configured Remnawave, MTProxyL/HAProxy and repository config paths. It excludes Docker named volumes, PostgreSQL/Valkey data, `/etc/letsencrypt`, full `/etc`, firewall state and the VPS disk. Maintain provider snapshots and independent database/volume backups. Do not rely on project archives as a restore plan until transactional restore is re-enabled and rehearsed on disposable VMs.
 
 ## Single-VPS testing
 
@@ -485,7 +495,7 @@ This project is not affiliated with eGamesAPI, Remnawave, MTProxyL, Telemt or Cl
 
 The management menu has two separate destructive actions:
 
-- **Remove installed components** stops the detected Remnawave Compose project with `docker compose down --volumes --remove-orphans`, removes configured Remnawave/MTProxyL/HAProxy paths and known MTProxyL/Telemt/HAProxy systemd units, and deletes Server Deployment state, including WARP registration keys and the shared Remnawave API token. Docker named volumes and the Panel database are permanently destroyed.
+- **Remove installed components** currently fails closed before confirmation or mutation. Resource discovery by service name, Compose file location or configured path does not prove ownership, and the ownership ledger is not yet implemented. No detected service is stopped, no Compose project is shut down, and no component directory or state is deleted by this action.
 - **Remove Server Deployment files only** removes the project checkout and its log/state directories. It does not stop or remove Remnawave, MTProxyL, HAProxy, Docker containers or volumes. The backup directory `/var/backups/server-deployment` is preserved.
 
-Both actions require an interactive terminal and a typed confirmation. The component remover intentionally does not flush UFW/nftables rules, uninstall Docker or delete potentially shared Let's Encrypt certificates. Review those host-level resources separately. The project backup does not contain Docker volumes or database contents; create an independent provider snapshot or database backup if those are needed.
+Component removal will remain unavailable until the ownership ledger, resource-creation records and explicit adoption workflow are implemented and covered by tests. This is intentional: unknown or conflicting resources must be preserved. The separate self-removal action remains available and does not stop or remove installed services, containers or volumes. It does not flush UFW/nftables rules, uninstall Docker, remove shared Let's Encrypt certificates or delete arbitrary system packages. Remote cascade routes and WARP Config Profile entries must be reviewed separately. Project archives do not contain Docker volumes or database contents.

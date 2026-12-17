@@ -78,6 +78,11 @@ class ServerGuardApplyCancelled(ServerGuardAPIError):
     """The operator did not explicitly approve the live Config Profile update."""
 
 
+def _operator_text(english: str, russian: str) -> str:
+    """Select operator-facing CLI text without translating API/config identifiers."""
+    return russian if os.environ.get("SD_LANGUAGE", "ru").lower().startswith("ru") else english
+
+
 def _read_ascii_confirmation(prompt: str, expected: str) -> bool:
     """Read an exact ASCII confirmation without decoding arbitrary terminal bytes as UTF-8."""
     try:
@@ -1191,12 +1196,14 @@ def select_vps_a_outbound(
     candidates = report["vps_a_egress"]["candidates"]
     if not candidates:
         raise ServerGuardAPIError(
-            "Config Profile has no VLESS/VMess/Trojan/Shadowsocks/SOCKS/HTTP-style egress candidate. "
-            "The server-side VPS-A outbound must exist before Extended+ can validate it."
+            _operator_text(
+                "Config Profile has no VLESS/VMess/Trojan/Shadowsocks/SOCKS/HTTP-style egress candidate. The server-side VPS-A outbound must exist before Extended+ can validate it.",
+                "В Config Profile нет исходящего подключения типа VLESS/VMess/Trojan/Shadowsocks/SOCKS/HTTP. Для проверки Extended+ сначала требуется создать исходящий VPS-A на сервере."
+            )
         )
 
-    print(f"\nServer Config Profile: {name}")
-    print("Select the outbound that connects this server to VPS-A:")
+    print(_operator_text(f"\nServer Config Profile: {name}", f"\nСерверный Config Profile: {name}"))
+    print(_operator_text("Select the outbound that connects this server to VPS-A:", "Выбери outbound, который соединяет этот сервер с VPS-A:"))
     for index, item in enumerate(candidates, start=1):
         refs = item["routing_references"]
         print(
@@ -1205,21 +1212,23 @@ def select_vps_a_outbound(
             f"default outbound: {refs['default_outbound']}]"
         )
     while True:
-        raw = input_fn(f"VPS-A outbound number [1-{len(candidates)}]: ").strip()
+        raw = input_fn(_operator_text(f"VPS-A outbound number [1-{len(candidates)}]: ", f"Номер outbound для VPS-A [1-{len(candidates)}]: ")).strip()
         if raw.isdigit() and 1 <= int(raw) <= len(candidates):
             selected = candidates[int(raw) - 1]
             break
-        print(f"Enter a number from 1 to {len(candidates)}.")
+        print(_operator_text(f"Enter a number from 1 to {len(candidates)}.", f"Введи число от 1 до {len(candidates)}."))
     answer = input_fn(
-        f"Confirm '{selected['tag']}' ({selected['protocol']}) connects to VPS-A. Type YES: "
+        _operator_text(f"Confirm '{selected['tag']}' ({selected['protocol']}) connects to VPS-A. Type YES: ", f"Подтверди, что '{selected['tag']}' ({selected['protocol']}) соединяет сервер с VPS-A. Введи YES: ")
     ).strip()
     if answer != "YES":
-        raise ServerGuardApplyCancelled("VPS-A outbound selection was not confirmed")
+        raise ServerGuardApplyCancelled(_operator_text("VPS-A outbound selection was not confirmed.", "Выбор outbound для VPS-A не подтверждён."))
     references = selected.get("routing_references", {"total": 0})
     if references["total"] == 0:
         raise ServerGuardAPIError(
-            f"Selected outbound {selected['tag']!r} is not referenced by routing.rules "
-            "directly or through a balancer; refusing to save it as VPS-A egress."
+            _operator_text(
+                f"Selected outbound {selected['tag']!r} is not referenced by routing.rules directly or through a balancer; refusing to save it as VPS-A egress.",
+                f"Выбранный outbound {selected['tag']!r} не используется в routing.rules напрямую или через balancer; сохранение его как VPS-A egress запрещено."
+            )
         )
 
     _write_server_profile_selector(
@@ -2005,28 +2014,31 @@ def apply_server_ru_guard(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=_operator_text(
+        "Manage Xray Server RU Guard, DNS preflight and Config Profile rollback.",
+        "Управление Xray Server RU Guard, предварительной DNS-проверкой и откатом Config Profile.",
+    ))
     parser.add_argument("action", choices=("allowlist-status", "inspect", "select-vps-a", "preview", "apply", "list-backups", "rollback-preview", "rollback"))
-    parser.add_argument("--profile-name", help="exact Remnawave Config Profile name (not required for allowlist-status)")
+    parser.add_argument("--profile-name", help=_operator_text("exact Remnawave Config Profile name (not required for allowlist-status)", "точное имя Config Profile Remnawave (не требуется для allowlist-status)"))
     parser.add_argument("--ru-zone", default=str(DEFAULT_ZONE_FILE))
     parser.add_argument(
         "--ru-zone-ipv6",
         default=str(DEFAULT_IPV6_ZONE_FILE),
-        help="separate IPv6 RU-prefix file (required when an ALLOW apex has AAAA answers)",
+        help=_operator_text("separate IPv6 RU-prefix file (required when an ALLOW apex has AAAA answers)", "отдельный файл IPv6-префиксов RU-zone (обязателен, если у ALLOW apex есть ответы AAAA)"),
     )
     parser.add_argument("--source", default=str(DEFAULT_SOURCE_FILE))
     parser.add_argument("--state-file", default=str(remnawave_api.DEFAULT_STATE_FILE))
     parser.add_argument("--backup-dir", default=str(DEFAULT_BACKUP_DIR))
-    parser.add_argument("--backup", help="exact saved Server Guard backup path or filename")
+    parser.add_argument("--backup", help=_operator_text("exact saved Server Guard backup path or filename", "точный путь или имя сохранённой резервной копии Server Guard"))
     parser.add_argument("--selector-file", default=str(DEFAULT_PROFILE_SELECTOR_FILE))
     parser.add_argument(
         "--require-vps-a",
         action="store_true",
-        help="require a validated upstream outbound to VPS-A (cascade topology only)",
+        help=_operator_text("require a validated upstream outbound to VPS-A (cascade topology only)", "требовать проверенный upstream outbound на VPS-A (только для каскадной схемы)"),
     )
     args = parser.parse_args(argv)
     if args.action != "allowlist-status" and not args.profile_name:
-        parser.error("--profile-name is required for this action")
+        parser.error(_operator_text("--profile-name is required for this action", "для этого действия требуется параметр --profile-name"))
     try:
         if args.action == "allowlist-status":
             result = inspect_manual_allowlist(
@@ -2042,7 +2054,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         elif args.action == "select-vps-a":
             if not (sys.stdin.isatty() and sys.stdout.isatty()):
-                raise ServerGuardApplyCancelled("VPS-A outbound selection requires an interactive TTY")
+                raise ServerGuardApplyCancelled(_operator_text("VPS-A outbound selection requires an interactive TTY", "выбор outbound для VPS-A требует интерактивного терминала"))
             result = select_vps_a_outbound(
                 args.profile_name,
                 state_file=args.state_file,
@@ -2072,19 +2084,19 @@ def main(argv: list[str] | None = None) -> int:
             )
         elif args.action == "rollback":
             if not (sys.stdin.isatty() and sys.stdout.isatty()):
-                raise ServerGuardApplyCancelled("rollback requires an interactive TTY")
+                raise ServerGuardApplyCancelled(_operator_text("rollback requires an interactive TTY.", "rollback требует интерактивного терминала."))
             preview = preview_server_ru_guard_rollback(
                 args.profile_name,
                 backup_path=args.backup,
                 state_file=args.state_file,
                 backup_dir=args.backup_dir,
             )
-            print("This will restore the entire Config Profile from its saved pre-Guard backup.")
-            print("The current profile must still match the exact post-Guard checksum; later edits are never overwritten.")
-            print("A private recovery backup of the current profile will be written before PATCH.")
+            print(_operator_text("This will restore the entire Config Profile from its saved pre-Guard backup.", "Весь Config Profile будет восстановлен из резервной копии, созданной до Guard."))
+            print(_operator_text("The current profile must still match the exact post-Guard checksum; later edits are never overwritten.", "Текущий профиль должен совпадать с точной контрольной суммой после Guard; более поздние изменения не перезаписываются."))
+            print(_operator_text("A private recovery backup of the current profile will be written before PATCH.", "Перед PATCH будет создана закрытая резервная копия текущего профиля."))
             print(json.dumps(preview, ensure_ascii=False, indent=2))
             if not preview["can_rollback"]:
-                print("The selected backup is already restored; no changes are needed.")
+                print(_operator_text("The selected backup is already restored; no changes are needed.", "Выбранная резервная копия уже восстановлена; изменения не требуются."))
                 result = {
                     "mode": "SERVER_XRAY_GUARD_ALREADY_ROLLED_BACK",
                     "rolled_back": False,
@@ -2096,14 +2108,14 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 try:
                     confirmed = _read_ascii_confirmation(
-                        "Type ROLLBACK to restore the saved Config Profile: ", "ROLLBACK"
+                        _operator_text("Type ROLLBACK to restore the saved Config Profile: ", "Введи ROLLBACK, чтобы восстановить сохранённый Config Profile: "), "ROLLBACK"
                     )
                 except KeyboardInterrupt:
                     print(file=sys.stderr)
-                    print("Cancelled before confirmation; no changes were applied.", file=sys.stderr)
+                    print(_operator_text("Cancelled before confirmation; no changes were applied.", "Отменено до подтверждения; изменения не применялись."), file=sys.stderr)
                     return 130
                 if not confirmed:
-                    print("Cancelled before confirmation; no changes were applied.")
+                    print(_operator_text("Cancelled before confirmation; no changes were applied.", "Отменено до подтверждения; изменения не применялись."))
                     return 130
                 result = rollback_server_ru_guard(
                     args.profile_name,
@@ -2114,24 +2126,28 @@ def main(argv: list[str] | None = None) -> int:
                 )
         else:
             if not (sys.stdin.isatty() and sys.stdout.isatty()):
-                raise ServerGuardApplyCancelled("apply requires an interactive TTY")
-            print("This will PATCH the selected Remnawave Config Profile.")
+                raise ServerGuardApplyCancelled(_operator_text("apply requires an interactive TTY.", "apply требует интерактивного терминала."))
+            print(_operator_text("This will PATCH the selected Remnawave Config Profile.", "Будет выполнен PATCH выбранного Config Profile Remnawave."))
             if args.require_vps_a:
-                print("Cascade check: the VPS-A outbound is validated; this operation does not rewrite it.")
+                print(_operator_text("Cascade check: the VPS-A outbound is validated; this operation does not rewrite it.", "Проверка каскада: outbound для VPS-A проверен; эта операция его не изменяет."))
             else:
-                print("Single-server mode: no VPS-A/upstream outbound is required.")
-            print("A private full-config backup, optimistic concurrency check and read-back will run.")
-            print("ALLOW uses domain: suffix matching: apex names and all of their subdomains are allowed.")
-            print("DNS preflight checks the 16 listed apex names only; arbitrary subdomain DNS is not exhaustively enumerable.")
+                print(_operator_text("Single-server mode: no VPS-A/upstream outbound is required.", "Режим одиночного сервера: исходящий VPS-A/upstream не требуется."))
+            print(_operator_text("A private full-config backup, optimistic concurrency check and read-back will run.", "Будут выполнены закрытое резервное копирование полной конфигурации, проверка конкурентных изменений и чтение результата обратно."))
+            print(_operator_text("ALLOW uses domain: suffix matching: apex names and all of their subdomains are allowed.", "ALLOW использует сопоставление domain: по суффиксу: разрешены apex-домены и все их поддомены."))
+            print(_operator_text("DNS preflight checks the 16 listed apex names only; arbitrary subdomain DNS is not exhaustively enumerable.", "DNS preflight проверяет только 16 перечисленных apex-доменов; полный перебор произвольных поддоменов невозможен."))
             print(
-                "AAAA answers require a separate IPv6 RU-zone source: "
-                f"{args.ru_zone_ipv6}. IPv6 is not assumed to be outside RU."
+                _operator_text(
+                    "AAAA answers require a separate IPv6 RU-zone source: " + f"{args.ru_zone_ipv6}. IPv6 is not assumed to be outside RU.",
+                    "Для ответов AAAA нужен отдельный IPv6-источник RU-zone: " + f"{args.ru_zone_ipv6}. IPv6 не считается автоматически находящимся вне RU."
+                )
             )
             print(
-                "Explicit ALLOW domains that resolve into RU-zone are reported as warnings; "
-                "ALLOW takes precedence over geoip:ru BLOCK."
+                _operator_text(
+                    "Explicit ALLOW domains that resolve into RU-zone are reported as warnings; ALLOW takes precedence over geoip:ru BLOCK.",
+                    "Домены из явного ALLOW, разрешающиеся в RU-zone, выводятся как предупреждения; ALLOW имеет приоритет над geoip:ru BLOCK."
+                )
             )
-            print("The target RemnaNode/Xray must then be restarted/redeployed.")
+            print(_operator_text("The target RemnaNode/Xray must then be restarted/redeployed.", "После применения необходимо перезапустить или redeploy целевую RemnaNode/Xray."))
             preflight = preview_server_ru_guard(
                 args.profile_name,
                 args.ru_zone,
@@ -2142,7 +2158,7 @@ def main(argv: list[str] | None = None) -> int:
                 require_vps_a=args.require_vps_a,
             )
             dns_preflight = preflight["allow_dns_preflight"]
-            print("Read-only DNS preflight (no Panel changes):")
+            print(_operator_text("Read-only DNS preflight (no Panel changes):", "DNS preflight только для чтения (Panel не изменяется):"))
             print(json.dumps({
                 "domains": dns_preflight["domains"],
                 "ipv4_addresses": dns_preflight["ipv4_addresses"],
@@ -2153,16 +2169,16 @@ def main(argv: list[str] | None = None) -> int:
                 "apex_not_found": dns_preflight["apex_not_found"],
             }, ensure_ascii=False, indent=2))
             if dns_preflight["manual_allow_ru_overlap_count"]:
-                print("Warning: the listed manual ALLOW domains resolve to RU-zone IPs; they will still use DIRECT by explicit policy.")
+                print(_operator_text("Warning: the listed manual ALLOW domains resolve to RU-zone IPs; they will still use DIRECT by explicit policy.", "ВНИМАНИЕ: перечисленные вручную домены ALLOW разрешаются в IP из RU-zone; согласно явной политике для них всё равно используется DIRECT."))
             if dns_preflight["apex_without_addresses_count"]:
-                print("Warning: these ALLOW apex names have no A/AAAA records; their subdomains remain covered by the domain-suffix rules.")
+                print(_operator_text("Warning: these ALLOW apex names have no A/AAAA records; their subdomains remain covered by the domain-suffix rules.", "ВНИМАНИЕ: у этих apex-доменов ALLOW нет записей A/AAAA; их поддомены по-прежнему покрываются правилами по суффиксу."))
             if dns_preflight["apex_not_found_count"]:
-                print("Warning: these ALLOW apex names returned EAI_NONAME; review whether the manual suffix exceptions are still needed.")
+                print(_operator_text("Warning: these ALLOW apex names returned EAI_NONAME; review whether the manual suffix exceptions are still needed.", "ВНИМАНИЕ: для этих apex-доменов ALLOW получен EAI_NONAME; проверь, нужны ли по-прежнему ручные исключения по суффиксу."))
             try:
-                confirmed = _read_ascii_confirmation("Type APPLY to continue: ", "APPLY")
+                confirmed = _read_ascii_confirmation(_operator_text("Type APPLY to continue: ", "Введи APPLY, чтобы продолжить: "), "APPLY")
             except KeyboardInterrupt:
                 print(file=sys.stderr)
-                print("Cancelled before confirmation; no changes were applied.", file=sys.stderr)
+                print(_operator_text("Cancelled before confirmation; no changes were applied.", "Отменено до подтверждения; изменения не применялись."), file=sys.stderr)
                 return 130
             result = apply_server_ru_guard(
                 args.profile_name,
@@ -2183,7 +2199,7 @@ def main(argv: list[str] | None = None) -> int:
         ServerGuardApplyCancelled,
         remnawave_api.RemnawaveAPIError,
     ) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
         return 1
 
 

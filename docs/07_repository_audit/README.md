@@ -1,0 +1,94 @@
+# Repository-wide audit and refactoring
+
+**Scope:** `brusvv/server-deployment`  
+**Working branch:** `feature/mtproxyl-haproxy-nginx-inspector`  
+**Baseline inspected:** `dd1562b0e3a4a4121ee07144455f4f0c6aac407f` (2026-12-13)  
+**Status:** Initial repository inventory and critical-path review completed; full file-by-file audit is still in progress.
+
+This folder is the canonical home for the repository-wide audit. The existing focused MTProxyL/HAProxy/NGINX audit remains in `docs/05_quality/FEATURE_MTPROXYL_HAPROXY_NGINX_INSPECTOR_AUDIT_PLAN.md` and should be treated as a subsystem workstream, not a replacement for this audit.
+
+## Documents
+
+0. [Current branch checkpoint — 2026-12-14](BRANCH_CHECKPOINT_2026-12-14.md) — exact source HEAD, current implementation facts, CI evidence, documentation ownership and continuation handoff.
+1. [Target architecture](TARGET_ARCHITECTURE.md) — целевые слои, ownership, state/evidence, workflows, provider boundaries, структура каталогов и gates реализации.
+2. [Repository audit](REPOSITORY_AUDIT.md) — scope, baseline, confirmed findings, evidence and coverage gaps.
+3. [Architecture review](ARCHITECTURE_REVIEW.md) — current architecture, dependency boundaries, risks and target architecture.
+4. [Optimization plan](OPTIMIZATION_PLAN.md) — evidence-led code/performance/maintainability optimization.
+5. [Refactoring roadmap](REFACTORING_ROADMAP.md) — ordered implementation batches, gates, dependencies and acceptance criteria.
+6. [Python library architecture refactor](PYTHON_LIBRARY_REFACTOR_PLAN.md) — target package boundaries and extraction proposals for high-risk Python modules.
+7. [Ingress topology options](INGRESS_TOPOLOGY_OPTIONS.md) — proposal for MTProxyL-managed versus standalone external HAProxy, current support boundary and migration gates.
+8. [MTProxyL installation admission](MTPROXYL_INSTALLATION_ADMISSION.md) — proposal to admit existing/custom installations for inspection without weakening artifact-integrity or lifecycle safety gates.
+9. [Configuration source inventory](CONFIGURATION_INVENTORY.md) — current keys, example values, readers, writers, overrides and test fixtures.
+10. [Configuration target architecture](CONFIGURATION_TARGET.md) — strict JSON source of truth, shared loader/writer, safe Bash boundary and acceptance tests.
+11. [P0 lifecycle safety plan](P0_LIFECYCLE_SAFETY_PLAN.md) — implementation batches and exit gates for uninstall and backup/restore safety.
+12. [CLI and Management UX Architecture](../02_architecture/CLI_AND_MANAGEMENT_UX.md) — installer/management UX, common action contracts, CLI and TUI design.
+13. [Management UI Inventory](../02_architecture/MANAGEMENT_UI_INVENTORY.md) — verified management-menu map and target action/CLI coverage.
+
+
+
+15. [Refactoring execution guide — 2026-12-17](REFACTORING_EXECUTION_GUIDE_2026-12-17.md) — detailed coding-agent handoff with task order, exact source entrypoints, test mapping, acceptance criteria and copy-ready first-task prompt.
+
+14. [GeoIP transaction path-race audit](GEOIP_PATH_RACE_AUDIT.md) — operation inventory, parent-component TOCTOU findings, dirfd implementation decision and required substitution tests.
+
+## Current checkpoint
+
+The initial repository audit below remains anchored to its historical baseline
+`dd1562b` and must not be read as a current source snapshot. The latest
+selected source review is recorded in
+[BRANCH_CHECKPOINT_2026-12-14.md](BRANCH_CHECKPOINT_2026-12-14.md):
+HEAD `f61fa08`, 313 tracked file blobs, 87 documentation files, and passing
+Fast/static plus Integration/filesystem CI jobs at that exact source HEAD.
+Later documentation-only commits are not covered by those CI runs.
+
+## Rules
+
+- Findings must cite a path, function/line range, exact commit and evidence level.
+- Distinguish **confirmed defect**, **architectural risk**, **hypothesis to validate**, and **accepted trade-off**.
+- A green CI run is evidence only for the commands in that run; it is not live VPS acceptance.
+- Do not claim runtime performance improvements without a before/after measurement.
+- Do not change production VPS state during repository audit/refactoring.
+- Before code changes, preserve a baseline and add/identify regression tests.
+- Each refactor batch must be small, reviewable, independently testable and revertible.
+- Destructive operations must fail closed if stop, backup, ownership or verification checks fail.
+
+## Initial snapshot
+
+- 262 tracked file paths were present in the recursive Git tree at the baseline.
+- Repository areas include Bash installer/modules, Python libraries, profiles, checks, configuration, docs, tests, vendor snapshots and web assets.
+- CI is split into `fast-static` and `integration-regression`.
+- Workflow run [49103113405](https://github.com/brusvv/server-deployment/actions/runs/49103113405) for the baseline commit completed successfully: both Fast/static and Integration/filesystem jobs passed. This is CI evidence for baseline `dd1562b`, not for later documentation commits or live VPS acceptance.
+- A confirmed high-risk uninstall path is recorded in the repository audit. This is a source-review finding; it has not been executed against a live server.
+
+## Suggested reading order
+
+Start with the repository audit, then architecture review, optimization plan and roadmap. Do not implement the menu redesign or Remnawave update workflow before the foundational lifecycle/state/ownership design is accepted.
+
+
+## Latest verified branch status — 2026-12-16
+
+The original baseline and initial checkpoint text above are historical. The latest full source review is recorded in [the 2026-12-16 branch checkpoint](BRANCH_CHECKPOINT_2026-12-14.md#current-branch-checkpoint--exact-codetest-head-2ca41cc3addb35bbd9dc5502fbb79154839df163-2026-12-16), bound to code/test HEAD `2ca41cc3addb35bbd9dc5502fbb79154839df163`. PR #18 is open, Draft and mergeable. Push shell checks, PR shell checks and Remnawave migration fixtures all passed on that exact source/test HEAD (runs [49711150721](https://github.com/brusvv/server-deployment/actions/runs/49711150721), [49711155857](https://github.com/brusvv/server-deployment/actions/runs/49711155857) and [49711155881](https://github.com/brusvv/server-deployment/actions/runs/49711155881)).
+
+For current continuation, use these documents together:
+
+- [Refactoring roadmap](REFACTORING_ROADMAP.md) — current weighted estimate, ordered priorities and dependency gates.
+- [Mutating action inventory](MUTATING_ACTION_INVENTORY.md) — exact registered/menu/dispatcher/CLI mutation boundaries.
+- [Management UI inventory](../02_architecture/MANAGEMENT_UI_INVENTORY.md) — current action coverage and navigation/CLI limitations.
+- [GeoIP transaction design](GEOIP_CACHE_TRANSACTION_DESIGN.md) — current transaction state and descriptor-relative integration gap.
+- [GeoIP path-race audit](GEOIP_PATH_RACE_AUDIT.md) — operation-by-operation dirfd migration and acceptance gate.
+- [Routing-control-plane GeoIP hardening](../03_workstreams/routing-control-plane/GEOIP_TRANSACTION_HARDENING.md) — implementation invariants and required next slice.
+
+The latest estimate is **51% (uncertainty 47–55%)**. Do not treat this as a runtime-readiness percentage: Client Whitelist orchestration, the majority of mutation callsites, GeoIP end-to-end dirfd migration, ownership registration, restore, task-oriented navigation and disposable-VM/live acceptance remain open. No production mutation is authorized by this audit.
+
+
+## Latest verified branch status — 2026-12-17
+
+The current implementation checkpoint is exact HEAD 762ad4eff77e848574586807f0e0071542355ddf. PR #18 remains open, Draft and mergeable; GeoIP lifecycle PR #30 is closed/merged into the working branch. Exact-HEAD Push Fast/static + Integration/filesystem passed in run [49945099104](https://github.com/brusvv/server-deployment/actions/runs/49945099104), PR Fast/static + Integration/filesystem passed in [49935150529](https://github.com/brusvv/server-deployment/actions/runs/49935150529), and Migration/API fixtures passed in [49935150484](https://github.com/brusvv/server-deployment/actions/runs/49935150484).
+
+The full GeoIP descriptor-relative apply/recovery lifecycle is now implemented and tested. Its parent-directory substitution finding is closed within the documented same-effective-UID trust model. GeoIP remains private-cache-only (runtime_active=false) and has no TUI/CLI action or active Xray Resource Directory integration.
+
+Current overall weighted refactor estimate: 52% (48–56% uncertainty range). The next implementation task is WL-01, the Client Whitelist all-input preview plan. Read the current branch checkpoint, roadmap, execution guide and GeoIP transaction design together.
+
+
+## CI follow-up — 2026-12-17
+
+The latest manifest refresh initially used an unsupported GeoIP evidence-level string and failed Fast/static. The issue was metadata-only; Integration/filesystem and Migration/API passed. Fixed the value to the validator-supported `local_fixture_and_fault_injection` in commit `88cfeb5715ee11b492db3ade0251b06ec45017bc`. Fresh exact-HEAD push/PR/migration workflows are running: [Push 49966563800](https://github.com/brusvv/server-deployment/actions/runs/49966563800), [PR 49966569682](https://github.com/brusvv/server-deployment/actions/runs/49966569682), [Migration/API 49966569554](https://github.com/brusvv/server-deployment/actions/runs/49966569554).

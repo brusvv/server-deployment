@@ -3,17 +3,163 @@
 **Ветка:** `feature/mtproxyl-runtime-inspector`  
 **Область:** профили Extended и Extended+ на одном сервере; каскад A/B не входит в эту приёмку.
 
+## Текущий статус и план следующих этапов
+
+**Обновлено:** 2026-12-12  
+**Рабочая ветка:** `feature/mtproxyl-haproxy-nginx-inspector`  
+**Среда:** disposable Ubuntu 24.04.4 VM; это не production VPS.  
+**Safety state (обновлено 2026-12-12):** исходный Xray inbound `Steal` на публичном `:443` сохранён. Оператор подтвердил, что `Steal-Haproxy` включён в Node Core Configuration и добавлен в те же Internal Squad(s), что и `Steal`. Переданный вывод `ss` показывает оба listener под одним `rw-core`: `127.0.0.1:1443` и `*:443`. Это операторское evidence, не независимый Panel/API read-back. Ещё не выполнены независимая проверка Node Online/heartbeat, внешний тест недоступности `:1443`, аудит Hosts/subscription exposure и end-to-end PROXY/client traffic. `XRAY_SEND_PROXY=0`; HAProxy/MTProxyL runtime не принят, WEB shared-mode и публичный cutover не выполнялись. Firewall, Remnawave Config Profile/Hosts и действующие службы не изменялись в рамках этой проверки.
+
+### Исторический baseline репетиции (snapshot 2026-12-10; не текущий listener state)
+
+- eGamesAPI завершил установку Panel + Node. В установочном аудите PostgreSQL, Valkey и Panel имели Docker health `healthy`; все ожидаемые Panel/Node контейнеры были запущены.
+- Backend v3.4.11 завершил миграции и seed; процессы `api`, `jobs`, `scheduler` перешли в `online`; очереди подключились.
+- Node v3.4.6 и Xray 26.11.9 запустились. Node отображается в Panel как **Online**; пользовательская проверка показала контейнер `remnanode Up 9 minutes`.
+- Последний listener snapshot для фильтра `:443/:1443`: найден только `*:443`, владелец `rw-core` (PID 86649). `:1443` отсутствует. Это подтверждает, что текущий публичный входящий не заменён, но не является полным снимком всех сокетов VPS.
+- Validation сообщила, что TCP/80 свободен, а TCP/443 занят `rw-core`. Домены `api.blockverse.pl`, `sync.blockverse.pl`, `storage.blockverse.pl`, `cdn.blockverse.pl` разрешались через DNS.
+- `mtproxyl-haproxy.service` не найден; optional proxy-stack был пропущен из-за отсутствия `MTPROXYL_INSTALLER_LOCAL`. Значит, MTProxyL/Telemt/HAProxy runtime на этой VM пока не принят.
+- Общий API-токен Remnawave `server-deployment` настроен и проверен на этом сервере: вывод установщика подтвердил одного токена для пяти категорий потребителей, десять endpoint-scopes и права каталога/файла 0700/0600. Значение токена не записывается в acceptance-документ. WARP/MASQUE пропущен.
+- Шаблон маскировочного сайта YouTube был скопирован в `/var/www/html`. Это факт подготовки файлов; он не доказывает наличие публичного HTTP listener (при validation TCP/80 был свободен).
+- Ранние `ECONNREFUSED` в логах Panel/Node появились во время последовательного запуска. Позже Node сообщила `Started node`, Xray — `is up and running`, а Panel показывает Node Online. В последних логах за запрошенный пятиминутный интервал новых строк не было. Постоянная ошибка пока не подтверждена.
+- Полный listener/Docker/UFW/nft snapshot приложен пользователем (снимок `2026-12-10T22:52:24+01:00`): `*:443 → rw-core`, `*:2222 → rw-node`; Docker proxy только на loopback: `:3000/:3001` (Panel API), `:3010` (Subscription Page), `:6767` (PostgreSQL). На `:80`, `:1443`, `:24443`, `:24444` listeners не обнаружено. Valkey/Redis не опубликован на host interface. Node и Nginx работают в host network mode; Nginx использует host-mounted `/dev/shm/nginx.sock` и `/var/www/html`. Отдельные host systemd units с именами remnawave/node/xray/haproxy/mtproxyl/telemt в отфильтрованном выводе не показаны.
+- UFW active, defaults `deny incoming / allow outgoing / deny routed`. IPv4/IPv6 allow: TCP/22 и TCP/443; IPv4 source `172.30.0.0/16` → TCP/2222. Это согласуется с Panel → host-network Node на текущей схеме. Docker-managed NAT/filter chains присутствуют; их не редактировать напрямую.
+- В nftables видны таблицы `ip remnanode` и `ip6 remnanode6` с plugin sets для ingress/egress/torrent filters. Их наборы на момент снимка пусты; эти строки сами по себе не означают включение Server Guard/nftables Guard проекта.
+- Важная security observation: `/dev/shm/nginx.sock` — Unix socket `root:root`, mode `0666`. Любому локальному процессу, имеющему доступ к этому path/mount namespace, потенциально разрешено подключение. Не менять mode вслепую, поскольку socket используется Xray fallback; перед production проверить ожидаемого peer и границу доверия PROXY header, затем спроектировать минимальные права/доступ. Не включать глобальное доверие ко всем Unix sockets.
+
+**Ограничение baseline:** runtime-состояние зафиксировано частично. Перед установкой MTProxyL нужно ещё сохранить полный read-only baseline: все TCP/UDP listeners, systemd units, `docker inspect` network modes/mounts, UFW/nftables rules, ownership всех целевых портов и проверенный recovery point/provider console. Не копировать секреты и содержимое env-файлов в отчёт.
+
+| Этап | Статус | Условие завершения / блокировка |
+|---|---|---|
+| 0. Свежий VPS baseline + recovery point | **PARTIAL — disposable VM базово установлена** | Уже зафиксированы Panel/DB/Valkey health, Node Online, `:443` → `rw-core`, отсутствие `:1443`, свободный `:80` по validation. До следующих изменений снять `ss -lntup`, systemd, Docker inspect, UFW/nftables, владельцев `:80/:443/:1443/:24443/:24444`; подтвердить provider console и snapshot/backup recovery. |
+| 1. Xray dedicated inbound | **PARTIAL — operator reports Node/Squad enabled; independent runtime acceptance pending** | Управляемое добавление в выделенный тестовый профиль `StealConfig` ранее сообщило `Applied: ACTIVE`; backup: `/var/lib/server-deployment/remnawave/config-profile-backups/haproxy-xray-inbound-add-20261210T234922Z.json`. Оператор подтвердил включение `Steal-Haproxy` в Node Core Configuration и те же Internal Squad(s), что у `Steal`; переданный `ss` показал `127.0.0.1:1443` и сохранённый `:443`, оба под `rw-core`. Это не заменяет независимую проверку Node Online/heartbeat, API read-back, внешней недоступности 1443, отсутствия публикации 1443 через Hosts/subscriptions и VLESS/REALITY/PROXY-трафика. Исходный публичный inbound не менять.
+| 2. Временный SNI bootstrap `:24444` | **BLOCKED BY STAGE 1 ACCEPTANCE — MTProxyL install pending** | После независимой проверки Node heartbeat, listener exposure и PROXY-контракта установить только закреплённый MTProxyL wrapper в disposable VM. Проверить Remnawave SNI → Xray и FakeTLS → Telemt реальным клиентом; отдельно direct MTProto и Selfmask. WEB shared-mode пока выключен. После возможного будущего перехода на общий WEB ingress мигрировать bootstrap default backend с direct `:24443` на private PROXY-aware MTProto endpoint. |
+| 3. Native MTProxyL shared WEB | **Read-only preflight + offline renderer implemented; live activation blocked** | Требуются завершённые stage 1–2, сохранённые pre-WEB settings/config snapshots, точные pinned upstream blob hashes, WEB DNS/certificate, готовность static listener и реальная disposable-VM проверка renderer/rollback. Не запускать `mtproxyl web enable` до этих gates. |
+| 4. Инспектор нативной HAProxy-схемы | **Implemented; mocked CI PASS; live acceptance pending** | Mocked acceptance проверяет endpoint-порты, `send-proxy` / `accept-proxy`, SNI precedence, Selfmask, listener owner и read-only behavior. CI — только тест кода; на этой VM HAProxy ещё не установлен. |
+| 5. Temporary bootstrap + WEB local acceptance | **NOT RUN** | После stage 2 проверить Remnawave SNI → Xray и Telegram/FakeTLS через bootstrap `:24444`; отдельно direct MTProto и Selfmask. После WEB enable Telemt переезжает с direct `:24443` на private `WEB_MTPROXY_PORT`, а bootstrap backend должен перейти на этот loopback endpoint с `send-proxy`. WEB listener `:15080` и TLS receiver `:15444` проверять отдельно. |
+| 6. Disposable-VM rehearsal | **IN PROGRESS — dual listeners and Squad enabled by operator report; traffic and rollback gates pending** | Panel + Node установлены, API token настроен; `Steal-Haproxy` сохранён в выделенном Config Profile, оператор подтвердил Node Core Configuration и Internal Squad membership, `ss` показал оба listeners. Независимый heartbeat/read-back, external isolation, Host/subscription exposure, PROXY negotiation, MTProxyL/HAProxy installation, traffic tests, fault injection and rollback acceptance ещё не выполнены. Продолжать только на disposable VM, не на production VPS. |
+| 7. Cutover Manager | **Design in PR #17; apply-code not implemented** | Read-only audit → verified backup → offline render/rebase + candidate → typed maintenance confirmation → supported Remnawave change → HAProxy bind `:443` → verify. No `kill rw-core`, no direct edits to generated Xray config. |
+| 8. Public `:443` cutover | **BLOCKED** | Requires passing disposable-VM rehearsal, fresh full baseline, exact Xray/Host read-back, valid WEB certificate, tested renderer/rebase, out-of-band access and rollback. Remnawave Host stays on existing public inbound; never expose `:1443`. |
+| 9. Rollback and final acceptance | **NOT RUN** | Restore Xray `:443`, MTProxyL settings/Telemt, previous HAProxy custom config, services.env flags and only firewall rules created by this operation. Record real client evidence. |
+
+
+### Зафиксированная стратегия Remnawave inbound: два на репетиции → один после приёмки
+
+Решение для этой репетиции — **вариант B**. Не преобразовывать основной публичный inbound сразу. Сначала добавить второй inbound, провести тестирование параллельно со старым, выполнить cutover и только после успешной эксплуатации консолидировать Config Profile до одного inbound.
+
+#### Фаза B1 — параллельная репетиция
+
+- Исходный `Steal` остаётся публичным `*:443`, принимает обычный VLESS/REALITY и **не** включает `acceptProxyProtocol`.
+- Управляемый helper добавляет `Steal-Haproxy` на `127.0.0.1:1443` с `streamSettings.sockopt.acceptProxyProtocol=true`. REALITY-параметры клонируются из исходного inbound; исходный inbound не переписывается.
+- Config Profile должен быть назначен только предназначенной disposable/test Node. Если Profile общий с другими Node, остановиться и подготовить отдельный тестовый Profile.
+- После сохранения Profile отдельно включить `Steal-Haproxy` на тестовой Node и в тех же Internal Squad(s), где доступен `Steal`. Проверить read-back после перезапуска Node и подтвердить одновременно `*:443` и `127.0.0.1:1443`.
+- Во время bootstrap Host остаётся привязан к старому `Steal`. Тестовый HAProxy SNI-вход на `:24444` используется только для проверки маршрута к loopback Xray backend; это не является утверждением, что native shared-WEB режим MTProxyL поддерживает публичный WEB на `:24444`.
+- До перехода далее нужны полноценные клиентские проверки VLESS/REALITY через HAProxy с PROXY Protocol, direct VLESS через старый inbound, fallback, SNI precedence и доказательство, что порт `:1443` недоступен извне.
+
+#### Фаза B2 — cutover на HAProxy
+
+- Только после успешной локальной и клиентской приёмки HAProxy получает публичный `:443`; старый Xray listener `Steal` освобождает этот порт.
+- `Steal-Haproxy` остаётся Xray backend на `127.0.0.1:1443`. Host переводится на этот inbound с сохранением внешнего порта `443`; порт `1443` никогда не публикуется.
+- Старое определение `Steal` временно сохраняется в Config Profile как rollback-кандидат, но не должно активировать публичный Xray listener после cutover. Не удалять его до завершения cutover acceptance и проверки восстановления.
+
+#### Фаза B3 — отдельная консолидация до одного inbound
+
+Это отдельная операция после успешного cutover и подтверждённой стабильной работы, а не часть первоначального переключения:
+
+1. Снять свежие резервные копии Config Profile и зафиксировать фактические привязки Node, Internal Squad(s), Hosts и используемых subscription templates.
+2. Подтвердить, что Host использует loopback backend inbound, а внешний endpoint остаётся публичным `:443` на HAProxy.
+3. Удалить из Config Profile только старый прямой `Steal` на публичном `:443`. Единственным Xray inbound остаётся бывший `Steal-Haproxy` на `127.0.0.1:1443` с `acceptProxyProtocol=true`.
+4. Для снижения риска на первом проходе сохранить тег `Steal-Haproxy`. Переименование его в `Steal` — необязательная отдельная миграция: выполнять её только после инвентаризации и согласованного обновления всех ссылок в Hosts, Squads и других объектах Remnawave.
+5. Проверить весь итоговый Config Profile через Xray config-test, выполнить API read-back и проверить Node Online, единственный listener `127.0.0.1:1443`, отсутствие Xray listener на публичном `:443` и реальные клиентские подключения через HAProxy.
+6. Проверить rollback отдельно: восстановление прежнего Profile с двумя inbound само по себе не должно занимать `:443`, пока HAProxy владеет публичным портом. Возврат прямого Xray `:443` разрешён только после согласованного освобождения порта HAProxy.
+
+**Граница реализации:** текущий `lib/routing/haproxy_xray_inbound.py` умеет безопасно добавить и удалить именно управляемый loopback inbound. Его операция `remove` удаляет `Steal-Haproxy`, поэтому **её нельзя использовать для фазы B3**. Консолидация требует отдельной транзакции/команды с собственным preview, полным backup, проверкой ссылок, Xray config-test, optimistic concurrency, PATCH/read-back и тестами на drift/rollback. До реализации и проверки этой отдельной операции фазу B3 выполнять вручную через поддерживаемые действия Remnawave нельзя.
+
+Текущий операторский checkpoint B1 (2026-12-12): `Steal-Haproxy` ранее добавлен в выделенный Config Profile `StealConfig`; helper сообщил `Applied: ACTIVE`. Оператор подтвердил активацию inbound в Node Core Configuration и в тех же Internal Squad(s), что и `Steal`. Переданный вывод `ss` показал `127.0.0.1:1443` и исходный `*:443`, оба под одним `rw-core`. Это подтверждает наличие обоих listeners на момент снимка, но не закрывает независимую проверку Node Online/heartbeat, внешней недоступности :1443, отсутствия публикации через Hosts/subscriptions, protocol-level PROXY negotiation и клиентского трафика. HAProxy/MTProxyL не приняты; `XRAY_SEND_PROXY=0`, публичный :443 cutover не выполнялся.
+
+### Найденные несоответствия в installer orchestration — добавить в кодовый backlog
+
+1. **API voluntary skip в Extended отображается как failure.** В `modules/11-remnawave-api.sh` пользовательский отказ возвращает upstream status 10, но обычная ветка Extended затем завершает модуль с кодом 11. Исправить так, чтобы только Extended+ трактовал отказ как блокирующую ошибку, а Extended сохранял семантику voluntary skip (код 10). Добавить regression для обоих профилей.
+2. **Proxy-stack skip отображается как success.** В `install.sh` helper `run_optional_stage()` превращает exit 10 от `modules/15-proxy-stack.sh` в exit 0. Внешний orchestrator поэтому выводит «успешно» и не добавляет этап в список skipped. Сохранить distinguishable skip status между дочерним stage runner и `installer/main.sh`; добавить regression, подтверждающий, что отсутствие `MTPROXYL_INSTALLER_LOCAL` отображается именно как пропуск, а не успешная установка.
+
+Эти два пункта — ошибки статуса/отчётности, не доказательство повреждения Panel/Node. Их нужно исправить и прогнать fast + integration CI до следующей финальной версии PR.
+
+### Upstream lifecycle constraints — pinned 1.8.21
+
+1. **WEB port is not a temporary-port feature.** For the embedded `FRONT_SERVER=haproxy` path, `web_frontend_has_haproxy()` does not select the external-HAProxy path. `web_public_port()` therefore resolves to `PROXY_PORT`, and `web_port_is_443()` rejects anything except 443. Do not mark WEB shared mode as tested on `:24443` or publish client links for that port as standard WEB acceptance.
+
+2. **WEB enable does not refresh a custom HAProxy config.** With `NGINX_CUSTOM_ENABLED=true`, `_selfmask_configure_nginx()` delegates to `front_configure_alt()`, which merely validates and reactivates the existing custom file. The new `mtproxyl_web_tls` / `mtproxyl_web` sections are not automatically merged into it.
+
+3. **Do not call `mtproxyl selfmask nginx-config reset/recreate` from the manager.** Upstream `nginx_custom_reset()` backs up the custom file to `.bak`, replaces it wholesale with generated config and activates it. That destroys Server Deployment's managed Remnawave/bootstrap blocks and can apply an unreviewed config immediately.
+
+4. **Offline renderer is implemented; live rehearsal remains a gate.** `checks/mtproxyl-offline-render.py` runs only the pinned native HAProxy config renderer functions in an isolated Bash process, sources no `settings.conf`, does not call MTProxyL lifecycle commands, and never writes/reloads the active config. It verifies six source blob hashes, uses separate `--baseline-settings` and `--baseline-config` snapshots taken **before changing `PROXY_PORT` or enabling WEB**, requires the active custom config to remain byte-identical to that snapshot, checks that only the explicit WEB transition keys changed, and compares the old config with the pinned WEB-disabled upstream render. It then patches only Server Deployment's Remnawave SNI route and the managed bootstrap Telemt server, validates the full candidate topology (including bootstrap ACL/route/default order and TCP modes, WEB/MTProto PROXY contract, Selfmask site/static routing and public versus loopback listener scope), checks the live `mtproxyl-static` listener, runs the exact installed HAProxy binary with `-c`, rechecks input hashes, and publishes a new 0600 candidate with a no-overwrite atomic link. It does not apply that candidate. Mocked regression coverage is in `tests/mtproxyl-offline-render.py`; latest push and PR CI both passed (runs [#48425781890](https://github.com/brusvv/server-deployment/actions/runs/48425781890), [#48425791104](https://github.com/brusvv/server-deployment/actions/runs/48425791104)). Disposable-VM proof against the real installed source/HAProxy/Telemt is still required.
+
+5. **Bootstrap Telemt backend migration:** after successful `web enable`, MTProxyL moves MTProto from the bootstrap direct listener `:24443` to private `WEB_LISTEN_ADDR:WEB_MTPROXY_PORT` (normally `127.0.0.1:15443`) with PROXY enabled. Any surviving `:24444` SNI bootstrap route must be updated to this loopback endpoint with `send-proxy`; leaving the old direct backend is a known regression.
+
+6. **Certificate path / port 80:** with Selfmask enabled and no valid certificate covering WEB hostname(s), upstream `_web_obtain_cert()` may call `front_start_acme()`. For `FRONT_SERVER=haproxy`, this temporarily activates an ACME-only HAProxy config on :80, interrupting existing HAProxy custom listeners such as :24444. Xray public :443 remains a separate listener, but the bootstrap listener can be interrupted. Before activation, verify DNS, UFW/provider reachability on TCP/80, certificate SANs and a tested restoration of the prior HAProxy config.
+
+7. **Staging versus public acceptance:** before cutover, WEB can be checked through its private Telemt listener and a candidate-only local/test HAProxy configuration on an alternate test port in a disposable VM. That is not official external WEB acceptance. The real client-facing WEB/SNI path must be verified after the final HAProxy bind owns public :443.
+
+8. **There is no upstream read-only WEB dry-run.** Pinned MTProxyL 1.8.21 exposes `web status`, `web enable` and `web disable`, but no `web check` command. The manager must not use `web enable` as a preflight because it saves settings, may obtain/renew certificates, regenerates the Telemt config, restarts the engine and reactivates the configured frontend. Server Deployment now has `checks/mtproxyl-web-preflight.py`; it is a read-only local gate, not an upstream dry-run or cutover authorization. It verifies the pinned version/commit marker **and exact Git blob hashes** for the six reviewed MTProxyL source files, required explicit settings (including `WEB_ENABLED=false` and `WEB_LAYOUT=shared`), loopback WEB bind, target `:443`, bootstrap/Telemt/Xray listener state, DNS A and certificate/key/SAN/expiry, protection side effects, private port availability, active HAProxy syntax and systemd identity. Mocked tests verify no file changes and negative cases. It does not prove provider-side inbound TCP/80, full IPv6/CDN behavior, real ACME issuance or real WEB traffic. Run it only as a read-only gate; require fresh live backup and maintenance confirmation before any mutating command.
+
+### Offline renderer — порядок использования и обязательные снимки
+
+Снимки нужно снять **до staging `PROXY_PORT=443` и до `mtproxyl web enable`**:
+- `settings.conf` в состоянии `WEB_ENABLED=false`, `PROXY_MODE=mtproto`, прежний `PROXY_PORT=24443`;
+- активный `haproxy-custom.cfg` с единственной полной парой bootstrap markers.
+
+Хранить оба файла вне перезаписываемых MTProxyL путей, root-only, с контрольными суммами. После WEB activation custom-конфиг должен остаться byte-identical; если изменился — renderer блокирует работу. Baseline settings используется для воспроизведения исходного WEB-disabled config; target settings — для WEB-enabled candidate. Допустимый diff между snapshots ограничен `WEB_ENABLED`, `PROXY_MODE`, `PROXY_PORT` и возможной инициализацией `WEB_FP_SEED`.
+
+Пример запуска после успешного pre-enable gate и WEB activation на Disposable VM (пути snapshot подставляются из проверенной recovery-копии):
+
+```bash
+sudo python3 checks/mtproxyl-offline-render.py \\
+  --mtproxyl-dir /opt/mtproxyl \\
+  --settings /opt/mtproxyl/settings.conf \\
+  --baseline-settings /root/mtproxyl-pre-web/settings.conf \\
+  --domains config/domains.env \\
+  --ports config/ports.env \\
+  --services config/services.env \\
+  --active-config /opt/mtproxyl/haproxy-custom.cfg \\
+  --baseline-config /root/mtproxyl-pre-web/haproxy-custom.cfg \\
+  --output /root/mtproxyl-candidates/haproxy-web-candidate.cfg \\
+  --haproxy-binary /opt/mtproxyl-haproxy/sbin/haproxy \\
+  --lets-encrypt-dir /etc/letsencrypt/live \\
+  --show-diff
+```
+
+Candidate создаётся новым файлом с mode 0600; существующий путь не перезаписывается. Успех означает только `CANDIDATE READY`: он не даёт разрешения на reload/cutover. Diff необходимо просмотреть, после чего отдельно провести disposable-VM traffic/rollback acceptance.
+
+### Проверки по уровням
+
+| Уровень | Что запускать / проверять | Что доказывает |
+|---|---|---|
+| Unit / fixture | `python3 tests/mtproxyl-runtime-inspect.py`, `python3 tests/mtproxyl-web-preflight.py` и `python3 tests/mtproxyl-offline-render.py` | Runtime inspector: HAProxy/PROXY endpoint mapping и owner checks. WEB preflight: source blob pinning, pre-enable settings, DNS/cert/port/systemd gates и no-mutation. Offline renderer: pinned source, candidate topology, bootstrap migration, static listener, exact HAProxy syntax and no-apply behavior. |
+| Fast CI | `sudo bash tests/ci-fast.sh` | Parser/source contracts и быстрые регрессии. |
+| Integration CI | `sudo bash tests/ci-integration.sh` | Mocked orchestration/filesystem acceptance; это не live VPS acceptance. |
+| Target-VPS read-only | `sudo ./install.sh --check --stage haproxy-bootstrap` и runtime inspector | Реальные local paths, systemd, listeners и TCP reachability; не включает WEB и не выполняет cutover. |
+| Disposable VM | Настоящий pinned MTProxyL 1.8.21, его HAProxy `-c`, Telemt listeners и reboot/restore tests | Совместимость upstream lifecycle и конфигурации на реальном стеке. |
+| Live external | Реальные VLESS/REALITY, Telegram, browser HTTPS; IPv4 и IPv6 отдельно | Фактическое прохождение протоколов и client-IP, не только TCP connect. |
+
+**Не считать cutover-ready:** успешный `haproxy -c`, открытый порт, TCP connect к backend, Node Online или наличие SNI ACL по отдельности. Runtime inspector возвращает диагностический статус, а не разрешение на disruptive apply.
+
+
 ## Целевая схема
 
 ```text
 Internet :443
-  -> MTProxyL-managed HAProxy (mtproxyl-haproxy.service, TCP/SNI passthrough)
-       |-- REMNAWAVE_SNI_DOMAINS -> Xray 127.0.0.1:1443 + PROXY protocol
-       |                              -> REALITY fallback -> /dev/shm/nginx.sock
-       |-- WEB SNI                -> MTProxyL WEB TLS frontend
-       `-- default                -> MTProto/Telemt backend
+  -> один MTProxyL-managed HAProxy (mtproxyl-haproxy.service)
+       |-- REMNAWAVE_SNI_DOMAINS -> 127.0.0.1:1443 + send-proxy
+       |                              -> Xray / REALITY fallback
+       |-- WEB SNI -> backend mtproxyl_web_tls + send-proxy
+       |              -> same HAProxy: frontend mtproxyl_web
+       |                 127.0.0.1:WEB_TLS_PORT accept-proxy ssl
+       |              -> Telemt WEB 127.0.0.1:WEB_LISTEN_PORT
+       `-- default -> mtproxyl_mtproto + send-proxy
+                      -> Telemt MTProto 127.0.0.1:WEB_MTPROXY_PORT
 
-Remnawave Xray -> DIRECT/BLOCK/WARP/MASQUE egress
+Same HAProxy process:
+  - Selfmask TLS frontend 127.0.0.1:SELFMASK_NGINX_BACKEND_PORT
+  - HTTP/ACME frontend :80 when Let's Encrypt is used
 ```
 
 For the current one-host setup, the fastest supported path is to reuse MTProxyL's own HAProxy frontend (its **HAProxy MTProxyL** option), then let Server Deployment add the Remnawave SNI route to MTProxyL's custom config. A separate standalone HAProxy installer is not present in this repository.
@@ -26,6 +172,8 @@ For the current one-host setup, the fastest supported path is to reuse MTProxyL'
 - В проекте уже согласованы пути: /opt/mtproxyl/haproxy-custom.cfg, /opt/mtproxyl-haproxy/sbin/haproxy, mtproxyl-haproxy.service, /opt/mtproxyl/settings.conf. modules/05-haproxy.sh проверяет их, убеждается, что unit запускает ровно этот бинарник с этим конфигом, и отказывается менять чужой service/config.
 - Для адаптера нужен MTProxyL FRONT_SERVER=haproxy и NGINX_CUSTOM_ENABLED=true. В MTProxyL сначала сгенерировать пользовательский HAProxy config из текущих настроек (Custom config → «Переписать актуальным», с backup .bak), затем включить Custom config. MTProxyL предупреждает, что после этого перестаёт автоматически пересобирать пользовательский файл при изменении его настроек; синхронизация делается вручную. Server Deployment может затем безопасно патчить именно этот файл.
 - Не путать этот режим с External HAProxy (пункт 4) и командой mtproxyl web haproxy-config: последняя печатает отдельный WEB fragment для внешнего HAProxy, а не полный конфиг MTProxyL-managed frontend.
+
+**Уточнение по pinned MTProxyL 1.8.21 (2026-12-09):** для единого встроенного HAProxy с сохранением Selfmask используется `FRONT_SERVER=haproxy`, `NGINX_CUSTOM_ENABLED=true`, `SELFMASK_ENABLED=true`, `WEB_LAYOUT=shared`, `PROXY_MODE=combined`. MTProxyL генерирует в том же HAProxy `mtproxyl_public`, `mtproxyl_web_tls`, loopback `mtproxyl_web` с `accept-proxy ssl`, `mtproxyl_mtproto` и `mtproxyl_selfmask`. В shared-mode `WEB_TLS_PORT` обычно 15444, `WEB_MTPROXY_PORT` 15443, `WEB_LISTEN_PORT` 15080. `WEB_FRONTEND=haproxy-nginx` — другая схема с `FRONT_SERVER=nginx` и внешним HAProxy; для этой однопроцессной схемы его не задавать. См. [SNI Cutover Manager design](SNI_CUTOVER_MANAGER_DESIGN.md) и точный [upstream lib/front.sh](https://github.com/Liafanx/MTProxyL/blob/10b789b29a079be295a3bf850660832716a8bb83/lib/front.sh), [lib/web.sh](https://github.com/Liafanx/MTProxyL/blob/10b789b29a079be295a3bf850660832716a8bb83/lib/web.sh).
 - MTProxyL custom config manager требует включённый Selfmask или WEB Proxy, чтобы был исходный конфиг для генерации. Если на MTProxyL планируется только MTProto без WEB/Selfmask, это необходимо решить отдельно: штатный HAProxy frontend-holder может не быть создан.
 - В текущем server-deployment нет автоматического MTProxyL installer или pinned MTProxyL commit. modules/04-mtproxyl.sh выполняет только передачу управления проверенному локальному installer-файлу. До установки следует записать путь, SHA-256 и commit/версию этого installer.
 - В текущей ветке parser `lib/haproxy_config.py` уже поддерживает opt-in `--xray-send-proxy 0|1`: при `1` он добавляет `send-proxy` только к `backend remnawave_xray`, при `0` удаляет `send-proxy` / `send-proxy-v2` только из этой managed server line. MTProto/WEB PROXY options сохраняются. Значение по умолчанию — `0`.
@@ -360,40 +508,55 @@ Do not proceed to the public 443 cutover, disable the current inbound, or enable
 
 This checkpoint changes documentation only. It does not create the Xray inbound, modify a Remnawave Config Profile, install MTProxyL, open TCP/80, change firewall rules, start HAProxy, or move public TCP/443. Re-run the runtime checks immediately before any live change; this snapshot is not a substitute for a fresh baseline.
 
-## Remnawave object model for the loopback inbound (reviewed 2026-12-09)
+## Remnawave object model for the loopback inbound (reviewed 2026-12-09; API manager added 2026-12-11)
 
 The second VLESS inbound is an internal Xray listener behind HAProxy, not a
-second public client endpoint. Prepare it using the existing active Config
-Profile `StealConfig`:
+second public client endpoint. The supported Config Profile API workflow is
+implemented in `lib/routing/haproxy_xray_inbound.py` and is exposed from the
+Manage server → Network Services → Remnawave → MTProxyL SNI ingress menu.
 
-1. Back up the full current Config Profile JSON and record the existing public
-   Host(s) and their Advanced Options in a secure location. Do not commit an
-   unredacted profile backup: REALITY private keys and other credentials are
-   secrets.
-2. In **Config Profiles → StealConfig**, add a second object to `inbounds[]`.
-   Use a unique tag (for example `Steal-Haproxy`), `listen: "127.0.0.1"`,
-   `port: 1443`, protocol `vless`, and preserve the existing inbound's
-   network, decryption, sniffing and REALITY structure/settings. Set
-   `streamSettings.sockopt.acceptProxyProtocol: true` only on the new inbound.
-   Do not change the existing `Steal` inbound or set PROXY acceptance on its
-   public listener.
-3. Do not copy user UUIDs into `settings.clients`. Remnawave manages VLESS
-   client provisioning; its server-side routing guide says it clears the
-   `clients` array from the Node configuration by design. Save the profile and
-   inspect the Panel's validation result.
-4. In **Nodes → Management → Node Card → Core Configuration**, keep the same
-   Config Profile selected and enable both the current `Steal` inbound and
-   the new `Steal-Haproxy` inbound. A Node uses one profile at a time but can
-   activate multiple inbounds within it.
-5. In **Internal Squads**, enable `Steal-Haproxy` in the same squad(s) that
-   already enable `Steal`. This makes the same users eligible on the loopback
-   inbound. Do not create a public Host for it yet. Existing public Host(s)
-   must remain attached to `Steal` throughout bootstrap.
-6. Confirm the Node remains Online and `ss` shows both `*:443` and
+1. Ensure the single shared `server-deployment` API token is configured
+   through **Manage server → API**. Its exact least-privilege contract contains
+   ten granular endpoint scopes covering Config Profiles, Subscription
+   Templates, Hosts (read-only), Subscription Settings and Nodes (read-only).
+   The loopback inbound helper uses only the Config Profile list/get/update
+   subset; it never creates or broadens tokens. See
+   [Remnawave API authentication](../02_architecture/REMNAWAVE_API_AUTH.md)
+   for the complete scope audit and legacy-token migration behavior.
+2. Open **Remnawave Config Profile: loopback Xray inbound**, choose the intended
+   profile and review the dry-run candidate. The profile must be assigned only
+   to the disposable/test Node. If it is shared with another Node, cancel and
+   use a dedicated profile; the helper does not inspect or change Node
+   assignments.
+3. The helper clones the selected public `Steal` VLESS/TCP/REALITY inbound
+   into `Steal-Haproxy` on `127.0.0.1:1443`. It preserves the existing REALITY
+   privateKey, shortIds, serverNames, fallback, sniffing and other inbound
+   settings so existing public Host/client material does not need to change
+   for this additional listener. Only the clone receives
+   `streamSettings.sockopt.acceptProxyProtocol: true`; the public `Steal`
+   inbound remains unchanged.
+4. Before applying, the helper tests the complete candidate using Xray inside
+   the Node container, creates a root-only full-profile backup (directory
+   `0700`, file `0600`), checks that the profile has not changed since
+   preview, PATCHes the profile and verifies the read-back. It fails closed on
+   tag/port conflicts, stale profile state, invalid Xray config or an inbound
+   that exists but is not tracked by Server Deployment. Removal is available
+   only for the exact inbound fingerprint recorded by the helper.
+5. The API operation only saves the Config Profile. It does not deploy or enable
+   the inbound on the Node and does not edit Internal Squads, Hosts,
+   `services.env`, Xray runtime files or firewall rules.
+6. In **Nodes → Management → Node Card → Core Configuration**, keep the same
+   dedicated Config Profile selected and enable both the current `Steal`
+   inbound and the new `Steal-Haproxy` inbound. A Node uses one profile at a
+   time but can activate multiple inbounds within it.
+7. In **Internal Squads**, enable `Steal-Haproxy` in the same squad(s) that
+   already enable `Steal`. Do not create a public Host for it during
+   bootstrap; existing public Host(s) remain attached to `Steal`.
+8. Confirm the Node remains Online and `ss` shows both `*:443` and
    `127.0.0.1:1443`. A plain TCP connect to 1443 is not a protocol-level test.
    Test a real client through the MTProxyL bootstrap listener after HAProxy has
    been configured to send PROXY protocol; do this before the public 443 cutover.
-7. At the final cutover only, after HAProxy owns public `:443`, edit every
+9. At the final cutover only, after HAProxy owns public `:443`, edit every
    applicable public Host that points to `Steal`: select `Steal-Haproxy`,
    keep the external Host port explicitly at `443` (not the inbound's local
    port 1443), and preserve its public address, visibility, SNI and other
@@ -497,3 +660,24 @@ HAProxy не считается включённым по факту завер�
 - фактическую передачу исходного IP в upstream application.
 
 P5 (низкоуровневый preamble probe) — только диагностическая проверка. Решающий транспортный тест — реальное VLESS/REALITY подключение через HAProxy bootstrap port (P8). Успешный syntax check HAProxy или наличие listener не закрывает acceptance.
+
+
+### Work and verification update — 2026-12-12 00:35 MSK
+
+- Fixed two installer status-contract defects recorded in the backlog:
+  1. In Standard/Extended, an intentional decline of shared Remnawave API setup now exits with status `10` (optional skip). Extended+ still treats the same result as mandatory failure (`11`).
+  2. Explicit `install.sh --stage proxy-stack` now calls the stage runner directly and propagates status `10` to `installer/main.sh`; the all-stages legacy runner retains its optional-stage handling.
+- Added `tests/remnawave-api-stage-skip.py`: PTY-based test with a fake API helper returning status 10; Standard expects 10 and Extended+ expects 11. Registered it in `tests/ci-integration.sh` and `tests/test-manifest.json`.
+- Extended installer profile tests with a regression assertion that explicit proxy-stack dispatch uses `run_stage`, not `run_optional_stage`.
+- CI environment issue: the unrelated Microsoft APT source was isolated from ShellCheck installation. On run [#48841838592](https://github.com/brusvv/server-deployment/actions/runs/48841838592), Install ShellCheck passed and Integration/filesystem passed, but Fast/static was cancelled while its suite step was running. The cancellation is not a test failure and is not a pass. A retry was requested for that job; the later installer fixes are newer than that run and still require CI.
+- Current code head at this update: `386c4edd3b8b1b317f8f75114b0be0cb31f3e9b4`. No current-head CI result is recorded yet.
+- No VPS, Panel, Node, firewall, service or public :443 changes were performed. Runtime and disposable-VM acceptance remain pending.
+
+
+### Runtime checkpoint — operator evidence received 2026-12-11
+
+- PASS (operator-provided): `rw-core` listens on `127.0.0.1:1443` for `Steal-Haproxy`.
+- PASS (operator-provided): existing `*:443` listener remains active under the same `rw-core` process.
+- PASS (operator confirmation): `Steal-Haproxy` is included in the same Internal Squads as the existing `Steal`.
+- NOT_RUN: independent Node Online/heartbeat read-back, external reachability test for :1443, Host/subscription exposure check and end-to-end client traffic.
+- NOT_ENABLED: HAProxy PROXY-protocol sending and public :443 cutover remain disabled. Keep `XRAY_SEND_PROXY=0`; do not reassign the public Host or listener before the remaining acceptance gates.

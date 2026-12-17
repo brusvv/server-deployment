@@ -62,4 +62,29 @@ if bash checks/remnawave-nginx-hardening.sh --apply --config "$duplicate"; then
   exit 1
 fi
 
+# The CLI reports and diagnostics follow the installer-selected language.
+localized_ru="$tmp/nginx-ru.conf"
+printf 'server {\n    listen 8080;\n}\n' > "$localized_ru"
+ru_output="$(SD_LANGUAGE=ru bash checks/remnawave-nginx-hardening.sh --apply --config "$localized_ru")"
+[[ "$ru_output" == *"Директива server_tokens off;"* ]]
+[[ "$ru_output" == *"Резервная копия:"* ]]
+localized_en="$tmp/nginx-en.conf"
+printf 'server {\n    listen 8080;\n}\n' > "$localized_en"
+en_output="$(SD_LANGUAGE=en bash checks/remnawave-nginx-hardening.sh --apply --config "$localized_en")"
+[[ "$en_output" == *"Applied server_tokens off;"* ]]
+[[ "$en_output" == *"backup:"* ]]
+
+localized_bad="$tmp/nginx-ru-bad.conf"
+printf 'server_tokens on;\n' > "$localized_bad"
+if ru_error="$(SD_LANGUAGE=ru bash checks/remnawave-nginx-hardening.sh --apply --config "$localized_bad" 2>&1)"; then
+  echo "Expected localized invalid Nginx directive to be rejected" >&2
+  exit 1
+fi
+[[ "$ru_error" == *"найдена директива server_tokens"* ]]
+
+if en_error="$(SD_LANGUAGE=en bash checks/remnawave-nginx-hardening.sh --apply --config "$localized_bad" 2>&1)"; then
+  echo "Expected English invalid Nginx directive to be rejected" >&2
+  exit 1
+fi
+[[ "$en_error" == *"A non-off server_tokens directive exists"* ]]
 echo "Remnawave Nginx hardening checks passed."

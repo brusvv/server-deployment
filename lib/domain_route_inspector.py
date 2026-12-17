@@ -51,13 +51,69 @@ class InspectorError(ValueError):
     """Invalid query or unsafe local configuration state."""
 
 
+def _operator_text(english: str, russian: str) -> str:
+    """Localize CLI text while preserving product, protocol and API identifiers."""
+    return russian if os.environ.get("SD_LANGUAGE", "ru").lower().startswith("ru") else english
+
+
+_REPORT_TEXT_RU = {
+    "InboundTag was not supplied; rules constrained to a particular inbound may produce a different result.": "InboundTag не задан; правила, ограниченные конкретным inbound, могут дать другой результат.",
+    "No TargetIPs were supplied. TestRoute does not resolve DNS; IP/CIDR/GeoIP-based rules are not represented.": "TargetIPs не заданы. TestRoute не выполняет DNS-разрешение; правила по IP, CIDR и GeoIP в этой проверке не учитываются.",
+    "User was not supplied; rules constrained to an inbound user may produce a different result.": "Пользователь не задан; правила, ограниченные пользователем inbound, могут дать другой результат.",
+    "Protocol was not supplied; protocol-based rules may produce a different result.": "Протокол не задан; правила, зависящие от протокола, могут дать другой результат.",
+    "Source IP was not supplied; source-address rules may produce a different result.": "IP источника не задан; правила по адресу источника могут дать другой результат.",
+    "No attributes were supplied; attrs-based sniffing rules may produce a different result.": "Атрибуты не заданы; правила, зависящие от attrs и sniffing, могут дать другой результат.",
+    "A live Core Route Test has not completed.": "Проверка маршрута через работающее ядро ещё не завершена.",
+    "Selected outbound returned by the running Xray RoutingService.TestRoute for the supplied RoutingContext. This is a route decision, not a connectivity test.": "Работающий Xray RoutingService.TestRoute вернул outbound для переданного RoutingContext. Это решение маршрутизации, а не проверка доступности соединения.",
+    "Xray TestRoute does not expose the matched ruleTag; matchedRuleTag is intentionally null.": "Xray TestRoute не возвращает matched ruleTag; поэтому matchedRuleTag намеренно остаётся null.",
+    "The RPC does not open a connection, test outbound reachability, or verify a cascade's next hop.": "RPC не открывает соединение, не проверяет доступность outbound и не подтверждает следующий узел каскада.",
+    "RoutingService.TestRoute confirms that no explicit rule matched but does not return the default outbound tag.": "RoutingService.TestRoute подтвердил, что явное правило не совпало, но не вернул тег outbound по умолчанию.",
+    "The first outbound candidate comes from the selected Remnawave Config Profile snapshot; it is not confirmed as the active runtime outbound order.": "Первый outbound-кандидат взят из снимка выбранного Config Profile Remnawave; его порядок не подтверждён в работающем ядре.",
+    "The first outbound candidate comes from the local config snapshot only; it is not confirmed as the active runtime outbound order.": "Первый outbound-кандидат взят только из локального снимка конфигурации; его порядок не подтверждён в работающем ядре.",
+    "No explicit Xray routing rule matched (common.ErrNoClue). Normal Xray dispatch uses the default (first configured) outbound. TestRoute does not return that fallback outbound's tag.": "Явное правило маршрутизации Xray не совпало (common.ErrNoClue). При обычной обработке Xray использует outbound по умолчанию — первый в конфигурации. TestRoute не возвращает его тег.",
+    "No explicit routing rule matched. Xray's normal dispatcher uses the default (first configured) outbound. Its tag is not exposed by TestRoute.": "Явное правило маршрутизации не совпало. Обычно Xray использует outbound по умолчанию — первый в конфигурации. TestRoute не возвращает его тег.",
+    "System DNS A/AAAA answers are included as TargetIPs when available. The Core may use a different DNS resolver; pass --target-ip to override them.": "Ответы A/AAAA системного DNS передаются в TargetIPs, если они доступны. Core может использовать другой DNS-резолвер; для переопределения передай --target-ip.",
+    "System resolver A/AAAA answers are passed to TestRoute as TargetIPs.": "Ответы A/AAAA системного DNS-резолвера передаются в TestRoute как TargetIPs.",
+    "System resolver does not expose DNS TTL. These A/AAAA answers are passed to TestRoute as TargetIPs; the Core may use a different DNS resolver or resolve a different address during real traffic.": "Системный DNS-резолвер не предоставляет TTL. Ответы A/AAAA передаются в TestRoute как TargetIPs; Core может использовать другой DNS-резолвер или получить другой адрес при реальном трафике.",
+    "No running remnanode container was discovered; Core Route Test is unavailable.": "Работающий контейнер remnanode не найден; проверка маршрута через Core недоступна.",
+    "Core Route Test response has no routing result": "Ответ Core Route Test не содержит результата маршрутизации.",
+}
+
+
+def _report_text(value: Any) -> str:
+    """Translate known operator explanations while preserving raw upstream errors."""
+    text = str(value or "")
+    if not os.environ.get("SD_LANGUAGE", "ru").lower().startswith("ru"):
+        return text
+    direct = _REPORT_TEXT_RU.get(text)
+    if direct is not None:
+        return direct
+    snapshot_prefix = "Read-only config snapshot parsed from "
+    if text.startswith(snapshot_prefix):
+        return "Снимок конфигурации, доступный только для чтения, разобран: " + text[len(snapshot_prefix):]
+    route_prefix = "RoutingService.TestRoute selected outbound "
+    if text.startswith(route_prefix) and text.endswith("; PublishResult=false."):
+        outbound = text[len(route_prefix):-len("; PublishResult=false.")]
+        return f"RoutingService.TestRoute выбрал outbound {outbound}; PublishResult=false."
+    if text.startswith("No persisted config file was found."):
+        return ("Сохранённый файл конфигурации не найден. Текущая RemnaNode может динамически формировать "
+                "эффективную конфигурацию Xray через API; фактическое решение будет проверено через RoutingService.TestRoute.")
+    if text.startswith("No known local Xray config path found."):
+        return "Известный локальный путь конфигурации Xray не найден. Задай SD_XRAY_CONFIG или передай --config."
+    if text.startswith("Core Route Test returned"):
+        return "Ответ Core Route Test: " + text
+    if "gRPC code:" in text or text.startswith("common:"):
+        return "Ответ Core: " + text
+    return text
+
+
 def normalize_target(raw: str) -> tuple[str, str]:
     value = raw.strip()
     if not value:
-        raise InspectorError("Destination is empty")
+        raise InspectorError(_operator_text("Destination is empty.", "Не указано целевое имя или IP-адрес."))
     if any(ch in value for ch in "/\\?#@") or "://" in value:
         raise InspectorError(
-            "Enter a hostname or IP only, without scheme, path, query or credentials"
+            _operator_text("Enter a hostname or IP only, without scheme, path, query or credentials.", "Укажи только домен или IP без схемы, пути, query-параметров и учётных данных.")
         )
     try:
         addr = ipaddress.ip_address(value.strip("[]"))
@@ -65,28 +121,28 @@ def normalize_target(raw: str) -> tuple[str, str]:
     except ValueError:
         pass
     if ":" in value:
-        raise InspectorError("Colon is valid only inside an IPv6 address")
+        raise InspectorError(_operator_text("Colon is valid only inside an IPv6 address.", "Двоеточие допустимо только внутри IPv6-адреса."))
     value = value.rstrip(".").lower()
     try:
         value = value.encode("idna").decode("ascii").lower()
     except UnicodeError as exc:
-        raise InspectorError("Invalid IDNA hostname") from exc
+        raise InspectorError(_operator_text("Invalid IDNA hostname.", "Некорректное доменное имя IDNA.")) from exc
     if not DOMAIN_RE.fullmatch(value):
-        raise InspectorError("Invalid hostname syntax")
+        raise InspectorError(_operator_text("Invalid hostname syntax.", "Некорректный формат доменного имени."))
     return value, "domain"
 
 
 def _safe_json(path: Path) -> dict[str, Any]:
     if path.is_symlink() or not path.is_file():
-        raise InspectorError(f"Refusing non-regular or symlinked config: {path}")
+        raise InspectorError(_operator_text(f"Refusing non-regular or symlinked config: {path}", f"Отказ: конфигурация не является обычным файлом или представляет собой symlink: {path}"))
     if path.stat().st_mode & 0o077:
-        raise InspectorError(f"Unsafe permissions on {path}; expected 0600 or stricter")
+        raise InspectorError(_operator_text(f"Unsafe permissions on {path}; expected 0600 or stricter.", f"Небезопасные права доступа к {path}; требуется 0600 или строже."))
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise InspectorError(f"Cannot parse Xray config {path}: {exc}") from None
+        raise InspectorError(_operator_text(f"Cannot parse Xray config {path}: {exc}", f"Не удалось разобрать конфигурацию Xray {path}: {exc}")) from None
     if not isinstance(data, dict):
-        raise InspectorError(f"Xray config root must be an object: {path}")
+        raise InspectorError(_operator_text(f"Xray config root must be an object: {path}", f"Корневой объект конфигурации Xray должен быть объектом JSON: {path}"))
     return data
 
 
@@ -95,7 +151,7 @@ def _docker_container() -> str | None:
     if not configured:
         return None
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", configured):
-        raise InspectorError("Unsafe SD_XRAY_CONTAINER name")
+        raise InspectorError(_operator_text("Unsafe SD_XRAY_CONTAINER name.", "Недопустимое значение SD_XRAY_CONTAINER."))
     docker = shutil.which("docker")
     if not docker:
         return None
@@ -112,14 +168,14 @@ def _docker_container() -> str | None:
 def _docker_exec(container: str, *argv: str, timeout: int = 5) -> subprocess.CompletedProcess:
     docker = shutil.which("docker")
     if not docker:
-        raise InspectorError("Docker CLI is required to inspect the remnanode container")
+        raise InspectorError(_operator_text("Docker CLI is required to inspect the remnanode container.", "Для проверки контейнера remnanode требуется Docker CLI."))
     try:
         return subprocess.run(
             [docker, "exec", container, *argv],
             capture_output=True, text=True, timeout=timeout, check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise InspectorError(f"Could not inspect remnanode container: {exc}") from None
+        raise InspectorError(_operator_text(f"Could not inspect remnanode container: {exc}", f"Не удалось проверить контейнер remnanode: {exc}")) from None
 
 
 def discover_config(explicit: str | None) -> tuple[Path | None, str | None]:
@@ -169,13 +225,13 @@ def read_config(path: Path, container: str | None) -> dict[str, Any]:
     if container:
         proc = _docker_exec(container, "cat", str(path), timeout=5)
         if proc.returncode != 0:
-            raise InspectorError(f"Cannot read Xray config from {container}:{path}")
+            raise InspectorError(_operator_text(f"Cannot read Xray config from {container}:{path}", f"Не удалось прочитать конфигурацию Xray из {container}:{path}"))
         try:
             data = json.loads(proc.stdout)
         except json.JSONDecodeError as exc:
-            raise InspectorError(f"Cannot parse Xray config in {container}:{path}: {exc}") from None
+            raise InspectorError(_operator_text(f"Cannot parse Xray config in {container}:{path}: {exc}", f"Не удалось разобрать конфигурацию Xray в {container}:{path}: {exc}")) from None
         if not isinstance(data, dict):
-            raise InspectorError("Xray config root must be an object")
+            raise InspectorError(_operator_text("Xray config root must be an object.", "Корневой объект конфигурации Xray должен быть JSON-объектом."))
         return data
     return _safe_json(path)
 
@@ -445,7 +501,7 @@ def _ip_to_base64(value: str, field: str) -> str:
     try:
         packed = ipaddress.ip_address(value.strip()).packed
     except ValueError as exc:
-        raise InspectorError(f"Invalid {field} address: {value!r}") from exc
+        raise InspectorError(_operator_text(f"Invalid {field} address: {value!r}", f"Некорректный адрес {field}: {value!r}")) from exc
     return base64.b64encode(packed).decode("ascii")
 
 
@@ -458,15 +514,15 @@ def build_routing_context(
 ) -> dict[str, Any]:
     network = getattr(args, "network", "tcp")
     if network not in {"tcp", "udp"}:
-        raise InspectorError("Network must be tcp or udp")
+        raise InspectorError(_operator_text("Network must be tcp or udp.", "Network должен быть tcp или udp."))
 
     port = getattr(args, "port", 443)
     if not isinstance(port, int) or not 1 <= port <= 65535:
-        raise InspectorError("Port must be from 1 to 65535")
+        raise InspectorError(_operator_text("Port must be from 1 to 65535.", "Порт должен быть в диапазоне от 1 до 65535."))
 
     source_port = getattr(args, "source_port", 0) or 0
     if not isinstance(source_port, int) or not 0 <= source_port <= 65535:
-        raise InspectorError("Source port must be from 0 to 65535")
+        raise InspectorError(_operator_text("Source port must be from 0 to 65535.", "Source port должен быть в диапазоне от 0 до 65535."))
 
     target_values = list(
         target_ips_override
@@ -485,11 +541,11 @@ def build_routing_context(
     attributes: dict[str, str] = {}
     for raw in getattr(args, "attribute", None) or []:
         if "=" not in raw:
-            raise InspectorError(f"Invalid attribute {raw!r}; expected key=value")
+            raise InspectorError(_operator_text(f"Invalid attribute {raw!r}; expected key=value.", f"Некорректный атрибут {raw!r}; ожидается формат key=value."))
         key, value = raw.split("=", 1)
         key, value = key.strip(), value.strip()
         if not key:
-            raise InspectorError("Routing attribute key cannot be empty")
+            raise InspectorError(_operator_text("Routing attribute key cannot be empty.", "Ключ атрибута маршрутизации не может быть пустым."))
         attributes[key] = value
 
     return {
@@ -511,10 +567,10 @@ def _docker_exec_input(
 ) -> subprocess.CompletedProcess:
     docker = shutil.which("docker")
     if not docker:
-        raise InspectorError("Docker CLI is required for the RemnaNode Core Route Test")
+        raise InspectorError(_operator_text("Docker CLI is required for the RemnaNode Core Route Test.", "Для проверки маршрута через Core RemnaNode требуется Docker CLI."))
     workdir = os.environ.get("SD_XRAY_NODE_WORKDIR", "/opt/app").strip() or "/opt/app"
     if not workdir.startswith("/"):
-        raise InspectorError("SD_XRAY_NODE_WORKDIR must be an absolute path")
+        raise InspectorError(_operator_text("SD_XRAY_NODE_WORKDIR must be an absolute path.", "SD_XRAY_NODE_WORKDIR должен содержать абсолютный путь."))
     try:
         return subprocess.run(
             [
@@ -528,7 +584,7 @@ def _docker_exec_input(
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise InspectorError(f"Could not call the local Xray RoutingService: {exc}") from None
+        raise InspectorError(_operator_text(f"Could not call the local Xray RoutingService: {exc}", f"Не удалось вызвать локальный Xray RoutingService: {exc}")) from None
 
 
 def core_route_test(container: str, context: dict[str, Any]) -> dict[str, Any]:
@@ -860,28 +916,34 @@ def _format_outbound_tag(tag: Any, *, stream=None) -> str:
 
 def render(report: dict[str, Any]) -> None:
     target = report["target"]
-    print("\nDOMAIN ROUTE INSPECTOR — READ ONLY")
+    print("\n" + _operator_text("DOMAIN ROUTE INSPECTOR — READ ONLY", "ПРОВЕРКА МАРШРУТА ДОМЕНА — ТОЛЬКО ЧТЕНИЕ"))
     print("=" * 54)
-    print(f"Destination : {target['value']}")
-    print(f"Network     : {target['network'].upper()} / {target['port']}")
+    print(f"{_operator_text('Destination', 'Назначение')}: {target['value']}")
+    print(f"{_operator_text('Network', 'Сеть')}: {target['network'].upper()} / {target['port']}")
     selection = report.get("panelSelection")
     if selection:
-        print(f"Panel Node  : {selection['node']} ({selection.get('nodeUuid') or 'UUID unavailable'})")
-        print(f"Profile     : {selection['configProfile']}")
+        print(f"{_operator_text('Panel Node', 'Node в Panel')}: {selection['node']} ({selection.get('nodeUuid') or _operator_text('UUID unavailable', 'UUID недоступен')})")
+        print(f"{_operator_text('Profile', 'Профиль')}: {selection['configProfile']}")
         print(
-            "Node match  : operator-confirmed only; local TestRoute does not "
-            "prove that this Panel Node is the local container."
+            _operator_text(
+                "Node match  : operator-confirmed only; local TestRoute does not prove that this Panel Node is the local container.",
+                "Проверка Node: подтверждена оператором; локальный TestRoute не доказывает, что выбранная Node в Panel соответствует локальному контейнеру."
+            )
         )
     panel_profile = report.get("panelProfileSnapshot")
     if panel_profile:
         print(
-            f"Panel config: {panel_profile.get('profileName') or selection.get('configProfile')} "
-            f"({panel_profile.get('source')}; snapshot, not runtime-confirmed)"
+            _operator_text(
+                f"Panel config: {panel_profile.get('profileName') or selection.get('configProfile')} ({panel_profile.get('source')}; snapshot, not runtime-confirmed)",
+                f"Конфигурация Panel: {panel_profile.get('profileName') or selection.get('configProfile')} ({panel_profile.get('source')}; снимок, не подтверждён в работающем ядре)"
+            )
         )
         panel_routing = panel_profile.get("routing") or {}
         print(
-            "Panel rules : "
-            f"{panel_routing.get('ruleCount', 0)}; Panel outbounds: "
+            _operator_text(
+                "Panel rules : ",
+                "Правила Panel: "
+            ) + f"{panel_routing.get('ruleCount', 0)}; {_operator_text('Panel outbounds', 'outbound в Panel')}: "
             + ", ".join(
                 f"{_format_outbound_tag(item.get('tag'))} ({item.get('protocol') or 'unknown'})"
                 for item in panel_routing.get("outbounds", [])
@@ -890,81 +952,91 @@ def render(report: dict[str, Any]) -> None:
         )
     elif report.get("panelProfileSnapshotStatus") == "MISSING_SCOPE":
         print(
-            "Panel config: not fetched; token has list-only access. "
-            "Optional scopes: config-profiles:get / config-profiles:get-computed"
+            _operator_text(
+                "Panel config: not fetched; token has list-only access. Optional scopes: config-profiles:get / config-profiles:get-computed",
+                "Конфигурация Panel не получена: токен имеет только право чтения списка. Дополнительные права: config-profiles:get / config-profiles:get-computed"
+            )
         )
-    print(f"Runtime     : {report['runtime'].get('version') or 'not detected'}")
+    print(f"{_operator_text('Runtime', 'Среда выполнения')}: {report['runtime'].get('version') or _operator_text('not detected', 'не обнаружена')}")
     api_status = report["runtime"].get("coreApi")
     if api_status == "RESPONDED":
-        print("Core API    : responded to TestRoute")
+        print(_operator_text("Core API    : responded to TestRoute", "Core API    : TestRoute ответил"))
     elif api_status == "UNAVAILABLE":
-        print("Core API    : unavailable")
+        print(_operator_text("Core API    : unavailable", "Core API    : недоступен"))
     else:
-        print(f"Core process: {'detected' if report['runtime']['process'] else 'not detected by process probe'}")
+        print(_operator_text(
+            f"Core process: {'detected' if report['runtime']['process'] else 'not detected by process probe'}",
+            f"Процесс Core: {'обнаружен' if report['runtime']['process'] else 'не обнаружен проверкой процессов'}"
+        ))
     snapshot = report.get("snapshot")
     if snapshot:
         routing = snapshot["routing"]
-        print(f"Config      : {snapshot['configPath']}")
-        print(f"SHA-256     : {snapshot['sha256']}")
-        print(f"Inbounds    : {', '.join(routing['inbounds']) or '(none detected)'}")
+        print(f"{_operator_text('Config', 'Конфигурация')}: {snapshot['configPath']}")
+        print(f"{_operator_text('SHA-256', 'SHA-256')}: {snapshot['sha256']}")
+        print(f"{_operator_text('Inbounds', 'Входящие Inbound')}: {', '.join(routing['inbounds']) or _operator_text('(none detected)', '(не обнаружены)')}")
         print(
-            "Outbounds   : "
-            + (", ".join(_format_outbound_tag(x["tag"]) for x in routing["outbounds"]) or "(none)")
+            _operator_text("Outbounds", "Outbounds") + "   : "
+            + (", ".join(_format_outbound_tag(x["tag"]) for x in routing["outbounds"]) or _operator_text("(none)", "(нет)"))
         )
-        print(f"Rules       : {routing['ruleCount']} (listed in JSON report)")
-        print(f"Strategy    : {routing['domainStrategy']}")
+        print(f"{_operator_text('Rules', 'Правила')}: {routing['ruleCount']} ({_operator_text('listed in JSON report', 'полный список в JSON-отчёте')})")
+        print(f"{_operator_text('Strategy', 'Стратегия')}: {routing['domainStrategy']}")
     dns = report.get("dns")
     if dns:
-        print(f"DNS A       : {', '.join(dns['A']) or '(none)'}")
-        print(f"DNS AAAA    : {', '.join(dns['AAAA']) or '(none)'}")
-        print(f"DNS note    : {dns.get('note', '')}")
+        print(f"{_operator_text('DNS A', 'DNS A')}: {', '.join(dns['A']) or _operator_text('(none)', '(нет)')}")
+        print(f"{_operator_text('DNS AAAA', 'DNS AAAA')}: {', '.join(dns['AAAA']) or _operator_text('(none)', '(нет)')}")
+        print(f"{_operator_text('DNS note', 'Примечание DNS')}: {_report_text(dns.get('note', ''))}")
     decision = report["decision"]
-    print(f"Decision    : {decision['status']} — {decision['reason']}")
+    print(f"{_operator_text('Decision', 'Решение')}: {decision['status']} — {_report_text(decision['reason'])}")
     fallback = decision.get("fallback")
     if fallback:
-        print("Fallback    : first configured outbound (Xray default)")
+        print(_operator_text("Fallback    : first configured outbound (Xray default)", "Резервный маршрут: первый настроенный outbound (по умолчанию Xray)"))
         candidate = fallback.get("firstOutboundCandidate")
         if candidate:
             candidate_protocol = candidate.get("protocol") or "protocol unknown"
             print(
-                f"First tag   : {_format_outbound_tag(candidate['tag'])} ({candidate_protocol}) — "
-                f"{candidate.get('source') or 'config snapshot'}; not runtime-confirmed"
+                _operator_text(
+                    f"First tag   : {_format_outbound_tag(candidate['tag'])} ({candidate_protocol}) — {candidate.get('source') or 'config snapshot'}; not runtime-confirmed",
+                    f"Первый тег : {_format_outbound_tag(candidate['tag'])} ({candidate_protocol}) — {candidate.get('source') or 'снимок конфигурации'}; не подтверждён в работающем ядре"
+                )
             )
         else:
-            print("Fallback tag: not exposed by TestRoute")
+            print(_operator_text("Fallback tag: not exposed by TestRoute", "Тег резервного outbound: TestRoute не возвращает его значение"))
     elif decision.get("outboundTag"):
-        print(f"Outbound    : {_format_outbound_tag(decision['outboundTag'])}")
+        print(f"{_operator_text('Outbound', 'Outbound')}: {_format_outbound_tag(decision['outboundTag'])}")
     if decision.get("outboundGroupTags"):
         print(
-            "Balancer    : "
+            _operator_text("Balancer", "Балансировщик") + " : "
             + ", ".join(_format_outbound_tag(tag) for tag in decision["outboundGroupTags"])
         )
     if decision.get("matchedRuleTag") is None and decision["status"] == "CORE_CONFIRMED":
-        print("Rule tag    : not exposed by Xray TestRoute")
+        print(_operator_text("Rule tag    : not exposed by Xray TestRoute", "Тег правила: не возвращается Xray TestRoute"))
     context = report.get("context", {})
     if context.get("inboundTag"):
-        print(f"Inbound tag : {context['inboundTag']}")
+        print(f"{_operator_text('Inbound tag', 'Тег Inbound')}: {context['inboundTag']}")
     if context.get("user"):
-        print(f"User        : {context['user']}")
+        print(f"{_operator_text('User', 'Пользователь')}: {context['user']}")
     if context.get("protocol"):
-        print(f"Protocol    : {context['protocol']}")
+        print(f"{_operator_text('Protocol', 'Протокол')}: {context['protocol']}")
     if context.get("sourceIP"):
-        print(f"Source IP   : {context['sourceIP']}")
+        print(f"{_operator_text('Source IP', 'IP источника')}: {context['sourceIP']}")
     else:
-        print("Source IP   : not supplied")
+        print(_operator_text("Source IP   : not supplied", "IP источника: не задан"))
     if context.get("attributes"):
-        print("Attributes  : " + ", ".join(
+        print(_operator_text("Attributes", "Атрибуты") + " : " + ", ".join(
             f"{key}={value}" for key, value in sorted(context["attributes"].items())
         ))
     if decision.get("limitations"):
-        print("\nContext / coverage notes:")
+        print(_operator_text("\nContext / coverage notes:", "\nКонтекст и ограничения проверки:"))
         for note in decision["limitations"]:
-            print(f"  - {note}")
-    print("\nNo live traffic was sent. TestRoute is a local read-only RPC with PublishResult=false; no Panel, Xray or firewall config was changed.")
+            print(f"  - {_report_text(note)}")
+    print(_operator_text(
+        "\nNo live traffic was sent. TestRoute is a local read-only RPC with PublishResult=false; no Panel, Xray or firewall config was changed.",
+        "\nРеальный трафик не отправлялся. TestRoute — локальный RPC в режиме чтения с PublishResult=false; конфигурация Panel, Xray и firewall не изменялась."
+    ))
     if report.get("checks"):
-        print("\nChecks:")
+        print(_operator_text("\nChecks:", "\nПроверки:"))
         for check in report["checks"]:
-            print(f"  [{check['status']}] {check['id']}: {check['message']}")
+            print(f"  [{check['status']}] {check['id']}: {_report_text(check['message'])}")
 
 
 
@@ -976,81 +1048,81 @@ def render_quick(report: dict[str, Any]) -> None:
     context = report.get("context") or {}
     runtime = report.get("runtime") or {}
 
-    print("\nQUICK ROUTE CHECK")
+    print("\n" + _operator_text("QUICK ROUTE CHECK", "БЫСТРАЯ ПРОВЕРКА МАРШРУТА"))
     print("─" * 58)
     destination = target["value"]
     port = target.get("port")
     network = str(target.get("network") or "tcp").upper()
     protocol = str(context.get("protocol") or "any").upper()
-    print(f"Target   : {destination}:{port} / {network} / {protocol}")
+    print(f"{_operator_text('Target', 'Назначение')}: {destination}:{port} / {network} / {protocol}")
     if selection:
         print(
-            f"Node     : {selection.get('node', 'unknown')} "
-            f"({selection.get('nodeUuid') or 'UUID unavailable'})"
+            f"{_operator_text('Node', 'Node')}: {selection.get('node', 'unknown')} "
+            f"({selection.get('nodeUuid') or _operator_text('UUID unavailable', 'UUID недоступен')})"
         )
-        print(f"Config   : {selection.get('configProfile', 'unknown')} (active on selected Node)")
+        print(_operator_text(f"Config   : {selection.get('configProfile', 'unknown')} (active on selected Node)", f"Профиль  : {selection.get('configProfile', 'unknown')} (активен на выбранной Node)"))
     if context.get("inboundTag"):
-        print(f"Inbound  : {context['inboundTag']}")
+        print(f"{_operator_text('Inbound', 'Входящий Inbound')}: {context['inboundTag']}")
     else:
-        print("Inbound  : any (not specified)")
+        print(_operator_text("Inbound  : any (not specified)", "Входящий Inbound: любой (не задан)"))
     if context.get("user"):
-        print(f"User     : {context['user']}")
+        print(f"{_operator_text('User', 'Пользователь')}: {context['user']}")
     else:
-        print("User     : any (not specified)")
+        print(_operator_text("User     : any (not specified)", "Пользователь: любой (не задан)"))
 
     if runtime.get("coreApi") == "RESPONDED":
-        print("Core API : available — TestRoute responded")
+        print(_operator_text("Core API : available — TestRoute responded", "Core API : доступен — TestRoute ответил"))
     elif runtime.get("coreApi") == "UNAVAILABLE":
-        print("Core API : unavailable")
+        print(_operator_text("Core API : unavailable", "Core API : недоступен"))
     else:
-        print("Core API : not confirmed")
+        print(_operator_text("Core API : not confirmed", "Core API : не подтверждён"))
 
     status = decision.get("status")
     if status == "CORE_CONFIRMED":
-        print("\nResult   : MATCHED")
-        print(f"Outbound : {_format_outbound_tag(decision.get('outboundTag')) or 'not returned'}")
+        print(_operator_text("\nResult   : MATCHED", "\nРезультат: СОВПАЛО"))
+        print(f"{_operator_text('Outbound', 'Outbound')}: {_format_outbound_tag(decision.get('outboundTag')) or _operator_text('not returned', 'не возвращён')}")
         groups = decision.get("outboundGroupTags") or []
         if groups:
-            print("Balancer : " + " → ".join(_format_outbound_tag(tag) for tag in groups))
+            print(_operator_text("Balancer", "Балансировщик") + " : " + " → ".join(_format_outbound_tag(tag) for tag in groups))
     elif status == "DEFAULT_OUTBOUND":
-        print("\nResult   : DEFAULT OUTBOUND")
-        print("Rule     : no explicit routing rule matched")
+        print(_operator_text("\nResult   : DEFAULT OUTBOUND", "\nРезультат: OUTBOUND ПО УМОЛЧАНИЮ"))
+        print(_operator_text("Rule     : no explicit routing rule matched", "Правило  : явное правило маршрутизации не совпало"))
         fallback = decision.get("fallback") or {}
         candidate = fallback.get("firstOutboundCandidate") or {}
         if candidate.get("tag"):
             protocol_name = candidate.get("protocol") or "unknown"
-            print(f"Candidate: {_format_outbound_tag(candidate['tag'])} ({protocol_name})")
+            print(_operator_text(f"Candidate: {_format_outbound_tag(candidate['tag'])} ({protocol_name})", f"Кандидат: {_format_outbound_tag(candidate['tag'])} ({protocol_name})"))
             evidence_source = candidate.get("source") or "configuration snapshot"
-            print(
-                f"Evidence : first outbound from {evidence_source}; "
-                "not runtime-confirmed"
-            )
+            print(_operator_text(
+                f"Evidence : first outbound from {evidence_source}; not runtime-confirmed",
+                f"Сведения : первый outbound из {evidence_source}; не подтверждён в работающем ядре"
+            ))
         else:
-            print("Candidate: tag unavailable")
-        print("Meaning  : Xray uses its first configured outbound; TestRoute does not return its tag.")
+            print(_operator_text("Candidate: tag unavailable", "Кандидат: тег недоступен"))
+        print(_operator_text("Meaning  : Xray uses its first configured outbound; TestRoute does not return its tag.", "Значение : Xray использует первый настроенный outbound; TestRoute не возвращает его тег."))
     else:
-        print("\nResult   : NOT CONFIRMED")
-        print(f"Reason   : {decision.get('reason') or 'Core route test did not complete.'}")
+        print(_operator_text("\nResult   : NOT CONFIRMED", "\nРезультат: НЕ ПОДТВЕРЖДЕНО"))
+        print(f"{_operator_text('Reason', 'Причина')}: {_report_text(decision.get('reason') or _operator_text('Core route test did not complete.', 'Проверка маршрута Core не завершилась.'))}")
 
     dns = report.get("dns") or {}
     if target.get("kind") == "domain":
-        print(
-            f"DNS      : {len(dns.get('A') or [])} A / "
-            f"{len(dns.get('AAAA') or [])} AAAA answers supplied to TestRoute"
-        )
+        print(_operator_text(
+            f"DNS      : {len(dns.get('A') or [])} A / {len(dns.get('AAAA') or [])} AAAA answers supplied to TestRoute",
+            f"DNS      : {len(dns.get('A') or [])} ответов A / {len(dns.get('AAAA') or [])} ответов AAAA передано в TestRoute"
+        ))
 
     coverage = []
     if not context.get("sourceIP"):
-        coverage.append("source IP omitted")
+        coverage.append(_operator_text("source IP omitted", "Source IP не задан"))
     if not context.get("attributes"):
-        coverage.append("attributes omitted")
+        coverage.append(_operator_text("attributes omitted", "атрибуты не заданы"))
     if not context.get("inboundTag"):
-        coverage.append("inbound filter omitted")
+        coverage.append(_operator_text("inbound filter omitted", "фильтр по Inbound не задан"))
     if not context.get("user"):
-        coverage.append("user filter omitted")
+        coverage.append(_operator_text("user filter omitted", "фильтр по пользователю не задан"))
     if coverage:
-        print("Coverage : " + "; ".join(coverage))
-    print("Mode     : read-only; no connection was opened to the destination.")
+        print(_operator_text("Coverage", "Покрытие") + " : " + "; ".join(coverage))
+    print(_operator_text("Mode     : read-only; no connection was opened to the destination.", "Режим    : только чтение; соединение с целевым адресом не открывалось."))
     print("─" * 58)
 
 
@@ -1061,10 +1133,10 @@ def _choose_number(prompt: str, count: int, *, allow_zero: bool = False) -> int:
         try:
             raw = input(prompt).strip()
         except (EOFError, UnicodeDecodeError):
-            raise InspectorError("Interactive selection was interrupted") from None
+            raise InspectorError(_operator_text("Interactive selection was interrupted", "Ввод выбора прерван.")) from None
         if raw.isdigit() and minimum <= int(raw) <= count:
             return int(raw)
-        print(f"Enter a number from {minimum} to {count}.")
+        print(_operator_text(f"Enter a number from {minimum} to {count}.", f"Введи число от {minimum} до {count}."))
 
 
 def select_panel_context(
@@ -1078,58 +1150,64 @@ def select_panel_context(
         catalog = load_panel_catalog()
     except InspectorCatalogError as exc:
         raise InspectorError(
-            f"{exc}\nConfigure it from Manage server → Configuration and preflight → "
-            "Configure read-only Route Inspector API token."
+            _operator_text(
+                f"{exc}\nConfigure it from Manage server → Configuration and preflight → Configure read-only Route Inspector API token.",
+                f"{exc}\nНастрой токен Route Inspector только для чтения через меню: Управление сервером → Настройка и предварительная проверка."
+            )
         ) from None
 
     nodes = catalog["nodes"]
     if not nodes:
-        raise InspectorError("No Remnawave Nodes were returned by the Panel API.")
+        raise InspectorError(_operator_text("No Remnawave Nodes were returned by the Panel API.", "Panel API не вернул ни одной Node Remnawave."))
 
     # TestRoute runs on this host. A remote Panel Node is not a remote test target.
     if not _docker_container():
         raise InspectorError(
-            "The local remnanode container is not running. Selecting a remote Panel Node "
-            "cannot redirect TestRoute to another server."
+            _operator_text(
+                "The local remnanode container is not running. Selecting a remote Panel Node cannot redirect TestRoute to another server.",
+                "Локальный контейнер remnanode не запущен. Выбор удалённой Node в Panel не перенаправляет TestRoute на другой сервер."
+            )
         )
 
     if quick:
-        print("\nNODE + ACTIVE CONFIG — select the Node and its currently active Config Profile.")
-        print("The live TestRoute can test only the profile active on the selected local Node.")
+        print("\n" + _operator_text("NODE + ACTIVE CONFIG — select the Node and its currently active Config Profile.", "NODE + АКТИВНЫЙ CONFIG PROFILE — выбери Node и её текущий активный профиль."))
+        print(_operator_text("The live TestRoute can test only the profile active on the selected local Node.", "Текущий TestRoute проверяет только профиль, активный на выбранной локальной Node."))
     else:
-        print("\nPANEL CATALOG — select the Node installed on THIS server.")
-        print("TestRoute runs inside the local remnanode container; selecting a remote Node does not execute a remote test.")
+        print("\n" + _operator_text("PANEL CATALOG — select the Node installed on THIS server.", "СПИСОК NODE В PANEL — выбери Node, установленную на ЭТОМ сервере."))
+        print(_operator_text("TestRoute runs inside the local remnanode container; selecting a remote Node does not execute a remote test.", "TestRoute выполняется внутри локального контейнера remnanode; выбор удалённой Node не запускает проверку на удалённом сервере."))
     for index, node in enumerate(nodes, start=1):
-        profile_name = node["profile"]["name"] if node.get("profile") else "no active Config Profile"
-        status = "connected" if node["isConnected"] else "disconnected"
+        profile_name = node["profile"]["name"] if node.get("profile") else _operator_text("no active Config Profile", "нет активного Config Profile")
+        status = _operator_text("connected", "подключена") if node["isConnected"] else _operator_text("disconnected", "не подключена")
         country = f" / {node['countryCode']}" if node["countryCode"] else ""
         address = f" — {node['address']}" if node.get("address") else ""
         print(f"  {index}. {node['name']}{country}{address} — {status} — {profile_name}")
     node_prompt = (
-        "Node + active Config Profile [number]: " if quick
-        else "Local Node [number]: "
+        _operator_text("Node + active Config Profile [number]: ", "Node + активный Config Profile [номер]: ") if quick
+        else _operator_text("Local Node [number]: ", "Локальная Node [номер]: ")
     )
     node_index = _choose_number(node_prompt, len(nodes))
     node = nodes[node_index - 1]
     print(
-        "\nConfirm that this is the RemnaNode installed on THIS server. "
-        "TestRoute will still execute only inside the local container."
+        _operator_text(
+            "\nConfirm that this is the RemnaNode installed on THIS server. TestRoute will still execute only inside the local container.",
+            "\nПодтверди, что это RemnaNode, установленная на ЭТОМ сервере. TestRoute всё равно будет выполняться только в локальном контейнере."
+        )
     )
-    if _choose_number("Is this the local Node? [1 = yes / 0 = cancel]: ", 1, allow_zero=True) == 0:
-        raise InspectorError("Node selection cancelled; no route test was executed.")
+    if _choose_number(_operator_text("Is this the local Node? [1 = yes / 0 = cancel]: ", "Это локальная Node? [1 = да / 0 = отмена]: "), 1, allow_zero=True) == 0:
+        raise InspectorError(_operator_text("Node selection cancelled; no route test was executed.", "Выбор Node отменён; проверка маршрута не запускалась."))
     if not node.get("profileUuid") or not node.get("profile"):
-        raise InspectorError(f"Node {node['name']!r} has no active Config Profile in Remnawave.")
+        raise InspectorError(_operator_text(f"Node {node['name']!r} has no active Config Profile in Remnawave.", f"У Node {node['name']!r} нет активного Config Profile в Remnawave."))
     if node.get("isDisabled"):
-        print("WARNING: selected Panel Node is disabled.")
+        print(_operator_text("WARNING: selected Panel Node is disabled.", "ВНИМАНИЕ: выбранная Node отключена в Panel."))
     if not node.get("isConnected"):
-        print("WARNING: selected Panel Node is disconnected; Panel state may be stale.")
+        print(_operator_text("WARNING: selected Panel Node is disconnected; Panel state may be stale.", "ВНИМАНИЕ: выбранная Node не подключена; состояние Panel может быть устаревшим."))
 
     profile = node["profile"]
     if quick:
-        print(f"\nSelected config: {profile['name']} — ACTIVE on {node['name']}")
-        print("Inactive profiles are not offered for a live test: TestRoute uses the running Core.")
+        print(_operator_text(f"\nSelected config: {profile['name']} — ACTIVE on {node['name']}", f"\nВыбранный профиль: {profile['name']} — АКТИВЕН на {node['name']}"))
+        print(_operator_text("Inactive profiles are not offered for a live test: TestRoute uses the running Core.", "Неактивные профили не предлагаются для проверки: TestRoute использует уже запущенное ядро."))
     else:
-        print(f"\nConfig Profile: {profile['name']} (active on selected Node)")
+        print(_operator_text(f"\nConfig Profile: {profile['name']} (active on selected Node)", f"\nConfig Profile: {profile['name']} (активен на выбранной Node)"))
     profile_detail = load_profile_config_snapshot(node["profileUuid"])
     profile_snapshot = None
     if profile_detail.get("available"):
@@ -1140,38 +1218,38 @@ def select_panel_context(
             "runtimeVerified": False,
             "routing": inventory(profile_detail["config"]),
         }
-        print(
-            f"Profile details: loaded from Remnawave {profile_snapshot['source']} "
-            "(informational snapshot; not runtime-confirmed)"
-        )
+        print(_operator_text(
+            f"Profile details: loaded from Remnawave {profile_snapshot['source']} (informational snapshot; not runtime-confirmed)",
+            f"Сведения о профиле: загружены из Remnawave {profile_snapshot['source']} (информационный снимок; не подтверждён в работающем ядре)"
+        ))
     elif profile_detail.get("status") == "MISSING_SCOPE":
-        print(
-            "Profile details: unavailable — current token has list-only access. "
-            "Optional scopes: config-profiles:get / config-profiles:get-computed."
-        )
+        print(_operator_text(
+            "Profile details: unavailable — current token has list-only access. Optional scopes: config-profiles:get / config-profiles:get-computed.",
+            "Сведения о профиле недоступны: текущий токен имеет право только на чтение списка. Дополнительные права: config-profiles:get / config-profiles:get-computed."
+        ))
     else:
-        print("Profile details: unavailable from Panel; Node/Inbound selection can continue.")
+        print(_operator_text("Profile details: unavailable from Panel; Node/Inbound selection can continue.", "Сведения о профиле недоступны в Panel; выбор Node и Inbound можно продолжить."))
     inbounds = node.get("activeInbounds") or []
     if not inbounds:
-        raise InspectorError(f"Node {node['name']!r} has no active Inbounds in its selected profile.")
-    print("Active Inbounds:")
+        raise InspectorError(_operator_text(f"Node {node['name']!r} has no active Inbounds in its selected profile.", f"У Node {node['name']!r} нет активных Inbound в выбранном профиле."))
+    print(_operator_text("Active Inbounds:", "Активные Inbound:"))
     if quick and all_inbounds:
         selected_inbounds = inbounds
         inbound_index = 0
-        print("  All active Inbounds will be tested separately.")
+        print(_operator_text("  All active Inbounds will be tested separately.", "  Все активные Inbound будут проверены отдельно."))
     else:
         if quick:
-            print("  0. No inbound filter")
+            print(_operator_text("  0. No inbound filter", "  0. Без фильтра по Inbound"))
         else:
-            print("  0. Test all active Inbounds separately")
+            print(_operator_text("  0. Test all active Inbounds separately", "  0. Проверить все активные Inbound отдельно"))
         for index, inbound in enumerate(inbounds, start=1):
             details = " / ".join(
                 value for value in (inbound.get("type"), inbound.get("network"), inbound.get("security")) if value
             )
             print(f"  {index}. {inbound['tag']}" + (f" — {details}" if details else ""))
         inbound_prompt = (
-            "Inbound [0 = any / number]: " if quick
-            else "Inbound [0 = all / number]: "
+            _operator_text("Inbound [0 = any / number]: ", "Inbound [0 = любой / номер]: ") if quick
+            else _operator_text("Inbound [0 = all / number]: ", "Inbound [0 = все / номер]: ")
         )
         inbound_index = _choose_number(inbound_prompt, len(inbounds), allow_zero=True)
         if quick:
@@ -1183,17 +1261,17 @@ def select_panel_context(
     selected_user = ""
     if catalog.get("users_available") and users:
         shown_users = users[:50]
-        print("\nOptional user context (0 = no user):")
+        print(_operator_text("\nOptional user context (0 = no user):", "\nДополнительный контекст пользователя (0 = не выбирать):"))
         for index, user in enumerate(shown_users, start=1):
             suffix = f" <{user['email']}>" if user.get("email") else ""
             print(f"  {index}. {user['username']}{suffix}")
         if len(users) > 50 or catalog.get("user_count_returned", 0) >= 25:
-            print("  The Panel may have returned only the first page of users.")
-        user_index = _choose_number("User [0 = no user]: ", len(shown_users), allow_zero=True)
+            print(_operator_text("  The Panel may have returned only the first page of users.", "  Panel могла вернуть только первую страницу списка пользователей."))
+        user_index = _choose_number(_operator_text("User [0 = no user]: ", "Пользователь [0 = не выбирать]: "), len(shown_users), allow_zero=True)
         if user_index:
             selected_user = shown_users[user_index - 1]["username"]
     else:
-        print("\nUser directory unavailable or empty; User context will be omitted.")
+        print(_operator_text("\nUser directory unavailable or empty; User context will be omitted.", "\nСписок пользователей недоступен или пуст; контекст пользователя не будет добавлен."))
 
     return {
         "node_name": node["name"],
@@ -1220,31 +1298,34 @@ def _interactive_source_ip(args: argparse.Namespace) -> None:
         try:
             args.source_ip = str(ipaddress.ip_address(args.source_ip.strip()))
         except ValueError:
-            raise InspectorError("Source IP must be a valid IPv4 or IPv6 address") from None
+            raise InspectorError(_operator_text("Source IP must be a valid IPv4 or IPv6 address", "Source IP должен быть корректным IPv4- или IPv6-адресом")) from None
         return
     try:
         raw = input(
-            "Client source IP as seen by this Node [optional; Enter to skip]: "
+            _operator_text(
+                "Client source IP as seen by this Node [optional; Enter to skip]: ",
+                "IP клиента, видимый этой Node [необязательно; Enter — пропустить]: "
+            )
         ).strip()
     except (EOFError, UnicodeDecodeError):
-        raise InspectorError("Source IP input was interrupted") from None
+        raise InspectorError(_operator_text("Source IP input was interrupted", "Ввод Source IP прерван.")) from None
     if not raw:
         return
     try:
         args.source_ip = str(ipaddress.ip_address(raw))
     except ValueError:
-        raise InspectorError("Source IP must be a valid IPv4 or IPv6 address") from None
+        raise InspectorError(_operator_text("Source IP must be a valid IPv4 or IPv6 address", "Source IP должен быть корректным IPv4- или IPv6-адресом.")) from None
 
 
 def _interactive_protocol(args: argparse.Namespace) -> None:
     """Mirror 3x-ui's Route Tester protocol hints for Xray TestRoute."""
-    print("\nProtocol context:")
+    print(_operator_text("\nProtocol context:", "\nКонтекст протокола:"))
     print("  1. HTTP")
     print("  2. TLS")
     print("  3. QUIC")
     print("  4. BitTorrent")
-    print("  5. Do not specify protocol")
-    choice = _choose_number("Protocol [1/2/3/4/5]: ", 5)
+    print("  5. " + _operator_text("Do not specify protocol", "Не указывать протокол"))
+    choice = _choose_number(_operator_text("Protocol [1/2/3/4/5]: ", "Протокол [1/2/3/4/5]: "), 5)
     args.protocol = {
         1: "http",
         2: "tls",
@@ -1255,62 +1336,68 @@ def _interactive_protocol(args: argparse.Namespace) -> None:
 
 
 def _interactive_network(args: argparse.Namespace) -> None:
-    print("\nNetwork:")
+    print(_operator_text("\nNetwork:", "\nСеть:"))
     print("  1. TCP")
     print("  2. UDP")
-    choice = _choose_number("Network [1/2]: ", 2)
+    choice = _choose_number(_operator_text("Network [1/2]: ", "Сеть [1/2]: "), 2)
     args.network = "tcp" if choice == 1 else "udp"
 
 
 def _interactive_port(args: argparse.Namespace) -> None:
     default = int(getattr(args, "port", 443) or 443)
     try:
-        raw = input(f"Port [{default}]: ").strip()
+        raw = input(_operator_text(f"Port [{default}]: ", f"Порт [{default}]: ")).strip()
     except (EOFError, UnicodeDecodeError):
-        raise InspectorError("Port input was interrupted") from None
+        raise InspectorError(_operator_text("Port input was interrupted", "Ввод порта прерван.")) from None
     if not raw:
         args.port = default
         return
     if not raw.isdigit() or not 0 <= int(raw) <= 65535:
-        raise InspectorError("Port must be an integer from 0 to 65535")
+        raise InspectorError(_operator_text("Port must be an integer from 0 to 65535", "Порт должен быть целым числом от 0 до 65535."))
     args.port = int(raw)
 
 
 def _interactive_show_details() -> bool:
     try:
-        answer = input("\nShow the full diagnostic report? [y/N]: ").strip().lower()
+        answer = input(_operator_text("\nShow the full diagnostic report? [y/N]: ", "\nПоказать полный диагностический отчёт? [y/N]: ")).strip().lower()
     except (EOFError, UnicodeDecodeError):
         return False
-    return answer in {"y", "yes", "д", "да"}
+    return answer in {"y", "yes"}
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("destination", nargs="?", help="Hostname or IP to inspect")
-    parser.add_argument("--network", choices=("tcp", "udp"), default="tcp")
-    parser.add_argument("--port", type=int, default=443)
-    parser.add_argument("--config", help="Explicit Xray JSON config path (read-only)")
-    parser.add_argument("--inbound-tag", default="", help="Inbound tag to include in the Core routing context")
-    parser.add_argument("--target-ip", action="append", default=[], help="Resolved destination IP; repeat for multiple A/AAAA values")
-    parser.add_argument("--source-ip", help="Client source IP to include in the routing context")
-    parser.add_argument("--source-port", type=int, default=0, help="Client source port (0 = unspecified)")
-    parser.add_argument("--user", default="", help="Inbound user/email used by user-based routing rules")
-    parser.add_argument("--protocol", default="", help="Sniffed protocol used by protocol-based rules")
-    parser.add_argument("--attribute", action="append", default=[], help="Xray routing attribute key=value; repeat as needed")
-    parser.add_argument("--json", action="store_true", help="Print machine-readable JSON")
-    parser.add_argument("--no-panel-context", action="store_true", help="Do not fetch Panel selections in interactive mode")
-    parser.add_argument("--quick", action="store_true", help="Render a compact 3x-ui-style route test result")
-    parser.add_argument("--all-inbounds", action="store_true", help="With --quick, test every active Inbound separately")
+    parser = argparse.ArgumentParser(description=_operator_text(
+        "Read-only Domain Route Inspector using RemnaNode's local Xray RoutingService.TestRoute.",
+        "Проверка маршрута только для чтения через локальный Xray RoutingService.TestRoute RemnaNode."
+    ))
+    parser.add_argument("destination", nargs="?", help=_operator_text("Hostname or IP to inspect", "Домен или IP для проверки"))
+    parser.add_argument("--network", choices=("tcp", "udp"), default="tcp",
+                        help=_operator_text("Network context: TCP or UDP", "Контекст сети: TCP или UDP"))
+    parser.add_argument("--port", type=int, default=443, help=_operator_text("Destination port", "Порт назначения"))
+    parser.add_argument("--config", help=_operator_text("Explicit Xray JSON config path (read-only)", "Явный путь к JSON-конфигурации Xray (только чтение)"))
+    parser.add_argument("--inbound-tag", default="", help=_operator_text("Inbound tag in the Core routing context", "Тег Inbound в контексте маршрутизации Core"))
+    parser.add_argument("--target-ip", action="append", default=[],
+                        help=_operator_text("Resolved destination IP; repeat for multiple A/AAAA values", "IP назначения; повтори параметр для нескольких ответов A/AAAA"))
+    parser.add_argument("--source-ip", help=_operator_text("Client source IP in the routing context", "IP источника клиента в контексте маршрутизации"))
+    parser.add_argument("--source-port", type=int, default=0, help=_operator_text("Client source port (0 = unspecified)", "Порт источника клиента (0 = не задан)"))
+    parser.add_argument("--user", default="", help=_operator_text("Inbound user/email for user-based routing rules", "Пользователь/email Inbound для правил маршрутизации по пользователю"))
+    parser.add_argument("--protocol", default="", help=_operator_text("Sniffed protocol for protocol-based rules", "Определённый протокол для правил маршрутизации по протоколу"))
+    parser.add_argument("--attribute", action="append", default=[],
+                        help=_operator_text("Xray routing attribute key=value; repeat as needed", "Атрибут маршрутизации Xray в формате key=value; параметр можно повторять"))
+    parser.add_argument("--json", action="store_true", help=_operator_text("Print machine-readable JSON", "Вывести JSON для автоматической обработки"))
+    parser.add_argument("--no-panel-context", action="store_true", help=_operator_text("Do not fetch Panel selections in interactive mode", "Не запрашивать выбор Node и Config Profile в Panel"))
+    parser.add_argument("--quick", action="store_true", help=_operator_text("Render a compact 3x-ui-style route test result", "Показать краткий результат проверки маршрута в стиле 3x-ui"))
+    parser.add_argument("--all-inbounds", action="store_true", help=_operator_text("With --quick, test every active Inbound separately", "С --quick проверять каждый активный Inbound отдельно"))
     args = parser.parse_args(argv)
     if args.all_inbounds and not args.quick:
-        parser.error("--all-inbounds requires --quick")
+        parser.error(_operator_text("--all-inbounds requires --quick", "--all-inbounds требует параметр --quick"))
     try:
         interactive = not args.destination
         if interactive and not sys.stdin.isatty():
-            raise InspectorError("Destination is required in non-interactive mode")
+            raise InspectorError(_operator_text("Destination is required in non-interactive mode", "В неинтерактивном режиме требуется указать домен или IP-адрес."))
         def collect_interactive_context():
             if interactive:
-                args.destination = input("Domain or IP [e.g. 2ip.ru]: ").strip()
+                args.destination = input(_operator_text("Domain or IP [e.g. 2ip.ru]: ", "Домен или IP [например, 2ip.ru]: ")).strip()
                 args.destination, _ = normalize_target(args.destination)
                 if args.quick:
                     _interactive_port(args)
@@ -1367,7 +1454,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             for index, report in enumerate(reports, start=1):
                 if len(reports) > 1:
-                    print(f"\n========== INBOUND {index}/{len(reports)} ==========")
+                    print(_operator_text(f"\n========== INBOUND {index}/{len(reports)} ==========",
+                                         f"\n========== ВХОДЯЩИЙ {index}/{len(reports)} =========="))
                 if args.quick:
                     render_quick(report)
                 else:
@@ -1375,11 +1463,12 @@ def main(argv: list[str] | None = None) -> int:
             if args.quick and interactive and _interactive_show_details():
                 for index, report in enumerate(reports, start=1):
                     if len(reports) > 1:
-                        print(f"\n========== DETAILS {index}/{len(reports)} ==========")
+                        print(_operator_text(f"\n========== DETAILS {index}/{len(reports)} ==========",
+                                             f"\n========== ПОДРОБНОСТИ {index}/{len(reports)} =========="))
                     render(report)
         return 0
     except (InspectorError, OSError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
         return 2
 
 

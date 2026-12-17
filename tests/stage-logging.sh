@@ -47,7 +47,7 @@ run_installer() {
 run_installer
 mapfile -t logs < <(as_root find "$log_dir" -maxdepth 1 -type f -name 'run-*.log' | sort)
 [[ "${#logs[@]}" -eq 1 ]] || { echo "Expected one stage log, found ${#logs[@]}" >&2; exit 1; }
-for marker in "===== preflight =====" "MODULE_INFO_MARKER" "MODULE_STDOUT_MARKER" "MODULE_STDERR_MARKER"; do
+for marker in "===== Preflight checks =====" "MODULE_INFO_MARKER" "MODULE_STDOUT_MARKER" "MODULE_STDERR_MARKER"; do
   as_root grep -q "$marker" "${logs[0]}" || { echo "Stage log missing marker: $marker" >&2; exit 1; }
 done
 

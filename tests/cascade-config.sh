@@ -51,4 +51,47 @@ if load_values >/dev/null 2>&1; then
   exit 1
 fi
 
+# Invalid configuration and missing-file diagnostics must follow the selected UI language.
+load_config_error(){
+  local language="$1"
+  SD_ROOT="$test_root" SD_LANGUAGE="$language" ROOT="$ROOT" bash -c '
+    set -Eeuo pipefail
+    source "$ROOT/lib/common.sh"
+    source "$ROOT/lib/config.sh"
+    load_config
+  ' 2>&1 || true
+}
+
+write_ports_invalid_enabled(){
+  cat > "$test_root/config/ports.env" <<'EOF'
+SS_BRIDGE_ENABLED="yes"
+SS_BRIDGE_PORT="9999"
+EOF
+}
+write_ports_invalid_port(){
+  cat > "$test_root/config/ports.env" <<'EOF'
+SS_BRIDGE_ENABLED="0"
+SS_BRIDGE_PORT="abc"
+EOF
+}
+
+write_ports_invalid_enabled
+ru_error="$(load_config_error ru)"
+en_error="$(load_config_error en)"
+[[ "$ru_error" == *"SS_BRIDGE_ENABLED должен быть равен"* ]]
+[[ "$en_error" == *"SS_BRIDGE_ENABLED must be 0"* ]]
+
+write_ports_invalid_port
+ru_error="$(load_config_error ru)"
+en_error="$(load_config_error en)"
+[[ "$ru_error" == *"SS_BRIDGE_PORT должен быть целым числом"* ]]
+[[ "$en_error" == *"SS_BRIDGE_PORT must be an integer"* ]]
+
+write_ports 'SS_BRIDGE_ENABLED="0"'
+rm -f "$test_root/config/services.env"
+ru_error="$(load_config_error ru)"
+en_error="$(load_config_error en)"
+[[ "$ru_error" == *"Не найден файл конфигурации:"* ]]
+[[ "$en_error" == *"Missing config:"* ]]
+
 echo "Cascade bridge config tests passed."

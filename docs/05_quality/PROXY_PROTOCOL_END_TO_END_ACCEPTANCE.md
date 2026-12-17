@@ -261,3 +261,33 @@ Stop and do not proceed to public :443 cutover if any of these applies:
 - A Node redeploy after Server Guard changes the inbound or breaks traffic.
 
 Keep bootstrap :24443 until final :443 acceptance and rollback are complete.
+
+
+## 9. CI wire-level regression: HAProxy sender only
+
+The integration suite now runs the repository test `tests/haproxy-proxy-protocol-wire.py`
+against the HAProxy package installed on the Ubuntu CI runner. The package is
+not version-pinned. The test starts an isolated HAProxy process with three
+loopback frontends and temporary backends:
+
+- `send-proxy`: a strict fixture receiver parses PROXY v1 and checks the
+  original client source address/port and HAProxy frontend destination tuple;
+- `send-proxy-v2`: a strict fixture receiver parses the binary v2 preamble
+  and checks the same tuple;
+- no PROXY option: the fixture receives the application payload unchanged,
+  without a preamble.
+
+The test verifies a request/response round trip through each frontend and
+cleans up the temporary HAProxy process and sockets. It does not read or write
+the active MTProxyL configuration and does not touch any VPS.
+
+**Evidence boundary:** this regression proves that the tested HAProxy binary
+emits the expected v1/v2 wire format and that an independent strict fixture
+can parse it. It does **not** prove that the selected Xray build accepts either
+format, that MTProxyL's selected engine accepts PROXY, that the production
+WEB TLS listener handles the preamble correctly, or that VLESS/REALITY client
+traffic succeeds. Those remain separate runtime gates: P1–P4 for the actual
+Xray receiver configuration/listener, P8 for real VLESS/REALITY transport,
+and P9–P11 for fallback and client-IP preservation. Do not promote
+`proxy_protocol_compatibility` or `traffic_acceptance` to PASS from this CI
+test alone.

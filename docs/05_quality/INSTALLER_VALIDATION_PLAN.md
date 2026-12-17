@@ -2,7 +2,7 @@
 
 ## 1. Scope and evidence classes
 
-This plan describes the current installer branch `feature/remnawave-api-auth-and-fresh-install`. Keep static checks, local regression, mocked integration, PTY interaction, disposable-VM installation, two-VPS routing and live endpoint acceptance separate. CI does not prove installation on a real VPS.
+This plan describes the active installer branch `feature/mtproxyl-haproxy-nginx-inspector` (PR #18, draft). Keep static checks, local regression, mocked integration, PTY interaction, disposable-VM installation, two-VPS routing and live endpoint acceptance separate. CI does not prove installation on a real VPS.
 
 The branch-specific open work and acceptance sequence are tracked in [INSTALLER_INTEGRATION_ACCEPTANCE_BACKLOG.md](INSTALLER_INTEGRATION_ACCEPTANCE_BACKLOG.md). Existing test inventory and CI membership are in [TEST_CATALOG.md](TEST_CATALOG.md).
 
@@ -12,10 +12,11 @@ The following sequences are read from the profile definitions:
 
 | Path | Stage sequence | Optional stages | Expected result / boundary |
 |---|---|---|---|
-| Standard | `preflight → backup → system → remnawave → api → validate` | `api` | eGamesAPI combined Panel + local Node; optional shared API authentication |
-| Extended | `preflight → backup → system → remnawave → api → adapter → mtproxyl → haproxy → validate → warp-masque` | `api`, `mtproxyl`, `haproxy`, `warp-masque` | Panel + local Node and optional network/proxy integrations |
+| Standard | `preflight → backup → system → remnawave → api → validate` | `api` | eGamesAPI combined Panel + local Node; the shared API token is created during the installer hand-off or configured later |
+| Extended | `preflight → backup → system → remnawave → api → proxy-stack → validate → warp-masque` | `api`, `proxy-stack`, `warp-masque` | One optional MTProxyL + HAProxy ingress stage; requires a prepared Xray loopback inbound |
+| Extended+ | `preflight → backup → system → remnawave → api → proxy-stack → validate → routing-protection → warp-masque` | `proxy-stack`, `warp-masque` | API authorization and Routing Protection are required; Routing Protection applies Client Whitelist, Xray Server RU Guard and host-wide nftables RU Guard |
 | Cascade A / Entry | `preflight → backup → system → validate` | — | Host preparation only; no Node registration, VLESS inbound or live A→B routing |
-| Cascade B / Panel + Exit | `preflight → backup → system → remnawave → api → adapter → mtproxyl → haproxy → validate → warp-masque` | `api`, `mtproxyl`, `haproxy`, `warp-masque` | Panel + local Exit; live Shadowsocks bridge remains a separate operator workflow |
+| Cascade B / Panel + Exit | `preflight → backup → system → remnawave → api → proxy-stack → validate → warp-masque` | `api`, `proxy-stack`, `warp-masque` | Panel + local Exit; live Shadowsocks bridge remains a separate operator workflow |
 
 The combined eGamesAPI Panel + Node mode is documented by upstream as not recommended for production. The profile list is not proof of production suitability or a complete A→B cascade.
 
@@ -90,6 +91,14 @@ Stop on unexpected listener ownership, failed health checks, unknown config/sour
 
 This document is a test plan, not a test result. Record PASS/FAIL/BLOCKED/SKIPPED/NOT_RUN against the exact SHA using [ACCEPTANCE_EVIDENCE_TEMPLATE.md](ACCEPTANCE_EVIDENCE_TEMPLATE.md). A workflow run must be completed for the exact target commit before CI is marked PASS. No live VPS, disposable-VM or two-VPS acceptance is implied by this documentation update.
 
+### Latest localization verification — 2026-12-11
+
+- Exact code HEAD `c3c568eddf56ffb8948e7e322a06d9a87d08144c`.
+- Push run [#48781923755](https://github.com/brusvv/server-deployment/actions/runs/48781923755): Fast and static regressions — PASS; Integration and filesystem regressions — PASS.
+- PR run [#48781928428](https://github.com/brusvv/server-deployment/actions/runs/48781928428) was still in progress at the last status check; re-check before treating PR-triggered validation as complete.
+- Changes in this head unify ordinary confirmation input to `[y/N]` across locales and remove Cyrillic confirmation aliases from the shared confirmer and domain wizard. PTY tests assert the new suffix and old suffix absence.
+- Full string audit, dedicated destructive-flow PTY tests and fresh disposable-VM install runs in Russian and English remain NOT_RUN.
+
 
 ## Latest CI result — 06.12.2026
 
@@ -160,3 +169,235 @@ GitHub Actions run [#1047](https://github.com/brusvv/server-deployment/actions/r
 The documentation follow-up, run [#1049](https://github.com/brusvv/server-deployment/actions/runs/47627806883), passed both jobs on current documentation HEAD `b9d5e6ed4aff952daff0269bddbc821400c04f78`.
 
 CI evidence is automated/mock evidence only. The disposable Panel 3.x acceptance remains NOT_RUN, including real scope catalog compatibility, token creation and expiry read-back, Config Profile list/get/PATCH, denial of unrelated/destructive calls, live DELETE rollback and interrupted-process recovery. No disposable VM, live firewall runtime or two-node bridge acceptance is implied by these runs.
+
+## 7. Current installer localization and terminal UX work (2026-12-11)
+
+The Russian interface is being completed in phases. Do not equate menu translation with full localization of every installer-stage diagnostic.
+
+Implemented in the active branch:
+- Russian labels and explanations for Standard, Extended, Extended+, Cascade A and Cascade B profile selection and confirmation;
+- profile confirmation now displays human-readable localized stage names instead of internal stage IDs;
+- the domain wizard uses Russian role labels, HTTP → HTTPS questions, summaries, validation errors and save/backup messages;
+- all ordinary confirmations in both languages display `[y/N]`; questions remain localized, only ASCII `y`/`yes` and `n`/`no` are accepted, and Enter declines;
+- operator instructions for Xray loopback/PROXY protocol and stage messages for MTProxyL, HAProxy, SNI bootstrap, backup/restore and several preflight/API steps have Russian translations;
+- terminal highlighting uses cyan/white for headings and input prompts, green for success, yellow for optional/warning states and red for errors; `NO_COLOR` and `TERM=dumb` disable ANSI output.
+
+Remaining localization work:
+- complete a scan of all user-visible output in `modules/00–15`, `installer/manage.sh`, helpers and error/rollback branches;
+- identify any English that is an intentional upstream menu label, executable command, API endpoint, protocol field or configuration key; preserve the exact technical token and add a Russian explanation instead of translating it;
+- run Russian and English PTY scenarios for every confirmation and selection flow, asserting `[y/N]`, ASCII answer acceptance, Cyrillic-answer rejection, and Enter-as-decline;
+- verify colors in a PTY and verify plain output with `NO_COLOR=1` and `TERM=dumb`;
+- ensure persistent logs strip ANSI escape sequences and remain readable.
+
+Additional source/test work completed on 2026-12-11:
+- localized remaining raw operator output found in the Xray network-adapter and HAProxy stages;
+- added a shared cyan Readline-safe style for confirmation prompts; menu and stage-log color palettes remain centralized in their existing helpers;
+- extended `installer-confirmation-ux.py` to cover localized prompt suffixes, affirmative/negative answers, input editing, color-capable terminals, `NO_COLOR=1` and `TERM=dumb`;
+- existing `ci-fast.sh` and `ci-integration.sh` already include these PTY, domain-wizard, menu and log tests.
+
+The full string audit remains open. Raw output in helpers and less frequently used error/rollback branches still needs review; do not infer full localization from the targeted module updates.
+
+Localization verification commands:
+```bash
+bash tests/ci-fast.sh
+bash tests/ci-integration.sh
+bash tests/shellcheck.sh
+python3 tests/installer-domain-wizard.py
+python3 tests/installer-confirmation-ux.py
+python3 tests/installer-orchestration.py
+```
+
+These tests verify source/fixture/PTY behavior only. Disposable-VM installation in both languages remains a separate acceptance gate.
+
+## 7A. Additional bilingual CLI and destructive-flow checks (2026-12-11)
+
+The current fast suite includes RU/EN helper checks for SNI bootstrap manager, Route Inspector, Client Whitelist, nftables Guard, Server Xray Guard, Routing Protection provider selection, domain wizard and the Remnawave migration helper.
+
+The integration suite includes `tests/uninstall-pty.py`, which drives component removal and Server Deployment self-removal through pseudo-terminals using disposable filesystem fixtures and fake service/Docker commands. The self-removal `rm` command is intercepted by a recorder; component removal delegates only to paths proven to be within the temporary fixture root.
+
+These checks establish mocked/unit/PTY behavior only. They do not prove the full installer on a clean disposable VM, nor every third-party/API failure message. The full user-visible string audit remains open for rare helper and rollback paths.
+## 8. Current SNI loopback inbound acceptance state (2026-12-11)
+
+The operator applied the managed Config Profile change to the dedicated test profile `StealConfig` using `lib/routing/haproxy_xray_inbound.py apply`. The command reported `Applied: ACTIVE` and created a protected backup at:
+
+`/var/lib/server-deployment/remnawave/config-profile-backups/haproxy-xray-inbound-add-20261210T234922Z.json`
+
+This proves the Config Profile PATCH/read-back helper reported success. It does **not** prove the inbound is enabled on the Node, included in the applicable Internal Squads, listening on loopback or carrying client traffic.
+
+Pending manual/runtime evidence:
+1. Enable `Steal-Haproxy` under the intended test Node → Core Configuration; keep `Steal` enabled.
+2. Add `Steal-Haproxy` to the same Internal Squad(s) as `Steal`.
+3. Verify Node is Online and `ss` shows `127.0.0.1:1443` while the existing public `:443` listener remains intact.
+4. Verify 1443 is not publicly reachable and is not published by any Host/subscription.
+5. Test real client traffic through the temporary HAProxy/MTProxyL bootstrap listener with PROXY protocol enabled.
+6. Only after independent acceptance should final public TCP/443 cutover be planned. No production Host reassignment or public port cutover is approved by this status note.
+
+## 9. Current CI status
+
+The localization batch passed both CI jobs on exact code head `dc0ca6050c5baaab7760cda918743ef4e5ea6523`:
+- Fast and static regressions — PASS.
+- Integration and filesystem regressions — PASS.
+- Evidence: [GitHub Actions run 48781068668](https://github.com/brusvv/server-deployment/actions/runs/48781068668).
+
+The pass includes shell/static checks, test-manifest validation, configuration/unit regressions, installer PTY/orchestration tests, filesystem and logging regressions, eGamesAPI TTY hand-off checks, and Remnawave migration fixtures.
+
+Remaining gates: complete the full user-visible string audit; add isolated destructive component/self-removal PTY tests; run clean disposable-VM installation in Russian and English. CI does not establish a live VPS/Panel/Node runtime or traffic PASS.
+
+
+## 10. Verification and work plan update — 2026-12-11 19:52 MSK
+
+### Source changes included in current code HEAD
+- Shared Remnawave API setup/status output has RU/EN operator messages. This covers administrator authorization, API URL, requested scopes, token validation, granted scopes, credential storage and token-revocation warnings.
+- Routing source auto-update Markdown reports now use the selected locale for headings, summaries, review-required explanations, template synchronization and safety boundaries. Commit IDs, SHA-256 values, source names, paths, counters and machine status values remain literal.
+- Tests cover RU/EN helper output and generated Markdown report output.
+- WARP legacy assertions run in deterministic EN locale; explicit RU assertions remain in place.
+- Ordinary confirmations use `[y/N]` in both locales, accept ASCII `y/yes` and `n/no`, and treat Enter as decline. Cyrillic aliases are not accepted.
+
+### Latest CI evidence
+- Code HEAD: `39ad54fd31f4d123f2c40f2eb26f7e8cd9fa5dfd`.
+- Integration and filesystem: PASS.
+- Fast and static: previous attempt was cancelled. A targeted rerun of the cancelled Fast/static job was requested; its conclusion must be recorded after GitHub Actions finishes.
+- Do not infer a full CI PASS from the Integration result alone.
+
+### Remaining work and acceptance gates
+1. Complete line-by-line user-visible string audit across `modules/00–15`, `installer/`, `lib/`, `checks/` and `scripts/`; prioritize direct CLI output, rollback paths and API failure handling.
+2. Keep technical identifiers, config keys, commands, protocol names, API scopes and typed safety phrases unchanged; localize their operator-facing explanation.
+3. Review the uninstall PTY job log and preserve evidence for component removal and self-removal in isolated fixtures.
+4. Run fast/static and integration/filesystem on the same exact HEAD; both must PASS before calling the source batch CI-verified.
+5. Run clean disposable-VM lifecycle acceptance in Russian and English, including install, manage, update, backup/restore and uninstall.
+6. Verify terminal colors in a PTY and plain output under `NO_COLOR=1` and `TERM=dumb`; verify persisted logs are ANSI-free.
+7. For SNI loopback inbound, independently verify Node heartbeat, absence of external reachability/public Host exposure for 1443, and real temporary HAProxy/MTProxyL traffic with PROXY protocol.
+8. Keep existing public Host and `:443` unchanged until the above runtime checks pass and a separate cutover is explicitly approved.
+
+### Runtime facts that are confirmed vs not confirmed
+Confirmed by operator evidence: managed Config Profile apply reported ACTIVE; the operator enabled the inbound on the intended Node and Internal Squad(s); the supplied `ss` output showed `127.0.0.1:1443` and existing `*:443` listeners under the same Xray process.
+Not independently confirmed: Panel Node heartbeat, Squad membership via API read-back, external inaccessibility of 1443, absence from Host/subscription, and end-to-end client traffic. No public cutover has occurred.
+
+
+## Verification update — 2026-12-12
+
+### Exact CI checkpoint
+
+- PR #18 starting HEAD: `3fb407dfbe63953de957ff4022c79c3d0181892b`.
+- Run [#48897923994](https://github.com/brusvv/server-deployment/actions/runs/48897923994): Integration/filesystem — PASS; Fast/static — CANCELLED during its suite step, so overall CI is not green.
+- Run [#48897923966](https://github.com/brusvv/server-deployment/actions/runs/48897923966): Remnawave user migration fixtures — PASS.
+- The Integration log explicitly confirms the uninstall PTY suite passed, along with RU/EN install CLI PTY, MTProxyL runtime inspector, WEB read-only preflight and offline renderer regressions.
+
+### Localization progress
+
+- EN/RU installer dictionaries: 223 keys each, no missing keys or duplicates.
+- Localized the remaining direct operator-owned output in the MTProxyL runtime inspector and offline WEB renderer; expanded RU assertions for both normal and blocked/error paths.
+- Technical identifiers, API fields, ports, paths, hashes and raw third-party diagnostics are intentionally preserved.
+- Full source audit across `modules/00–15`, `installer/`, `lib/`, `checks/` and `scripts/` remains open; rare rollback and external-command failure branches still need review.
+
+### Remaining work and gates
+
+1. Run Fast/static and Integration/filesystem on the same final PR HEAD; both must PASS.
+2. Finish the exhaustive source-level localization scan and add focused RU/EN assertions for remaining direct CLI/helper paths.
+3. Repeat uninstall PTY safety checks on a clean disposable VM.
+4. Perform clean disposable-VM install/manage/update/backup/restore/uninstall in Russian and English.
+5. For SNI, independently verify Node heartbeat, Squad read-back, :1443 external inaccessibility, Host/subscription exposure and real traffic through HAProxy/MTProxyL + PROXY.
+6. Do not change the public Host or TCP/443 until those checks pass and a separate cutover is approved.
+
+### Confirmed runtime facts
+
+The operator-provided socket output showed `127.0.0.1:1443` and `*:443` listening under the same Xray process. The operator also confirmed `Steal-Haproxy` is in the same Internal Squads as `Steal`. Node heartbeat, external isolation, subscription/Host exposure and real client traffic are not independently verified.
+
+
+## Follow-up verification plan — 2026-12-12
+
+- Domain Route Inspector: verify both quick and full Russian terminal reports, including route explanations, DNS context, missing-context warnings, inbound/source labels and blocked Core diagnostics. Keep JSON values and status identifiers unchanged.
+- SNI bootstrap manager: verify `ru_RU` regional locale, safe localized handling of configuration/status errors and unchanged English help.
+- CI workflow: verify the new concurrency policy does not cancel the active PR run when a newer commit is queued. A PASS still requires both jobs on the same exact HEAD.
+- The exhaustive user-visible string audit remains open for rare rollback/helper branches and raw third-party diagnostics. Preserve raw upstream error detail where it is useful, but provide a localized operator-facing context.
+
+
+## Additional MTProxyL diagnostic localization — 2026-12-12
+
+- Added RU/EN output and help checks for the MTProxyL WEB + Selfmask readiness inspector and the pinned WEB preflight, including a blocker test for the native shared-WEB `PROXY_PORT=443` prerequisite.
+- Regional locale values such as `ru_RU` are now covered by the focused tests.
+- These are mocked read-only checks. They do not enable WEB, change Telemt settings, reload HAProxy or alter public listeners.
+- Continue the exhaustive string audit for the remaining direct diagnostics and rare helper/rollback paths. Full localization is not yet accepted.
+
+
+### MTProxyL report-detail assertions — 2026-12-12
+
+- The WEB preflight regression now checks localized Telemt handover state, TCP socket count, Xray listener preservation, private listener reservation and the staged `PROXY_PORT` blocker. Technical identifiers and runtime values remain unchanged.
+- This is read-only mocked acceptance. It does not execute WEB enable, mutate Telemt settings, reload HAProxy or change listeners.
+
+
+### HAProxy helper localization — 2026-12-12
+
+- Added Fast/static RU/EN/ru_RU tests for both the managed HAProxy candidate generator and SNI bootstrap candidate helper. Tests use temporary configs/paths only; they do not call systemd, mutate active config or reload HAProxy.
+- Retain the existing disposable-VM gate for real stage acceptance and rollback. Source-level localization and fixture tests are not runtime acceptance.
+
+
+### HAProxy helper and uninstall prompt regressions — 2026-12-12
+
+- Added fast RU/EN/ru_RU CLI checks for the HAProxy candidate generator and SNI bootstrap config helper, using temporary source/target paths only.
+- Tightened uninstall PTY assertions so the destructive component-removal prompt and cancellation text must match the selected language. Existing fake-command and temporary-path safety boundaries remain in place.
+- These checks do not replace clean disposable-VM install or uninstall acceptance.
+
+
+### HAProxy helper fallback errors — 2026-12-12
+
+- Added RU/EN fallback diagnostics for otherwise-unmapped OS/filesystem/encoding exceptions from the HAProxy config and SNI bootstrap helper CLIs. Raw cause text is preserved after a localized operator explanation.
+- Fast/static regression now covers these generic exception paths using temporary missing/corrupt fixture files. No active config, service or firewall is modified.
+
+## Verification update — 2026-12-12 (PR #18 HEAD 2f44182)
+
+### CI
+
+- Current exact HEAD: `2f44182a40664fa345241fc6cb8f697327cc4c09`.
+- PR #18 is still open, Draft and mergeable.
+- Shell checks PR run [#48964364606](https://github.com/brusvv/server-deployment/actions/runs/48964364606): Fast/static and Integration/filesystem are running; final PASS is not yet established.
+- Remnawave user migration fixtures [#48964364556](https://github.com/brusvv/server-deployment/actions/runs/48964364556): PASS.
+- An earlier Fast/static run failed because the MTProxyL readiness checker referenced an undefined `_localized_label()`; the missing helper has been added without changing the existing validation logic. The exact current HEAD must still pass both principal jobs.
+
+### Source and tests in this update
+
+- Fixed RU label rendering in the MTProxyL readiness checker, including dynamic syntax labels, SNI membership, duplicate domains and loopback bind details.
+- Normalized Russian locale handling in the cascade and Remnawave container audit helpers, and translated the remaining route-section label.
+- Added localized operator context to unexpected MTProxyL WEB preflight and offline-renderer errors while retaining the original external diagnostic.
+- Localized the runtime-inspector error for missing/non-regular `settings.conf`.
+- Added targeted regression coverage for those paths and for `ru_RU`.
+- The English/Russian installer dictionaries still have 223 unique keys each, with no missing keys or duplicates.
+
+### Remaining acceptance
+
+1. Confirm both primary CI jobs pass on the same exact current HEAD.
+2. Finish the exhaustive string and exception-path audit across modules, installer, libraries and helper scripts.
+3. Re-run destructive PTY tests on a disposable VM and complete RU/EN fresh-VM lifecycle acceptance.
+4. Verify Node heartbeat, Squad membership by read-back, external isolation of :1443, and real temporary HAProxy/MTProxyL client traffic using PROXY protocol.
+5. Keep public Host and :443 unchanged until those checks pass and a separate cutover is approved.
+
+No VPS, Panel, firewall, service or public-port changes were made.
+
+## Verification update — 2026-12-12 (regional locale and HAProxy confirmation)
+
+### Current source and CI
+
+- Source checkpoint: `1855ce5ca44fe9a1f1fd0416edd8d0c7cfa62ef9`.
+- PR #18 remains open, Draft and mergeable.
+- Shell checks PR run [#48966820471](https://github.com/brusvv/server-deployment/actions/runs/48966820471) is queued; Fast/static and Integration/filesystem are not yet PASS on this checkpoint.
+- Remnawave migration fixtures [#48966820398](https://github.com/brusvv/server-deployment/actions/runs/48966820398) passed on this exact checkpoint.
+- Earlier Integration attempts explicitly passed the destructive uninstall PTY suite but stopped later on test-fixture defects. The current branch contains corrections for regional prompt expectations and management-menu PTY newline handling; revalidation is pending.
+
+### Changes in this update
+
+- Normalized Russian locale handling across installer bootstrap and saved-language paths, menu loading, modules, shared shell messages, Remnawave helpers, routing/protection CLI helpers, Xray inbound management, cascade/container/MTProxyL diagnostics and pinned MTProxyL wrapper.
+- eGamesAPI receives only its supported `ru` language key even when Server Deployment is launched with a regional value such as `ru_RU`.
+- HAProxy confirmation now displays `[y/N]` in every language and accepts only ASCII `y/yes`. Added isolated PTY regression coverage for acceptance/decline and Cyrillic-answer rejection.
+- Added/extended regional-locale tests in installation bootstrap, domain wizard, management menu, Remnawave/eGamesAPI helpers, Xray inbound, MTProxyL wrapper and uninstall paths.
+- The test manifest and Integration runner include the new HAProxy confirmation PTY test. Shell-only and PTY tests do not replace a disposable-VM install or live runtime acceptance.
+
+### Remaining gates
+
+1. Confirm Fast/static and Integration/filesystem both pass on the same exact current HEAD.
+2. Finish rare exception/rollback string audit and inspect the resulting logs for ANSI-free persistence.
+3. Complete RU/EN fresh disposable-VM lifecycle acceptance.
+4. Verify Node heartbeat, Squad membership by read-back, :1443 external isolation and Host/subscription exposure.
+5. Exercise temporary HAProxy/MTProxyL PROXY sender/receiver agreement and real client traffic only on the approved test path.
+6. Keep public Host and :443 unchanged until those checks pass and a separate cutover is authorized.
+
+No production VPS, Remnawave profile/Host, firewall, service or public port was changed.

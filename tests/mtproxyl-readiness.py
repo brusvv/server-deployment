@@ -2,6 +2,7 @@
 """Readiness-contract tests for MTProxyL WEB + Selfmask HAProxy."""
 from __future__ import annotations
 
+import os
 import pathlib
 import subprocess
 import sys
@@ -47,7 +48,7 @@ UNTRUSTED_VALUE='$(touch SHOULD_NOT_EXIST)'
 """
 
 
-def run(settings: pathlib.Path, config: pathlib.Path, *overrides: str):
+def run(settings: pathlib.Path, config: pathlib.Path, *overrides: str, extra_env=None):
     args = [
         sys.executable, str(CHECKER),
         "--settings", str(settings),
@@ -61,7 +62,10 @@ def run(settings: pathlib.Path, config: pathlib.Path, *overrides: str):
         "--selfsteal-domain", "node.example.org",
     ]
     args.extend(overrides)
-    return subprocess.run(args, text=True, capture_output=True, check=False)
+    env = os.environ.copy()
+    if extra_env:
+        env.update(extra_env)
+    return subprocess.run(args, text=True, capture_output=True, check=False, env=env)
 
 
 def main() -> None:
@@ -77,6 +81,33 @@ def main() -> None:
         assert "readiness: READY" in valid.stdout
         assert "WEB / Selfmask separation" in valid.stdout
         assert not (root / "SHOULD_NOT_EXIST").exists()
+
+        russian = run(settings, config, extra_env={"SD_LANGUAGE": "ru"})
+        assert russian.returncode == 0, russian.stdout + russian.stderr
+        assert "Проверка готовности MTProxyL WEB + Selfmask HAProxy: ГОТОВО" in russian.stdout
+        assert "Разделение WEB и Selfmask" in russian.stdout
+        assert "Синтаксис PANEL_DOMAIN" in russian.stdout
+        assert "Синтаксис SUBSCRIPTION_DOMAIN" in russian.stdout
+        assert "Синтаксис SELFSTEAL_DOMAIN (Node)" in russian.stdout
+        assert "mtproxyl_public направляет cdn.example.org" in russian.stdout
+        assert "frontend mtproxyl_selfmask должен иметь ровно одну привязку" in russian.stdout
+        assert "frontend mtproxyl_selfmask has exactly one bind" not in russian.stdout
+        assert "[PASS]" in russian.stdout
+        help_env = os.environ.copy()
+        help_env["SD_LANGUAGE"] = "ru_RU"
+        help_ru = subprocess.run(
+            [sys.executable, str(CHECKER), "--help"],
+            text=True, capture_output=True, check=False, env=help_env,
+        )
+        assert help_ru.returncode == 0, help_ru.stderr
+        assert "Проверка готовности схемы MTProxyL WEB + Selfmask" in help_ru.stdout
+        assert "Путь к settings.conf MTProxyL" in help_ru.stdout
+
+        settings.write_text(SETTINGS.replace("FRONT_SERVER='haproxy'", "FRONT_SERVER='nginx'"), encoding="utf-8")
+        bad_setting_ru = run(settings, config, extra_env={"SD_LANGUAGE": "ru"})
+        assert bad_setting_ru.returncode == 1
+        assert "ожидалось 'haproxy', обнаружено 'nginx'" in bad_setting_ru.stdout
+        settings.write_text(SETTINGS, encoding="utf-8")
 
         # The upstream WEB domain may be derived from the Selfmask domain,
         # but a saved explicit value must agree with domains.env.
@@ -156,6 +187,19 @@ def main() -> None:
         result = run(linked, config)
         assert result.returncode == 1
         assert "not a regular non-symlink file" in result.stdout
+        localized_link_error = run(linked, config, extra_env={"SD_LANGUAGE": "ru"})
+        assert localized_link_error.returncode == 1
+        assert "ожидался обычный файл без symlink" in localized_link_error.stdout
+
+        # Duplicate SNI entries must produce an operator-facing Russian detail.
+        duplicate_sni = run(
+            settings, config, "--remnawave-sni-domains",
+            "panel.example.org sub.example.org node.example.org panel.example.org",
+            extra_env={"SD_LANGUAGE": "ru"},
+        )
+        assert duplicate_sni.returncode == 1
+        assert "домен повторяется: panel.example.org" in duplicate_sni.stdout
+        assert "duplicate domain" not in duplicate_sni.stdout
 
     print("MTProxyL WEB + Selfmask readiness regressions passed.")
 

@@ -22,6 +22,8 @@ def prepare(tmp):
     (root / "modules").mkdir()
     (root / "bin").mkdir()
     shutil.copy(ROOT / "lib" / "egamesapi-prefill.py", root / "lib" / "egamesapi-prefill.py")
+    shutil.copy(ROOT / "lib" / "remnawave_api.py", root / "lib" / "remnawave_api.py")
+    shutil.copy(ROOT / "lib" / "remnanode-secret.py", root / "lib" / "remnanode-secret.py")
     (root / "lib" / "common.sh").write_text("""#!/usr/bin/env bash
 set -Eeuo pipefail
 require_root() { :; }
@@ -29,6 +31,10 @@ die() { printf 'ERROR: %s\\n' "$*" >&2; exit 1; }
 warn() { printf 'WARN: %s\\n' "$*" >&2; }
 info() { printf 'INFO: %s\\n' "$*" >&2; }
 err() { printf 'ERROR: %s\\n' "$*" >&2; }
+sd_msg() {
+  local en="$1" ru="$2"
+  if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
+}
 _ui_color() { printf '%s' "$2"; }
 _ui_heading() { printf 'HEADING: %s\\n' "$*"; }
 _ui_step() { shift; printf 'STEP: %s\\n' "$*"; }
@@ -56,7 +62,7 @@ printf '%s\\n' "$*" >> "$GIT_CALL_LOG"
 work="$2"; shift 2
 case "$1" in
  init)
-  mkdir -p "$work/src/caddy" "$work/src/nginx"
+  mkdir -p "$work/src/caddy" "$work/src/nginx" "$work/src/api"
   cat > "$work/install_remnawave.sh" <<'INSTALLER'
 #!/bin/bash
 SCRIPT_VERSION="3.8.4"
@@ -72,12 +78,20 @@ printf 'EGAMESAPI_HANDOFF_TTY_MARKER\\n'
 if [[ -t 1 ]]; then printf 'tty' > "$HANDOFF_RESULT"; else printf 'not-tty' > "$HANDOFF_RESULT"; fi
 exit "${FAKE_INSTALLER_EXIT:-0}"
 INSTALLER
+  cat > "$work/src/api/remnawave_api.sh" <<'API'
+get_public_key() {
+    sed -i "s|SECRET_KEY=\\\"PUBLIC KEY FROM REMNAWAVE-PANEL\\\"|SECRET_KEY=\\\"$pubkey\\\"|g" "$target_dir/docker-compose.yml"
+}
+API
   for backend in caddy nginx; do
    cat > "$work/src/$backend/install_panel_node.sh" <<'MODULE'
 install_panel_node() {
+    local domain_url="127.0.0.1:3000" token="admin.jwt" target_dir="/opt/remnawave"
     reading "Panel domain" PANEL_DOMAIN
     reading "Subscription domain" SUB_DOMAIN
     reading "Node domain" SELFSTEAL_DOMAIN
+    # Create API token for subscription page
+    create_api_token "$domain_url" "$token" "$target_dir"
 }
 MODULE
   done
@@ -161,7 +175,7 @@ def main():
         env["FAKE_INSTALLER_EXIT"] = "37"
         failed_status, failed_output = run_pty(module, env)
         assert failed_status == 37, failed_output
-        assert "failed with exit code 37" in failed_output, failed_output
+        assert "завершился с кодом 37" in failed_output, failed_output
         assert not checks_log.exists(), "post-install audits ran after the external installer failed"
         result_file.unlink()
 
@@ -185,7 +199,7 @@ def main():
             check=False, start_new_session=True
         )
         assert no_tty.returncode != 0, no_tty.stdout + no_tty.stderr
-        assert "requires a controlling TTY" in no_tty.stderr, no_tty.stderr
+        assert "требуется управляющий терминал" in no_tty.stderr, no_tty.stderr
         assert not result_file.exists(), "eGamesAPI installer ran without a controlling TTY"
 
     print("eGamesAPI TTY hand-off behavioral tests passed.")

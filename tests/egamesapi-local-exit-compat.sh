@@ -18,6 +18,20 @@ sr_setup() {
 EOF
 cp "$module" "$tmp/original.sh"
 
+# The direct compatibility patcher CLI must localize help and read-only output.
+ru_help="$(SD_LANGUAGE=ru python3 "$ROOT/checks/egamesapi-local-exit-compat.py" --help)"
+ru_regional_help="$(SD_LANGUAGE=ru_RU python3 "$ROOT/checks/egamesapi-local-exit-compat.py" --help)"
+en_help="$(SD_LANGUAGE=en python3 "$ROOT/checks/egamesapi-local-exit-compat.py" --help)"
+grep -Fq 'Применить узкий fail-closed патч совместимости Panel + local-Exit' <<<"$ru_help"
+grep -Fq 'Применить узкий fail-closed патч совместимости Panel + local-Exit' <<<"$ru_regional_help"
+grep -Fq 'Apply a narrow, fail-closed eGamesAPI Panel + local-Exit' <<<"$en_help"
+ru_check="$(SD_LANGUAGE=ru python3 "$ROOT/checks/egamesapi-local-exit-compat.py" --check "$module")"
+grep -Fq 'ГОТОВО: найден точный same-box guard' <<<"$ru_check"
+grep -Fq 'ТОЛЬКО ПРОВЕРКА' <<<"$ru_check"
+en_check="$(SD_LANGUAGE=en python3 "$ROOT/checks/egamesapi-local-exit-compat.py" --check "$module")"
+grep -Fq 'OK: exact eGamesAPI same-box guard found.' <<<"$en_check"
+grep -Fq 'CHECK ONLY' <<<"$en_check"
+
 python3 "$ROOT/checks/egamesapi-local-exit-compat.py" --check "$module" >/dev/null
 cmp -s "$tmp/original.sh" "$module"
 

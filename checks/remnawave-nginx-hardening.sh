@@ -5,28 +5,38 @@ ACTION="${1:-}"
 CONFIG_FILE="/opt/remnawave/nginx.conf"
 CONTAINER="remnawave-nginx"
 
-usage() {
-  echo "Usage: $0 --check|--apply [--config FILE] [--container NAME]"
+_nginx_msg() {
+  local english="$1" russian="$2"
+  if [[ "${SD_LANGUAGE:-ru}" == "ru" ]]; then printf '%s' "$russian"; else printf '%s' "$english"; fi
 }
 
-die() { echo "ERROR: $*" >&2; exit 1; }
-info() { echo "INFO: $*"; }
+usage() {
+  printf '%s\n' "$(_nginx_msg "Usage: $0 --check|--apply [--config FILE] [--container NAME]" "Использование: $0 --check|--apply [--config ФАЙЛ] [--container ИМЯ_КОНТЕЙНЕРА]")"
+}
+
+die() {
+  printf '%s\n' "$(_nginx_msg "$1" "$2")" >&2
+  exit 1
+}
+info() {
+  printf '%s\n' "$(_nginx_msg "$1" "$2")"
+}
 
 [[ "$ACTION" == "--check" || "$ACTION" == "--apply" ]] || { usage >&2; exit 2; }
 shift
 while (($#)); do
   case "$1" in
-    --config) shift; (($#)) || die "--config needs a path"; CONFIG_FILE="$1" ;;
-    --container) shift; (($#)) || die "--container needs a name"; CONTAINER="$1" ;;
+    --config) shift; (($#)) || die "--config needs a path" "Для --config необходимо указать путь."; CONFIG_FILE="$1" ;;
+    --container) shift; (($#)) || die "--container needs a name" "Для --container необходимо указать имя контейнера."; CONTAINER="$1" ;;
     -h|--help) usage; exit 0 ;;
-    *) die "Unknown argument: $1" ;;
+    *) die "Unknown argument: $1" "Неизвестный аргумент: $1" ;;
   esac
   shift
 done
 
-[[ -f "$CONFIG_FILE" && ! -L "$CONFIG_FILE" ]] || die "Expected a regular, non-symlink Nginx config: $CONFIG_FILE"
-command -v docker >/dev/null 2>&1 || die "Docker CLI is required."
-docker ps --format '{{.Names}}' | grep -Fxq "$CONTAINER" || die "Nginx container '$CONTAINER' is not running."
+[[ -f "$CONFIG_FILE" && ! -L "$CONFIG_FILE" ]] || die "Expected a regular, non-symlink Nginx config: $CONFIG_FILE" "Ожидается обычный файл конфигурации Nginx без symlink: $CONFIG_FILE"
+command -v docker >/dev/null 2>&1 || die "Docker CLI is required." "Требуется Docker CLI."
+docker ps --format '{{.Names}}' | grep -Fxq "$CONTAINER" || die "Nginx container '$CONTAINER' is not running." "Контейнер Nginx '$CONTAINER' не запущен."
 
 # Determine whether the directive is already set at the snippet's top level.
 # Nested server-level overrides are not a substitute for the global http-context setting.
@@ -95,10 +105,10 @@ print(top_level, invalid)
 PY
 )
 if (( invalid > 0 )); then
-  die "A non-off server_tokens directive exists in $CONFIG_FILE; review the config manually."
+  die "A non-off server_tokens directive exists in $CONFIG_FILE; review the config manually." "В $CONFIG_FILE найдена директива server_tokens со значением, отличным от off; проверь конфигурацию вручную."
 fi
 if (( top_level > 1 )); then
-  die "Multiple top-level server_tokens directives found in $CONFIG_FILE; refusing an ambiguous edit."
+  die "Multiple top-level server_tokens directives found in $CONFIG_FILE; refusing an ambiguous edit." "В $CONFIG_FILE найдено несколько директив server_tokens верхнего уровня; неоднозначное изменение запрещено."
 fi
 if (( top_level == 1 )); then
   configured=1
@@ -107,15 +117,15 @@ else
 fi
 
 if [[ "$ACTION" == "--check" ]]; then
-  (( configured == 1 )) || die "server_tokens off; is missing from $CONFIG_FILE."
+  (( configured == 1 )) || die "server_tokens off; is missing from $CONFIG_FILE." "В $CONFIG_FILE отсутствует директива server_tokens off;."
   docker exec "$CONTAINER" nginx -t
-  info "server_tokens off; is present and Nginx configuration is valid."
+  info "server_tokens off; is present and Nginx configuration is valid." "Директива server_tokens off; присутствует, конфигурация Nginx корректна."
   exit 0
 fi
 
 if (( configured == 1 )); then
   docker exec "$CONTAINER" nginx -t
-  info "server_tokens off; is already present; no file change or reload was needed."
+  info "server_tokens off; is already present; no file change or reload was needed." "Директива server_tokens off; уже присутствует; файл не изменялся, перезагрузка не потребовалась."
   exit 0
 fi
 
@@ -135,14 +145,14 @@ tmp=""
 if ! docker exec "$CONTAINER" nginx -t; then
   cp -a -- "$backup" "$CONFIG_FILE"
   docker exec "$CONTAINER" nginx -t || true
-  die "Nginx validation failed; original config restored from $backup."
+  die "Nginx validation failed; original config restored from $backup." "Проверка Nginx не пройдена; исходная конфигурация восстановлена из $backup."
 fi
 
 if ! docker exec "$CONTAINER" nginx -s reload; then
   cp -a -- "$backup" "$CONFIG_FILE"
   docker exec "$CONTAINER" nginx -t || true
   docker exec "$CONTAINER" nginx -s reload || true
-  die "Nginx reload failed; original config restored from $backup."
+  die "Nginx reload failed; original config restored from $backup." "Не удалось перезагрузить Nginx; исходная конфигурация восстановлена из $backup."
 fi
 
-info "Applied server_tokens off; backup: $backup"
+info "Applied server_tokens off; backup: $backup" "Директива server_tokens off; добавлена. Резервная копия: $backup"

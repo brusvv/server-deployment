@@ -1,0 +1,1472 @@
+{
+  "schema_version": 1,
+  "description": "Allow-listed management action metadata. Implementations live in installer/management-actions.sh; this registry defines stable IDs and entrypoint contracts.",
+  "actions": [
+    {
+      "id": "system.validate",
+      "domain": "system",
+      "kind": "preflight",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "preflight",
+          "config"
+        ],
+        "aliases": []
+      },
+      "tui": {
+        "screen": "manage_diagnostics_menu",
+        "translation_key": "manage_validate",
+        "purpose": "Run the existing read-only installer configuration preflight"
+      },
+      "adapter": {
+        "type": "shell_command",
+        "path": "install.sh",
+        "argv": [
+          "--check"
+        ],
+        "output": "human"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "system.overview.inspect",
+      "domain": "system",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "status",
+          "--json"
+        ],
+        "aliases": []
+      },
+      "tui": {
+        "screen": "manage_overview_screen",
+        "translation_key": "manage_overview",
+        "purpose": "Read-only host and deployment overview snapshot"
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/system_overview.py",
+        "argv": [
+          "--json"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "routing.status.inspect",
+      "domain": "routing",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "status",
+          "--json"
+        ],
+        "aliases": []
+      },
+      "tui": {
+        "screen": "manage_routing_menu",
+        "translation_key": "manage_routing_status",
+        "purpose": "Read-only routing and protection status snapshot"
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/protection_manager.py",
+        "argv": [
+          "status"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "routing.sources.list",
+      "domain": "routing",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "sources"
+        ],
+        "aliases": [
+          "--json"
+        ]
+      },
+      "tui": {
+        "screen": "manage_domain_source_settings_menu",
+        "translation_key": "manage_routing_sources_show",
+        "purpose": "Read-only active routing domain-source provider and selection summary"
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/protection_manager.py",
+        "argv": [
+          "sources-show"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "routing.sourceupdates.inspect",
+      "domain": "routing",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "updates",
+          "status"
+        ],
+        "aliases": [
+          "--json"
+        ]
+      },
+      "tui": {
+        "screen": "manage_source_updates_menu",
+        "translation_key": "manage_routing_auto_status",
+        "purpose": "Read-only scheduled routing source-update state"
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/source_auto_update.py",
+        "argv": [
+          "status"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "haproxy.bootstrap.inspect",
+      "domain": "ingress.haproxy",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "ingress",
+          "haproxy-bootstrap",
+          "status"
+        ],
+        "aliases": [
+          "--json"
+        ]
+      },
+      "tui": {
+        "screen": "manage_haproxy_bootstrap_menu",
+        "translation_key": "manage_haproxy_bootstrap_status",
+        "purpose": "Inspect managed SNI bootstrap lifecycle and listener state"
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/haproxy_bootstrap_manager.py",
+        "argv": [
+          "status"
+        ],
+        "output": "human_or_json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "mtproxyl.runtime.inspect",
+      "domain": "ingress.mtproxyl",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "ingress",
+          "mtproxyl",
+          "inspect"
+        ],
+        "aliases": [
+          "--json"
+        ]
+      },
+      "tui": {
+        "screen": "manage_network_services_menu",
+        "translation_key": "manage_mtproxyl_runtime",
+        "purpose": "Inspect MTProxyL and HAProxy runtime topology"
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "checks/mtproxyl-runtime-inspect.py",
+        "argv": [],
+        "output": "human_or_json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "routing.domain.inspect.quick",
+      "domain": "routing",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "inspect"
+        ],
+        "aliases": []
+      },
+      "arguments": [
+        {
+          "name": "all_inbounds",
+          "flag": "--all-inbounds",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "tui": {
+        "screen": "manage_quick_checks_menu",
+        "translation_key": "manage_quick_route",
+        "purpose": "Run a read-only quick domain route inspection"
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/domain_route_inspector.py",
+        "argv": [
+          "--quick"
+        ],
+        "output": "human"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "ingress.providers.inspect",
+      "domain": "ingress",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli"
+      ],
+      "cli": {
+        "argv": [
+          "ingress",
+          "providers",
+          "inspect"
+        ],
+        "aliases": []
+      },
+      "arguments": [
+        {
+          "name": "runtime_report",
+          "flag": "--runtime-report",
+          "type": "path",
+          "required": false,
+          "value_required": true
+        },
+        {
+          "name": "json",
+          "flag": "--json",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "adapter": {
+        "type": "python_cli",
+        "path": "checks/ingress-provider-discover.py",
+        "argv": [
+          "--services-env",
+          "config/services.env"
+        ],
+        "output": "human_or_json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "routing.domain.inspect.full",
+      "domain": "routing",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "diagnostics"
+        ],
+        "aliases": []
+      },
+      "arguments": [],
+      "tui": {
+        "screen": "manage_route_diagnostics_menu",
+        "translation_key": "manage_domain_route",
+        "purpose": "Run the full read-only domain route diagnostics report"
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/domain_route_inspector.py",
+        "argv": [],
+        "output": "human"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "protection.xrayserverguard.inspect",
+      "domain": "protection",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "protection",
+          "xray-server-guard",
+          "inspect"
+        ],
+        "aliases": []
+      },
+      "arguments": [
+        {
+          "name": "profile_name",
+          "flag": "--profile-name",
+          "type": "string",
+          "required": true,
+          "value_required": true
+        }
+      ],
+      "tui": {
+        "screen": "manage_xray_server_guard_menu",
+        "translation_key": "manage_routing_server_guard_inspect",
+        "purpose": "Inspect the selected Remnawave Config Profile and Server RU Guard state."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/server_guard.py",
+        "argv": [
+          "inspect",
+          "--profile-name",
+          "${profile_name}"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "protection.xrayserverguard.preview",
+      "domain": "protection",
+      "kind": "preview",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "protection",
+          "xray-server-guard",
+          "preview"
+        ],
+        "aliases": []
+      },
+      "arguments": [
+        {
+          "name": "profile_name",
+          "flag": "--profile-name",
+          "type": "string",
+          "required": true,
+          "value_required": true
+        }
+      ],
+      "tui": {
+        "screen": "manage_xray_server_guard_menu",
+        "translation_key": "manage_routing_server_guard_preview",
+        "purpose": "Build a read-only Server RU Guard plan for the selected Config Profile."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/server_guard.py",
+        "argv": [
+          "preview",
+          "--profile-name",
+          "${profile_name}"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "protection.xrayserverguard.rollbackpreview",
+      "domain": "protection",
+      "kind": "preview",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "protection",
+          "xray-server-guard",
+          "rollback-preview"
+        ],
+        "aliases": []
+      },
+      "arguments": [
+        {
+          "name": "profile_name",
+          "flag": "--profile-name",
+          "type": "string",
+          "required": true,
+          "value_required": true
+        },
+        {
+          "name": "backup",
+          "flag": "--backup",
+          "type": "path",
+          "required": false,
+          "value_required": true
+        }
+      ],
+      "tui": {
+        "screen": "manage_xray_server_guard_menu",
+        "translation_key": "manage_routing_server_guard_rollback_preview",
+        "purpose": "Preview restoring the selected Config Profile from a validated pre-Guard backup."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/server_guard.py",
+        "argv": [
+          "rollback-preview",
+          "--profile-name",
+          "${profile_name}"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "protection.xrayserverguard.backups.list",
+      "domain": "protection",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "protection",
+          "xray-server-guard",
+          "backups"
+        ],
+        "aliases": []
+      },
+      "arguments": [
+        {
+          "name": "profile_name",
+          "flag": "--profile-name",
+          "type": "string",
+          "required": true,
+          "value_required": true
+        }
+      ],
+      "tui": {
+        "screen": "manage_xray_server_guard_menu",
+        "translation_key": "manage_routing_server_guard_backups",
+        "purpose": "List validated local backups for the selected Server RU Guard Config Profile."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/server_guard.py",
+        "argv": [
+          "list-backups",
+          "--profile-name",
+          "${profile_name}"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "protection.xrayserverguard.allowlist.inspect",
+      "domain": "protection",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "protection",
+          "xray-server-guard",
+          "allowlist-status"
+        ],
+        "aliases": []
+      },
+      "arguments": [],
+      "tui": {
+        "screen": "manage_xray_server_guard_menu",
+        "translation_key": "manage_routing_server_guard_allowlist_status",
+        "purpose": "Inspect manually curated Server RU Guard allowlist entries and DNS coverage."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/server_guard.py",
+        "argv": [
+          "allowlist-status"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "protection.nftablesguard.preview",
+      "domain": "protection",
+      "kind": "preview",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "protection",
+          "nftables-guard",
+          "preview"
+        ],
+        "aliases": []
+      },
+      "arguments": [],
+      "tui": {
+        "screen": "manage_nftables_guard_menu",
+        "translation_key": "manage_routing_nft_guard_preview",
+        "purpose": "Preview the host-wide nftables RU Guard rules and managed files without applying changes."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/protection_manager.py",
+        "argv": [
+          "nftables-guard-preview"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "routing.clientwhitelist.inspect",
+      "domain": "routing",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "protection",
+          "client-whitelist",
+          "status"
+        ],
+        "aliases": []
+      },
+      "arguments": [],
+      "tui": {
+        "screen": "manage_client_whitelist_menu",
+        "translation_key": "manage_client_whitelist_status",
+        "purpose": "Inspect the reversible Client Whitelist lifecycle state without reading or changing Panel templates."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/client_protection.py",
+        "argv": [
+          "status"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "routing.clientprotection.preview",
+      "domain": "protection",
+      "kind": "preview",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "protection",
+          "client-protection",
+          "preview"
+        ],
+        "aliases": []
+      },
+      "arguments": [],
+      "tui": {
+        "screen": "manage_client_whitelist_menu",
+        "translation_key": "manage_client_protection_preview",
+        "purpose": "Preview Response Rules scope and the resulting Client Whitelist template changes without applying them."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/client_protection.py",
+        "argv": [
+          "preview"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "routing.clientwhitelist.disablepreview",
+      "domain": "routing",
+      "kind": "preview",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "protection",
+          "client-whitelist",
+          "disable-preview"
+        ],
+        "aliases": []
+      },
+      "arguments": [],
+      "tui": {
+        "screen": "manage_client_whitelist_menu",
+        "translation_key": "manage_client_whitelist_disable_preview",
+        "purpose": "Verify whether exact pre-Whitelist template restoration is safe, without changing Panel templates."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/client_protection.py",
+        "argv": [
+          "disable-preview"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "routing.clientwhitelist.sourcespreview",
+      "domain": "routing",
+      "kind": "preview",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "sources",
+          "client-whitelist-preview"
+        ],
+        "aliases": [
+          "--json"
+        ]
+      },
+      "tui": {
+        "screen": "manage_domain_sources_menu",
+        "translation_key": "manage_routing_source_preview",
+        "purpose": "Preview the resolved Client Whitelist source set and domain counts without building or changing artifacts."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/protection_manager.py",
+        "argv": [
+          "client-source-preview"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "diagnostics.cascade.audit",
+      "domain": "diagnostics",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "diagnostics",
+          "cascade-audit"
+        ],
+        "aliases": []
+      },
+      "arguments": [
+        {
+          "name": "role",
+          "flag": "--role",
+          "type": "string",
+          "required": true,
+          "value_required": true,
+          "enum": [
+            "A",
+            "B"
+          ]
+        }
+      ],
+      "tui": {
+        "screen": "manage_diagnostics_menu",
+        "translation_key": "manage_audit",
+        "purpose": "Run the read-only cascade audit for the explicitly selected VPS role."
+      },
+      "adapter": {
+        "type": "shell_script",
+        "path": "checks/cascade-audit.sh",
+        "argv": [
+          "${role}"
+        ],
+        "output": "human"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "backup.create",
+      "domain": "backup",
+      "kind": "create",
+      "safety_class": "mutating",
+      "mutates_host": true,
+      "requires_tty": true,
+      "requires_root": true,
+      "entrypoints": [
+        "tui"
+      ],
+      "tui": {
+        "screen": "manage_backups_menu",
+        "translation_key": "manage_backup_create",
+        "purpose": "Create a configured application/configuration archive after explicit plan approval."
+      },
+      "adapter": {
+        "type": "shell_script",
+        "path": "modules/07-backup.sh",
+        "argv": [
+          "create"
+        ],
+        "output": "human"
+      },
+      "ownership_gate": "backup_source_and_destination_validation",
+      "mutation": {
+        "plan_required": true,
+        "confirmation": "interactive_tty_y_yes",
+        "revalidate_before_apply": true,
+        "journal": "STATE_DIR/backup-operations.jsonl",
+        "recovery": "backup-specific-reconciliation",
+        "verification": [
+          "final_path_sha256",
+          "archive_validator"
+        ],
+        "cli_exposure": "disabled"
+      },
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "backup.list",
+      "domain": "backup",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": true,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "backup",
+          "list"
+        ],
+        "aliases": []
+      },
+      "tui": {
+        "screen": "manage_backups_menu",
+        "translation_key": "manage_backup_list",
+        "purpose": "List local backup archives and validate every archive against the configured safety policy."
+      },
+      "adapter": {
+        "type": "shell_script",
+        "path": "modules/07-backup.sh",
+        "argv": [
+          "list"
+        ],
+        "output": "human"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "remnawave.clienttemplates.inspect",
+      "domain": "remnawave",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "subscriptions",
+          "inspect-xray-template"
+        ],
+        "aliases": []
+      },
+      "tui": {
+        "screen": "manage_client_subscriptions_menu",
+        "translation_key": "manage_client_templates_inspect",
+        "purpose": "Read-only inspection of the selected Xray Subscription Template, outbound tags, Remnawave directives and Panel Host binding."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/whitelist/api.py",
+        "argv": [
+          "inspect-client-xray"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "routing.sourceupdates.report",
+      "domain": "routing",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "routing",
+          "updates",
+          "report"
+        ],
+        "aliases": []
+      },
+      "tui": {
+        "screen": "manage_source_updates_menu",
+        "translation_key": "manage_routing_auto_report",
+        "purpose": "Read the last routing source auto-update report without refreshing sources or changing scheduler state."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/source_auto_update.py",
+        "argv": [
+          "report"
+        ],
+        "output": "human_or_json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "remnawave.users.audit",
+      "domain": "remnawave",
+      "kind": "audit",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": true,
+      "requires_root": true,
+      "entrypoints": [
+        "cli",
+        "tui"
+      ],
+      "cli": {
+        "argv": [
+          "remnawave",
+          "users",
+          "audit"
+        ],
+        "aliases": []
+      },
+      "tui": {
+        "screen": "manage_data_transfer_menu",
+        "translation_key": "manage_users_audit",
+        "purpose": "Interactive read-only reconciliation audit of source users and referenced nodes against a target Remnawave Panel."
+      },
+      "adapter": {
+        "type": "shell_script",
+        "path": "modules/09-remnawave-user-migration.sh",
+        "argv": [
+          "audit"
+        ],
+        "output": "human"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "routing.generation.source.select",
+      "domain": "routing",
+      "kind": "configure",
+      "safety_class": "mutating",
+      "mutates_host": true,
+      "requires_tty": true,
+      "requires_root": true,
+      "entrypoints": [
+        "tui"
+      ],
+      "arguments": [
+        {
+          "name": "source",
+          "flag": "--source",
+          "type": "string",
+          "required": true,
+          "value_required": true,
+          "enum": [
+            "local",
+            "github"
+          ]
+        }
+      ],
+      "tui": {
+        "screen": "manage_generation_source_menu",
+        "translation_key": "manage_routing_generation_source",
+        "purpose": "Change only the Client Whitelist generation source after reviewing and confirming a state-fingerprinted plan."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/protection_manager.py",
+        "argv": [
+          "generation-source-set",
+          "${source}"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "generation_source_config_compare_and_swap",
+      "mutation": {
+        "plan_required": true,
+        "confirmation": "interactive_tty_y_yes",
+        "revalidate_before_apply": true,
+        "lock": "generation-source-config-exclusive-flock",
+        "verification": [
+          "config_read_back",
+          "private_file_permissions",
+          "parent_directory_fsync"
+        ],
+        "recovery": "manual_review_if_post_replace_verification_fails",
+        "cli_exposure": "disabled"
+      },
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1,
+          2
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "routing.dlc.prepare",
+      "domain": "routing",
+      "kind": "prepare",
+      "safety_class": "mutating",
+      "mutates_host": true,
+      "requires_tty": true,
+      "requires_root": true,
+      "entrypoints": [
+        "tui"
+      ],
+      "tui": {
+        "screen": "manage_domain_sources_menu",
+        "translation_key": "manage_routing_prepare_dlc",
+        "purpose": "Prepare the Generation snapshot and pinned DLC checkout from one reviewed plan, with independent locks and resource-specific recovery."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/protection_manager.py",
+        "argv": [
+          "prepare-dlc-action"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "plan_bound_generation_and_dlc_resource_revalidation",
+      "mutation": {
+        "plan_required": true,
+        "confirmation": "interactive_tty_y_yes",
+        "revalidate_before_apply": true,
+        "locks": [
+          "generation-snapshot-exclusive-flock",
+          "pinned-dlc-checkout-exclusive-flock"
+        ],
+        "verification": [
+          "generation_exact_commit_manifest_origin_clean_worktree",
+          "dlc_exact_commit_origin_clean_worktree"
+        ],
+        "recovery": "resource_specific_rollback_or_manual_recovery_path",
+        "cli_exposure": "disabled"
+      },
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1,
+          2,
+          3,
+          130
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "routing.sources.provider.select",
+      "domain": "routing",
+      "kind": "configure",
+      "safety_class": "mutating",
+      "mutates_host": true,
+      "requires_tty": true,
+      "requires_root": true,
+      "entrypoints": [
+        "tui"
+      ],
+      "tui": {
+        "screen": "manage_domain_source_settings_menu",
+        "translation_key": "manage_routing_source_provider",
+        "purpose": "Select the pinned domain source provider and preserve local extra domains/CIDRs through one confirmed, journaled two-file transaction."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/protection_manager.py",
+        "argv": [
+          "source-provider-select"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "provider_and_override_two_file_compare_and_swap",
+      "mutation": {
+        "plan_required": true,
+        "confirmation": "interactive_tty_y_yes",
+        "revalidate_before_apply": true,
+        "locks": [
+          "domain-source-override-exclusive-flock",
+          "provider-config-exclusive-flock"
+        ],
+        "journal": "durable_phase_journal_with_interrupted_transaction_rollback",
+        "verification": [
+          "provider_config_sha256_read_back",
+          "override_sha256_read_back",
+          "effective_manifest_loaded_from_candidate_bytes",
+          "both_resource_locks_held_through_publication",
+          "parent_directory_fsync"
+        ],
+        "recovery": "journaled_two_file_rollback_or_manual_recovery_reference",
+        "cli_exposure": "disabled"
+      },
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1,
+          2,
+          130
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "routing.sources.edit",
+      "domain": "routing",
+      "kind": "configure",
+      "safety_class": "mutating",
+      "mutates_host": true,
+      "requires_tty": true,
+      "requires_root": true,
+      "entrypoints": [
+        "tui"
+      ],
+      "tui": {
+        "screen": "manage_domain_source_settings_menu",
+        "translation_key": "manage_routing_sources_edit",
+        "purpose": "Edit only the local Client Whitelist source override after reviewing a candidate-bound plan and confirming the exact SAVE operation."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/protection_manager.py",
+        "argv": [
+          "sources-edit"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "domain_source_override_compare_and_swap",
+      "mutation": {
+        "plan_required": true,
+        "confirmation": "interactive_tty_exact_SAVE",
+        "revalidate_before_apply": true,
+        "lock": "domain-source-override-exclusive-flock",
+        "backup": "no_overwrite_publication_directory_fsync_sha256_readback",
+        "verification": [
+          "override_sha256_read_back",
+          "override_file_mode_0600",
+          "effective_manifest_loaded",
+          "parent_directory_fsync"
+        ],
+        "recovery": "manual_inspection_of_override_file_and_timestamped_backup_before_retry",
+        "cli_exposure": "disabled"
+      },
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1,
+          2
+        ],
+        "usage_exit_code": 2
+      }
+    }
+  ]
+}

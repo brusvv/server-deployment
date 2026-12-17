@@ -36,12 +36,26 @@ sudo ./install.sh
 
 ## 2. Подготовить конфигурацию до старта
 
-Скопировать пример, заполнить собственные значения и не добавлять рабочий domains.env с приватными доменами в Git:
+В интерактивном установщике отдельный файл вручную создавать не нужно. После подтверждения профиля откроется мастер доменов, который заполнит `config/domains.env` до запуска Preflight:
+
+1. Домен панели Remnawave.
+2. Домен страницы подписок.
+3. Домен Node / Selfsteal.
+4. Отдельный домен MTProxyL Selfmask / FakeTLS.
+5. Отдельный домен MTProxyL WEB.
+6. Дополнительные SNI для Xray — необязательно, можно перечислить через запятую.
+7. Политика HTTP → HTTPS: перенаправлять все домены или нет. При ответе «нет» можно перечислить только нужные домены через запятую; пустой ввод отключает редирект.
+
+Мастер проверяет формат и уникальность имён, сохраняет основные Panel/Subscription/Node домены вместе с дополнительными SNI в `REMNAWAVE_SNI_DOMAINS`, а список редиректов — в `HTTP_REDIRECT_DOMAINS`. Файл создаётся с правами `0600`; при изменении существующего файла сначала сохраняется резервная копия. Нажатие Enter у доменного поля оставляет ранее сохранённое значение.
+
+При запуске отдельных CLI-команд или `--check` без интерактивного меню файл нужно подготовить вручную:
 
 ~~~bash
 cd /opt/server-deployment
 sudo cp config/domains.env.example config/domains.env
-sudo nano config/domains.env
+sudoedit config/domains.env
+sudo chown root:root config/domains.env
+sudo chmod 0600 config/domains.env
 ~~~
 
 Для полного сценария нужны следующие группы имён:
@@ -512,4 +526,4 @@ Adapter выводит ручную инструкцию и сам не дока
 
 ---
 
-**Статус автоматизации:** Panel + local Node — автоматизировано через закреплённый eGamesAPI installer с последующей проверкой. Remnawave loopback inbound — ручная операция. MTProxyL — проверяемый локальный installer hand-off. HAProxy — автоматизированное безопасное редактирование уже активной MTProxyL custom config с проверкой listeners, backup, syntax check, reload и rollback. End-to-end client traffic, PROXY source-IP preservation и финальный live cutover требуют отдельной приёмки на целевом VPS.
+**Статус автоматизации:** Panel + local Node — автоматизировано через закреплённый eGamesAPI installer с последующей проверкой. Remnawave loopback inbound — ручная операция. MTProxyL/Telemt и встроенный HAProxy устанавливаются независимо от loopback inbound; если `127.0.0.1:1443` ещё не готов, установка завершается с SNI bootstrap в состоянии OFF. После применения inbound к Node SNI-вход можно включить через менеджер Network Services. MTProxyL — проверяемый локальный installer hand-off. HAProxy — автоматизированное безопасное редактирование уже активной MTProxyL custom config с проверкой listeners, backup, syntax check, reload и rollback. End-to-end client traffic, PROXY source-IP preservation и финальный live cutover требуют отдельной приёмки на целевом VPS.

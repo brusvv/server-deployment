@@ -926,17 +926,20 @@ def _print_json(value: Any) -> None:
 
 def _require_tty() -> None:
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        raise SubscriptionSettingsError("Subscription Settings changes require an interactive TTY")
+        raise SubscriptionSettingsError(_localized(_language(), "Изменение Subscription Settings требует интерактивного терминала.", "Subscription Settings changes require an interactive TTY."))
 
 
 def _print_status(settings: dict[str, Any]) -> None:
     state = status_snapshot(settings)
     lang = _language()
     print(_localized(lang, "СОСТОЯНИЕ ПОДПИСОК", "SUBSCRIPTION SETTINGS"))
-    print(f"Response Rules: {state['enabled_response_rule_count']} enabled / {state['response_rule_count']} total")
-    print(f"HWID: {'ON' if state['hwid_enabled'] else 'OFF'} (limit {state['hwid_fallback_device_limit']})")
-    print(f"JSON at base URL: {'ON' if state['serve_json_at_base_subscription'] else 'OFF'}")
-    print(f"Extra paths: {'blocked' if state['disable_subscription_access_by_path'] else 'allowed'}")
+    print(_localized(lang, f"Response Rules: {state['enabled_response_rule_count']} включено / всего {state['response_rule_count']}", f"Response Rules: {state['enabled_response_rule_count']} enabled / {state['response_rule_count']} total"))
+    enabled = _localized(lang, "ВКЛ", "ON") if state["hwid_enabled"] else _localized(lang, "ВЫКЛ", "OFF")
+    print(_localized(lang, f"HWID: {enabled} (лимит {state['hwid_fallback_device_limit']})", f"HWID: {enabled} (limit {state['hwid_fallback_device_limit']})"))
+    json_state = _localized(lang, "ВКЛ", "ON") if state["serve_json_at_base_subscription"] else _localized(lang, "ВЫКЛ", "OFF")
+    print(_localized(lang, f"JSON на базовом URL: {json_state}", f"JSON at base URL: {json_state}"))
+    path_state = _localized(lang, "заблокированы", "blocked") if state["disable_subscription_access_by_path"] else _localized(lang, "разрешены", "allowed")
+    print(_localized(lang, f"Дополнительные пути: {path_state}", f"Extra paths: {path_state}"))
     for item in state["rules"]:
         marker = "✓" if item["enabled"] else "✗"
         print(f"  {marker} {item['name']} -> {item['response_type']}")
@@ -951,8 +954,9 @@ def _print_status(settings: dict[str, Any]) -> None:
                     + json.dumps(condition.get("value", ""), ensure_ascii=False)
                 )
     mapped = state["delivery_map"]
-    print("Template formats reachable: " + (", ".join(mapped["template_formats_reachable"]) or "none"))
-    print(f"Generic Base64 rules: {mapped['generic_xray_base64_rule_count']}")
+    formats = ", ".join(mapped["template_formats_reachable"]) or _localized(lang, "нет", "none")
+    print(_localized(lang, "Доступные форматы шаблонов: " + formats, "Template formats reachable: " + formats))
+    print(_localized(lang, f"Общие правила Base64: {mapped['generic_xray_base64_rule_count']}", f"Generic Base64 rules: {mapped['generic_xray_base64_rule_count']}"))
     if mapped["status"] != "ACTIVE":
         print(_localized(
             lang,
@@ -960,7 +964,7 @@ def _print_status(settings: dict[str, Any]) -> None:
             "WARNING: no active Response Rules; some Panel versions may return 403 for subscription requests.",
         ))
     if mapped["subscription_template_overrides"]:
-        print("Subscription Template overrides require separate inspection.")
+        print(_localized(lang, "Переопределения Subscription Template требуют отдельной проверки.", "Subscription Template overrides require separate inspection."))
 
 
 def _require_settings_panel(state_file: str | Path, api_call_fn: Callable | None):
@@ -992,17 +996,17 @@ def _run_apply_preset(
         "rules": [{"name": x["name"], "response_type": x["responseType"]} for x in desired["rules"]],
     }, ensure_ascii=False, indent=2))
     if before.get("responseRules") == desired:
-        print("Preset is already active; no Panel write or backup was needed.")
+        print(_localized(_language(), "Пресет уже активен; запись в Panel и резервная копия не требуются.", "Preset is already active; no Panel write or backup was needed."))
         return 0
-    if not _confirmed("This replaces the entire Response Rules list. Type APPLY: "):
-        print("Cancelled; Panel settings were not changed.")
+    if not _confirmed(_localized(_language(), "Будет заменён весь список Response Rules. Введи APPLY: ", "This replaces the entire Response Rules list. Type APPLY: ")):
+        print(_localized(_language(), "Отменено; настройки Panel не изменены.", "Cancelled; Panel settings were not changed."))
         return 10
     result = _apply_fields(
         panel, before, {"responseRules": desired},
         backup_dir=backup_dir, api_call_fn=api_call_fn,
     )
     _print_json(result)
-    print("Changes apply to the next subscription request. Test the supported clients before enabling strict mode.")
+    print(_localized(_language(), "Изменения вступят в силу при следующем запросе подписки. Перед строгим режимом проверь поддерживаемые клиенты.", "Changes apply to the next subscription request. Test the supported clients before enabling strict mode."))
     return 0
 
 
@@ -1011,25 +1015,25 @@ def _run_hwid(panel: dict[str, Any], *, backup_dir: str | Path, api_call_fn: Cal
     current = settings.get("hwidSettings")
     enabled = isinstance(current, dict) and current.get("enabled") is True
     if enabled:
-        if not _confirmed("HWID is enabled. Type APPLY to disable the device limit: "):
-            print("Cancelled; HWID settings were not changed.")
+        if not _confirmed(_localized(_language(), "HWID включён. Введи APPLY, чтобы отключить лимит устройств: ", "HWID is enabled. Type APPLY to disable the device limit: ")):
+            print(_localized(_language(), "Отменено; настройки HWID не изменены.", "Cancelled; HWID settings were not changed."))
             return 10
         result = disable_hwid(panel, confirmed=True, backup_dir=backup_dir, api_call_fn=api_call_fn)
     else:
         current_limit = current.get("fallbackDeviceLimit", 3) if isinstance(current, dict) else 3
-        entered = _read_line(f"Fallback device limit (1-20) [{current_limit}]: ")
+        entered = _read_line(_localized(_language(), f"Резервный лимит устройств (1-20) [{current_limit}]: ", f"Fallback device limit (1-20) [{current_limit}]: "))
         if entered:
             try:
                 limit = int(entered, 10)
             except ValueError as exc:
-                raise SubscriptionSettingsError("HWID device limit must be a number from 1 to 20") from exc
+                raise SubscriptionSettingsError(_localized(_language(), "Лимит HWID должен быть числом от 1 до 20.", "HWID device limit must be a number from 1 to 20.")) from exc
         else:
             limit = current_limit
         if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 20:
-            raise SubscriptionSettingsError("HWID device limit must be a number from 1 to 20")
-        print("Clients that do not send x-hwid may stop receiving subscriptions while this limit is enabled.")
-        if not _confirmed(f"Enable HWID with a fallback limit of {limit}? Type APPLY: "):
-            print("Cancelled; HWID settings were not changed.")
+            raise SubscriptionSettingsError(_localized(_language(), "Лимит HWID должен быть числом от 1 до 20.", "HWID device limit must be a number from 1 to 20."))
+        print(_localized(_language(), "Клиенты, не отправляющие x-hwid, могут перестать получать подписки, пока включён этот лимит.", "Clients that do not send x-hwid may stop receiving subscriptions while this limit is enabled."))
+        if not _confirmed(_localized(_language(), f"Включить HWID с резервным лимитом {limit}? Введи APPLY: ", f"Enable HWID with a fallback limit of {limit}? Type APPLY: ")):
+            print(_localized(_language(), "Отменено; настройки HWID не изменены.", "Cancelled; HWID settings were not changed."))
             return 10
         result = set_hwid_limit(panel, limit, confirmed=True, backup_dir=backup_dir, api_call_fn=api_call_fn)
     _print_json(result)
@@ -1047,11 +1051,13 @@ def _run_toggle(
     if field == "json":
         current = settings.get("serveJsonAtBaseSubscription") is True
         enabled = not current
-        prompt = (
-            f"Set JSON at the base subscription URL to {'ON' if enabled else 'OFF'}? Type APPLY: "
+        prompt = _localized(
+            _language(),
+            f"Установить JSON на базовом URL подписки: {'ВКЛ' if enabled else 'ВЫКЛ'}? Введи APPLY: ",
+            f"Set JSON at the base subscription URL to {'ON' if enabled else 'OFF'}? Type APPLY: ",
         )
         if not _confirmed(prompt):
-            print("Cancelled; Panel settings were not changed.")
+            print(_localized(_language(), "Отменено; настройки Panel не изменены.", "Cancelled; Panel settings were not changed."))
             return 10
         result = toggle_json_at_base(
             panel, enabled=enabled, confirmed=True,
@@ -1063,15 +1069,16 @@ def _run_toggle(
         blocked = rules_settings.get("disableSubscriptionAccessByPath") is True
         enabled = blocked
         action = "block" if enabled else "allow"
-        if not _confirmed(f"Set extra subscription paths to {action.upper()}? Type APPLY: "):
-            print("Cancelled; Panel settings were not changed.")
+        action_ru = "ЗАБЛОКИРОВАТЬ" if enabled else "РАЗРЕШИТЬ"
+        if not _confirmed(_localized(_language(), f"Дополнительные пути подписки: {action_ru}? Введи APPLY: ", f"Set extra subscription paths to {action.upper()}? Type APPLY: ")):
+            print(_localized(_language(), "Отменено; настройки Panel не изменены.", "Cancelled; Panel settings were not changed."))
             return 10
         result = toggle_extra_paths(
             panel, enabled=enabled, confirmed=True,
             backup_dir=backup_dir, api_call_fn=api_call_fn,
         )
     else:
-        raise SubscriptionSettingsError("unknown Subscription Settings toggle")
+        raise SubscriptionSettingsError(_localized(_language(), "Неизвестный переключатель Subscription Settings.", "Unknown Subscription Settings toggle."))
     _print_json(result)
     return 0
 
@@ -1084,22 +1091,26 @@ def _run_restore(
 ) -> int:
     backups = list_backups(backup_dir)
     if not backups:
-        print("No Subscription Settings backups were found.")
+        print(_localized(_language(), "Резервные копии Subscription Settings не найдены.", "No Subscription Settings backups were found."))
         return 10
-    print("SUBSCRIPTION SETTINGS BACKUPS")
+    print(_localized(_language(), "РЕЗЕРВНЫЕ КОПИИ SUBSCRIPTION SETTINGS", "SUBSCRIPTION SETTINGS BACKUPS"))
     for index, item in enumerate(backups, start=1):
         hwid_state = "unknown" if item["hwid_enabled"] is None else ("on" if item["hwid_enabled"] else "off")
         flags = f"HWID={hwid_state}, JSON-base={'on' if item['json_at_base'] else 'off'}"
-        print(f"  {index}. {item['created_at']} · {item['rule_count']} rules · {flags} · {item['name']}")
-    print("  0. Back")
-    answer = _read_line("Choose a backup number: ")
+        print(_localized(_language(), f"  {index}. {item['created_at']} · {item['rule_count']} правил · {flags} · {item['name']}", f"  {index}. {item['created_at']} · {item['rule_count']} rules · {flags} · {item['name']}"))
+    print(_localized(_language(), "  0. Назад", "  0. Back"))
+    answer = _read_line(_localized(_language(), "Выбери номер резервной копии: ", "Choose a backup number: "))
     if answer == "0":
         return 10
     if not answer.isdigit() or not 1 <= int(answer) <= len(backups):
-        raise SubscriptionSettingsError("invalid backup selection")
+        raise SubscriptionSettingsError(_localized(_language(), "Некорректный выбор резервной копии.", "Invalid backup selection."))
     selected = backups[int(answer) - 1]
-    if not _confirmed(f"Restore all saved subscription settings from {selected['name']}? Current settings will be backed up first. Type APPLY: "):
-        print("Cancelled; Panel settings were not changed.")
+    if not _confirmed(_localized(
+        _language(),
+        f"Восстановить все сохранённые настройки подписки из {selected['name']}? Сначала будет создана резервная копия текущих настроек. Введи APPLY: ",
+        f"Restore all saved subscription settings from {selected['name']}? Current settings will be backed up first. Type APPLY: ",
+    )):
+        print(_localized(_language(), "Отменено; настройки Panel не изменены.", "Cancelled; Panel settings were not changed."))
         return 10
     result = restore_backup(
         panel, selected["path"], confirmed=True,
@@ -1159,7 +1170,7 @@ def interactive_menu(
                         f"HWID={'on' if item['hwid_enabled'] else 'off' if item['hwid_enabled'] is not None else 'unknown'}, "
                         f"JSON-base={'on' if item['json_at_base'] else 'off'}"
                     )
-                    print(f"  {index}. {item['created_at']} · {item['rule_count']} rules · {flags} · {item['name']}")
+                    print(_localized(language, f"  {index}. {item['created_at']} · {item['rule_count']} правил · {flags} · {item['name']}", f"  {index}. {item['created_at']} · {item['rule_count']} rules · {flags} · {item['name']}"))
             continue
         if choice in {"2", "3", "4", "5", "6", "7", "8", "9", "11"}:
             panel = load_panel(state_file)
@@ -1197,7 +1208,11 @@ def interactive_menu(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=_localized(
+        _language(),
+        "Управление Response Rules, настройками доставки подписок и лимитами устройств Remnawave.",
+        "Manage Remnawave Response Rules, subscription delivery settings and device limits.",
+    ))
     parser.add_argument(
         "action",
         choices=("menu", "status", "delivery-map", "preview-preset", "apply-preset"),
@@ -1231,10 +1246,10 @@ def main(argv: list[str] | None = None) -> int:
             return _run_apply_preset(panel, args.preset, backup_dir=args.backup_dir)
         return 1
     except KeyboardInterrupt:
-        print("INFO: operation cancelled; no further changes requested.", file=sys.stderr)
+        print(_localized(_language(), "ИНФО: операция отменена; дальнейшие изменения не запрашивались.", "INFO: operation cancelled; no further changes requested."), file=sys.stderr)
         return 130
     except (SubscriptionSettingsError, remnawave_api.RemnawaveAPIError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        print(f"{_localized(_language(), 'ОШИБКА', 'ERROR')}: {exc}", file=sys.stderr)
         return 1
 
 

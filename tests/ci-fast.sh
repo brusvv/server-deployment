@@ -19,16 +19,37 @@ find . -type f -name '*.sh' -print0 | while IFS= read -r -d '' file; do
 done
 
 python3 -m py_compile \
+  lib/system_overview.py \
+  lib/management/__init__.py \
+  lib/management/action_contracts.py \
+  tests/management-action-contracts.py \
+  tests/management-overview.py \
+  lib/configuration/__init__.py \
+  lib/configuration/schema.py \
+  lib/configuration/loader.py \
+  lib/configuration/writer.py \
+  lib/configuration/cli.py \
+  lib/ownership/__init__.py \
+  lib/ownership/schema.py \
+  lib/ownership/store.py \
+  tests/configuration-contract.py \
   lib/backup_archive.py \
   lib/haproxy_config.py \
   lib/haproxy_bootstrap_config.py \
+  tests/haproxy-config-i18n.py \
   lib/haproxy_bootstrap_manager.py \
   lib/warp_masque.py \
   lib/remnawave_api.py \
+  lib/remnanode-secret.py \
   lib/domain_route_inspector.py \
   lib/routing/inspector_catalog.py \
   lib/routing/source_provider.py \
+  lib/routing/geoip_provider.py \
+  lib/routing/geoip_cache.py \
+  lib/routing/geoip_fs.py \
+  lib/routing/source_provider_transaction.py \
   lib/routing/generation_source.py \
+  lib/management/action_contracts.py \
   lib/routing/common/models.py \
   lib/routing/profiles/__init__.py \
   lib/routing/whitelist/dlc.py \
@@ -43,18 +64,33 @@ python3 -m py_compile \
   lib/routing/domain_sources.py \
   lib/routing/source_auto_update.py \
   scripts/update-dlc-pin.py \
+  scripts/mtproxyl_release_discovery.py \
+  scripts/mtproxyl_compatibility.py \
+  checks/mtproxyl-runtime-inspect.py \
+  checks/ingress-provider-discover.py \
+  lib/ingress/provider_contract.py \
+  lib/ingress/runtime_evidence.py \
+  tests/test_ingress_provider_discovery.py \
+  tests/test_ingress_provider_contract.py \
+  tests/test_ingress_runtime_evidence.py \
+  checks/mtproxyl-web-preflight.py \
   checks/egamesapi-local-exit-compat.py \
   checks/egamesapi-bridge-integration.py \
   checks/mtproxyl-readiness.py \
+  checks/mtproxyl-offline-render.py \
   checks/backup-archive-tests.py \
   tests/backup-archive-validation.py \
   tests/validate-test-manifest.py \
+  tests/management-actions-contract.py \
+  tests/management-menu-catalog.py \
   tests/installer-contracts.py \
   tests/installer-system-guard.py \
   tests/egamesapi-prefill.py \
   tests/haproxy-optional-sni.py \
   tests/haproxy-bootstrap-sni.py \
+  tests/haproxy-bootstrap-manager-ux.py \
   tests/installer-confirmation-ux.py \
+  tests/installer-domain-wizard.py \
   tests/installer-orchestration.py \
   tests/orchestration/profiles.py \
   tests/orchestration/language_selector.py \
@@ -65,6 +101,7 @@ python3 -m py_compile \
   tests/domain-route-inspector.py \
   tests/routing-inspector-catalog.py \
   tests/source-provider.py \
+  tests/geoip-provider.py \
   tests/routing-core.py \
   tests/routing-source-data.py \
   tests/whitelist-renderers.py \
@@ -73,33 +110,55 @@ python3 -m py_compile \
   tests/nft-guard.py \
   tests/routing-protection-manager.py \
   tests/domain-sources.py \
-  tests/domain-sources.py \
   tests/uninstall-contracts.py
+
+python3 -m py_compile lib/routing/dlc_prepare.py tests/routing-dlc-prepare-resolver.py
+python3 tests/routing-dlc-prepare-resolver.py
 
 echo "== Test manifest integrity =="
 python3 tests/validate-test-manifest.py
 
 echo "== Fast unit and configuration regressions =="
+python3 -m unittest discover -s tests -p 'test_mtproxyl_release_discovery.py' -v
+python3 -m unittest discover -s tests -p 'test_ingress_provider_discovery.py' -v
+python3 -m unittest discover -s tests -p 'test_ingress_provider_contract.py' -v
+python3 -m unittest discover -s tests -p 'test_ingress_runtime_evidence.py' -v
+bash tests/cascade-audit-i18n.sh
+bash tests/remnawave-users-i18n.sh
 python3 tests/backup-archive-validation.py
+python3 tests/configuration-contract.py
+python3 tests/ownership-schema.py
+python3 tests/ownership-store.py
 bash tests/port-discovery.sh
 bash tests/ports-validation.sh
 bash tests/domain-validation.sh
 bash tests/entry-preflight.sh
 bash tests/cascade-config.sh
 bash tests/installer-profiles.sh
+bash tests/management-cli.sh
+python3 tests/management-overview.py
+python3 tests/management-actions-contract.py
+python3 tests/management-action-contracts.py
+python3 tests/management-menu-catalog.py
 python3 tests/installer-contracts.py
 python3 tests/egamesapi-prefill.py
+python3 tests/remnanode-secret.py
 python3 tests/haproxy-optional-sni.py
 python3 tests/haproxy-bootstrap-sni.py
+python3 tests/haproxy-config-i18n.py
+python3 tests/haproxy-bootstrap-manager-ux.py
 python3 tests/mtproxyl-readiness.py
 python3 tests/installer-confirmation-ux.py
 python3 tests/uninstall-contracts.py
 python3 tests/warp-masque.py
 python3 tests/remnawave-user-migration-api.py
 python3 tests/remnawave-api.py
+python3 tests/haproxy-xray-inbound.py
 python3 tests/domain-route-inspector.py
 python3 tests/routing-inspector-catalog.py
 python3 tests/source-provider.py
+python3 tests/geoip-provider.py
+python3 tests/source-auto-update-i18n.py
 python3 tests/routing-core.py
 # Run domain-source regressions before the known legacy ordering assertion in
 # routing-source-data.py so failures in that older test cannot mask this suite.

@@ -6,7 +6,9 @@ ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
 
 make_common() {
   local repo="$1"
-  mkdir -p "$repo/lib" "$repo/modules" "$repo/mtproxyl"
+  mkdir -p "$repo/lib" "$repo/modules" "$repo/mtproxyl" "$repo/scripts"
+  printf '#!/usr/bin/env bash\\nexit 0\\n' > "$repo/scripts/mtproxyl-bootstrap-wrapper.sh"
+  chmod 0700 "$repo/scripts/mtproxyl-bootstrap-wrapper.sh"
   cat > "$repo/lib/common.sh" <<'EOF'
 #!/usr/bin/env bash
 set -Eeuo pipefail
@@ -14,6 +16,10 @@ require_root() { :; }
 info() { printf 'INFO: %s\n' "$*"; }
 warn() { printf 'WARN: %s\n' "$*"; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+sd_msg() {
+  local en="$1" ru="$2"
+  if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
+}
 EOF
   cp "$ROOT/modules/15-proxy-stack.sh" "$repo/modules/15-proxy-stack.sh"
 }
@@ -108,6 +114,31 @@ EOF
   rm -rf "$tmp"
 }
 
+run_unreviewed_installer_case() {
+  local tmp repo output status
+  tmp="$(mktemp -d)"
+  repo="$tmp/repo"
+  make_common "$repo"
+  mkdir -p "$repo/scripts"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/scripts/mtproxyl-bootstrap-wrapper.sh"
+  chmod 0700 "$repo/scripts/mtproxyl-bootstrap-wrapper.sh"
+  printf '#!/usr/bin/env bash\necho unreviewed\n' > "$tmp/unreviewed.sh"
+  chmod 0700 "$tmp/unreviewed.sh"
+  set +e
+  output="$(SD_ROOT="$repo" SD_MODE=run MTPROXYL_INSTALLER_LOCAL="$tmp/unreviewed.sh" \
+    MTProxyL_DIR="$repo/mtproxyl" MTPROXYL_SETTINGS="$repo/mtproxyl/settings.conf" \
+    HAPROXY_CONFIG="$repo/mtproxyl/haproxy-custom.cfg" HAPROXY_BIN="$repo/bin/haproxy" \
+    bash "$repo/modules/15-proxy-stack.sh" 2>&1)"
+  status=$?
+  set -e
+  if [[ "$status" -ne 11 ]] || ! grep -Fq "Unreviewed MTProxyL installer path" <<< "$output"; then
+    printf 'FAIL unreviewed installer rejection: exit=%s\n%s\n' "$status" "$output" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  rm -rf "$tmp"
+}
+
 run_partial_footprint_case() {
   local tmp repo mtproxyl output status
   tmp="$(mktemp -d)"
@@ -122,6 +153,51 @@ run_partial_footprint_case() {
   set -e
   if [[ "$status" -ne 11 ]] || ! grep -Fq "partial MTProxyL installation" <<< "$output"; then
     printf 'FAIL partial install recovery gate: exit=%s\n%s\n' "$status" "$output" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  rm -rf "$tmp"
+}
+
+run_deferred_sni_case() {
+  local tmp repo mtproxyl settings cfg cli bin manager output status
+  tmp="$(mktemp -d)"
+  repo="$tmp/repo"
+  mtproxyl="$tmp/mtproxyl"
+  make_common "$repo"
+  mkdir -p "$mtproxyl" "$repo/bin"
+  settings="$mtproxyl/settings.conf"
+  cfg="$mtproxyl/haproxy-custom.cfg"
+  cli="$mtproxyl/mtproxyl.sh"
+  bin="$tmp/haproxy"
+  manager="$repo/lib/haproxy_bootstrap_manager.py"
+  : > "$settings"
+  : > "$cfg"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$bin"
+  cat > "$repo/bin/ss" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+  cat > "$cli" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-} ${2:-} ${3:-}" == "selfmask nginx-config status" ]]; then
+  echo '{"enabled":true,"active":true,"front":"haproxy"}'
+  exit 0
+fi
+if [[ "${1:-}" == "start" ]]; then exit 0; fi
+exit 1
+EOF
+  cat > "$manager" <<'EOF'
+import json
+print(json.dumps({"state": "OFF"}))
+EOF
+  chmod 0755 "$repo/bin/ss" "$bin" "$cli"
+  set +e
+  output="$(PATH="$repo/bin:$PATH" SD_ROOT="$repo" SD_MODE=run MTProxyL_DIR="$mtproxyl" MTPROXYL_SETTINGS="$settings" HAPROXY_CONFIG="$cfg" HAPROXY_BIN="$bin" bash "$repo/modules/15-proxy-stack.sh" 2>&1)"
+  status=$?
+  set -e
+  if [[ "$status" -ne 0 ]] || ! grep -Fq "SNI bootstrap remains OFF" <<< "$output"; then
+    printf 'FAIL deferred SNI without loopback: exit=%s\n%s\n' "$status" "$output" >&2
     rm -rf "$tmp"
     return 1
   fi
@@ -183,6 +259,9 @@ run_installed_case "custom config active bootstrap off check-only" true OFF 0 "n
 run_installed_case "ambiguous manager state" true DEGRADED 11 "automatic enable is blocked"
 
 run_partial_footprint_case
+run_deferred_sni_case
 run_resume_start_case
+
+run_unreviewed_installer_case
 
 printf 'Combined MTProxyL bootstrap orchestration tests passed.\n'

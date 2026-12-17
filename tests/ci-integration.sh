@@ -4,13 +4,20 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$ROOT"
 
 echo "== Installer orchestration =="
+python3 tests/uninstall-pty.py
 python3 tests/installer-orchestration.py
+python3 tests/installer-domain-wizard.py
 python3 tests/installer-system-guard.py
+python3 tests/remnawave-api-stage-skip.py
+python3 tests/install-cli-i18n.py
 bash tests/proxy-stack-orchestration.sh
 
 echo "== HAProxy backend readiness =="
 bash tests/haproxy-backend-readiness.sh
+python3 tests/haproxy-proxy-protocol-wire.py
+python3 tests/haproxy-xray-proxy-protocol-wire.py
 python3 tests/haproxy-stage-readiness.py
+python3 tests/haproxy-confirmation-ux.py
 python3 tests/haproxy-bootstrap-stage.py
 
 echo "== eGamesAPI integration adapters =="
@@ -29,11 +36,15 @@ bash tests/mtproxyl-installer-guard.sh
 bash tests/mtproxyl-pinned-wrapper.sh
 python3 tests/mtproxyl-tty-handoff.py
 python3 tests/mtproxyl-runtime-inspect.py
+python3 tests/mtproxyl-web-preflight.py
+python3 tests/mtproxyl-offline-render.py
 python3 tests/egamesapi-tty-handoff.py
 
 echo "== Backup/Restore and bootstrap =="
 bash tests/backup-dry-run.sh
 timeout 120s bash tests/backup-restore-safety.sh
+python3 tests/backup-operation-journal.py
+bash tests/backup-create-fault-injection.sh
 timeout 120s bash tests/bootstrap-refresh.sh
 
 echo "Integration/local regression suite passed."

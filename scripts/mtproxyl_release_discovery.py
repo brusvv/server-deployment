@@ -1,0 +1,389 @@
+#!/usr/bin/env python3
+"""Read-only MTProxyL release discovery without a fixed release-version allowlist.
+
+A stable release is selectable only when its tag resolves to an immutable commit,
+its exact archive asset and SHA-256 metadata are valid, and its root install.sh
+matches the reviewed bootstrap implementation. No release asset is downloaded
+or executed by this module.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+import hashlib
+from typing import Any
+
+
+API_URL = "https://api.github.com/repos/Liafanx/MTProxyL/releases?per_page=100"
+FEED_URL = "https://github.com/Liafanx/MTProxyL/releases.atom"
+REPO_URL = "https://github.com/Liafanx/MTProxyL.git"
+RAW_URL = "https://raw.githubusercontent.com/Liafanx/MTProxyL"
+SEMVER_RE = re.compile(r"^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
+SHA256_RE = re.compile(r"^sha256:([0-9a-f]{64})$")
+SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
+BOOTSTRAP_INSTALLER_BLOB = "c91373ffcebefdc5938233bd2fe7e0fb6ce926f1"
+
+class DiscoveryError(RuntimeError):
+    pass
+
+
+def _version(tag: str) -> tuple[int, int, int] | None:
+    match = SEMVER_RE.fullmatch(tag)
+    return tuple(map(int, match.groups())) if match else None
+
+
+def _asset_for(release: dict[str, Any], version: str) -> dict[str, Any] | None:
+    wanted = f"mtproxyl-{version}.tar.gz"
+    assets = release.get("assets")
+    if not isinstance(assets, list):
+        return None
+    matches = [
+        asset for asset in assets
+        if isinstance(asset, dict) and asset.get("name") == wanted
+    ]
+    if len(matches) != 1:
+        return None
+    return matches[0]
+
+
+def _default_fetch(url: str) -> bytes:
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "*/*",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "server-deployment-mtproxyl-release-check",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=12) as response:
+        if response.status != 200:
+            raise DiscoveryError(f"GitHub API returned HTTP {response.status}")
+        return response.read()
+
+
+def _pinned_tag_commit(tag_name: str, fetch) -> str | None:
+    """Resolve lightweight or annotated Git tags to their immutable commit."""
+    try:
+        ref = json.loads(fetch(f"https://api.github.com/repos/Liafanx/MTProxyL/git/ref/tags/{tag_name}"))
+        obj = ref.get("object", {})
+        if obj.get("type") == "commit":
+            return obj.get("sha")
+        if obj.get("type") != "tag" or not obj.get("sha"):
+            return None
+        tag = json.loads(fetch(f"https://api.github.com/repos/Liafanx/MTProxyL/git/tags/{obj['sha']}"))
+        target = tag.get("object", {})
+        return target.get("sha") if target.get("type") == "commit" else None
+    except (OSError, urllib.error.URLError, TimeoutError, json.JSONDecodeError, AttributeError):
+        return None
+
+
+def _installer_blob_sha(commit: str, fetch) -> str | None:
+    """Read the root install.sh Git blob SHA at an immutable release commit."""
+    try:
+        payload = json.loads(fetch(
+            f"https://api.github.com/repos/Liafanx/MTProxyL/contents/install.sh?ref={commit}"
+        ))
+        return payload.get("sha") if isinstance(payload, dict) else None
+    except (OSError, urllib.error.URLError, TimeoutError, json.JSONDecodeError, AttributeError):
+        return None
+
+
+def _git_tag_commits(tags: list[str]) -> dict[str, str]:
+    """Resolve release tags without consuming GitHub REST API quota."""
+    if not tags:
+        return {}
+    result = subprocess.run(
+        ["git", "ls-remote", REPO_URL, *[f"refs/tags/{tag}" for tag in tags],
+         *[f"refs/tags/{tag}^{{}}" for tag in tags]],
+        check=False, capture_output=True, text=True, timeout=30,
+    )
+    if result.returncode != 0:
+        raise DiscoveryError("cannot resolve release tags through Git smart HTTP")
+    refs: dict[str, str] = {}
+    for line in result.stdout.splitlines():
+        parts = line.split()
+        if len(parts) != 2:
+            continue
+        sha, ref = parts
+        if ref.endswith("^{}"):
+            refs[ref[:-3]] = sha
+        else:
+            refs.setdefault(ref, sha)
+    return {tag: refs.get(f"refs/tags/{tag}") for tag in tags if refs.get(f"refs/tags/{tag}")}
+
+
+def _git_blob_sha(content: bytes) -> str:
+    header = f"blob {len(content)}\0".encode()
+    return hashlib.sha1(header + content).hexdigest()
+
+
+def _discover_from_feed(fetch) -> list[dict[str, Any]]:
+    """Fallback discovery using Releases Atom, Git smart HTTP and release checksum sidecars."""
+    try:
+        root = ET.fromstring(fetch(FEED_URL))
+    except (OSError, urllib.error.URLError, TimeoutError, ET.ParseError) as exc:
+        raise DiscoveryError(f"cannot retrieve GitHub Releases Atom feed: {exc}") from exc
+    tags: list[str] = []
+    for entry in root.findall("{http://www.w3.org/2005/Atom}entry"):
+        link = entry.find("{http://www.w3.org/2005/Atom}link")
+        href = link.get("href", "") if link is not None else ""
+        marker = "/releases/tag/"
+        if marker not in href:
+            continue
+        tag = urllib.parse.unquote(href.split(marker, 1)[1].split("?", 1)[0].strip("/"))
+        if _version(tag) is not None and tag not in tags:
+            tags.append(tag)
+    if not tags:
+        raise DiscoveryError("GitHub Releases Atom feed contains no stable semantic-version tags")
+    commits = _git_tag_commits(tags)
+    results = []
+    for tag in tags:
+        parsed = _version(tag)
+        if parsed is None:
+            continue
+        version = ".".join(map(str, parsed))
+        commit = commits.get(tag)
+        digest = None
+        installer_blob = None
+        asset_name = f"mtproxyl-{version}.tar.gz"
+        asset_url = f"https://github.com/Liafanx/MTProxyL/releases/download/{tag}/{asset_name}"
+        if commit:
+            try:
+                checksum = fetch(asset_url + ".sha256").decode("utf-8", errors="strict")
+                match = re.fullmatch(r"\s*([0-9a-f]{64})(?:\s+\*?[^\r\n]+)?\s*", checksum)
+                if match:
+                    digest = "sha256:" + match.group(1)
+                installer = fetch(f"{RAW_URL}/{commit}/install.sh")
+                installer_blob = _git_blob_sha(installer)
+            except (OSError, urllib.error.URLError, TimeoutError, UnicodeError):
+                pass
+        verified = bool(
+            commit and SHA1_RE.fullmatch(commit)
+            and digest and installer_blob == BOOTSTRAP_INSTALLER_BLOB
+        )
+        results.append({
+            "version": version, "tag": tag, "asset": asset_name if digest else None,
+            "asset_size": None, "digest": digest,
+            "status": "verified" if verified else "blocked",
+            "reason": None if verified else "release tag, checksum sidecar, or reviewed installer could not be verified",
+            "release_commit": commit if verified else None,
+            "installer_blob": installer_blob if verified else None,
+        })
+    results.sort(key=lambda item: tuple(map(int, item["version"].split("."))), reverse=True)
+    return results
+
+
+def discover(fetch=None) -> list[dict[str, Any]]:
+    """Return releases with installability status; fail closed on API errors."""
+    fetch = fetch or _default_fetch
+    try:
+        payload = json.loads(fetch(API_URL))
+    except urllib.error.HTTPError as exc:
+        if exc.code != 403:
+            raise DiscoveryError(f"cannot retrieve GitHub Releases: {exc}") from exc
+        return _discover_from_feed(fetch)
+    except (OSError, urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise DiscoveryError(f"cannot retrieve GitHub Releases: {exc}") from exc
+    if not isinstance(payload, list):
+        raise DiscoveryError("GitHub Releases response is not a JSON array")
+
+    results = []
+    seen: set[str] = set()
+    for release in payload:
+        if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
+            continue
+        tag = release.get("tag_name", "")
+        parsed = _version(tag) if isinstance(tag, str) else None
+        if parsed is None:
+            continue
+        version = ".".join(map(str, parsed))
+        if version in seen:
+            for previous in results:
+                if previous["version"] == version:
+                    previous["status"] = "blocked"
+                    previous["reason"] = "multiple stable release tags resolve to the same semantic version"
+                    previous["digest"] = None
+                    break
+            continue
+        seen.add(version)
+        asset = _asset_for(release, version)
+        digest = asset.get("digest") if asset else None
+        digest_match = SHA256_RE.fullmatch(digest or "") if isinstance(digest, str) else None
+        tag_commit = _pinned_tag_commit(tag, fetch) if asset and digest_match else None
+        installer_blob = _installer_blob_sha(tag_commit, fetch) if tag_commit else None
+        asset_size = asset.get("size") if asset else None
+        is_verified = bool(
+            isinstance(tag_commit, str) and SHA1_RE.fullmatch(tag_commit)
+            and installer_blob == BOOTSTRAP_INSTALLER_BLOB and asset and digest_match
+            and isinstance(asset_size, int) and not isinstance(asset_size, bool)
+            and asset_size > 0
+            and asset.get("browser_download_url")
+                == f"https://github.com/Liafanx/MTProxyL/releases/download/{tag}/{asset['name']}"
+        )
+        results.append({
+            "version": version,
+            "tag": tag,
+            "asset": asset.get("name") if asset else None,
+            "asset_size": asset.get("size") if asset else None,
+            "digest": digest if digest_match else None,
+            "status": "verified" if is_verified else "blocked",
+            "reason": None if is_verified else (
+                "release tag, exact archive asset, SHA-256 digest, or asset URL could not be verified"
+            ),
+            "release_commit": tag_commit if is_verified else None,
+            "installer_blob": installer_blob if is_verified else None,
+        })
+    results.sort(key=lambda item: tuple(map(int, item["version"].split("."))), reverse=True)
+    return results
+
+
+
+def choose_verified_version(releases: list[dict[str, Any]], choice: str) -> str | None:
+    """Map a 1-based menu choice to a verified release; 0 cancels."""
+    if choice == "0":
+        return None
+    if not choice.isdigit():
+        raise ValueError("enter a menu number")
+    index = int(choice) - 1
+    if index < 0 or index >= len(releases):
+        raise ValueError("selection is out of range")
+    selected = releases[index]
+    if selected.get("status") != "verified":
+        raise ValueError("this release failed immutable metadata or bootstrap-installer verification")
+    return str(selected["version"])
+
+
+def find_verified_version(releases: list[dict[str, Any]], version: str) -> str:
+    """Resolve a manually entered version only from verified discovered releases."""
+    parsed = _version(version if version.startswith("v") else f"v{version}")
+    if parsed is None:
+        raise ValueError("enter a stable version in X.Y.Z format")
+    normalized = ".".join(map(str, parsed))
+    matches = [item for item in releases if item["version"] == normalized]
+    if len(matches) != 1 or matches[0].get("status") != "verified":
+        raise ValueError("this version is not a verified stable release")
+    return normalized
+
+
+
+def _paint(value: str, style: str, enabled: bool) -> str:
+    return f"\033[{style}m{value}\033[0m" if enabled else value
+
+
+def _render_version_menu(releases: list[dict[str, Any]]) -> None:
+    color = sys.stderr.isatty() and not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb"
+    print("", file=sys.stderr)
+    print(_paint("◆ MTProxyL — проверенные версии", "1;36", color), file=sys.stderr)
+    print(_paint("────────────────────────────────────────────────────────", "2", color), file=sys.stderr)
+    for index, item in enumerate(releases, 1):
+        number = _paint(f"[{index}]", "1;36", color)
+        version = _paint(item["version"], "1;33", color)
+        status = _paint("✓ VERIFIED", "1;32", color)
+        print(f"  {number}  MTProxyL {version}  {status}", file=sys.stderr)
+    manual = _paint(f"[{len(releases) + 1}]", "1;36", color)
+    cancel = _paint("[0]", "1;36", color)
+    print(f"  {manual}  Ввести версию вручную", file=sys.stderr)
+    print(f"  {cancel}  Отмена", file=sys.stderr)
+    print("", file=sys.stderr)
+
+
+def _resolve_discovered_version(version: str, fetch=None) -> dict[str, Any]:
+    """Resolve any dynamically discovered stable release with verified metadata.
+
+    The compatibility registry remains a separate topology/WEB policy input;
+    it is not an installation-version allowlist.
+    """
+    releases = discover(fetch)
+    normalized = find_verified_version(releases, version)
+    matches = [item for item in releases if item.get("version") == normalized]
+    if len(matches) != 1:
+        raise ValueError(f"MTProxyL {normalized} did not resolve to exactly one release")
+    selected = matches[0]
+    commit = selected.get("release_commit")
+    digest = selected.get("digest")
+    if not isinstance(commit, str) or not SHA1_RE.fullmatch(commit):
+        raise ValueError(f"MTProxyL {normalized} has no verified immutable commit")
+    if not isinstance(digest, str) or not SHA256_RE.fullmatch(digest):
+        raise ValueError(f"MTProxyL {normalized} has no verified archive digest")
+    return {
+        "version": normalized,
+        "release_commit": commit,
+        "digest": digest,
+    }
+
+
+def main(argv: list[str] | None = None, fetch=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    parser.add_argument("--installable-only", action="store_true", help="show only verified versions")
+    parser.add_argument("--choose", action="store_true", help="select a source-reviewed compatible release")
+    parser.add_argument("--resolve-version", metavar="VERSION", help="print the selected release commit and archive SHA-256")
+    args = parser.parse_args(argv)
+
+    if args.resolve_version:
+        try:
+            selected = _resolve_discovered_version(args.resolve_version, fetch)
+        except (ValueError, DiscoveryError):
+            print(f"ERROR: MTProxyL {args.resolve_version} is not a verifiable discovered stable release", file=sys.stderr)
+            return 2
+        print(f'{selected["release_commit"]} {selected["digest"].removeprefix("sha256:")}')
+        return 0
+
+    if args.choose:
+        if not sys.stdin.isatty():
+            print("ERROR: interactive version selection requires a TTY", file=sys.stderr)
+            return 2
+        try:
+            releases = discover(fetch)
+        except DiscoveryError as exc:
+            print(f"ERROR: cannot discover MTProxyL stable releases: {exc}", file=sys.stderr)
+            return 2
+        available = [item for item in releases if item.get("status") == "verified"]
+        if not available:
+            print("ERROR: no stable MTProxyL release passed immutable metadata verification", file=sys.stderr)
+            return 2
+        recent = available[:5]
+        _render_version_menu(recent)
+        manual_choice = len(recent) + 1
+        while True:
+            try:
+                print("Выберите версию MTProxyL:", end=" ", file=sys.stderr, flush=True)
+                choice = input().strip()
+                if choice == "0":
+                    return 10
+                if choice == str(manual_choice):
+                    print("Введите версию X.Y.Z:", end=" ", file=sys.stderr, flush=True)
+                    version = input().strip()
+                    selected = find_verified_version(releases, version)
+                else:
+                    selected = choose_verified_version(recent, choice)
+                print(selected)
+                return 0
+            except ValueError as exc:
+                print(f"Некорректный выбор: {exc}", file=sys.stderr)
+
+    try:
+        releases = discover(fetch)
+    except DiscoveryError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    if args.installable_only:
+        releases = [item for item in releases if item["status"] == "verified"]
+    if args.json:
+        print(json.dumps(releases, indent=2))
+    else:
+        for item in releases:
+            suffix = "INSTALLABLE" if item["status"] == "verified" else "BLOCKED"
+            print(f'{item["version"]}: {suffix}' + (f' ({item["reason"]})' if item["reason"] else ""))
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())

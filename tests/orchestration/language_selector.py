@@ -19,6 +19,7 @@ def run_language_selector():
         (fixture / "installer" / "lang").mkdir(parents=True)
         shutil.copy(ROOT / "installer" / "main.sh", fixture / "installer" / "main.sh")
         shutil.copy(ROOT / "installer" / "menu.sh", fixture / "installer" / "menu.sh")
+        shutil.copy(ROOT / "installer" / "domain-wizard.sh", fixture / "installer" / "domain-wizard.sh")
         for lang in ("ru.sh", "en.sh"):
             shutil.copy(ROOT / "installer" / "lang" / lang, fixture / "installer" / "lang" / lang)
         config_home = fixture / "xdg"

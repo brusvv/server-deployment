@@ -51,6 +51,10 @@ set -Eeuo pipefail
 die() { printf 'ERROR: %s\\n' "$*" >&2; exit 1; }
 warn() { printf 'WARN: %s\\n' "$*" >&2; }
 info() { printf 'INFO: %s\\n' "$*" >&2; }
+sd_msg() {
+  local en="$1" ru="$2"
+  if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
+}
 require_root() { :; }
 confirm() { [[ "${SD_MODE:-check}" == "run" && "${SD_ASSUME_YES:-0}" == "1" ]]; }
 """,
@@ -185,6 +189,29 @@ def main() -> None:
         assert syntax_log.is_file(), "read-only check did not validate the candidate"
         assert "-c -q -f" in syntax_log.read_text(encoding="utf-8")
         assert not any(root.glob("haproxy-custom.cfg.bootstrap.*")), "candidate temp file leaked"
+
+        # Missing PROXY_PORT is reported once, through the selected locale.
+        saved_settings = settings.read_bytes()
+        settings.write_text(
+            BASE_SETTINGS.replace("PROXY_PORT='24443'\n", ""),
+            encoding="utf-8",
+        )
+        try:
+            expected_errors = {
+                "ru": "Не удалось прочитать PROXY_PORT из настроек MTProxyL.",
+                "en": "Could not read MTProxyL PROXY_PORT.",
+            }
+            for language, expected in expected_errors.items():
+                localized_env = env.copy()
+                localized_env["SD_LANGUAGE"] = language
+                for candidate_module in (module, disable_module):
+                    missing_port = run(candidate_module, localized_env)
+                    output = missing_port.stdout + missing_port.stderr
+                    assert missing_port.returncode != 0, output
+                    assert expected in output, output
+                    assert "PROXY_PORT is missing from MTProxyL settings" not in output
+        finally:
+            settings.write_bytes(saved_settings)
 
         # Required Xray confirmation is fail-closed.
         services = settings.parent / "repo" / "config" / "services.env"
