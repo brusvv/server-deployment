@@ -38,6 +38,24 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _archive_members_match_plan(manifest: dict[str, Any], plan: dict[str, Any]) -> bool:
+    members = manifest.get("members")
+    resources = plan.get("resources")
+    if not isinstance(members, list) or not isinstance(resources, list) or len(members) != len(resources):
+        return False
+    for member, resource in zip(members, resources):
+        if not isinstance(member, dict) or not isinstance(resource, dict):
+            return False
+        if (
+            member.get("path") != resource.get("path")
+            or member.get("type") != resource.get("type")
+            or member.get("size") != resource.get("expected_size")
+            or member.get("content_sha256") != resource.get("expected_sha256")
+        ):
+            return False
+    return True
+
+
 def _same_file_signature(left: os.stat_result, right: os.stat_result) -> bool:
     return (
         left.st_dev == right.st_dev
@@ -508,9 +526,9 @@ def open_verified_restore_inputs(
         if (
             manifest.get("archive", {}).get("sha256") != archive_sha
             or manifest.get("archive", {}).get("size") != archive_size
-            or manifest.get("manifest_sha256") != plan.get("manifest_sha256")
+            or not _archive_members_match_plan(manifest, plan)
         ):
-            raise RestoreInputsError("durable archive manifest differs from the recorded Restore plan")
+            raise RestoreInputsError("durable archive content or member inventory differs from the recorded Restore plan")
         plan_again = _read_plan_file(root_fd, plan_sha, plan_size)
         if plan_again != plan:
             raise RestoreInputsError("durable plan.json changed during archive verification")

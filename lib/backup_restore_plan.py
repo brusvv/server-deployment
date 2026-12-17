@@ -521,8 +521,16 @@ def revalidate_restore_plan(
     allowed_roots: list[dict[str, str]],
     plan: dict[str, Any],
     filesystem_root: str | None = None,
+    *,
+    preserve_confirmed_archive_identity: bool = False,
 ) -> dict[str, Any]:
-    """Re-observe and require an exact digest match to the confirmed plan."""
+    """Re-observe and require an exact digest match to the confirmed plan.
+
+    A durable byte-for-byte archive copy has a new filesystem inode and
+    timestamps. Its content SHA-256 and member inventory are verified by the
+    caller; in that mode retain the original journaled archive identity while
+    still re-observing every destination root/resource fingerprint.
+    """
     if not isinstance(plan, dict) or plan.get("schema") != PLAN_SCHEMA:
         raise RestorePlanError("unsupported or malformed Restore plan")
     expected = plan.get("plan_sha256")
@@ -535,6 +543,23 @@ def revalidate_restore_plan(
         filesystem_root or plan["filesystem_root"],
         operation_id=plan.get("operation_id"),
     )
+    if preserve_confirmed_archive_identity:
+        confirmed_archive = plan.get("archive", {})
+        observed_archive = observed.get("archive", {})
+        if (
+            observed_archive.get("sha256") != confirmed_archive.get("sha256")
+            or observed_archive.get("size") != confirmed_archive.get("size")
+            or observed.get("resources") != plan.get("resources")
+            or observed.get("root_identities") != plan.get("root_identities")
+            or observed.get("filesystem_root_identity") != plan.get("filesystem_root_identity")
+        ):
+            raise RestorePlanError(
+                "Restore plan is stale: durable archive content, roots or destination state changed"
+            )
+        observed["archive"] = confirmed_archive
+        observed["manifest_sha256"] = plan.get("manifest_sha256")
+        observed_unsigned = {key: value for key, value in observed.items() if key != "plan_sha256"}
+        observed["plan_sha256"] = _digest(observed_unsigned)
     if observed["plan_sha256"] != expected:
         raise RestorePlanError("Restore plan is stale: archive, roots or destination state changed; preview and confirmation are required again")
     return {

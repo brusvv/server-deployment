@@ -64,6 +64,24 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _archive_members_match_plan(manifest: dict[str, Any], plan: dict[str, Any]) -> bool:
+    members = manifest.get("members")
+    resources = plan.get("resources")
+    if not isinstance(members, list) or not isinstance(resources, list) or len(members) != len(resources):
+        return False
+    for member, resource in zip(members, resources):
+        if not isinstance(member, dict) or not isinstance(resource, dict):
+            return False
+        if (
+            member.get("path") != resource.get("path")
+            or member.get("type") != resource.get("type")
+            or member.get("size") != resource.get("expected_size")
+            or member.get("content_sha256") != resource.get("expected_sha256")
+        ):
+            return False
+    return True
+
+
 def _identity(st: os.stat_result) -> dict[str, int]:
     return {
         "device": st.st_dev,
@@ -395,6 +413,7 @@ def inspect_restore_operation(
     plan: dict[str, Any],
     *,
     revalidate_targets: bool = True,
+    archive_is_durable_copy: bool = False,
 ) -> dict[str, Any]:
     """Read-only verify journaled parents, snapshot and staging evidence.
 
@@ -447,6 +466,7 @@ def inspect_restore_operation(
                 allowed_roots,
                 plan,
                 plan.get("filesystem_root"),
+                preserve_confirmed_archive_identity=archive_is_durable_copy,
             )
         else:
             unsigned = {key: value for key, value in plan.items() if key != "plan_sha256"}
@@ -466,9 +486,11 @@ def inspect_restore_operation(
     if (
         not revalidated.get("revalidated")
         or revalidated.get("plan_sha256") != plan.get("plan_sha256")
-        or manifest.get("manifest_sha256") != started.get("member_manifest_sha256")
+        or manifest.get("archive", {}).get("sha256") != plan.get("archive", {}).get("sha256")
+        or manifest.get("archive", {}).get("size") != plan.get("archive", {}).get("size")
+        or not _archive_members_match_plan(manifest, plan)
     ):
-        raise RestoreRecoveryInspectionError("archive or destination plan is stale")
+        raise RestoreRecoveryInspectionError("archive content, member inventory or destination plan is stale")
 
     snapshot_parent_fd = _open_absolute_private_directory(
         started["snapshot_parent_path"],
@@ -531,8 +553,8 @@ def inspect_restore_operation(
                 stage_identity,
                 "staging",
             )
-            if stage_event.get("staged_manifest_sha256") != manifest["manifest_sha256"]:
-                raise RestoreRecoveryInspectionError("staging event manifest digest differs from the archive")
+            if stage_event.get("staged_manifest_sha256") != plan.get("manifest_sha256"):
+                raise RestoreRecoveryInspectionError("staging event manifest digest differs from the confirmed plan")
             expected_tree = _manifest_tree(manifest["members"])
             try:
                 file_count, total_bytes = _verify_stage_directory(
@@ -553,7 +575,7 @@ def inspect_restore_operation(
                 raise RestoreRecoveryInspectionError("staging inventory totals differ from the journal/archive")
             stage_result = {
                 "verified": True,
-                "manifest_sha256": manifest["manifest_sha256"],
+                "manifest_sha256": plan["manifest_sha256"],
                 "file_count": file_count,
                 "total_file_bytes": total_bytes,
                 "root_identity": _identity(os.fstat(staging_fd)),
@@ -604,6 +626,7 @@ def inspect_restore_operation(
                 allowed_roots,
                 plan,
                 plan.get("filesystem_root"),
+                preserve_confirmed_archive_identity=archive_is_durable_copy,
             )
             if not final_plan.get("revalidated") or final_plan.get("plan_sha256") != plan.get("plan_sha256"):
                 raise RestoreRecoveryInspectionError("destination plan changed during artifact inspection")
@@ -726,6 +749,7 @@ def rediscover_restore_operation(
             plan.get("roots", []),
             plan,
             revalidate_targets=verify_original_targets,
+            archive_is_durable_copy=True,
         )
         try:
             final_states = inspect_restore_operations(state_dir)
