@@ -1080,6 +1080,25 @@ def synchronize_active_client_templates(
             or active_sidecar_sha256 != expected_sidecar_sha256
         ):
             raise UpdateError("active Client Whitelist artifact pair no longer matches the promoted candidate")
+        lifecycle_status = client_whitelist_lifecycle.status().get("status", "UNKNOWN")
+        if lifecycle_status == "OFF":
+            return {
+                "mode": "SKIPPED_INACTIVE",
+                "status": "OFF",
+                "changed_templates": 0,
+                "panel_changed": False,
+                "candidate_artifact_sha256": expected_artifact_sha256,
+                "candidate_sidecar_sha256": expected_sidecar_sha256,
+            }
+        if lifecycle_status != "ACTIVE":
+            return {
+                "mode": "FAILED",
+                "status": lifecycle_status,
+                "error": "Client Whitelist lifecycle is not ACTIVE; Panel synchronization was not attempted.",
+                "panel_changed": None,
+                "candidate_artifact_sha256": expected_artifact_sha256,
+                "candidate_sidecar_sha256": expected_sidecar_sha256,
+            }
         sync_result = client_protection.sync_active_client_whitelist(
             GENERATED,
             expected_candidate_artifact_sha256=expected_artifact_sha256,
@@ -1545,6 +1564,10 @@ def _rollback_backup_under_resource_locks(
         "phase", "previous_sha256", "previous_modes", "previous_checkout_existed",
         "new_checkout_existed_before", "candidate_directory", "published_targets",
     }
+    optional_journal_fields = {
+        "local_committed_at", "updated_at", "panel_result", "panel_error",
+        "recovery_error", "recovered_at",
+    }
     if not isinstance(index, dict) or index.get("schema_version") not in {2, 3, 4, 5}:
         raise UpdateError("backup is legacy or has an invalid rollback schema; refusing unsafe rollback")
     version = index["schema_version"]
@@ -1555,7 +1578,13 @@ def _rollback_backup_under_resource_locks(
         expected_fields |= journal_fields
         if index.get("phase") != "COMMITTED":
             raise UpdateError("source promotion is not fully committed; recover Panel synchronization before rollback")
-    if set(index) != expected_fields:
+    if (
+        (version == 5 and (
+            not expected_fields.issubset(index)
+            or not set(index).issubset(expected_fields | optional_journal_fields)
+        ))
+        or (version != 5 and set(index) != expected_fields)
+    ):
         raise UpdateError("backup index fields do not match its schema")
     targets = _rollback_targets(include_ipv6=version in {3, 4, 5})
     if version in {4, 5}:
@@ -1816,8 +1845,16 @@ def rollback_latest() -> dict:
         if BACKUPS.is_symlink() or not BACKUPS.is_dir():
             raise UpdateError("no safe source-update backup directory exists")
         candidates = sorted(
-            (path for path in BACKUPS.iterdir()
-             if path.is_dir() and not path.is_symlink() and (path / "backup-index.json").is_file()),
+            (
+                path for path in BACKUPS.iterdir()
+                if path.is_dir() and not path.is_symlink()
+                and (path / "backup-index.json").is_file()
+                and not (path / "backup-index.json").is_symlink()
+                and (
+                    (json.loads((path / "backup-index.json").read_text(encoding="utf-8")).get("schema_version") != 5)
+                    or json.loads((path / "backup-index.json").read_text(encoding="utf-8")).get("phase") == "COMMITTED"
+                )
+            ),
             key=lambda path: path.name,
             reverse=True,
         )
