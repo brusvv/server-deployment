@@ -172,6 +172,7 @@ def _preview_enable(
     selectors_file: str | Path | None = None,
     sidecar_file: str | Path | None = None,
     lifecycle_state_file: str | Path | None = None,
+    backup_dir: str | Path | None = None,
     subscription_api_call_fn: Callable | None = None,
     template_api_call_fn: Callable | None = None,
     expected_candidate_artifact_sha256: str | None = None,
@@ -333,7 +334,8 @@ def _apply_enable(
     before_apply_check: Callable[[], None] | None = None,
     **_ignored: Any,
 ) -> dict[str, Any]:
-    from routing import client_whitelist_lifecycle
+    from routing import client_protection, client_whitelist_lifecycle
+    from routing.whitelist import api as whitelist_api
 
     plan = action_plan_from_dict(action_plan)
     if (
@@ -391,19 +393,19 @@ def _apply_enable(
             scope_mode_override=fresh["scope_mode"],
             subscription_settings_state_file=(
                 subscription_settings_state_file
-                or client_whitelist_lifecycle.subscription_settings.DEFAULT_STATE_FILE
+                or client_protection.DEFAULT_SUBSCRIPTION_SETTINGS_STATE
             ),
             client_whitelist_state_file=(
                 client_whitelist_state_file
-                or client_whitelist_lifecycle.remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE
+                or client_protection.DEFAULT_CLIENT_WHITELIST_STATE
             ),
             host_inspector_state_file=(
                 host_inspector_state_file
-                or client_whitelist_lifecycle.whitelist_api.DEFAULT_HOST_INSPECTOR_STATE_FILE
+                or client_protection.DEFAULT_HOST_INSPECTOR_STATE
             ),
-            selectors_file=selectors_file or client_whitelist_lifecycle.whitelist_api.DEFAULT_SELECTORS_FILE,
-            sidecar_file=sidecar_file or client_whitelist_lifecycle.whitelist_api.DEFAULT_SIDECAR_FILE,
-            backup_dir=client_whitelist_lifecycle.whitelist_api.DEFAULT_BACKUP_DIR,
+            selectors_file=selectors_file or client_protection.DEFAULT_SELECTORS_FILE,
+            sidecar_file=sidecar_file or client_protection.DEFAULT_SIDECAR_FILE,
+            backup_dir=backup_dir or whitelist_api.DEFAULT_BACKUP_DIR,
             state_file=state_file,
             subscription_api_call_fn=subscription_api_call_fn,
             template_api_call_fn=template_api_call_fn,
