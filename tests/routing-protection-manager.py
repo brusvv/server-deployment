@@ -683,6 +683,34 @@ def registered_test_plan():
 
 assert whitelist_actions.resolve_action("client-update").action_id == "routing.clientwhitelist.apply"
 assert whitelist_actions.resolve_action("routing.client_whitelist.update").action_id == "routing.clientwhitelist.apply"
+
+
+def typed_test_action_result(status: str) -> dict:
+    plan = pm.action_contracts_module.action_plan_from_dict(registered_test_plan())
+    enum_status = {
+        "verified": pm.ActionStatus.VERIFIED,
+        "partial": pm.ActionStatus.PARTIAL,
+        "recovery_required": pm.ActionStatus.RECOVERY_REQUIRED,
+        "failed": pm.ActionStatus.FAILED,
+    }[status]
+    kwargs = {
+        "message_code": "CLIENT_WHITELIST_TEST_RESULT",
+        "message": "Client Whitelist test action result.",
+        "changed": False,
+    }
+    if enum_status == pm.ActionStatus.VERIFIED:
+        kwargs["verified_checks"] = ("candidate_pair_verified",)
+    elif enum_status == pm.ActionStatus.PARTIAL:
+        kwargs["changed"] = True
+        kwargs["resource_outcomes"] = (
+            pm.ResourceOutcome("client_whitelist.artifact_pair", "succeeded", True, "ARTIFACT_PAIR_VERIFIED"),
+            pm.ResourceOutcome("remnawave.subscription_templates", "failed", False, "PANEL_SYNC_NOT_COMPLETED"),
+        )
+    elif enum_status == pm.ActionStatus.RECOVERY_REQUIRED:
+        kwargs["recovery_reference"] = "/tmp/client-whitelist-recovery.json"
+    return pm.ActionResult.build(plan, enum_status, **kwargs).to_dict()
+
+
 try:
     whitelist_actions.resolve_action("routing.client-whitelist.unknown")
 except whitelist_actions.ClientWhitelistDispatchError:
@@ -741,6 +769,7 @@ with patch.object(pm, "preview_whitelist_candidate", return_value=candidate_prev
          "status": "VERIFIED",
          "operation_id": "a" * 32,
          "plan_sha256": "b" * 64,
+         "action_result": typed_test_action_result("verified"),
          "panel_changed": False,
          "firewall_changed": False,
      }) as apply:
@@ -873,22 +902,22 @@ for candidate_result in (
     {
         "mode": "CLIENT_WHITELIST_UPDATED_AND_TEMPLATES_SYNCED",
         "status": "VERIFIED",
-        "action_result": {"status": "verified"},
+        "action_result": typed_test_action_result("verified"),
     },
     {
         "mode": "PARTIAL",
         "status": "PARTIAL",
-        "action_result": {"status": "partial"},
+        "action_result": typed_test_action_result("partial"),
     },
     {
         "mode": "RECOVERY_REQUIRED",
         "status": "RECOVERY_REQUIRED",
-        "action_result": {"status": "recovery_required"},
+        "action_result": typed_test_action_result("recovery_required"),
     },
     {
         "mode": "FAILED",
         "status": "FAILED",
-        "action_result": {"status": "failed"},
+        "action_result": typed_test_action_result("failed"),
     },
 ):
     with patch.object(pm, "preview_whitelist_candidate", return_value=candidate_preview), \
