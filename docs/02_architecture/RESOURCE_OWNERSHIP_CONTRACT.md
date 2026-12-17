@@ -162,7 +162,7 @@ The lifecycle is:
 5. Enable the timer, persist the enabled scheduler config, then read back the active/enabled timer and exact unit identities again.
 6. Only after all checks pass are both records committed as `ACTIVE`.
 
-The `scheduled-run` entrypoint also performs an ownership gate before beginning a scheduled refresh: both ledger records must be `ACTIVE`, both unit identities and stable file evidence (including device/inode, owner, mode and link count) must match, systemd must report the timer active/enabled, and no systemd drop-ins may alter the units. Any mismatch is persisted as `RECOVERY_REQUIRED` and the scheduled refresh is blocked. A manual `run-now` remains a separate operator action.
+The `scheduled-run` entrypoint performs an ownership admission gate before beginning a scheduled refresh: both ledger records must be `ACTIVE`, both unit identities and stable file evidence (including device/inode, owner, mode and link count) must match, systemd must report the timer active/enabled, and no systemd drop-ins may alter the units. Any mismatch is persisted as `RECOVERY_REQUIRED` and the scheduled refresh is blocked. The updater's own state lock serializes refresh jobs. A timer disable prevents future triggers but does not cancel a service process that systemd has already started and that has passed the admission gate. A manual `run-now` remains a separate operator action.
 
 Any exception after the plan is persisted attempts to move both records to `RECOVERY_REQUIRED`. A process interruption that leaves `PLANNED` is detected on the next ordinary activation and requires explicit recovery. A private operation lock serializes the full lifecycle; the ledger lock separately serializes CAS writes.
 
@@ -174,7 +174,7 @@ Resource files are checked through no-follow directory/file descriptors, regular
 - If the units already exist, an operator must first explicitly initialize an empty ledger with `initialize-ownership-ledger`, then run `adopt-existing-units`. Adoption requires the exact typed confirmation `ADOPT server-deployment-routing-sources.timer`, exact expected fragments, owner/mode/link checks and independent systemd read-back. It writes `ADOPTED` provenance with a distinct attestation UUID. Discovery never adopts.
 - Interrupted activation recovery is exposed as `recover-existing-units --enable` and requires `RECOVER server-deployment-routing-sources.timer ENABLE`.
 - Interrupted disable recovery is separately exposed as `recover-existing-units --disable` and requires `RECOVER server-deployment-routing-sources.timer DISABLE`.
-- Disable leaves the unit files in place. The ledger remains `ACTIVE` because ownership and resource identity remain valid; scheduler runtime state is reported separately as `DISABLED`.
+- Disable leaves the unit files in place. The ledger remains `ACTIVE` because ownership and resource identity remain valid; scheduler runtime state is reported separately as `DISABLED`. A successful `systemctl disable --now` is insufficient by itself: read-back must confirm both `ActiveState=inactive` and `UnitFileState=disabled`; any other result is `RECOVERY_REQUIRED`.
 - Changing daily/weekly cadence for an already-owned timer is rejected rather than rewriting the unit outside a dedicated update transaction. No unit removal, uninstall or automatic resource cleanup is implemented.
 
 ### Current implementation status
