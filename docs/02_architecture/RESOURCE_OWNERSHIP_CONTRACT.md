@@ -166,7 +166,7 @@ The `scheduled-run` entrypoint also performs a read-only ownership gate before b
 
 Any exception after the plan is persisted attempts to move both records to `RECOVERY_REQUIRED`. A process interruption that leaves `PLANNED` is detected on the next ordinary activation and requires explicit recovery. A private operation lock serializes the full lifecycle; the ledger lock separately serializes CAS writes.
 
-Resource files are checked through no-follow directory/file descriptors, regular-file type, trusted owner, exact mode 0644, single-link count, bounded size, stable metadata, exact fragment bytes and exact unit-specific directive. The timer identity uses `OnCalendar`; the service identity uses `ExecStart`. This is why schema v1's systemd identity was extended from an ExecStart-only digest to a typed directive name and digest.
+Resource files are checked through no-follow directory/file descriptors, regular-file type, trusted owner, exact mode 0644, single-link count, bounded size, stable metadata, exact fragment bytes and exact unit-specific directive. The timer identity uses `OnCalendar`; the service identity uses `ExecStart`. The typed directive form extends schema v1 for timer support while the validator continues accepting the prior ExecStart-only service shape for backward compatibility.
 
 ### Explicit adoption and recovery
 
