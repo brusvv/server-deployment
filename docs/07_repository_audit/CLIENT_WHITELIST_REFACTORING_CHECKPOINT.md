@@ -1,10 +1,10 @@
 # Client Whitelist refactoring checkpoint
 
-**Repository:** `brusvv/server-deployment`  
-**Working branch:** `feature/client-whitelist-transaction-lifecycle`  
-**Integration branch:** `feature/mtproxyl-haproxy-nginx-inspector`  
-**Checkpoint source HEAD:** `81791dfac301551300c42e96267f358d3c351a41`  
-**Integration baseline:** `0d428205b37b871e3d1f9123e79a1e9f105a2596`  
+**Repository:** `brusvv/server-deployment`
+**Working branch:** `feature/client-whitelist-transaction-lifecycle`
+**Integration branch:** `feature/mtproxyl-haproxy-nginx-inspector`
+**Checkpoint source HEAD:** `4caeab9aceee060a95e1e775e2bfdcb7255e337b`
+**Integration baseline:** `0d428205b37b871e3d1f9123e79a1e9f105a2596`
 **Initial accepted working HEAD:** `cccdd805446c00e2e8344a526f9ae7322524cc46`
 
 > This checkpoint describes the architecture and code state at the recorded HEAD. Final CI evidence is recorded only for an exact matching commit. A later source/test/documentation change invalidates that evidence until CI is rerun.
