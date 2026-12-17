@@ -81,7 +81,7 @@ def open_directory(
 
     current = os.open("/", _DIRECTORY_FLAGS)
     try:
-        _check_directory(current, "/", private=False)
+        _check_directory(current, "/", private=private and len(parts) == 1)
         walked = "/"
         for index, part in enumerate(parts[1:]):
             walked = os.path.join(walked, part)
@@ -276,7 +276,10 @@ class GeoIPTransactionFS:
                 if total > limit:
                     raise GeoIPFilesystemError(f"{label} exceeds its size limit: {name}")
                 chunks.append(block)
-            if total != info.st_size:
+            after = os.fstat(fd)
+            stable_before = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+            stable_after = (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+            if total != info.st_size or stable_after != stable_before:
                 raise GeoIPFilesystemError(f"{label} changed while being read: {name}")
             return b"".join(chunks)
         finally:
@@ -341,8 +344,24 @@ class GeoIPTransactionFS:
     def fsync_directory(self, directory: str) -> None:
         os.fsync(self.directory_fd(directory))
 
-    def list_names(self, directory: str) -> list[str]:
-        return os.listdir(self.directory_fd(directory))
+    def list_names(self, directory: str, *, limit: int | None = None) -> list[str]:
+        fd = self.directory_fd(directory)
+        if limit is None:
+            return os.listdir(fd)
+        if type(limit) is not int or limit < 0:
+            raise GeoIPFilesystemError("GeoIP directory listing limit must be a non-negative integer")
+        names: list[str] = []
+        if limit == 0:
+            return names
+        # scandir on a pinned directory FD avoids pathname resolution and
+        # stops enumeration at the caller's budget instead of materializing
+        # an arbitrarily large directory with listdir().
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                names.append(entry.name)
+                if len(names) >= limit:
+                    break
+        return names
 
 
 __all__ = [

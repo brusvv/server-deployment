@@ -1,6 +1,6 @@
 # GeoIP Transaction Filesystem Hardening
 
-> Status: descriptor-relative filesystem primitives are implemented and regression-tested; the GeoIP cache transaction lifecycle is **not yet migrated**. This document is an implementation guardrail, not a claim that the transaction is currently descriptor-safe.
+> Status: both public entry points use one pinned `GeoIPTransactionFS` and descriptor-relative lock. The pathname-based transaction implementations have been removed. Exact code/test HEAD `e7ae040635843b688d41a8f7fcb454209912a5ba` passed both push and PR Fast/static + Integration/filesystem workflows (`49917789754`, `49917804615`). Fast/static includes the GeoIP fault matrix and Remnawave migration/API fixtures. Directory enumeration is bounded through `os.scandir()` on pinned FDs. No live VPS/runtime acceptance is claimed.
 
 ## Scope
 
@@ -12,17 +12,22 @@ Harden only the managed GeoIP provider/cache transaction in:
 
 Do not activate GeoIP in Xray, change GeoSite or Client Whitelist, mutate Remnawave profiles, or change CLI/TUI behavior as part of this work.
 
-## Verified baseline
+## Current implementation state
 
-At baseline commit `b455c02c5fd0cbcf160a4398a4e9d349481395d7`:
+At code/test HEAD `e7ae040635843b688d41a8f7fcb454209912a5ba`:
 
 - `GeoIPTransactionFS` pins the state, routing, sources, cache and geoip-transactions directory FDs.
 - Its resource operations use descriptor-relative opens, stats, renames, unlinks, directory listing and fsync.
 - File opens use no-follow and nonblocking flags; regular-file checks reject FIFOs and other special files.
 - Lock acquisition validates owner, link count and private mode, then takes an exclusive flock relative to the pinned transaction directory.
 - Tests cover lock exclusion, symlink/hard-link/FIFO rejection, and continued use of the pinned transaction directory after its pathname is replaced.
-- The CI workflows for this exact baseline completed successfully: push shell checks, PR shell checks, and Remnawave migration fixtures.
-- **Critical gap:** `geoip_cache.py` still uses pathname-based filesystem operations throughout apply/recovery. The new filesystem abstraction is not yet used by the transaction lifecycle.
+- The exact code/test HEAD passed push and PR shell-check workflows: push run `49917789754` and PR run `49917804615`, both with Fast/static SUCCESS and Integration/filesystem SUCCESS. The Fast/static suite includes `tests/remnawave-user-migration-api.py`.
+- The branch contains descriptor-relative helpers for journal reads/writes, target digest matching, backup publication, restore, cleanup and recovery phase reconciliation.
+- `recover_geoip_cache_transaction()` uses one pinned context and descriptor-relative lock, target validation, journal recovery and bounded orphan cleanup.
+- `apply_geoip_preview_plan()` now uses the same pinned context and lock for recovery, orphan cleanup, plan CAS reads, backup/stage creation, PREPARED/APPLYING/COMMITTED journal publication, target replacement/read-back, rollback and terminal cleanup.
+- The legacy pathname transaction helpers have been removed from `geoip_cache.py`. Both public entry points, orphan cleanup and lock-contention tests use the descriptor-relative API; `create=True` legacy-path tripwires remain in the public-entrypoint regressions to detect accidental reintroduction.
+- Public apply tests cover root-path substitution after the root FD is pinned and verify all directory/lock FDs close after a failure.
+- `GeoIPTransactionFS.list_names()` supports bounded enumeration through a pinned directory FD; transaction cleanup fails closed if a cleanup directory exceeds the scan budget, while orphan cleanup stops at its configured budget without loading all names.
 
 ## Non-negotiable transaction invariants
 
@@ -62,23 +67,43 @@ Target layout validation must be split into a pure lexical/plan validation stage
 
 ### 1. Add missing descriptor primitives and focused tests
 
+- [x] Verify constructor traversal remains anchored to the pinned state-root FD if its pathname is replaced before opening `routing`; verify a failed partial `GeoIPTransactionFS` initialization closes every acquired child descriptor.
+- [x] Apply the private-directory owner/mode policy when the requested path is `/` itself; the empty component walk must not bypass final-component validation. Add a regression test for `open_directory('/', private=True)`.
 Only add primitives that the transaction implementation needs (for example safe mode validation or a bounded regular-file metadata helper). Each primitive must have tests for symlink, FIFO, hard-link and pathname replacement behavior where applicable.
 
 ### 2. Introduce descriptor-relative journal/stage helpers
 
 Implement helpers that accept the single `fs` context and logical directory keys. Keep serialization/schema validation separate from I/O. Preserve journal publication uncertainty handling: after a failed PREPARED publication, inspect through the same pinned tx directory; if uncertain, preserve all candidate stages and backups.
 
-### 3. Migrate recovery and cleanup
+### 3. Build and validate an isolated recovery path
 
-Migrate journal reading, target matching, rollback restore, orphan cleanup and cleanup to descriptor-relative operations. Recovery must not instantiate a second filesystem context or reacquire a different lock.
+- [x] Add descriptor-relative journal read/write, target matching, backup publication, restore and safe resource cleanup primitives.
+- [x] Add an isolated `_tx_recover_locked(fs, config, artifact)` phase reconciler; it accepts one already-pinned filesystem context and does not acquire another lock.
+- [x] Cover `PREPARED` cleanup, `APPLYING` rollback, `COMMITTED` mismatch preservation and retry after terminal cleanup failure.
+- [x] Cover partial rollback where the first target is restored and the second restore publication fails; retry from `RECOVERY_REQUIRED` restores the complete pair while preserving recovery material.
+- [x] Cover journal replace that publishes and then reports failure, journal file-fsync failure after rename, and cleanup unlink followed by directory-fsync failure with idempotent retry.
+- [x] Cover the full terminal-recovery path when backup unlink succeeds but directory fsync fails: keep the `ROLLED_BACK` journal and complete cleanup on retry.
+- [x] Complete cleanup-boundary coverage for stage and restore unlink/fsync uncertainty, backup cleanup in both target directories, and final journal unlink/fsync uncertainty. Confirm retries are idempotent and journal removal occurs only after all transaction resources have been processed.
+- [x] Exercise full recovery decisions after uncertain PREPARED and APPLYING journal publication where rename succeeded but the writer reported failure: PREPARED discards uncommitted resources; APPLYING restores both original targets from backups.
+- [x] Extend uncertain PREPARED/APPLYING publication coverage to journal file-fsync and transaction-directory fsync failures; reopen `GeoIPTransactionFS` before recovery to model process restart and verify both targets plus journal cleanup.
+- [x] Add APPLYING interruption coverage before the first target replacement, after the first target replacement but before its journal update, and after the first target's cleared stage reference is journaled. Each case reopens the pinned filesystem context and verifies rollback of the complete pair.
+- [x] Integrate the descriptor-relative recovery path into `recover_geoip_cache_transaction()` with one pinned context and lock; migrate orphan cleanup to the same context.
+- [x] Integrate the recovery path into `apply_geoip_preview_plan()` and migrate the complete apply/rollback lifecycle to the same pinned context and lock.
+- [x] Complete fault-injection retargeting and add public apply root-path substitution plus FD-closure regressions.
+- [x] Run Fast/static, Integration/filesystem and migration/API fixtures on the exact code/test HEAD after legacy helper removal.
+
+`recover_geoip_cache_transaction()` and `apply_geoip_preview_plan()` call `_tx_recover_locked(fs, ...)` and `_tx_cleanup_orphaned_stages(fs)` under their single descriptor-relative lock. Apply also uses the same context for all transaction resources. The automated repository acceptance criteria pass on the exact code/test HEAD; live VPS/runtime acceptance remains intentionally out of scope.
 
 ### 4. Migrate apply
 
-Reorder both public entry points so the pinned filesystem context and lock are established before transaction side effects. Migrate backup creation, stage creation, PREPARED/APPLYING journal publication, target publication, read-back verification, commit, rollback and cleanup as one coherent descriptor-relative flow.
+- [x] Reorder both public entry points so the pinned filesystem context and lock are established before transaction side effects.
+- [x] Migrate backup creation, stage creation, PREPARED/APPLYING/COMMITTED journal publication, target publication, read-back verification, commit, rollback and cleanup as one descriptor-relative flow.
+- [x] Preserve COMMITTED publication uncertainty: when the COMMITTED journal rename is visible but a later fsync fails, verify the pair and complete cleanup without incorrectly reporting rollback.
 
 ### 5. Retire pathname transaction code
 
-Remove obsolete pathname helpers and imports only after no transaction path uses them. Keep compatibility wrappers only if a real external caller exists and is covered by tests.
+- [x] Remove obsolete pathname transaction helpers and imports after migrating orphan cleanup and lock-contention tests.
+- [x] Retain only test tripwires for removed helper names; no production compatibility wrapper remains because no external caller was found.
 
 ### 6. Fault and crash regression matrix
 
@@ -91,7 +116,12 @@ Retain and adapt tests for:
 - cleanup unlink failure after COMMITTED;
 - concurrent apply/recovery lock exclusion;
 - hard-linked journal and rollback backup rejection;
-- recovery retry after partial rollback;
+- recovery retry after partial rollback, including a failure after the first target has already been restored;
+- journal publication uncertainty when replace reports failure after publishing, when file fsync fails after rename, and when transaction-directory fsync fails after rename;
+- full PREPARED/APPLYING recovery after post-rename journal file-fsync and directory-fsync uncertainty, using a fresh pinned filesystem context;\n- process-restart recovery after APPLYING publication at each first-target mutation boundary (before replace, after replace/before journal update, after journal update);\n- full descriptor-relative PREPARED/APPLYING recovery after replace-after-publication uncertainty;
+- cleanup unlink followed by directory-fsync failure for stage, restore and backup resources (retry must be idempotent);\n- backup cleanup fsync uncertainty independently in both `sources` and `cache`;\n- final journal unlink followed by transaction-directory fsync failure, proving journal removal is the final cleanup boundary;
+- full `ROLLED_BACK` recovery retry after a backup was unlinked but its directory fsync reported failure;
+- terminal cleanup failure after durable `ROLLED_BACK` (must retain that phase and retry cleanup only);
 - symlink/FIFO/directory substitution of each managed resource directory;
 - process interruption at every durable boundary.
 
@@ -103,24 +133,3 @@ Retain and adapt tests for:
 - Every transaction write follows the durability order above.
 - The complete fast/static and integration/filesystem suites pass on the same exact HEAD; migration fixtures also remain green.
 - No production host or runtime resource is modified.
-
-
-## Current implementation check — exact source/test HEAD `2ca41cc3addb35bbd9dc5502fbb79154839df163` (2026-12-16)
-
-The current source extends the helper layer but does not change the lifecycle integration status:
-
-- `GeoIPTransactionFS` provides pinned state/routing/sources/cache/transaction directory FDs and descriptor-relative lock, bounded read, exclusive write, stat, rename, unlink, listing and fsync operations.
-- `geoip_cache.py` adds `_tx_write_stage(fs, ...)` and `_tx_write_journal(fs, ...)`. They stage private data in a selected pinned directory, fsync staged file and directory entry, publish the journal with descriptor-relative rename and fsync the published file and transaction directory.
-- `tests/geoip-provider.py` tests these helper paths, including read-back and injected rename failure while verifying the prior journal remains unchanged. It also covers path substitution after descriptor pinning, FIFO/nonblocking, lock ownership/link/mode, contention and descriptor-relative I/O.
-
-**The active transaction still does not call these helpers.** `apply_geoip_preview_plan()`, `recover_geoip_cache_transaction()`, `_recover_locked()`, `_lock()`, `_restore()`, stage/backup publication and orphan cleanup still use path-based `Path` and `os.replace` / path-based open, chmod, unlink and fsync. The new `GeoIPTransactionFS` is not yet a cohesive transaction context around those operations. No parent-component TOCTOU closure is accepted.
-
-### Next implementation gate
-
-Migrate the entire apply and recovery lifecycle in a single resource-specific change. Establish one `GeoIPTransactionFS` context before lock acquisition and retain it across journal parsing, target observation, backup/stage creation, PREPARED/APPLYING/COMMITTED publication, verification, rollback, recovery and bounded cleanup. No part of the active transaction may fall back to pathname resolution after the pinned context is established. Preserve all existing journal phase/fault semantics, exact fsync order, digest verification, owner/single-link/private checks, lock lifetime and evidence preservation.
-
-Required acceptance includes deterministic parent-directory replacement at lock/journal/target/backup/rollback/recovery/cleanup boundaries; read-back and fsync faults; concurrent apply/recovery exclusion; recovery idempotence; orphan-scan budget; and FD closure on every exit path. Run exact-HEAD Fast/static, Integration/filesystem and Migration/API workflows before designing a GeoIP action contract.
-
-Exact source/test HEAD CI: Push [49711150721](https://github.com/brusvv/server-deployment/actions/runs/49711150721), PR [49711155857](https://github.com/brusvv/server-deployment/actions/runs/49711155857) and Migration/API [49711155881](https://github.com/brusvv/server-deployment/actions/runs/49711155881) all **PASS**. The tests validate the helper slice, not live Xray, Panel, Resource Directory or production. Keep `runtime_active: false`, with no GeoIP action, menu, CLI or production activation.
-
-See also the [current branch checkpoint](../../07_repository_audit/BRANCH_CHECKPOINT_2026-12-14.md), [transaction design](../../07_repository_audit/GEOIP_CACHE_TRANSACTION_DESIGN.md) and [path-race operation audit](../../07_repository_audit/GEOIP_PATH_RACE_AUDIT.md).
