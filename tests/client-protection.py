@@ -416,10 +416,38 @@ with tempfile.TemporaryDirectory() as temp:
     lifecycle._write_state(lifecycle_state_file, lifecycle_state)
 
     original_dispatch = module.client_whitelist_actions_module.dispatch
+    original_observe_inputs = module.client_whitelist_actions_module._observe_enable_inputs
     dispatch_results = []
+    input_snapshots = []
+
+    def recording_observe_inputs(*args, **kwargs):
+        snapshot, digest = original_observe_inputs(*args, **kwargs)
+        input_snapshots.append((copy.deepcopy(snapshot), digest))
+        return snapshot, digest
 
     def recording_dispatch(*args, **kwargs):
-        dispatch_result = original_dispatch(*args, **kwargs)
+        try:
+            dispatch_result = original_dispatch(*args, **kwargs)
+        except Exception:
+            if len(input_snapshots) >= 2:
+                before, after = input_snapshots[-2:]
+                changed = {
+                    key: {"preview": before[0].get(key), "apply": after[0].get(key)}
+                    for key in before[0]
+                    if before[0].get(key) != after[0].get(key)
+                }
+                print(
+                    "Client Whitelist preview/apply snapshot diagnostic: "
+                    + json.dumps(
+                        {
+                            "preview_sha256": before[1],
+                            "apply_sha256": after[1],
+                            "changed_fields": changed,
+                        },
+                        sort_keys=True,
+                    )
+                )
+            raise
         dispatch_results.append((args, copy.deepcopy(kwargs), copy.deepcopy(dispatch_result)))
         return dispatch_result
 
@@ -442,6 +470,11 @@ with tempfile.TemporaryDirectory() as temp:
              module.client_whitelist_actions_module,
              "dispatch",
              side_effect=recording_dispatch,
+         ), \
+         patch.object(
+             module.client_whitelist_actions_module,
+             "_observe_enable_inputs",
+             side_effect=recording_observe_inputs,
          ):
         result = module.sync_active_client_whitelist(
             str(expanded_file),
