@@ -719,6 +719,11 @@ def run_update(scheduled: bool = False) -> dict:
         return {"mode": "SKIPPED_DISABLED", "panel_changed": False, "firewall_changed": False}
     if os.geteuid() != 0:
         raise UpdateError("run as root")
+    if scheduled:
+        from ownership.store import OwnershipLedgerStore
+        specs = _systemd_unit_specs(settings["schedule"])
+        store = OwnershipLedgerStore(STATE / "ownership")
+        SystemdUnitLifecycle(store, systemd_dir=SYSTEMD).verify_active(specs)
     LOCK.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     if LOCK.is_symlink():
         raise UpdateError("lock file must not be a symlink")
