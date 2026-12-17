@@ -134,6 +134,16 @@ def _apply_disable(
     from routing import client_whitelist_lifecycle
 
     plan = action_plan_from_dict(action_plan)
+    if (
+        plan.action_id != "routing.clientwhitelist.disable"
+        or len(plan.targets) != 1
+        or plan.targets[0].resource_id != "client_whitelist.lifecycle_state"
+        or plan.targets[0].expected_state_sha256 is None
+        or plan.confirmation_required is not True
+    ):
+        raise ClientWhitelistDispatchError("disable ActionPlan targets an invalid lifecycle state")
+    kwargs.pop("confirmed", None)
+    kwargs.pop("expected_plan_sha256", None)
     expected_state = plan.targets[0].expected_state_sha256
     result = client_whitelist_lifecycle.disable(
         confirmed=True,
@@ -162,6 +172,16 @@ def _apply_reconcile(
     from routing import client_whitelist_lifecycle
 
     plan = action_plan_from_dict(action_plan)
+    if (
+        plan.action_id != "routing.clientwhitelist.reconcile"
+        or len(plan.targets) != 1
+        or plan.targets[0].resource_id != "client_whitelist.lifecycle_state"
+        or plan.targets[0].expected_state_sha256 is None
+        or plan.confirmation_required is not True
+    ):
+        raise ClientWhitelistDispatchError("reconcile ActionPlan targets an invalid lifecycle state")
+    kwargs.pop("confirmed", None)
+    kwargs.pop("expected_plan_sha256", None)
     reconcile_digest = next(
         (
             item.split(":", 1)[1]
