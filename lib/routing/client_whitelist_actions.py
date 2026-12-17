@@ -401,25 +401,31 @@ def _apply_enable(
     ):
         raise ClientWhitelistDispatchError("Client Whitelist enable ActionPlan is invalid")
 
-    fresh = _preview_enable(
-        expanded_list_path=expanded_list_path,
-        formats=formats,
-        scope_mode=scope_mode,
-        subscription_settings_state_file=subscription_settings_state_file,
-        client_whitelist_state_file=client_whitelist_state_file,
-        host_inspector_state_file=host_inspector_state_file,
-        selectors_file=selectors_file,
-        sidecar_file=sidecar_file,
-        lifecycle_state_file=lifecycle_state_file,
-        subscription_api_call_fn=subscription_api_call_fn,
-        template_api_call_fn=template_api_call_fn,
-        expected_plan_fingerprint=expected_plan_fingerprint,
-        expected_delivery_fingerprint=expected_delivery_fingerprint,
-        expected_lifecycle_state_sha256=expected_lifecycle_state_sha256,
-        expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
-        expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
-        enforce_current_sources=enforce_current_sources,
-    )
+    try:
+        fresh = _preview_enable(
+            expanded_list_path=expanded_list_path,
+            formats=formats,
+            scope_mode=scope_mode,
+            subscription_settings_state_file=subscription_settings_state_file,
+            client_whitelist_state_file=client_whitelist_state_file,
+            host_inspector_state_file=host_inspector_state_file,
+            selectors_file=selectors_file,
+            sidecar_file=sidecar_file,
+            lifecycle_state_file=lifecycle_state_file,
+            subscription_api_call_fn=subscription_api_call_fn,
+            template_api_call_fn=template_api_call_fn,
+            expected_plan_fingerprint=expected_plan_fingerprint,
+            expected_delivery_fingerprint=expected_delivery_fingerprint,
+            expected_lifecycle_state_sha256=expected_lifecycle_state_sha256,
+            expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+            expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+            enforce_current_sources=enforce_current_sources,
+        )
+    except Exception as exc:
+        raise ClientWhitelistDispatchError(
+            "Client Whitelist template plan changed after preview or became invalid; "
+            "no Panel mutation was attempted. " + str(exc)
+        ) from exc
     if fresh.get("status") != "READY":
         raise ClientWhitelistDispatchError(
             "Client Whitelist candidate no longer has a READY template plan; no Panel mutation was attempted"
@@ -434,9 +440,6 @@ def _apply_enable(
         raise ClientWhitelistDispatchError(
             "Client Whitelist artifact, provenance, lifecycle state, delivery rules or template plan changed after preview"
         )
-    if before_apply_check is not None:
-        before_apply_check()
-
     state_file = lifecycle_state_file or client_whitelist_lifecycle.DEFAULT_STATE_FILE
     lifecycle_state_sha = _precondition(plan, "lifecycle_state_sha256:")
     try:
