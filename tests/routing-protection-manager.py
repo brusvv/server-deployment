@@ -726,10 +726,11 @@ from routing.whitelist import api as whitelist_api_actions  # noqa: E402
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     artifact = root / "client-whitelist.txt"
-    sidecar = root / "client-whitelist.txt.manifest.json"
+    provenance = Path(str(artifact) + ".manifest.json")
+    sidecar = root / "state" / "routing" / "singbox-sidecar.json"
     lifecycle_state = root / "client-whitelist-lifecycle.json"
     artifact.write_bytes(b"domain:registry-candidate.example\\n")
-    sidecar.write_bytes(b'{"kind":"registry-test"}\\n')
+    provenance.write_bytes(b'{"kind":"registry-test"}\\n')
 
     explicit_template_plan = {
         "plan_sha256": "a" * 64,
