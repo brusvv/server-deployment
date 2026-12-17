@@ -67,3 +67,17 @@ CI above proves configured repository tests only. No live VPS/runtime acceptance
 - A failed/uncertain publication or rollback must preserve journal/backups/stages and report recovery required.
 - COMMITTED cleanup failure must not roll back a verified commit.
 - [x] Run targeted GeoIP tests, full Fast/static, Integration/filesystem and Remnawave migration/API fixtures on exact code/test HEAD `e7ae040635843b688d41a8f7fcb454209912a5ba`.
+
+
+## Integration update — PR #30 merged into the working branch (2026-12-17)
+
+The implementation checkpoint above described PR #30 as open at its then-current source HEAD. That PR has since been CLOSED / MERGED into base branch feature/mtproxyl-haproxy-nginx-inspector on 2026-12-16. The merged implementation is present in exact branch HEAD 762ad4eff77e848574586807f0e0071542355ddf.
+
+The final branch includes later fixes and regressions beyond the feature PR's original e7ae040635843b688d41a8f7fcb454209912a5ba code/test HEAD. Both public GeoIP entry points now use the descriptor-relative transaction lifecycle; old pathname helper implementations are removed.
+
+Exact integrated branch CI:
+- Push Fast/static + Integration/filesystem: PASS, run [49945099104](https://github.com/brusvv/server-deployment/actions/runs/49945099104).
+- PR Fast/static + Integration/filesystem: PASS, run [49935150529](https://github.com/brusvv/server-deployment/actions/runs/49935150529).
+- Migration/API fixtures: PASS, run [49935150484](https://github.com/brusvv/server-deployment/actions/runs/49935150484).
+
+PR #18 remains open, Draft and unmerged. The GeoIP branch merge did not authorize runtime activation or production changes.
