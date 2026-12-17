@@ -146,3 +146,22 @@ Migrate the complete lifecycle in one bounded change, with one retained `GeoIPTr
 5. Run exact-HEAD Fast/static, Integration/filesystem and Migration/API workflows before designing the GeoIP management action. Keep GeoIP `runtime_active: false`, with no CLI/TUI, Xray, Panel or service activation.
 
 Exact-HEAD CI for source/test HEAD `2ca41cc3addb35bbd9dc5502fbb79154839df163`: Push [49711150721](https://github.com/brusvv/server-deployment/actions/runs/49711150721), PR [49711155857](https://github.com/brusvv/server-deployment/actions/runs/49711155857) and Migration/API fixtures [49711155881](https://github.com/brusvv/server-deployment/actions/runs/49711155881) all **PASS**. This acceptance covers the implemented helper and configured repository suite, not a live resource directory or production environment.
+
+
+## Completed transaction-wide descriptor-relative migration — exact HEAD 762ad4eff77e848574586807f0e0071542355ddf (2026-12-17)
+
+The earlier slices above are historical checkpoints. The full migration is now complete:
+
+- GeoIPTransactionFS pins the state root and managed child directories with no-follow directory descriptors.
+- Both public apply and recovery retain one context and one lock for the full operation.
+- Every active transaction operation — lock, target reads, metadata checks, backup/stage creation, journal I/O, rename, unlink, fsync, read-back, rollback, reconciliation and orphan enumeration — is descriptor-relative.
+- Pathname-based transaction helper implementations have been removed; tests include tripwires against use/reintroduction.
+- Root/child directory substitution, lock contention, FD closure, bounded listing, FIFO/symlink/hard-link, publication/fsync uncertainty, rollback retry and interruption regressions pass.
+
+The final directory-scan policy limits enumeration to 4,096 names and matching-candidate inspection to 128 per target directory. Eligible orphan files must be transaction-generated names, regular, owned by the effective UID, single-link, private and at least 24 hours old. Cleanup runs under the transaction lock after journal reconciliation.
+
+Exact branch HEAD 762ad4eff77e848574586807f0e0071542355ddf passed Push Fast/static + Integration/filesystem [49945099104](https://github.com/brusvv/server-deployment/actions/runs/49945099104), PR Fast/static + Integration/filesystem [49935150529](https://github.com/brusvv/server-deployment/actions/runs/49935150529), and Migration/API fixtures [49935150484](https://github.com/brusvv/server-deployment/actions/runs/49935150484).
+
+Threat-model limit: pinned descriptors prevent pathname/parent-entry substitution after opening. They do not provide isolation against a hostile process with the same effective UID. Keep the effective-UID trust assumption explicit.
+
+GeoIP is still a private cache backend with runtime_active=false; no CLI/TUI/dispatcher action or live Xray Resource Directory activation is included.

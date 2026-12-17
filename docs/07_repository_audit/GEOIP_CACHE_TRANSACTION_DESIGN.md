@@ -321,3 +321,32 @@ The code/test HEAD above has completed all currently relevant repository workflo
 These runs validate the tested helper slice and the configured local/mock integration suite. They do not prove disposable-VM behavior, a live Panel, a live Xray Resource Directory, runtime GeoIP activation or production VPS safety. GeoIP continues to report `runtime_active: false`; there is no GeoIP management action, menu or CLI exposure.
 
 Related evidence: [GeoIP path-race audit](GEOIP_PATH_RACE_AUDIT.md) and [routing-control-plane GeoIP hardening notes](../03_workstreams/routing-control-plane/GEOIP_TRANSACTION_HARDENING.md).
+
+
+## Descriptor-relative lifecycle acceptance — exact branch HEAD 762ad4eff77e848574586807f0e0071542355ddf (2026-12-17)
+
+The earlier implementation checkpoint below described an intermediate state where only descriptor-relative primitives and stage/journal helpers existed. That limitation is superseded by this acceptance update.
+
+Both public transaction entry points now operate through one pinned GeoIPTransactionFS context and one descriptor-relative lock:
+
+- apply_geoip_preview_plan(): plan/path validation, pending recovery, orphan cleanup, provider-release and binary revalidation, target-state reads, backups/stages, PREPARED/APPLYING/COMMITTED journal updates, target publication, read-back, rollback and cleanup.
+- recover_geoip_cache_transaction(): lock, target validation, journal recovery, rollback/cleanup and orphan cleanup through the same pinned context.
+
+All transaction filesystem operations use descriptor-relative helpers. The old pathname transaction helper implementations were removed. Test tripwires reject accidental reintroduction/use of the old helper names; public-entrypoint tests also reject pathname-based scandir and Path.lstat fallback.
+
+The orphan cleaner enumerates at most 4,096 names in each managed target directory and inspects at most 128 matching candidates. Only transaction-generated basenames that are regular, effective-UID-owned, single-link, private and older than 24 hours are eligible. Cleanup runs after journal reconciliation while the transaction lock is held.
+
+### Accepted tests and CI
+
+Fault/regression coverage includes path substitution after root/child directories are pinned, target/lock directory substitution, descriptor closure after success/failure, lock contention, bounded FD listing, FIFO/symlink/hard-link rejection, stale plan and concurrent writer rejection, uncertain journal rename/file-fsync/directory-fsync, backup/restore publication and cleanup failures, process interruption at PREPARED/APPLYING/target publication phases, partial rollback followed by retry, committed cleanup retry and byte-for-byte unchanged GeoSite/Client Whitelist counterparts.
+
+Exact branch HEAD 762ad4eff77e848574586807f0e0071542355ddf:
+- Push Fast/static + Integration/filesystem: PASS, [49945099104](https://github.com/brusvv/server-deployment/actions/runs/49945099104).
+- PR Fast/static + Integration/filesystem: PASS, [49935150529](https://github.com/brusvv/server-deployment/actions/runs/49935150529).
+- Migration/API fixtures: PASS, [49935150484](https://github.com/brusvv/server-deployment/actions/runs/49935150484).
+
+### Remaining boundary
+
+This acceptance closes the audited parent-component substitution gap for the active GeoIP transaction under its documented trust model. It does not defend against a hostile process sharing the same effective UID. It does not approve any runtime resource directory, container mount, RemnaNode data path, Panel mutation or service reload. The committed result continues to return runtime_active=false.
+
+No production/runtime activation was performed.
