@@ -299,6 +299,7 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
 
     def make_lifecycle(self, base: Path, *, fault_hook=None, state=None):
         store, _ledger_dir = OwnershipLedgerStoreTests().make_store(base)
+        store.initialize()
         systemd_dir = base / "systemd"
         systemd_dir.mkdir(mode=0o700)
         state = state if state is not None else {"loaded": False, "active": False, "commands": []}
