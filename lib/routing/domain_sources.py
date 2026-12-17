@@ -296,7 +296,23 @@ def write_source_override(
     path: str | Path = DEFAULT_OVERRIDE_FILE,
     lock_held: bool = False,
 ) -> str:
-    """Atomically persist validated operator source overrides as a private file."""
+    """Write only staged/custom overrides; active override needs a reviewed action plan."""
+    target = Path(path).expanduser().absolute()
+    if target == Path(DEFAULT_OVERRIDE_FILE).expanduser().absolute():
+        raise DomainSourceError(
+            "active Client Whitelist source override must be changed through "
+            "protection_manager.save_domain_source_overrides and its reviewed ActionPlan"
+        )
+    return _write_source_override_locked(document, path=target, lock_held=lock_held)
+
+
+def _write_source_override_locked(
+    document: dict[str, Any],
+    *,
+    path: str | Path = DEFAULT_OVERRIDE_FILE,
+    lock_held: bool = False,
+) -> str:
+    """Internal writer used only while save_domain_source_overrides holds the plan lock."""
     validated = validate_domain_source_document(document)
     target = Path(path).expanduser().absolute()
     for component in (target, *target.parents):
