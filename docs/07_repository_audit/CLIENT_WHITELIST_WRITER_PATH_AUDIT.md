@@ -221,7 +221,7 @@ The exact run IDs and conclusions for the final HEAD are recorded in `CLIENT_WHI
 
 ## 9. Ownership integration boundary
 
-PR #35 (`feature/ownership-provenance-lifecycle`) is currently OPEN, head `fc01c112150f7485756a7a2b69ecd47b835d996d`, and not merged into the integration branch. The live integration branch has independently advanced to `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`. PR #35's implementation changes overlap this audit in `lib/routing/source_auto_update.py` and `tests/source-provider.py`.
+PR #35 (`feature/ownership-provenance-lifecycle`) is currently OPEN, head `52ccd975e24166009dce8f95e82be334ae028ad2`, and not merged into the integration branch. The live integration branch has independently advanced to `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`. PR #35's implementation changes overlap this audit in `lib/routing/source_auto_update.py` and `tests/source-provider.py`.
 
 The Ownership branch contributes systemd service/timer ownership identity, verify/adopt/recovery and scheduled execution gating. Its current scheduled-run path calls `SystemdUnitLifecycle.verify_active(specs)` before source update. The Client Whitelist source updater contributes immutable source snapshots, Panel plan binding, promotion journal, read-back/CAS rollback and source-update recovery. Both sets must be retained when PR #35 merges. No Ownership schema/lifecycle file has been changed in this branch.
 
