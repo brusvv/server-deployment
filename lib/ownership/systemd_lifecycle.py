@@ -362,7 +362,7 @@ class SystemdUnitLifecycle:
             if any(r["lifecycle"] == "PLANNED" for r in records) and not _recovery_authorized:
                 self._save_state(records, "RECOVERY_REQUIRED")
                 raise SystemdLifecycleError("an interrupted PLANNED operation was found; run explicit recovery")
-            if any(r["lifecycle"] != "ACTIVE" for r in records):
+            if any(r["lifecycle"] not in {"PLANNED", "ACTIVE"} for r in records):
                 raise SystemdLifecycleError("routing source unit ledger state is not activatable")
             for record in records:
                 spec = next(s for s in specs if s["name"] == record["identity"]["unit_name"])
