@@ -88,7 +88,19 @@ def _identity(resource_type: str, value: Any, installation_id: str, path: str) -
         raise OwnershipError(f"{path} must be an object")
 
     if resource_type == "systemd_unit":
-        _keys(value, {"unit_name", "fragment_path", "fragment_sha256", "directive_name", "directive_sha256"}, set(), path)
+        legacy_keys = {"unit_name", "fragment_path", "fragment_sha256", "exec_start_sha256"}
+        typed_keys = {"unit_name", "fragment_path", "fragment_sha256", "directive_name", "directive_sha256"}
+        if set(value) == legacy_keys:
+            # Preserve schema-v1 service records written before timer support.
+            _keys(value, legacy_keys, set(), path)
+            unit_name = _text(value["unit_name"], f"{path}.unit_name", pattern=_UNIT_RE, max_length=255)
+            if not unit_name.endswith(".service"):
+                raise OwnershipError(f"{path}.unit_name legacy identity is valid only for service units")
+            _absolute_path(value["fragment_path"], f"{path}.fragment_path")
+            _digest(value["fragment_sha256"], f"{path}.fragment_sha256")
+            _digest(value["exec_start_sha256"], f"{path}.exec_start_sha256")
+            return
+        _keys(value, typed_keys, set(), path)
         unit_name = _text(value["unit_name"], f"{path}.unit_name", pattern=_UNIT_RE, max_length=255)
         _absolute_path(value["fragment_path"], f"{path}.fragment_path")
         _digest(value["fragment_sha256"], f"{path}.fragment_sha256")
