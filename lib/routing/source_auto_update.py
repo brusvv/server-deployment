@@ -650,7 +650,7 @@ def make_report(result: dict) -> str:
         ])
         if template_sync.get("error"):
             lines.extend([f"- {_operator_text('Error', 'Ошибка')}: {template_sync.get('error')}", ""])
-    if result.get("mode") == "TEMPLATE_SYNC_FAILED":
+    if result.get("template_sync_required") or result.get("mode") in {"PARTIAL", "RECOVERY_REQUIRED", "TEMPLATE_SYNC_FAILED"}:
         lines.extend([
             "## " + _operator_text("Template synchronization failed", "Ошибка синхронизации шаблонов"), "",
             _operator_text("The local source state remains in place. If this operation promoted a candidate, its rollback backup is retained.", "Локальное состояние источников сохранено. Если операция применила кандидата, его резервная копия для отката оставлена."),
