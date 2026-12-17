@@ -228,6 +228,11 @@ def write_provider_config(
 ) -> str:
     validated = validate_provider_document(document)
     target = Path(path).expanduser().absolute()
+    if target == Path(DEFAULT_PROVIDER_FILE).expanduser().absolute():
+        raise SourceProviderError(
+            "active provider config must be changed through source_provider_transaction; "
+            "write_provider_config is reserved for staged candidate files"
+        )
     _private_path(target)
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(target.parent, 0o700)
@@ -254,6 +259,10 @@ def write_provider_config(
 
 def clear_provider_config(path: str | Path = DEFAULT_PROVIDER_FILE) -> bool:
     target = Path(path).expanduser().absolute()
+    if target == Path(DEFAULT_PROVIDER_FILE).expanduser().absolute():
+        raise SourceProviderError(
+            "active provider config must be reset through source_provider_transaction"
+        )
     _private_path(target)
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(target.parent, 0o700)
