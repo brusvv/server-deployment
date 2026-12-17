@@ -155,7 +155,7 @@ def main() -> None:
                 archive_fd, root_specs(), plan, state, snapshot_fd, staging_fd,
                 str(snapshot_parent), str(staging_parent)
             )
-            assert "duplicate" in error or "collides" in error or "journal" in error
+            assert "already exists" in error or "duplicate" in error or "collides" in error or "journal" in error
         finally:
             close_fixture(archive_fd, snapshot_fd, staging_fd)
 

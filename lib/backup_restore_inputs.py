@@ -177,6 +177,10 @@ def create_restore_inputs_directory(
     try:
         os.mkdir(name, 0o700, dir_fd=snapshot_parent_fd)
         os.fsync(snapshot_parent_fd)
+    except FileExistsError as exc:
+        raise RestoreInputsError(
+            f"durable Restore input directory already exists; refusing operation ID reuse: {name}"
+        ) from exc
     except OSError as exc:
         raise RestoreInputsError(f"cannot create durable Restore input directory: {exc}") from exc
 
