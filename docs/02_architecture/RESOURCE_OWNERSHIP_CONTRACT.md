@@ -179,7 +179,7 @@ Resource files are checked through no-follow directory/file descriptors, regular
 
 ### Current implementation status
 
-- `lib/ownership/schema.py` validates ledger schema v1, canonical IDs, closed resource types, typed service/timer directive identity, provenance, UTC timestamps, evidence, lifecycle values, duplicate IDs/identities and secret-like field names.
+- `lib/ownership/schema.py` validates ledger schema v1, canonical IDs, closed resource types, typed service/timer directive identity, provenance, UTC timestamps, evidence, lifecycle values, duplicate IDs/identities and secret-like field names. `ACTIVE` requires read-back evidence; `RECOVERY_REQUIRED` may have none when interruption preceded the first read-back.
 - `lib/ownership/store.py` provides root-owner-by-default persistence: component-by-component no-follow directory traversal, protected parent/final directory checks, no-follow regular-file and lock handling, hard-link rejection, strict JSON parsing, an 8 MiB ceiling, exclusive flock, create-only initialization, SHA-256 compare-and-swap updates, temporary-file fsync, atomic replace and directory fsync.
 - `lib/ownership/systemd_lifecycle.py` implements the single pilot's create/read-back/activate, idempotent retry, typed adoption, explicit recovery, disable and recovery-required handling. It never removes resources.
 - `lib/routing/source_auto_update.py` is the only creator path migrated in this increment.
