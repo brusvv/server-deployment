@@ -56,7 +56,7 @@ def _open_directory(path: Path, owner_uid: int) -> int:
         for part in path.parts[1:]:
             next_fd = os.open(part, flags, dir_fd=current)
             info = os.fstat(next_fd)
-            if not stat.S_ISDIR(info.st_mode) or info.st_uid != owner_uid:
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid not in {0, owner_uid}:
                 os.close(next_fd)
                 raise SystemdLifecycleError(f"untrusted systemd path component: {part}")
             if stat.S_IMODE(info.st_mode) & 0o022:
@@ -264,7 +264,6 @@ class SystemdUnitLifecycle:
         self, spec: dict[str, Any], operation_id: str, method: str, attestation_id: str | None
     ) -> dict[str, Any]:
         expected = spec["content"].encode("utf-8")
-        exec_line = spec["exec_start"]
         return {
             "resource_id": str(uuid.uuid4()),
             "resource_type": "systemd_unit",
@@ -358,11 +357,17 @@ class SystemdUnitLifecycle:
                 path = self._path(spec)
                 if path.exists() or path.is_symlink():
                     self._read_fragment(spec)
+                elif any(r["lifecycle"] == "ACTIVE" for r in records):
+                    raise SystemdLifecycleError(f"owned ACTIVE unit fragment is missing; refusing implicit recreation: {path}")
                 else:
                     self._publish_create_only(spec)
                 self.fault_hook(f"after_unit_create_{index}")
             self._run("daemon-reload")
             self.fault_hook("after_daemon_reload")
+            # Resolve the units from systemd before enabling the timer. A
+            # successful daemon-reload alone is not identity evidence.
+            self._readback(specs, timer_active=False)
+            self.fault_hook("after_pre_enable_readback")
             timer = next(spec for spec in specs if spec["name"].endswith(".timer"))
             self._run("enable", "--now", timer["name"])
             self.fault_hook("after_enable")
@@ -402,6 +407,7 @@ class SystemdUnitLifecycle:
             values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
             if values.get("Id") != timer["name"] or values.get("ActiveState") not in {"inactive", "failed"}:
                 raise SystemdLifecycleError("timer state could not be verified inactive")
+            self._readback(specs, timer_active=False)
             return {"status": "DISABLED", "resources": [r["identity"]["unit_name"] for r in records]}
         except Exception as exc:
             self._mark_recovery(records)
@@ -443,3 +449,56 @@ class SystemdUnitLifecycle:
 def shutil_which_systemctl() -> str | None:
     import shutil
     return shutil.which("systemctl")
+
+
+
+def open_or_initialize_ownership_store(
+    state_dir: str | os.PathLike[str],
+    systemd_dir: str | os.PathLike[str],
+    unit_names: tuple[str, ...],
+    *,
+    owner_uid: int = OWNER_UID,
+) -> OwnershipLedgerStore:
+    """Open the ledger, initializing it only for a demonstrably clean pilot.
+
+    A missing ledger inside an existing ownership directory is corruption or
+    loss, never a reason to create a replacement. Existing unit files also
+    block first-time initialization and must use the explicit adoption flow.
+    """
+    state_path = Path(state_dir)
+    state_fd = _open_directory(state_path, owner_uid)
+    created = False
+    try:
+        try:
+            info = os.stat("ownership", dir_fd=state_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            unit_fd = _open_directory(Path(systemd_dir), owner_uid)
+            try:
+                for name in unit_names:
+                    try:
+                        os.stat(name, dir_fd=unit_fd, follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    raise SystemdLifecycleError(
+                        f"existing {name} prevents automatic ledger initialization; inspect and explicitly adopt"
+                    )
+            finally:
+                os.close(unit_fd)
+            os.mkdir("ownership", mode=0o700, dir_fd=state_fd)
+            os.fsync(state_fd)
+            created = True
+        else:
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != owner_uid or stat.S_IMODE(info.st_mode) != 0o700:
+                raise SystemdLifecycleError("ownership ledger directory must be trusted-owner mode 0700")
+    finally:
+        os.close(state_fd)
+
+    store = OwnershipLedgerStore(state_path / "ownership", _owner_uid=owner_uid)
+    if created:
+        try:
+            store.initialize()
+        except Exception as exc:
+            raise SystemdLifecycleError(f"new ownership ledger initialization failed: {exc}") from exc
+    else:
+        store.load()
+    return store
