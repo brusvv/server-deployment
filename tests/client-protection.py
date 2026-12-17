@@ -416,73 +416,10 @@ with tempfile.TemporaryDirectory() as temp:
     lifecycle._write_state(lifecycle_state_file, lifecycle_state)
 
     original_dispatch = module.client_whitelist_actions_module.dispatch
-    original_observe_inputs = module.client_whitelist_actions_module._observe_enable_inputs
-    original_preview_enable = module.client_whitelist_actions_module._preview_enable
     dispatch_results = []
-    input_snapshots = []
-    preview_reports = []
-
-    def recording_observe_inputs(*args, **kwargs):
-        snapshot, digest = original_observe_inputs(*args, **kwargs)
-        input_snapshots.append((copy.deepcopy(snapshot), digest))
-        return snapshot, digest
-
-    def recording_preview_enable(*args, **kwargs):
-        report = original_preview_enable(*args, **kwargs)
-        raw_plan = report.get("action_plan")
-        target_sha = (
-            raw_plan.get("targets", [{}])[0].get("expected_state_sha256")
-            if isinstance(raw_plan, dict) else None
-        )
-        preview_reports.append({
-            "status": report.get("status"),
-            "target_sha256": target_sha,
-            "plan_sha256": report.get("plan_sha256"),
-        })
-        return report
 
     def recording_dispatch(*args, **kwargs):
-        try:
-            dispatch_result = original_dispatch(*args, **kwargs)
-        except Exception:
-            if args[:2] == ("routing.clientwhitelist.enable", "apply"):
-                raw_preview = next(
-                    (item[2] for item in reversed(dispatch_results)
-                     if item[0][:2] == ("routing.clientwhitelist.enable", "preview")),
-                    None,
-                )
-                supplied_plan = kwargs.get("action_plan")
-                apply_report = preview_reports[-1] if preview_reports else None
-                supplied_target = (
-                    supplied_plan.get("targets", [{}])[0].get("expected_state_sha256")
-                    if isinstance(supplied_plan, dict) else None
-                )
-                preview_target = (
-                    raw_preview.get("action_plan", {}).get("targets", [{}])[0].get("expected_state_sha256")
-                    if isinstance(raw_preview, dict) else None
-                )
-                print(
-                    "Client Whitelist typed ActionPlan diagnostic: "
-                    + json.dumps(
-                        {
-                            "preview_plan_sha256": raw_preview.get("plan_sha256") if isinstance(raw_preview, dict) else None,
-                            "apply_supplied_plan_sha256": supplied_plan.get("plan_sha256") if isinstance(supplied_plan, dict) else None,
-                            "preview_target_sha256": preview_target,
-                            "apply_supplied_target_sha256": supplied_target,
-                            "apply_fresh_target_sha256": apply_report.get("target_sha256") if apply_report else None,
-                            "preview_template_plan_sha256": raw_preview.get("template_plan_sha256") if isinstance(raw_preview, dict) else None,
-                            "apply_template_plan_sha256": apply_report.get("template_plan_sha256") if apply_report else None,
-                            "preview_delivery_fingerprint": raw_preview.get("delivery_fingerprint") if isinstance(raw_preview, dict) else None,
-                            "apply_delivery_fingerprint": apply_report.get("delivery_fingerprint") if apply_report else None,
-                            "preview_scope_mode": raw_preview.get("scope_mode") if isinstance(raw_preview, dict) else None,
-                            "apply_scope_mode": apply_report.get("scope_mode") if apply_report else None,
-                            "preconditions": supplied_plan.get("preconditions") if isinstance(supplied_plan, dict) else None,
-                            "preview_action_plan": raw_preview.get("action_plan") if isinstance(raw_preview, dict) else None,
-                        },
-                        sort_keys=True,
-                    )
-                )
-            raise
+        dispatch_result = original_dispatch(*args, **kwargs)
         dispatch_results.append((args, copy.deepcopy(kwargs), copy.deepcopy(dispatch_result)))
         return dispatch_result
 
@@ -505,16 +442,6 @@ with tempfile.TemporaryDirectory() as temp:
              module.client_whitelist_actions_module,
              "dispatch",
              side_effect=recording_dispatch,
-         ), \
-         patch.object(
-             module.client_whitelist_actions_module,
-             "_observe_enable_inputs",
-             side_effect=recording_observe_inputs,
-         ), \
-         patch.object(
-             module.client_whitelist_actions_module,
-             "_preview_enable",
-             side_effect=recording_preview_enable,
          ):
         result = module.sync_active_client_whitelist(
             str(expanded_file),
@@ -542,6 +469,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert preview_args == ("routing.clientwhitelist.enable", "preview")
     assert apply_args == ("routing.clientwhitelist.enable", "apply")
     assert action_preview["status"] == "READY"
+    assert action_preview["scope_mode"] == "ACTIVE_RESPONSE_RULE_FORMATS"
     assert action_preview["template_plan_sha256"] == template_plan["plan_sha256"]
     assert action_preview["delivery_fingerprint"] == delivery_fingerprint
     assert action_preview["plan_sha256"] == action_preview["action_plan"]["plan_sha256"]
