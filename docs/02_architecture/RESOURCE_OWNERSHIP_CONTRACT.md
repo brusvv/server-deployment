@@ -162,6 +162,8 @@ The lifecycle is:
 5. Enable the timer, persist the enabled scheduler config, then read back the active/enabled timer and exact unit identities again.
 6. Only after all checks pass are both records committed as `ACTIVE`.
 
+The `scheduled-run` entrypoint also performs a read-only ownership gate before beginning a scheduled refresh: both ledger records must be `ACTIVE`, both unit identities must match the current expected fragments, and systemd must report the timer active/enabled. A manual `run-now` remains a separate operator action.
+
 Any exception after the plan is persisted attempts to move both records to `RECOVERY_REQUIRED`. A process interruption that leaves `PLANNED` is detected on the next ordinary activation and requires explicit recovery. A private operation lock serializes the full lifecycle; the ledger lock separately serializes CAS writes.
 
 Resource files are checked through no-follow directory/file descriptors, regular-file type, trusted owner, exact mode 0644, single-link count, bounded size, stable metadata, exact fragment bytes and exact unit-specific directive. The timer identity uses `OnCalendar`; the service identity uses `ExecStart`. This is why schema v1's systemd identity was extended from an ExecStart-only digest to a typed directive name and digest.
