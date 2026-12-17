@@ -31,7 +31,8 @@ def record() -> dict:
             "unit_name": "mtproxyl-haproxy.service",
             "fragment_path": "/etc/systemd/system/mtproxyl-haproxy.service",
             "fragment_sha256": DIGEST,
-            "exec_start_sha256": DIGEST,
+            "directive_name": "ExecStart",
+            "directive_sha256": DIGEST,
         },
         "ownership": {
             "method": "CREATED",
