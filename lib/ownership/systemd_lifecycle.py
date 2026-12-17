@@ -485,8 +485,7 @@ class SystemdUnitLifecycle:
                 self._mark_recovery(records)
                 raise SystemdLifecycleError("scheduled execution has no complete ownership record set")
             if any(record["lifecycle"] != "ACTIVE" for record in records):
-                if any(record["lifecycle"] == "PLANNED" for record in records):
-                    self._mark_recovery(records)
+                self._mark_recovery(records)
                 raise SystemdLifecycleError("scheduled execution is blocked by non-ACTIVE ownership state")
             try:
                 for record in records:
@@ -529,16 +528,19 @@ class SystemdUnitLifecycle:
                 self._mark_recovery(records)
                 raise SystemdLifecycleError("partial ownership ledger record set; manual recovery required")
             if any(r["lifecycle"] == "RECOVERY_REQUIRED" for r in records):
+                self._mark_recovery(records)
                 raise SystemdLifecycleError("routing source units require explicit recovery before retry")
             if any(r["lifecycle"] == "PLANNED" for r in records) and not _recovery_authorized:
                 self._save_state(records, "RECOVERY_REQUIRED")
                 raise SystemdLifecycleError("an interrupted PLANNED operation was found; run explicit recovery")
             if any(r["lifecycle"] not in {"PLANNED", "ACTIVE"} for r in records):
+                self._mark_recovery(records)
                 raise SystemdLifecycleError("routing source unit ledger state is not activatable")
             for record in records:
                 spec = next(s for s in specs if s["name"] == record["identity"]["unit_name"])
                 expected = self._new_record(spec, record["ownership"]["operation_id"], record["ownership"]["method"], record["ownership"]["attestation_id"])
                 if record["identity"] != expected["identity"]:
+                    self._mark_recovery(records)
                     raise SystemdLifecycleError(f"ownership identity does not match expected unit {spec['name']}")
         else:
             # Existing files or vendor units are never silently taken over.
@@ -621,8 +623,7 @@ class SystemdUnitLifecycle:
             self._mark_recovery(records)
             raise SystemdLifecycleError("partial ownership ledger record set; refusing to disable")
         if any(r["lifecycle"] != "ACTIVE" for r in records):
-            if any(r["lifecycle"] == "PLANNED" for r in records):
-                self._mark_recovery(records)
+            self._mark_recovery(records)
             raise SystemdLifecycleError("routing source units are not in ACTIVE ownership state")
         try:
             observations_before = self._readback(specs, timer_active=False)
@@ -672,6 +673,7 @@ class SystemdUnitLifecycle:
             self._mark_recovery(records)
             raise SystemdLifecycleError("no complete ownership record set exists for recovery")
         if any(r["lifecycle"] not in {"PLANNED", "RECOVERY_REQUIRED"} for r in records):
+            self._mark_recovery(records)
             raise SystemdLifecycleError("only PLANNED or RECOVERY_REQUIRED pilot records can be recovered")
         for record in records:
             spec = next(item for item in specs if item["name"] == record["identity"]["unit_name"])
@@ -680,6 +682,7 @@ class SystemdUnitLifecycle:
                 record["ownership"]["method"], record["ownership"]["attestation_id"],
             )
             if record["identity"] != expected["identity"]:
+                self._mark_recovery(records)
                 raise SystemdLifecycleError("recorded resource identity no longer matches the recovery plan")
             record["lifecycle"] = "PLANNED"
         self.store.save(document, expected_digest=revision)
@@ -714,6 +717,7 @@ class SystemdUnitLifecycle:
             self._mark_recovery(records)
             raise SystemdLifecycleError("no complete ownership record set exists for disable recovery")
         if any(r["lifecycle"] != "RECOVERY_REQUIRED" for r in records):
+            self._mark_recovery(records)
             raise SystemdLifecycleError("disable recovery requires RECOVERY_REQUIRED ownership records")
         for record in records:
             spec = next(item for item in specs if item["name"] == record["identity"]["unit_name"])
@@ -722,6 +726,7 @@ class SystemdUnitLifecycle:
                 record["ownership"]["method"], record["ownership"]["attestation_id"],
             )
             if record["identity"] != expected["identity"]:
+                self._mark_recovery(records)
                 raise SystemdLifecycleError("recorded resource identity no longer matches the disable recovery plan")
         try:
             observations_before = self._readback(specs, timer_active=False)
