@@ -28,7 +28,7 @@ The pilot uses create-only unit publication, no-follow directory/file opens, roo
 3. **Fragment substitution.** Read-back opens the exact file without following symlinks, checks owner/mode/link count and metadata, reads exact expected bytes, checks systemd FragmentPath, and reopens the fragment after systemd read-back to detect replacement during the verification window.
 4. **Parent path and file substitution.** Directory components are opened descriptor-relative with O_NOFOLLOW; writable path components are rejected. File reads reject symlinks, non-regular files and hardlinks.
 5. **Service/timer consistency.** The service ExecStart is compared with the planned command; the timer calendar must contain exactly one expected expression and Unit must name the exact service.
-6. **Drop-ins.** Both units require systemd DropInPaths to be present and empty.
+6. **Stale manager state and drop-ins.** Both units require systemd NeedDaemonReload=no and DropInPaths to be present and empty. This prevents adopting a fragment whose on-disk bytes have been restored but whose effective manager state has not been reloaded.
 7. **Partial create and restart.** PLANNED records precede side effects. A retry without explicit recovery is rejected. Missing files that have prior read-back evidence or ADOPTED provenance are not recreated implicitly.
 8. **Process interruption.** Tests terminate a child process abruptly at each of nine lifecycle boundaries and verify the resulting ledger/recovery path.
 9. **Drift after ACTIVE.** Scheduled admission re-reads both resources and compares stable evidence; mismatch is persisted as RECOVERY_REQUIRED and execution is blocked.
@@ -38,7 +38,7 @@ The pilot uses create-only unit publication, no-follow directory/file opens, roo
 
 ## Defect found and corrected in this audit
 
-The original disable and disable-recovery paths treated `systemctl disable --now` plus `ActiveState=inactive|failed` as sufficient. They did not read back `UnitFileState`, so a successful command could have been reported as DISABLED while the timer remained enabled.
+The original disable and disable-recovery paths treated `systemctl disable --now` plus `ActiveState=inactive|failed` as sufficient. They did not read back `UnitFileState`, so a successful command could have been reported as DISABLED while the timer remained enabled. The original read-back also omitted `NeedDaemonReload`, allowing a restored on-disk fragment to coexist with stale effective systemd manager state.
 
 Correction:
 - both disable paths now request `UnitFileState`;
