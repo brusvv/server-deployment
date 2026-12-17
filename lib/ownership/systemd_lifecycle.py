@@ -763,8 +763,14 @@ class SystemdUnitLifecycle:
                 "--property=UnitFileState", timer["name"]
             )
             values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
-            if values.get("Id") != timer["name"] or values.get("ActiveState") not in {"inactive", "failed"}:
-                raise SystemdLifecycleError("timer state could not be verified inactive")
+            if (
+                values.get("Id") != timer["name"]
+                or values.get("ActiveState") != "inactive"
+                or values.get("UnitFileState") != "disabled"
+            ):
+                raise SystemdLifecycleError(
+                    "timer disable could not be verified: expected ActiveState=inactive and UnitFileState=disabled"
+                )
             observations_after = self._readback(specs, timer_active=False)
             self._assert_stable_evidence(records, observations_after, require_existing=True)
             self._save_state(records, "ACTIVE", observations_after)
