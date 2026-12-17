@@ -334,7 +334,7 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
                         args, 0,
                         common
                         + f"ActiveState={'active' if state['active'] else 'inactive'}\n"
-                        + f"UnitFileState={'enabled' if state['active'] else 'disabled'}\n"
+                        + f"UnitFileState={state.get('unit_file_state', 'enabled' if state['active'] else 'disabled')}\n"
                         + f"TimersCalendar={calendar_property}\nUnit={self.SERVICE}\n",
                         "",
                     )
@@ -656,6 +656,36 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
                 {"RECOVERY_REQUIRED"},
             )
             self.assertEqual(list(systemd_dir.iterdir()), [])
+
+    def test_disable_requires_both_inactive_and_disabled_systemd_readback(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            lifecycle, store, _systemd_dir, state = self.make_lifecycle(Path(tmp))
+            specs = self.make_specs()
+            lifecycle.activate(specs, persist_enabled=lambda: None)
+            state["unit_file_state"] = "enabled"
+            with self.assertRaises(SystemdLifecycleError):
+                lifecycle.disable(specs, persist_disabled=lambda: None)
+            self.assertEqual(
+                {r["lifecycle"] for r in store.load()[0]["resources"]},
+                {"RECOVERY_REQUIRED"},
+            )
+            with self.assertRaises(SystemdLifecycleError):
+                lifecycle.recover_disable(
+                    specs,
+                    persist_disabled=lambda: None,
+                    confirmation="RECOVER server-deployment-routing-sources.timer DISABLE",
+                )
+            self.assertEqual(
+                {r["lifecycle"] for r in store.load()[0]["resources"]},
+                {"RECOVERY_REQUIRED"},
+            )
+            state["unit_file_state"] = "disabled"
+            result = lifecycle.recover_disable(
+                specs,
+                persist_disabled=lambda: None,
+                confirmation="RECOVER server-deployment-routing-sources.timer DISABLE",
+            )
+            self.assertEqual(result["status"], "DISABLED")
 
     def test_uncertain_disable_has_a_separate_explicit_recovery_target(self):
         with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
