@@ -751,7 +751,7 @@ with patch.object(pm, "preview_whitelist_candidate", return_value=candidate_prev
         confirm_fn=lambda preview: seen.append(preview["plan_sha256"]) or True,
     )
     apply.assert_called_once_with(
-        candidate_preview["candidate_file"],
+        candidate_file=candidate_preview["candidate_file"],
         confirmed=True,
         expected_plan_sha256=candidate_preview["plan_sha256"],
         whitelist_api_state="/tmp/whitelist-api.json",
