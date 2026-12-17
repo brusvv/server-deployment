@@ -333,6 +333,18 @@ def main() -> None:
             f"stdout: {recovery_result.stdout}\\nstderr: {recovery_result.stderr}"
         )
 
+        publication_result = subprocess.run(
+            [sys.executable, str(ROOT / "tests" / "backup-restore-publication.py")],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        assert publication_result.returncode == 0, (
+            "Descriptor-relative Restore publication suite failed\\n"
+            f"stdout: {publication_result.stdout}\\nstderr: {publication_result.stderr}"
+        )
+
         # A regular archive member cannot be an ancestor of another member.
         collision = folder / "file-directory-collision.tar.gz"
         make_archive(collision, [
