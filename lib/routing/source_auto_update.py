@@ -287,9 +287,33 @@ def adopt_existing_units() -> dict:
     return {"mode": result["status"], "ownership_changed": True, **result}
 
 
-def configure(enabled: bool, schedule: str) -> dict:
+def configure(enabled: bool, schedule: str | None = None) -> dict:
     if os.geteuid() != 0:
         raise UpdateError("run as root")
+    current_settings = read_config()
+    current_schedule = current_settings["schedule"]
+
+    if not enabled:
+        if schedule is not None and schedule != current_schedule:
+            raise UpdateError("disabling preserves the existing schedule; omit --schedule")
+        schedule = current_schedule
+    else:
+        schedule = schedule or current_schedule
+        if schedule != current_schedule:
+            ownership_dir = STATE / "ownership"
+            if ownership_dir.exists() or ownership_dir.is_symlink():
+                from ownership.store import OwnershipLedgerStore
+                ledger, _revision = OwnershipLedgerStore(ownership_dir).load()
+                has_pilot_records = any(
+                    item["component"] == "routing_source_auto_update"
+                    for item in ledger["resources"]
+                )
+                if has_pilot_records:
+                    raise UpdateError(
+                        "changing an owned routing-source timer schedule requires a dedicated transactional reconfiguration; "
+                        "the current schedule and units were left unchanged"
+                    )
+
     if schedule not in {"daily", "weekly"}:
         raise UpdateError("schedule must be daily or weekly")
 
@@ -1165,7 +1189,7 @@ def main() -> int:
     toggle = configure_parser.add_mutually_exclusive_group(required=True)
     toggle.add_argument("--enable", action="store_true")
     toggle.add_argument("--disable", action="store_true")
-    configure_parser.add_argument("--schedule", choices=("daily", "weekly"), default="weekly")
+    configure_parser.add_argument("--schedule", choices=("daily", "weekly"), default=None)
     sub.add_parser("run-now")
     sub.add_parser("scheduled-run")
     sub.add_parser("report")
