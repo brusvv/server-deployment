@@ -1332,7 +1332,7 @@ def apply_client_whitelist(
                 "Client Whitelist action preview is not READY: "
                 + str(preview.get("status", "UNKNOWN"))
             )
-    
+
         result = actions.dispatch(
             "routing.clientwhitelist.enable",
             "apply",
@@ -1354,7 +1354,7 @@ def apply_client_whitelist(
             expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
             enforce_current_sources=enforce_current_sources,
         )
-        except actions.ClientWhitelistDispatchError as exc:
+    except actions.ClientWhitelistDispatchError as exc:
         raise WhitelistAPIError(str(exc)) from exc
 
     typed = result.get("action_result", {})
