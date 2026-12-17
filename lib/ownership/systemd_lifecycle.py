@@ -494,6 +494,7 @@ class SystemdUnitLifecycle:
                 if record["identity"] != expected["identity"]:
                     raise SystemdLifecycleError("scheduled unit identity differs from its ownership record")
             observations = self._readback(specs, timer_active=True)
+            self._assert_stable_evidence(records, observations, require_existing=True)
             return {"status": "VERIFIED_ACTIVE", "resources": [
                 item["identity"]["unit_name"] for item in observations
             ]}
@@ -558,10 +559,18 @@ class SystemdUnitLifecycle:
             # Resolve the units from systemd before enabling the timer. A
             # successful daemon-reload alone is not identity evidence.
             pre_enable_observations = self._readback(specs, timer_active=False)
+            self._assert_stable_evidence(
+                records, pre_enable_observations,
+                require_existing=any(record["lifecycle"] == "ACTIVE" for record in records),
+            )
             # Persist the independent systemd/file read-back while still
             # PLANNED. ACTIVE is reserved for the post-enable verification.
             if any(record["lifecycle"] == "PLANNED" for record in records):
                 self._save_state(records, "PLANNED", pre_enable_observations)
+                for record in records:
+                    match = next(item for item in pre_enable_observations
+                                 if item["identity"]["unit_name"] == record["identity"]["unit_name"])
+                    record["evidence"] = match["evidence"]
             self.fault_hook("after_pre_enable_readback")
             timer = next(spec for spec in specs if spec["name"].endswith(".timer"))
             self._run("enable", "--now", timer["name"])
@@ -569,6 +578,7 @@ class SystemdUnitLifecycle:
             persist_enabled()
             self.fault_hook("after_config_persisted")
             observations = self._readback(specs, timer_active=True)
+            self._assert_stable_evidence(records, observations)
             self.fault_hook("after_readback")
             self._save_state(records, "ACTIVE", observations)
             self.fault_hook("after_active_commit")
@@ -602,7 +612,8 @@ class SystemdUnitLifecycle:
         if any(r["lifecycle"] != "ACTIVE" for r in records):
             raise SystemdLifecycleError("routing source units are not in ACTIVE ownership state")
         try:
-            self._readback(specs, timer_active=False)
+            observations_before = self._readback(specs, timer_active=False)
+            self._assert_stable_evidence(records, observations_before, require_existing=True)
             persist_disabled()
             timer = next(spec for spec in specs if spec["name"].endswith(".timer"))
             self._run("disable", "--now", timer["name"])
@@ -610,7 +621,8 @@ class SystemdUnitLifecycle:
             values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
             if values.get("Id") != timer["name"] or values.get("ActiveState") not in {"inactive", "failed"}:
                 raise SystemdLifecycleError("timer state could not be verified inactive")
-            self._readback(specs, timer_active=False)
+            observations_after = self._readback(specs, timer_active=False)
+            self._assert_stable_evidence(records, observations_after, require_existing=True)
             return {"status": "DISABLED", "ownership_lifecycle": "ACTIVE",
                     "scheduler_state": "DISABLED", "resources": [r["identity"]["unit_name"] for r in records]}
         except Exception as exc:
@@ -696,7 +708,8 @@ class SystemdUnitLifecycle:
             if record["identity"] != expected["identity"]:
                 raise SystemdLifecycleError("recorded resource identity no longer matches the disable recovery plan")
         try:
-            self._readback(specs, timer_active=False)
+            observations_before = self._readback(specs, timer_active=False)
+            self._assert_stable_evidence(records, observations_before, require_existing=True)
             persist_disabled()
             timer = next(spec for spec in specs if spec["name"].endswith(".timer"))
             self._run("disable", "--now", timer["name"])
@@ -706,8 +719,9 @@ class SystemdUnitLifecycle:
             values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
             if values.get("Id") != timer["name"] or values.get("ActiveState") not in {"inactive", "failed"}:
                 raise SystemdLifecycleError("timer state could not be verified inactive")
-            self._readback(specs, timer_active=False)
-            self._save_state(records, "ACTIVE")
+            observations_after = self._readback(specs, timer_active=False)
+            self._assert_stable_evidence(records, observations_after, require_existing=True)
+            self._save_state(records, "ACTIVE", observations_after)
             return {"status": "DISABLED", "ownership_lifecycle": "ACTIVE",
                     "scheduler_state": "DISABLED", "operation_id": records[0]["ownership"]["operation_id"],
                     "resources": [r["identity"]["unit_name"] for r in records]}
