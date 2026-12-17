@@ -57,7 +57,7 @@ jobs:
             sudo rm -rf -- "$ownership_root"
           }
           trap cleanup EXIT
-          sudo -E OWNERSHIP_TEST_ROOT="$ownership_root" bash tests/ci-fast.sh
+          sudo --preserve-env=OWNERSHIP_TEST_ROOT env OWNERSHIP_TEST_ROOT="$ownership_root" bash tests/ci-fast.sh
 
   integration-regression:
     name: Integration and filesystem regressions
