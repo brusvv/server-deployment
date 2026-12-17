@@ -641,6 +641,31 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
                 {"ACTIVE"},
             )
 
+    def test_recovery_never_recreates_a_previously_read_back_missing_unit(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            base = Path(tmp)
+            def fail(stage):
+                if stage == "after_pre_enable_readback":
+                    raise RuntimeError("interrupted after read-back")
+            lifecycle, store, systemd_dir, _state = self.make_lifecycle(base, fault_hook=fail)
+            specs = self.make_specs()
+            with self.assertRaises(SystemdLifecycleError):
+                lifecycle.activate(specs, persist_enabled=lambda: None)
+            timer_path = systemd_dir / self.TIMER
+            self.assertTrue(timer_path.exists())
+            timer_path.unlink()
+            with self.assertRaises(SystemdLifecycleError):
+                lifecycle.recover(
+                    specs,
+                    persist_enabled=lambda: None,
+                    confirmation="RECOVER server-deployment-routing-sources.timer ENABLE",
+                )
+            self.assertFalse(timer_path.exists())
+            self.assertEqual(
+                {r["lifecycle"] for r in store.load()[0]["resources"]},
+                {"RECOVERY_REQUIRED"},
+            )
+
     def test_uncertain_enable_result_recovers_to_verified_active(self):
         with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
             base = Path(tmp)
