@@ -1,3 +1,5 @@
+> **Current status update — 2026-12-17:** GEOIP-01/02 are complete at branch HEAD 762ad4eff77e848574586807f0e0071542355ddf. The original task description in §2 and the copy-ready prompt in §14 are historical and superseded by §16. Continue with WL-01; do not repeat the GeoIP lifecycle work unless a new regression is found.
+
 # Refactoring execution guide — 2026-12-17
 
 > **Назначение:** практический handoff для coding-агента, который должен продолжить и завершить рефакторинг server-deployment, а не проводить ещё один полный аудит с нуля.
@@ -873,3 +875,58 @@ services или production config. Не merge PR.
 - [GeoIP transaction design](GEOIP_CACHE_TRANSACTION_DESIGN.md)
 - [GeoIP path-race audit](GEOIP_PATH_RACE_AUDIT.md)
 - [Repository audit](REPOSITORY_AUDIT.md)
+
+
+## 16. Current handoff refresh — 2026-12-17
+
+This section supersedes the original §0 branch baseline and the old GEOIP-01/02 first-task instruction in §§2 and 14. Those paragraphs are historical task context, not the current next task.
+
+### Current branch and accepted GeoIP slice
+
+| Item | Current |
+|---|---|
+| Branch | feature/mtproxyl-haproxy-nginx-inspector |
+| Exact source/test HEAD | 762ad4eff77e848574586807f0e0071542355ddf |
+| PR #18 | OPEN, Draft, mergeable; base feature/sni-cutover-manager-design |
+| GeoIP PR #30 | CLOSED / MERGED into this branch |
+| Push Fast/static + Integration | PASS — [49945099104](https://github.com/brusvv/server-deployment/actions/runs/49945099104) |
+| PR Fast/static + Integration | PASS — [49935150529](https://github.com/brusvv/server-deployment/actions/runs/49935150529) |
+| Migration/API fixtures | PASS — [49935150484](https://github.com/brusvv/server-deployment/actions/runs/49935150484) |
+
+GEOIP-01/02 are complete: public GeoIP apply and recovery use one pinned GeoIPTransactionFS and descriptor-relative lock; pathname transaction helpers were removed; path substitution, FD closure, bounded directory listing and durable crash/fault recovery tests pass. GeoIP remains cache-only with runtime_active=false, no action/menu/CLI and no Resource Directory/Panel/service integration. Keep the same-effective-UID threat-model limit explicit.
+
+### Updated overall status
+
+The weighted repository refactor estimate is 52% (48–56% range). Management UI metrics are unchanged: 30 registered actions (25 read-only, five mutating), 60 menu rows / 56 IDs, 32 dispatcher / 28 legacy-direct rows, eight of 35 mutating rows migrated, and zero mutating CLI routes.
+
+### Next workstream — WL-01
+
+Proceed to Client Whitelist all-input planning. Do not return to GeoIP-01/02 unless a new regression is found.
+
+1. Map every input used by generation/expansion: Generation config and exact source bytes, DLC manifest and checkout identity, GeoSite provider, overrides, manual domain/IP files, RU-zone snapshot and any additional referenced file.
+2. Build an immutable preview plan with safe present/absent fingerprints and exact resolved commits. Preserve supported dirty local Generation inputs, but reject post-preview changes.
+3. Define deterministic lock order and retain the relevant source locks across revalidation, source expansion and local artifact + provenance-sidecar publication. Avoid reacquiring the same flock in nested writers.
+4. Model Remnawave template synchronization separately from local publication. Preserve local success when Panel sync fails and return explicit PARTIAL/retry/recovery semantics.
+5. Only after tests cover stale inputs, concurrent writers, partial Panel failure, rollback and restart/retry should the TUI action migrate to the shared dispatcher.
+
+Do not migrate the Client Whitelist menu entry at the beginning of the task. Backend lifecycle and fault matrix come first.
+
+### Current test inventory
+
+The test manifest contains 80 entries (50 Fast/static, 30 Integration/filesystem). GeoIP provider/transaction tests run in Fast/static. On the current branch the 80-entry manifest's GeoIP record is corrected to describe local filesystem and fault-injection evidence, not only unit protobuf parsing.
+
+### Next coding-agent prompt
+
+Work in brusvv/server-deployment, branch feature/mtproxyl-haproxy-nginx-inspector.
+
+Start by verifying the current branch HEAD and PR #18. Read this execution guide and the current branch checkpoint. GEOIP-01/02 are COMPLETE at 762ad4eff77e848574586807f0e0071542355ddf; do not redo them.
+
+Implement WL-01 only:
+- trace the complete Client Whitelist build/update call graph;
+- enumerate every input and the exact bytes parsed;
+- define a versioned immutable preview plan covering source commits, provider/manifest/override/manual-file/RU-zone fingerprints and present/absent target state;
+- preserve supported dirty local Generation source state but reject any change after preview;
+- add secure no-follow readers and focused stale-input tests;
+- do not yet add CLI/TUI dispatcher exposure or Panel apply.
+
+Then report the proposed WL-02 ordered lock lease and how it can be held through expansion/publication without nested same-flock deadlock. Run targeted tests and exact-HEAD CI, update the roadmap/checkpoint, and do not modify production VPS, Panel, nodes, services or firewall. Do not merge PR #18.
