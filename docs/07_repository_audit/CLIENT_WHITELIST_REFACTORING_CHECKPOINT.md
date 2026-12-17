@@ -3,7 +3,7 @@
 **Repository:** `brusvv/server-deployment`
 **Working branch:** `feature/client-whitelist-transaction-lifecycle`
 **Integration branch:** `feature/mtproxyl-haproxy-nginx-inspector`
-**Checkpoint source HEAD:** `4caeab9aceee060a95e1e775e2bfdcb7255e337b`
+**Implementation verification HEAD:** `8fb7290ecfd0bb137a4d874244fe917c08f0c047`
 **Integration baseline:** `0d428205b37b871e3d1f9123e79a1e9f105a2596`
 **Initial accepted working HEAD:** `cccdd805446c00e2e8344a526f9ae7322524cc46`
 
@@ -119,13 +119,20 @@ It runs, in order:
 6. Whitelist API publication and Lifecycle regressions;
 7. branch diff formatting check.
 
-Recent run history while correcting regression fixtures:
-- `49954403470` — candidate, transaction, routing manager, source-provider and domain-source steps SUCCESS; Whitelist API failed because the new fixture shadowed its helper.
-- `49954551113` — same five steps SUCCESS; Whitelist API fixture still had the wrong selector semantics.
-- `49954637723` — started for source HEAD `81791dfac301551300c42e96267f358d3c351a41`; final conclusion must be refreshed before review.
-- `49954637746` — shell checks started for the same source HEAD; final conclusion must be refreshed before review.
+**Final dedicated Client Whitelist workflow on implementation verification HEAD `8fb7290ecfd0bb137a4d874244fe917c08f0c047`:**
+- Run `49955184017` — `SUCCESS`.
+- All six Client Whitelist test steps and the branch diff formatting step are `SUCCESS`.
 
-**Do not treat these historical failures as final verification.** The current fix adds both the template-name selector and the separate root-level `xray_proxy_tag` to the Whitelist API fixture. A later documentation or code commit requires both workflows to be rerun on that exact new HEAD.
+**General shell checks on the same implementation verification HEAD:**
+- Run `49955183860`.
+- `Integration and filesystem regressions` is still running at the moment this checkpoint was written; record its final result from the run before review.
+- `Fast and static regressions` fails during the **test manifest integrity** step after the 33 static checks have passed. The error is: `routing-geoip-provider: unknown evidence_level 'local_filesystem_and_fault_injection'`.
+
+This is inherited from the synchronized integration baseline, not introduced by the Client Whitelist patch. The same fast/static failure is present on the integration branch itself at HEAD `0d428205b37b871e3d1f9123e79a1e9f105a2596`, run `49952378851`; the integration/filesystem job on that baseline is `SUCCESS`. The branch's `tests/test-manifest.json` is byte-identical to the integration branch (`content_sha = 468a937f886c9c3c5b7a49668a524ae20455a2a2`). It has not been locally modified. The shared validator and common CI scripts were not changed because they are outside this task's allowed scope.
+
+Earlier candidate runs were used to correct test fixtures and are not final evidence. The final candidate run above is the one to use for Client Whitelist correctness.
+
+**Review blocker:** full fast/static green cannot be claimed until the integration-owned manifest evidence-level vocabulary and validator are reconciled by the owner of the common test/CI contract. No local manifest or shared CI workaround is included in this branch.
 
 ## 8. Scope, risks and production boundary
 
@@ -136,4 +143,4 @@ Remaining non-code acceptance:
 
 No production Panel/VPS, live API token, live subscription template, server firewall or production Client Whitelist state was changed. All API interactions in this task are mock-backed CI/test invocations or read-only code inspection.
 
-The branch is not merged. PR #33 remains untouched. Prepare a new Draft PR against `feature/mtproxyl-haproxy-nginx-inspector` only after the final exact-HEAD CI runs complete successfully.
+The branch is not merged. PR #33 remains untouched. A new Draft PR may be prepared against `feature/mtproxyl-haproxy-nginx-inspector`, with the inherited fast/static manifest failure called out explicitly; do not merge until the common manifest contract is repaired and the full CI is green.
