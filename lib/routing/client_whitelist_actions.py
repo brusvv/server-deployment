@@ -281,7 +281,7 @@ def _preview_enable(
         confirmation_required=True,
     )
     return {
-        **report if formats is None else {},
+        **(report if formats is None else {}),
         "mode": "READ_ONLY_CLIENT_WHITELIST_ENABLE_PREVIEW",
         "status": "READY",
         "formats": list(resolved_formats),
