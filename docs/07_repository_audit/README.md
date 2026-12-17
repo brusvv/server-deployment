@@ -87,3 +87,8 @@ The current implementation checkpoint is exact HEAD 762ad4eff77e848574586807f0e0
 The full GeoIP descriptor-relative apply/recovery lifecycle is now implemented and tested. Its parent-directory substitution finding is closed within the documented same-effective-UID trust model. GeoIP remains private-cache-only (runtime_active=false) and has no TUI/CLI action or active Xray Resource Directory integration.
 
 Current overall weighted refactor estimate: 52% (48–56% uncertainty range). The next implementation task is WL-01, the Client Whitelist all-input preview plan. Read the current branch checkpoint, roadmap, execution guide and GeoIP transaction design together.
+
+
+## CI follow-up — 2026-12-17
+
+The latest manifest refresh initially used an unsupported GeoIP evidence-level string and failed Fast/static. The issue was metadata-only; Integration/filesystem and Migration/API passed. Fixed the value to the validator-supported `local_fixture_and_fault_injection` in commit `88cfeb5715ee11b492db3ade0251b06ec45017bc`. Fresh exact-HEAD push/PR/migration workflows are running: [Push 49966563800](https://github.com/brusvv/server-deployment/actions/runs/49966563800), [PR 49966569682](https://github.com/brusvv/server-deployment/actions/runs/49966569682), [Migration/API 49966569554](https://github.com/brusvv/server-deployment/actions/runs/49966569554).
