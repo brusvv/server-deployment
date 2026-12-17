@@ -253,7 +253,9 @@ class SystemdUnitLifecycle:
             raise SystemdLifecycleError(f"systemd did not load the expected unit {spec['name']}")
         if values.get("FragmentPath") != str(self._path(spec)):
             raise SystemdLifecycleError(f"systemd FragmentPath mismatch for {spec['name']}")
-        if values.get("DropInPaths", "").strip():
+        if "DropInPaths" not in values:
+            raise SystemdLifecycleError(f"systemd does not expose DropInPaths for {spec['name']}")
+        if values["DropInPaths"].strip():
             raise SystemdLifecycleError(f"systemd drop-ins alter the owned unit identity: {spec['name']}")
         if spec["name"].endswith(".service"):
             exec_value = values.get("ExecStart", "").strip().strip("{}")
