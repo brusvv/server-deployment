@@ -121,6 +121,11 @@ class OwnershipSchemaTests(unittest.TestCase):
         value["resources"][0]["evidence"] = []
         self.assertEqual(validate_ledger(value), value)
 
+    def test_recovery_required_resource_may_have_no_readback_evidence(self) -> None:
+        value = ledger()
+        value["resources"][0]["lifecycle"] = "RECOVERY_REQUIRED"
+        self.assertEqual(validate_ledger(value), value)
+
     def test_rejects_active_resource_without_evidence(self) -> None:
         value = ledger()
         value["resources"][0]["evidence"] = []
