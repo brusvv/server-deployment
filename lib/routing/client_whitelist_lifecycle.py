@@ -751,6 +751,7 @@ def enable_or_update(
     expected_candidate_artifact_sha256: str | None = None,
     expected_candidate_sidecar_sha256: str | None = None,
     expected_lifecycle_state_sha256: str | None = None,
+    before_apply_check: Callable[[], None] | None = None,
     enforce_current_sources: bool = True,
 ) -> dict[str, Any]:
     """Enable or update Client Whitelist while retaining the first pre-enable state."""
@@ -955,6 +956,8 @@ def enable_or_update(
             )
             if conflicts:
                 raise ClientWhitelistLifecycleError("; ".join(conflicts))
+        if before_apply_check is not None:
+            before_apply_check()
 
     try:
         result = whitelist_api._apply_plan(
