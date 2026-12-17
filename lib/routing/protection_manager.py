@@ -810,7 +810,7 @@ def save_domain_source_overrides(
 
             try:
                 # The editor transaction already owns the same override lock.
-                digest = write_source_override(validated, path=target, lock_held=True)
+                digest = domain_sources._write_source_override_locked(validated, path=target, lock_held=True)
             except (DomainSourceError, OSError) as exc:
                 try:
                     current_raw = target.read_bytes()
