@@ -2443,6 +2443,7 @@ def apply_whitelist_candidate(
     return client_whitelist_actions_module.dispatch(
         "routing.clientwhitelist.apply",
         "apply",
+        manager_module=sys.modules[__name__],
         candidate_file=candidate_file,
         confirmed=confirmed,
         expected_plan_sha256=expected_plan_sha256,
@@ -2468,6 +2469,7 @@ def update_whitelist_and_templates(
     preview = client_whitelist_actions_module.dispatch(
         "routing.clientwhitelist.apply",
         "preview",
+        manager_module=sys.modules[__name__],
         repo_dir=repo_dir,
         ru_zone=ru_zone,
         output=output,
@@ -2504,6 +2506,7 @@ def update_whitelist_and_templates(
     result = client_whitelist_actions_module.dispatch(
         "routing.clientwhitelist.apply",
         "apply",
+        manager_module=sys.modules[__name__],
         candidate_file=preview["candidate_file"],
         confirmed=True,
         expected_plan_sha256=preview["plan_sha256"],
