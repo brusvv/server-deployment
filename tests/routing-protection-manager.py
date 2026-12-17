@@ -824,7 +824,7 @@ with patch.object(source_auto_update, "synchronize_active_client_templates", ret
     "panel_changed": None,
 }):
     result = source_auto_update.attach_template_sync({"mode": "PREPARED"})
-    assert result["mode"] == "TEMPLATE_SYNC_FAILED"
+    assert result["mode"] == "RECOVERY_REQUIRED"
     assert result["source_update_mode"] == "PREPARED"
     assert result["panel_changed"] is None
     assert result["template_sync_required"] is True
