@@ -1,6 +1,6 @@
 # Resource Ownership Contract
 
-Status: target contract; implementation is not complete.
+Status: schema/store are implemented and the Routing Sources systemd service+timer pilot is implemented on branch `feature/ownership-provenance-lifecycle`; other creator paths and uninstall remain out of scope and fail-closed.
 
 This document defines when Server Deployment may mutate or delete a host resource. It is intentionally stricter than resource discovery. A resource being present, configured in `services.env`, named `mtproxyl*`, or located under a familiar directory is not proof of ownership.
 
@@ -84,7 +84,7 @@ Required semantics:
 - `resource_type` is a closed enum, not an arbitrary shell command or path.
 - `component` and `provider` identify the responsible subsystem and ownership boundary.
 - `identity` contains the exact stable identity for that resource type.
-- `created_by` or an explicit adoption record explains how ownership was established.
+- `ownership` records `CREATED` or `ADOPTED`, the operation ID, workflow, timestamp and (for adoption) a separate attestation ID.
 - `evidence` stores observations needed to revalidate identity. Evidence is not an authorization substitute without a valid ledger record.
 - `lifecycle` distinguishes planned, active, decommissioning, removed, and recovery-required records.
 
@@ -144,17 +144,51 @@ For each target resource:
 
 For Uninstall specifically, an unknown resource is never stopped as a preliminary convenience. Stop is itself a mutation and requires ownership authorization.
 
-## 8. Current implementation status
+## 8. Implemented pilot: Routing Sources systemd service and timer
 
-The first side-effect-free ownership schema slice is now implemented:
+The first complete creator-path pilot is limited to these exact units:
 
-- `lib/ownership/schema.py` validates ledger schema v1, canonical installation/resource/operation IDs, closed resource types, resource-specific identity fields, creation/adoption provenance, UTC timestamps, evidence shape, lifecycle values, duplicate IDs/identities and secret-like field names.
+- `server-deployment-routing-sources.service`
+- `server-deployment-routing-sources.timer`
+
+The creator is `lib/routing/source_auto_update.py::configure()`. It now delegates unit creation, identity verification, adoption, disable and recovery to `lib/ownership/systemd_lifecycle.py`. The two units are recorded as separate resources under one operation ID.
+
+The lifecycle is:
+
+1. Persist both resources as `PLANNED` with expected fragment and directive fingerprints using ledger SHA-256 compare-and-swap.
+2. Create each unit file with a pinned systemd directory FD and create-only hard-link publication. Existing files are never overwritten.
+3. Run `systemctl daemon-reload`, then independently read back each file and systemd's `Id`, `LoadState`, `FragmentPath`, `ExecStart` or `OnCalendar`, and timer-to-service binding.
+4. Persist the read-back evidence while the records remain `PLANNED`.
+5. Enable the timer, persist the enabled scheduler config, then read back the active/enabled timer and exact unit identities again.
+6. Only after all checks pass are both records committed as `ACTIVE`.
+
+Any exception after the plan is persisted attempts to move both records to `RECOVERY_REQUIRED`. A process interruption that leaves `PLANNED` is detected on the next ordinary activation and requires explicit recovery. A private operation lock serializes the full lifecycle; the ledger lock separately serializes CAS writes.
+
+Resource files are checked through no-follow directory/file descriptors, regular-file type, trusted owner, exact mode 0644, single-link count, bounded size, stable metadata, exact fragment bytes and exact unit-specific directive. The timer identity uses `OnCalendar`; the service identity uses `ExecStart`. This is why schema v1's systemd identity was extended from an ExecStart-only digest to a typed directive name and digest.
+
+### Explicit adoption and recovery
+
+- A missing ledger is initialized automatically only when the pilot's exact unit files are absent and the ownership directory itself is new.
+- If the units already exist, an operator must first explicitly initialize an empty ledger with `initialize-ownership-ledger`, then run `adopt-existing-units`. Adoption requires the exact typed confirmation `ADOPT server-deployment-routing-sources.timer`, exact expected fragments, owner/mode/link checks and independent systemd read-back. It writes `ADOPTED` provenance with a distinct attestation UUID. Discovery never adopts.
+- Interrupted activation recovery is exposed as `recover-existing-units --enable` and requires `RECOVER server-deployment-routing-sources.timer ENABLE`.
+- Interrupted disable recovery is separately exposed as `recover-existing-units --disable` and requires `RECOVER server-deployment-routing-sources.timer DISABLE`.
+- Disable leaves the unit files in place. No unit removal, uninstall or automatic resource cleanup is implemented.
+
+### Current implementation status
+
+- `lib/ownership/schema.py` validates ledger schema v1, canonical IDs, closed resource types, typed service/timer directive identity, provenance, UTC timestamps, evidence, lifecycle values, duplicate IDs/identities and secret-like field names.
 - `lib/ownership/store.py` provides root-owner-by-default persistence: component-by-component no-follow directory traversal, protected parent/final directory checks, no-follow regular-file and lock handling, hard-link rejection, strict JSON parsing, an 8 MiB ceiling, exclusive flock, create-only initialization, SHA-256 compare-and-swap updates, temporary-file fsync, atomic replace and directory fsync.
-- The store never creates or repairs its directory and never initializes a missing ledger implicitly. Its explicit create-only `initialize()` method generates a fresh installation UUID and refuses to replace an existing ledger; it must only be called by a clean-install bootstrap, never as recovery for a missing ledger. Corrupt or unsupported existing data is preserved and rejected. The test-only owner UID seam is not exposed by the CLI.
-- `tests/ownership-schema.py` and `tests/ownership-store.py` cover schema and filesystem persistence behavior. Both are included in fast CI and the test manifest.
-- Schema and storage validation are deliberately not treated as ownership proof. They do not inspect systemd, Docker, filesystem resource identities or remote APIs.
-- `modules/09-uninstall-components.sh` performs read-only discovery and exits before confirmation or mutation. Its former destructive implementation has been removed. Component removal remains unavailable.
+- `lib/ownership/systemd_lifecycle.py` implements the single pilot's create/read-back/activate, idempotent retry, typed adoption, explicit recovery, disable and recovery-required handling. It never removes resources.
+- `lib/routing/source_auto_update.py` is the only creator path migrated in this increment.
+- `tests/ownership-schema.py` and `tests/ownership-store.py` cover schema, ledger persistence and the pilot's local systemd lifecycle fault matrix. The existing test manifest was not changed; the lifecycle tests are added to the already-registered ownership-store suite.
+- `modules/09-uninstall-components.sh` remains fail-closed before confirmation or mutation. No uninstall capability was added.
 
-Next implementation sequence: secure root-only ledger persistence with no-follow directory/file handling and atomic writes; read-only resource inspectors; creation/adoption recording; then a plan-only uninstall workflow. Destructive removal must remain disabled until those pieces and fault-injection tests are complete.
+### Remaining scope and risks
 
-Until that work is complete, preserve resources whose ownership cannot be proven. Do not add a blanket compatibility restriction that prevents inspection of unverified MTProxyL installations; compatibility and ownership remain separate dimensions.
+- No other systemd unit, Compose project, filesystem path or remote API creator path has been migrated.
+- The pilot uses systemd's read-back plus exact fragment fingerprints; it does not prove service application-level health or successful routing-source refresh.
+- No production VPS/systemd acceptance has been run. CI/local fixtures do not substitute for a disposable-VM test.
+- Uninstall, unit-file removal, cleanup of orphaned temporary files and broad ownership adoption remain unavailable.
+- The next reusable mechanisms are the operation lock, typed resource identity, create-only publication, CAS ledger transitions, independent read-back and explicit recovery. Their extraction into a generic framework should wait until a second resource family demonstrates the same needs.
+
+Unknown, drifted or ambiguous resources remain preserved. Compatibility discovery remains separate from ownership authorization.
