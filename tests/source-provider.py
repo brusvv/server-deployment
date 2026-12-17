@@ -1010,6 +1010,8 @@ with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     candidate = root / "candidate"
     candidate.mkdir()
+    (candidate / "client-whitelist.txt").write_bytes(b"domain:panel-candidate")
+    (candidate / "client-whitelist.txt.manifest.json").write_bytes(b'{"candidate":"panel"}')
     lifecycle_state = root / "lifecycle.json"
     lifecycle_state.write_text('{"status":"ACTIVE"}', encoding="utf-8")
     lifecycle_fingerprint = hashlib.sha256(lifecycle_state.read_bytes()).hexdigest()
