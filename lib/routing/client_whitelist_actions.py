@@ -121,6 +121,12 @@ def _observe_enable_inputs(
         Path(expanded_list_path).expanduser().absolute(),
         max_bytes=64 * 1024 * 1024,
     )
+    provenance_path = Path(str(Path(expanded_list_path).expanduser().absolute()) + ".manifest.json")
+    provenance_fp, _ = observe_file(
+        "client_whitelist_artifact_provenance",
+        provenance_path,
+        max_bytes=4 * 1024 * 1024,
+    )
     sidecar_fp, _ = observe_file(
         "client_whitelist_managed_sidecar",
         Path(sidecar_file).expanduser().absolute(),
@@ -133,6 +139,8 @@ def _observe_enable_inputs(
     )
     if artifact_fp.state != "present" or not artifact_fp.sha256:
         raise ClientWhitelistDispatchError("Client Whitelist artifact is missing or unreadable")
+    if provenance_fp.state != "present" or not provenance_fp.sha256:
+        raise ClientWhitelistDispatchError("Client Whitelist artifact provenance is missing or unreadable")
     if sidecar_fp.state not in {"present", "absent"}:
         raise ClientWhitelistDispatchError("Client Whitelist managed sidecar state is unreadable")
     if sidecar_fp.state == "present" and not sidecar_fp.sha256:
@@ -146,6 +154,7 @@ def _observe_enable_inputs(
         raise ClientWhitelistDispatchError("Client Whitelist format scope is empty or duplicated")
     snapshot = {
         "artifact": {"state": artifact_fp.state, "sha256": artifact_fp.sha256},
+        "artifact_provenance": {"state": provenance_fp.state, "sha256": provenance_fp.sha256},
         "managed_sidecar": {"state": sidecar_fp.state, "sha256": sidecar_fp.sha256},
         "lifecycle": {
             "state": lifecycle_fp.state,
@@ -306,6 +315,7 @@ def _preview_enable(
         ),
         preconditions=(
             f"artifact_sha256:{snapshot['artifact']['sha256']}",
+            f"candidate_provenance_sha256:{snapshot['artifact_provenance']['sha256']}",
             "managed_sidecar_sha256:"
             + (snapshot["managed_sidecar"]["sha256"] or "ABSENT"),
             (
@@ -332,7 +342,7 @@ def _preview_enable(
         "client_whitelist_preview": template_preview,
         "template_plan_sha256": template_plan_sha256,
         "candidate_artifact_sha256": snapshot["artifact"]["sha256"],
-        "candidate_sidecar_sha256": snapshot["sidecar"]["sha256"],
+        "candidate_sidecar_sha256": snapshot["artifact_provenance"]["sha256"],
         "lifecycle_state_sha256": snapshot["lifecycle"]["sha256"],
         "lifecycle_state_absent": snapshot["lifecycle"]["state"] == "absent",
         "action_plan": action_plan.to_dict(),
