@@ -148,6 +148,28 @@ class SystemdUnitLifecycle:
             raise SystemdLifecycleError(f"systemctl {' '.join(args)} failed: {detail}")
         return result
 
+    def _validate_specs(self, specs: list[dict[str, Any]]) -> None:
+        expected_names = {
+            "server-deployment-routing-sources.service",
+            "server-deployment-routing-sources.timer",
+        }
+        names = [spec.get("name") for spec in specs]
+        if len(specs) != 2 or set(names) != expected_names or len(set(names)) != 2:
+            raise SystemdLifecycleError("pilot accepts only the exact Routing Sources service/timer pair")
+        for spec in specs:
+            name = spec["name"]
+            expected_directive = "ExecStart" if name.endswith(".service") else "OnCalendar"
+            if spec.get("directive_name") != expected_directive:
+                raise SystemdLifecycleError(f"invalid identity directive for {name}")
+            content = spec.get("content")
+            if not isinstance(content, str) or len(content.encode("utf-8")) > MAX_UNIT_BYTES:
+                raise SystemdLifecycleError(f"invalid or oversized unit fragment for {name}")
+            if _directive(content.encode("utf-8"), expected_directive) != spec.get("directive_value"):
+                raise SystemdLifecycleError(f"planned directive value mismatch for {name}")
+            if name.endswith(".timer") and _directive(content.encode("utf-8"), "Unit") != "server-deployment-routing-sources.service":
+                raise SystemdLifecycleError("routing source timer must activate its exact service unit")
+            self._path(spec)
+
     def _path(self, spec: dict[str, Any]) -> Path:
         name = spec["name"]
         if not isinstance(name, str) or not name.endswith((".service", ".timer")) or "/" in name:
@@ -212,7 +234,7 @@ class SystemdUnitLifecycle:
         result = self._run(
             "show", "--no-pager",
             "--property=Id", "--property=LoadState", "--property=FragmentPath",
-            "--property=ActiveState", "--property=UnitFileState", "--property=ExecStart", "--property=TimersCalendar", "--property=Unit",
+            "--property=ActiveState", "--property=UnitFileState", "--property=ExecStart", "--property=TimersCalendar", "--property=Unit", "--property=DropInPaths",
             spec["name"],
         )
         values: dict[str, str] = {}
@@ -224,6 +246,8 @@ class SystemdUnitLifecycle:
             raise SystemdLifecycleError(f"systemd did not load the expected unit {spec['name']}")
         if values.get("FragmentPath") != str(self._path(spec)):
             raise SystemdLifecycleError(f"systemd FragmentPath mismatch for {spec['name']}")
+        if values.get("DropInPaths", "").strip():
+            raise SystemdLifecycleError(f"systemd drop-ins alter the owned unit identity: {spec['name']}")
         if spec["name"].endswith(".service"):
             exec_value = values.get("ExecStart", "")
             for token in shlex.split(spec["directive_value"]):
@@ -234,9 +258,14 @@ class SystemdUnitLifecycle:
             marker = "OnCalendar="
             if marker not in calendar_property:
                 raise SystemdLifecycleError(f"systemd did not expose a calendar timer for {spec['name']}")
-            observed_calendar = calendar_property.split(marker, 1)[1].split(";", 1)[0].strip().rstrip("}")
+            observed_calendars = [
+                part.split(";", 1)[0].strip().rstrip("}").rstrip(",").strip()
+                for part in calendar_property.split(marker)[1:]
+            ]
             expected_calendar = spec["directive_value"].strip()
-            if observed_calendar not in {expected_calendar, expected_calendar.removesuffix(" UTC")}:
+            if len(observed_calendars) != 1 or observed_calendars[0] not in {
+                expected_calendar, expected_calendar.removesuffix(" UTC")
+            }:
                 raise SystemdLifecycleError(f"systemd TimersCalendar read-back mismatch for {spec['name']}")
             if values.get("Unit") != "server-deployment-routing-sources.service":
                 raise SystemdLifecycleError("routing source timer does not reference its expected service")
@@ -387,6 +416,7 @@ class SystemdUnitLifecycle:
 
     def verify_active(self, specs: list[dict[str, Any]]) -> dict[str, Any]:
         """Read-only authorization gate for scheduled execution."""
+        self._validate_specs(specs)
         with self._operation_lock():
             document, _revision = self.store.load()
             records = self._find_records(document, specs)
@@ -416,6 +446,7 @@ class SystemdUnitLifecycle:
         self, specs: list[dict[str, Any]], *, persist_enabled: Callable[[], None],
         _recovery_authorized: bool = False,
     ) -> dict[str, Any]:
+        self._validate_specs(specs)
         if self.effective_uid() != self.owner_uid:
             raise SystemdLifecycleError("systemd resource lifecycle must run as the trusted owner")
         if not specs or sum(spec["name"].endswith(".timer") for spec in specs) != 1:
@@ -481,7 +512,9 @@ class SystemdUnitLifecycle:
             self.fault_hook("after_readback")
             self._save_state(records, "ACTIVE", observations)
             self.fault_hook("after_active_commit")
-            return {"status": "ACTIVE", "operation_id": records[0]["ownership"]["operation_id"], "resources": [r["identity"]["unit_name"] for r in records]}
+            return {"status": "ACTIVE", "ownership_lifecycle": "ACTIVE", "scheduler_state": "ENABLED",
+                    "operation_id": records[0]["ownership"]["operation_id"],
+                    "resources": [r["identity"]["unit_name"] for r in records]}
         except Exception as exc:
             self._mark_recovery(records)
             if isinstance(exc, SystemdLifecycleError):
@@ -493,6 +526,7 @@ class SystemdUnitLifecycle:
             return self._disable_locked(specs, persist_disabled=persist_disabled)
 
     def _disable_locked(self, specs: list[dict[str, Any]], *, persist_disabled: Callable[[], None]) -> dict[str, Any]:
+        self._validate_specs(specs)
         if self.effective_uid() != self.owner_uid:
             raise SystemdLifecycleError("systemd resource lifecycle must run as the trusted owner")
         document, _revision = self.store.load()
@@ -501,7 +535,8 @@ class SystemdUnitLifecycle:
             if any(self._path(spec).exists() or self._path(spec).is_symlink() for spec in specs):
                 raise SystemdLifecycleError("unmanaged routing source units were found; they will be preserved")
             persist_disabled()
-            return {"status": "DISABLED_UNMANAGED", "resources": []}
+            return {"status": "DISABLED_UNMANAGED", "ownership_lifecycle": "UNMANAGED",
+                    "scheduler_state": "DISABLED", "resources": []}
         if {r["identity"]["unit_name"] for r in records} != {s["name"] for s in specs}:
             raise SystemdLifecycleError("partial ownership ledger record set; refusing to disable")
         if any(r["lifecycle"] != "ACTIVE" for r in records):
@@ -516,7 +551,8 @@ class SystemdUnitLifecycle:
             if values.get("Id") != timer["name"] or values.get("ActiveState") not in {"inactive", "failed"}:
                 raise SystemdLifecycleError("timer state could not be verified inactive")
             self._readback(specs, timer_active=False)
-            return {"status": "DISABLED", "resources": [r["identity"]["unit_name"] for r in records]}
+            return {"status": "DISABLED", "ownership_lifecycle": "ACTIVE",
+                    "scheduler_state": "DISABLED", "resources": [r["identity"]["unit_name"] for r in records]}
         except Exception as exc:
             self._mark_recovery(records)
             if isinstance(exc, SystemdLifecycleError):
@@ -538,6 +574,7 @@ class SystemdUnitLifecycle:
         confirmation: str,
     ) -> dict[str, Any]:
         """Resume only the exact previously journaled pilot operation."""
+        self._validate_specs(specs)
         if confirmation != "RECOVER server-deployment-routing-sources.timer ENABLE":
             raise SystemdLifecycleError("typed recovery confirmation did not match the pilot resource")
         if self.effective_uid() != self.owner_uid:
@@ -578,6 +615,7 @@ class SystemdUnitLifecycle:
         confirmation: str,
     ) -> dict[str, Any]:
         """Finish a previously uncertain disable without deleting resources."""
+        self._validate_specs(specs)
         if confirmation != "RECOVER server-deployment-routing-sources.timer DISABLE":
             raise SystemdLifecycleError("typed disable-recovery confirmation did not match the pilot resource")
         if self.effective_uid() != self.owner_uid:
@@ -610,7 +648,8 @@ class SystemdUnitLifecycle:
                 raise SystemdLifecycleError("timer state could not be verified inactive")
             self._readback(specs, timer_active=False)
             self._save_state(records, "ACTIVE")
-            return {"status": "DISABLED", "operation_id": records[0]["ownership"]["operation_id"],
+            return {"status": "DISABLED", "ownership_lifecycle": "ACTIVE",
+                    "scheduler_state": "DISABLED", "operation_id": records[0]["ownership"]["operation_id"],
                     "resources": [r["identity"]["unit_name"] for r in records]}
         except Exception as exc:
             self._mark_recovery(records)
@@ -624,6 +663,7 @@ class SystemdUnitLifecycle:
 
     def _adopt_locked(self, specs: list[dict[str, Any]], *, attestation_id: str, confirmation: str) -> dict[str, Any]:
         """Adopt exact matching fragments only after an exact typed confirmation."""
+        self._validate_specs(specs)
         if confirmation != "ADOPT server-deployment-routing-sources.timer":
             raise SystemdLifecycleError("typed adoption confirmation did not match the pilot resource")
         if self.effective_uid() != self.owner_uid:
@@ -651,7 +691,9 @@ class SystemdUnitLifecycle:
             observations = self._readback(specs, timer_active=False)
             self.fault_hook("after_adoption_readback")
             self._save_state(records, "ACTIVE", observations)
-            return {"status": "ADOPTED", "operation_id": operation_id, "resources": [r["identity"]["unit_name"] for r in records]}
+            return {"status": "ADOPTED", "ownership_lifecycle": "ACTIVE",
+                    "scheduler_state": "PRESERVED", "operation_id": operation_id,
+                    "resources": [r["identity"]["unit_name"] for r in records]}
         except Exception as exc:
             self._mark_recovery(records)
             raise SystemdLifecycleError(f"adoption result is uncertain: {exc}") from exc
