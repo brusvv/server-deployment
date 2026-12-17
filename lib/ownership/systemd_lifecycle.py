@@ -212,7 +212,7 @@ class SystemdUnitLifecycle:
         result = self._run(
             "show", "--no-pager",
             "--property=Id", "--property=LoadState", "--property=FragmentPath",
-            "--property=ActiveState", "--property=UnitFileState", "--property=ExecStart", "--property=OnCalendar", "--property=Unit",
+            "--property=ActiveState", "--property=UnitFileState", "--property=ExecStart", "--property=TimersCalendar", "--property=Unit",
             spec["name"],
         )
         values: dict[str, str] = {}
@@ -230,8 +230,14 @@ class SystemdUnitLifecycle:
                 if token not in exec_value:
                     raise SystemdLifecycleError(f"systemd ExecStart read-back mismatch for {spec['name']}")
         elif spec["directive_name"] == "OnCalendar":
-            if values.get("OnCalendar") != spec["directive_value"]:
-                raise SystemdLifecycleError(f"systemd OnCalendar read-back mismatch for {spec['name']}")
+            calendar_property = values.get("TimersCalendar", "")
+            marker = "OnCalendar="
+            if marker not in calendar_property:
+                raise SystemdLifecycleError(f"systemd did not expose a calendar timer for {spec['name']}")
+            observed_calendar = calendar_property.split(marker, 1)[1].split(";", 1)[0].strip().rstrip("}")
+            expected_calendar = spec["directive_value"].strip()
+            if observed_calendar not in {expected_calendar, expected_calendar.removesuffix(" UTC")}:
+                raise SystemdLifecycleError(f"systemd TimersCalendar read-back mismatch for {spec['name']}")
             if values.get("Unit") != "server-deployment-routing-sources.service":
                 raise SystemdLifecycleError("routing source timer does not reference its expected service")
         else:
