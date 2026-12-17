@@ -552,7 +552,7 @@ with tempfile.TemporaryDirectory() as temp:
         assert kwargs["formats_override"] == explicit_formats
         assert kwargs["scope_mode_override"] == "ALL_FIVE_FORMATS_INSTALL_PROFILE"
         assert kwargs["expected_plan_fingerprint"] == "f" * 64
-        assert "expected_delivery_fingerprint" not in kwargs
+        assert kwargs["expected_delivery_fingerprint"] == "EXPLICIT_ALL_FIVE_FORMATS"
 
 # If a human-facing update is requested, cancellation prevents any write.
 with patch.object(lifecycle, "status", return_value={"status": "ACTIVE"}), \
