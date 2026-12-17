@@ -21,7 +21,6 @@ import subprocess
 import sys
 import tempfile
 import uuid
-import uuid
 from contextlib import contextmanager
 
 import yaml
@@ -196,13 +195,13 @@ def _require_typed_tty_confirmation(expected: str, prompt: str) -> bool:
     except OSError as exc:
         raise UpdateError("this ownership operation requires an interactive controlling TTY") from exc
     try:
-        tty.write(prompt + "\\n")
+        tty.write(prompt)
+        tty.write(chr(10))
         tty.flush()
         answer = tty.readline()
     finally:
         tty.close()
-    return answer.rstrip("\\r\\n") == expected
-
+    return answer.rstrip(chr(13) + chr(10)) == expected
 
 def initialize_ownership_ledger() -> dict:
     if not _require_typed_tty_confirmation(
