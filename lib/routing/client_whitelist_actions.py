@@ -469,6 +469,13 @@ def _apply_enable(
             template_api_call_fn=template_api_call_fn,
             expected_candidate_artifact_sha256=fresh["candidate_artifact_sha256"],
             expected_candidate_sidecar_sha256=fresh["candidate_sidecar_sha256"],
+            expected_managed_sidecar_sha256=(
+                None if _precondition(plan, "managed_sidecar_sha256:") == "ABSENT"
+                else _precondition(plan, "managed_sidecar_sha256:")
+            ),
+            expected_managed_sidecar_absent=(
+                _precondition(plan, "managed_sidecar_sha256:") == "ABSENT"
+            ),
             expected_lifecycle_state_sha256=(
                 None if lifecycle_state_sha == "ABSENT" else lifecycle_state_sha
             ),
