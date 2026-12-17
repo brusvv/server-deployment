@@ -2912,7 +2912,9 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             return 0
         elif args.action == "client-reconcile-state":
-            preview = client_whitelist_lifecycle.preview_managed_state_reconcile(
+            preview = client_whitelist_actions_module.dispatch(
+                "routing.clientwhitelist.reconcile",
+                "preview",
                 client_whitelist_state_file=args.whitelist_api_state,
                 state_file=args.lifecycle_state,
             )
@@ -2942,10 +2944,12 @@ def main(argv: list[str] | None = None) -> int:
                     "firewall_changed": False,
                 })
                 return 130
-            result = client_whitelist_lifecycle.reconcile_managed_state(
+            result = client_whitelist_actions_module.dispatch(
+                "routing.clientwhitelist.reconcile",
+                "apply",
                 confirmed=True,
-                expected_state_sha256=preview["state_sha256"],
-                expected_reconcile_sha256=preview["reconcile_sha256"],
+                action_plan=preview["action_plan"],
+                expected_plan_sha256=preview["plan_sha256"],
                 client_whitelist_state_file=args.whitelist_api_state,
                 state_file=args.lifecycle_state,
             )
