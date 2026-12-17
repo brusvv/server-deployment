@@ -294,6 +294,8 @@ def main() -> None:
         else:
             raise AssertionError("Restore resource journal accepted a changed immutable after digest")
 
+        append_restore(state, resource_op, "restore_phase", phase="ROLLED_BACK")
+
         # Restore operations share the JSONL journal but are not Backup
         # publication records. Backup reconcile must preserve both pending
         # Restore artifacts and return a non-zero quiescence status.
