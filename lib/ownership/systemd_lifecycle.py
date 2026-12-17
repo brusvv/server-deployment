@@ -278,9 +278,7 @@ class SystemdUnitLifecycle:
                 for part in calendar_property.split(marker)[1:]
             ]
             expected_calendar = spec["directive_value"].strip()
-            if len(observed_calendars) != 1 or observed_calendars[0] not in {
-                expected_calendar, expected_calendar.removesuffix(" UTC")
-            }:
+            if len(observed_calendars) != 1 or observed_calendars[0] != expected_calendar:
                 raise SystemdLifecycleError(f"systemd TimersCalendar read-back mismatch for {spec['name']}")
             if values.get("Unit") != "server-deployment-routing-sources.service":
                 raise SystemdLifecycleError("routing source timer does not reference its expected service")
