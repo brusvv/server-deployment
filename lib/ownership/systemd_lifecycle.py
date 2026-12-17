@@ -33,6 +33,7 @@ MAX_UNIT_BYTES = 256 * 1024
 STABLE_EVIDENCE_KINDS = frozenset({
     "unit_fragment_sha256", "unit_file_owner_uid", "unit_file_mode",
     "unit_file_link_count", "unit_file_device", "unit_file_inode",
+    "unit_file_mtime_ns", "unit_file_ctime_ns",
     "systemd_load_state", "systemd_fragment_path", "systemd_dropins",
     "systemd_exec_start_identity_sha256", "systemd_calendar_expression",
     "systemd_unit_binding",
@@ -314,6 +315,11 @@ class SystemdUnitLifecycle:
                 spec,
                 require_active=timer_active and spec["name"].endswith(".timer"),
             )
+            # Re-open through the same no-follow path walk after systemd's
+            # read-back. A replacement during the verification window is drift.
+            fragment_after, _payload_after = self._read_fragment(spec)
+            if _stat_identity(fragment["stat"]) != _stat_identity(fragment_after["stat"]):
+                raise SystemdLifecycleError(f"unit fragment changed during systemd read-back: {spec['name']}")
             if spec["name"].endswith(".timer") and timer_active and properties.get("UnitFileState") != "enabled":
                 raise SystemdLifecycleError("routing source timer is not enabled")
             info = fragment["stat"]
@@ -324,6 +330,8 @@ class SystemdUnitLifecycle:
                 {"kind": "unit_file_link_count", "value": str(info.st_nlink), "observed_at": utc_now()},
                 {"kind": "unit_file_device", "value": str(info.st_dev), "observed_at": utc_now()},
                 {"kind": "unit_file_inode", "value": str(info.st_ino), "observed_at": utc_now()},
+                {"kind": "unit_file_mtime_ns", "value": str(info.st_mtime_ns), "observed_at": utc_now()},
+                {"kind": "unit_file_ctime_ns", "value": str(info.st_ctime_ns), "observed_at": utc_now()},
                 {"kind": "systemd_load_state", "value": properties["LoadState"], "observed_at": utc_now()},
                 {"kind": "systemd_fragment_path", "value": properties["FragmentPath"], "observed_at": utc_now()},
                 {"kind": "systemd_dropins", "value": properties.get("DropInPaths", "").strip() or "none", "observed_at": utc_now()},
