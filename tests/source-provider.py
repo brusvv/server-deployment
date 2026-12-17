@@ -193,6 +193,7 @@ with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     auto.STATE = root / "state"
     auto.STATE.mkdir(mode=0o700)
+    os.chmod(auto.STATE, 0o700)
     auto.CONFIG = auto.STATE / "routing" / "auto-update.yaml"
     auto.SYSTEMD = root / "systemd"
     real_geteuid = auto.os.geteuid
