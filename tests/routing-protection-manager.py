@@ -850,7 +850,8 @@ with tempfile.TemporaryDirectory() as temp:
     artifact = root / "client-whitelist.txt"
     sidecar = root / "sidecar.json"
     artifact.write_bytes(b"domain:active-scope.example\\n")
-    sidecar.write_bytes(b'{"kind":"active-scope"}\\n')
+    Path(str(artifact) + ".manifest.json").write_bytes(b'{"kind":"active-scope-provenance"}\\n')
+    sidecar.write_bytes(b'{"kind":"active-scope-managed"}\\n')
     active_preview = {
         "status": "READY",
         "delivery_fingerprint": "b" * 64,
