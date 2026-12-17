@@ -7,7 +7,10 @@ metadata lives outside lib/routing and is not modified by this module.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Callable
+import hashlib
+import json
+from pathlib import Path
+from typing import Any, Callable, Iterable
 
 from management.action_contracts import (
     ActionPlan,
@@ -99,6 +102,378 @@ def _preview_reconcile(*, _manager_module: Any = None, **kwargs: Any) -> dict[st
         report,
         "Adopt only verified current Client Whitelist-owned template and sidecar state.",
     )
+
+
+def _observe_enable_inputs(
+    expanded_list_path: str | Path,
+    *,
+    sidecar_file: str | Path,
+    lifecycle_state_file: str | Path,
+    template_plan_sha256: str,
+    delivery_fingerprint: str,
+    scope_mode: str,
+    formats: Iterable[str],
+) -> tuple[dict[str, Any], str]:
+    from routing.client_whitelist_candidate import observe_file
+
+    artifact_fp, _ = observe_file(
+        "client_whitelist_artifact",
+        Path(expanded_list_path).expanduser().absolute(),
+        max_bytes=64 * 1024 * 1024,
+    )
+    sidecar_fp, _ = observe_file(
+        "client_whitelist_sidecar",
+        Path(sidecar_file).expanduser().absolute(),
+        max_bytes=4 * 1024 * 1024,
+    )
+    lifecycle_fp, _ = observe_file(
+        "client_whitelist_lifecycle_state",
+        Path(lifecycle_state_file).expanduser().absolute(),
+        max_bytes=1024 * 1024,
+    )
+    if artifact_fp.state != "present" or not artifact_fp.sha256:
+        raise ClientWhitelistDispatchError("Client Whitelist artifact is missing or unreadable")
+    if sidecar_fp.state != "present" or not sidecar_fp.sha256:
+        raise ClientWhitelistDispatchError("Client Whitelist provenance sidecar is missing or unreadable")
+    if not isinstance(template_plan_sha256, str) or len(template_plan_sha256) != 64:
+        raise ClientWhitelistDispatchError("Client Whitelist template plan fingerprint is invalid")
+    if not isinstance(delivery_fingerprint, str) or not delivery_fingerprint:
+        raise ClientWhitelistDispatchError("Client Whitelist delivery fingerprint is missing")
+    normalized_formats = tuple(formats)
+    if not normalized_formats or len(set(normalized_formats)) != len(normalized_formats):
+        raise ClientWhitelistDispatchError("Client Whitelist format scope is empty or duplicated")
+    snapshot = {
+        "artifact": {"state": artifact_fp.state, "sha256": artifact_fp.sha256},
+        "sidecar": {"state": sidecar_fp.state, "sha256": sidecar_fp.sha256},
+        "lifecycle": {
+            "state": lifecycle_fp.state,
+            "sha256": lifecycle_fp.sha256,
+        },
+        "template_plan_sha256": template_plan_sha256,
+        "delivery_fingerprint": delivery_fingerprint,
+        "scope_mode": scope_mode,
+        "formats": list(normalized_formats),
+    }
+    digest = hashlib.sha256(
+        json.dumps(snapshot, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    return snapshot, digest
+
+
+def _preview_enable(
+    *,
+    _manager_module: Any = None,
+    expanded_list_path: str | Path,
+    formats: Iterable[str] | None = None,
+    scope_mode: str = "EXPLICIT_API_FORMAT_SCOPE",
+    subscription_settings_state_file: str | Path | None = None,
+    client_whitelist_state_file: str | Path | None = None,
+    host_inspector_state_file: str | Path | None = None,
+    selectors_file: str | Path | None = None,
+    sidecar_file: str | Path | None = None,
+    lifecycle_state_file: str | Path | None = None,
+    subscription_api_call_fn: Callable | None = None,
+    template_api_call_fn: Callable | None = None,
+    expected_candidate_artifact_sha256: str | None = None,
+    expected_candidate_sidecar_sha256: str | None = None,
+    enforce_current_sources: bool = True,
+    **_ignored: Any,
+) -> dict[str, Any]:
+    from routing import client_protection, client_whitelist_lifecycle
+    from routing.whitelist import api as whitelist_api
+
+    subscription_settings_state_file = (
+        subscription_settings_state_file or client_protection.DEFAULT_SUBSCRIPTION_SETTINGS_STATE
+    )
+    client_whitelist_state_file = client_whitelist_state_file or client_protection.DEFAULT_CLIENT_WHITELIST_STATE
+    host_inspector_state_file = host_inspector_state_file or client_protection.DEFAULT_HOST_INSPECTOR_STATE
+    selectors_file = selectors_file or client_protection.DEFAULT_SELECTORS_FILE
+    sidecar_file = sidecar_file or client_protection.DEFAULT_SIDECAR_FILE
+    lifecycle_state_file = lifecycle_state_file or client_whitelist_lifecycle.DEFAULT_STATE_FILE
+
+    if formats is None:
+        report = client_protection.preview_active_client_protection(
+            expanded_list_path,
+            subscription_settings_state_file=subscription_settings_state_file,
+            client_whitelist_state_file=client_whitelist_state_file,
+            host_inspector_state_file=host_inspector_state_file,
+            selectors_file=selectors_file,
+            sidecar_file=sidecar_file,
+            subscription_api_call_fn=subscription_api_call_fn,
+            template_api_call_fn=template_api_call_fn,
+            expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+            expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+            enforce_current_sources=enforce_current_sources,
+        )
+        if report.get("status") != "READY":
+            return report
+        template_preview = report.get("client_whitelist_preview")
+        scope = report.get("protection_scope", {})
+        resolved_formats = scope.get("formats_to_protect")
+        resolved_scope = scope.get("scope_mode")
+        delivery_fingerprint = report.get("delivery_fingerprint")
+        if not isinstance(template_preview, dict) or not isinstance(resolved_formats, list):
+            raise ClientWhitelistDispatchError("active Client Whitelist preview is incomplete")
+    else:
+        resolved_formats = list(formats)
+        if not resolved_formats or any(item not in whitelist_api.FORMATS for item in resolved_formats):
+            raise ClientWhitelistDispatchError("explicit Client Whitelist format scope is invalid")
+        if len(set(resolved_formats)) != len(resolved_formats):
+            raise ClientWhitelistDispatchError("explicit Client Whitelist format scope contains duplicates")
+        template_preview = whitelist_api.preview_client_whitelist(
+            expanded_list_path,
+            formats=resolved_formats,
+            state_file=client_whitelist_state_file,
+            host_state_file=host_inspector_state_file,
+            selectors_file=selectors_file,
+            sidecar_file=sidecar_file,
+            api_call_fn=template_api_call_fn,
+            expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+            expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+            enforce_current_sources=enforce_current_sources,
+        )
+        resolved_scope = scope_mode
+        delivery_fingerprint = "EXPLICIT_ALL_FIVE_FORMATS"
+
+    template_plan_sha256 = template_preview.get("plan_sha256")
+    if not isinstance(template_plan_sha256, str) or len(template_plan_sha256) != 64:
+        raise ClientWhitelistDispatchError("Client Whitelist preview has no valid template plan fingerprint")
+
+    from routing.client_whitelist_candidate import observe_file
+    lifecycle_fp, _ = observe_file(
+        "client_whitelist_lifecycle_state",
+        Path(lifecycle_state_file).expanduser().absolute(),
+        max_bytes=1024 * 1024,
+    )
+    snapshot, snapshot_sha256 = _observe_enable_inputs(
+        expanded_list_path,
+        sidecar_file=sidecar_file,
+        lifecycle_state_file=lifecycle_state_file,
+        template_plan_sha256=template_plan_sha256,
+        delivery_fingerprint=delivery_fingerprint,
+        scope_mode=resolved_scope,
+        formats=resolved_formats,
+    )
+    action_plan = ActionPlan.build(
+        "routing.clientwhitelist.enable",
+        targets=(
+            PlanTarget(
+                "client_whitelist.enable_snapshot",
+                "managed",
+                snapshot_sha256,
+            ),
+        ),
+        preconditions=(
+            f"artifact_sha256:{snapshot['artifact']['sha256']}",
+            f"sidecar_sha256:{snapshot['sidecar']['sha256']}",
+            (
+                "lifecycle_state_sha256:"
+                + (snapshot["lifecycle"]["sha256"] or "ABSENT")
+            ),
+            f"template_plan_sha256:{template_plan_sha256}",
+            f"delivery_fingerprint:{delivery_fingerprint}",
+            f"scope_mode:{resolved_scope}",
+        ),
+        expected_effects=(
+            "Apply the exact confirmed Client Whitelist template plan.",
+            "Retain the original pre-Whitelist disable baseline.",
+        ),
+        confirmation_required=True,
+    )
+    return {
+        **report if formats is None else {},
+        "mode": "READ_ONLY_CLIENT_WHITELIST_ENABLE_PREVIEW",
+        "status": "READY",
+        "formats": list(resolved_formats),
+        "scope_mode": resolved_scope,
+        "delivery_fingerprint": delivery_fingerprint,
+        "client_whitelist_preview": template_preview,
+        "template_plan_sha256": template_plan_sha256,
+        "candidate_artifact_sha256": snapshot["artifact"]["sha256"],
+        "candidate_sidecar_sha256": snapshot["sidecar"]["sha256"],
+        "lifecycle_state_sha256": snapshot["lifecycle"]["sha256"],
+        "lifecycle_state_absent": snapshot["lifecycle"]["state"] == "absent",
+        "action_plan": action_plan.to_dict(),
+        "operation_id": action_plan.operation_id,
+        "plan_sha256": action_plan.plan_sha256,
+        "panel_changed": False,
+        "firewall_changed": False,
+    }
+
+
+def _precondition(plan: ActionPlan, prefix: str) -> str:
+    matches = [
+        item[len(prefix):]
+        for item in plan.preconditions
+        if item.startswith(prefix)
+    ]
+    if len(matches) != 1:
+        raise ClientWhitelistDispatchError(f"confirmed Client Whitelist plan has invalid {prefix} binding")
+    return matches[0]
+
+
+def _apply_enable(
+    *,
+    _manager_module: Any = None,
+    action_plan: dict[str, Any],
+    expanded_list_path: str | Path,
+    formats: Iterable[str] | None = None,
+    scope_mode: str = "EXPLICIT_API_FORMAT_SCOPE",
+    subscription_settings_state_file: str | Path | None = None,
+    client_whitelist_state_file: str | Path | None = None,
+    host_inspector_state_file: str | Path | None = None,
+    selectors_file: str | Path | None = None,
+    sidecar_file: str | Path | None = None,
+    lifecycle_state_file: str | Path | None = None,
+    subscription_api_call_fn: Callable | None = None,
+    template_api_call_fn: Callable | None = None,
+    expected_candidate_artifact_sha256: str | None = None,
+    expected_candidate_sidecar_sha256: str | None = None,
+    enforce_current_sources: bool = True,
+    before_apply_check: Callable[[], None] | None = None,
+    **_ignored: Any,
+) -> dict[str, Any]:
+    from routing import client_whitelist_lifecycle
+
+    plan = action_plan_from_dict(action_plan)
+    if (
+        plan.action_id != "routing.clientwhitelist.enable"
+        or not plan.confirmation_required
+        or len(plan.targets) != 1
+        or plan.targets[0].resource_id != "client_whitelist.enable_snapshot"
+    ):
+        raise ClientWhitelistDispatchError("Client Whitelist enable ActionPlan is invalid")
+
+    fresh = _preview_enable(
+        expanded_list_path=expanded_list_path,
+        formats=formats,
+        scope_mode=scope_mode,
+        subscription_settings_state_file=subscription_settings_state_file,
+        client_whitelist_state_file=client_whitelist_state_file,
+        host_inspector_state_file=host_inspector_state_file,
+        selectors_file=selectors_file,
+        sidecar_file=sidecar_file,
+        lifecycle_state_file=lifecycle_state_file,
+        subscription_api_call_fn=subscription_api_call_fn,
+        template_api_call_fn=template_api_call_fn,
+        expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+        expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+        enforce_current_sources=enforce_current_sources,
+    )
+    if fresh.get("status") != "READY":
+        raise ClientWhitelistDispatchError(
+            "Client Whitelist candidate no longer has a READY template plan; no Panel mutation was attempted"
+        )
+    fresh_plan = action_plan_from_dict(fresh["action_plan"])
+    if (
+        fresh_plan.targets[0].expected_state_sha256 != plan.targets[0].expected_state_sha256
+        or fresh.get("template_plan_sha256") != _precondition(plan, "template_plan_sha256:")
+        or fresh.get("delivery_fingerprint") != _precondition(plan, "delivery_fingerprint:")
+        or fresh.get("scope_mode") != _precondition(plan, "scope_mode:")
+    ):
+        raise ClientWhitelistDispatchError(
+            "Client Whitelist artifact, provenance, lifecycle state, delivery rules or template plan changed after preview"
+        )
+    if before_apply_check is not None:
+        before_apply_check()
+
+    state_file = lifecycle_state_file or client_whitelist_lifecycle.DEFAULT_STATE_FILE
+    lifecycle_state_sha = _precondition(plan, "lifecycle_state_sha256:")
+    try:
+        result = client_whitelist_lifecycle.enable_or_update(
+            expanded_list_path,
+            confirmed=True,
+            expected_delivery_fingerprint=(
+                fresh["delivery_fingerprint"] if formats is None else "EXPLICIT_ALL_FIVE_FORMATS"
+            ),
+            expected_plan_fingerprint=fresh["template_plan_sha256"],
+            formats_override=list(fresh["formats"]) if formats is not None else None,
+            scope_mode_override=fresh["scope_mode"],
+            subscription_settings_state_file=(
+                subscription_settings_state_file
+                or client_whitelist_lifecycle.subscription_settings.DEFAULT_STATE_FILE
+            ),
+            client_whitelist_state_file=(
+                client_whitelist_state_file
+                or client_whitelist_lifecycle.remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE
+            ),
+            host_inspector_state_file=(
+                host_inspector_state_file
+                or client_whitelist_lifecycle.whitelist_api.DEFAULT_HOST_INSPECTOR_STATE_FILE
+            ),
+            selectors_file=selectors_file or client_whitelist_lifecycle.whitelist_api.DEFAULT_SELECTORS_FILE,
+            sidecar_file=sidecar_file or client_whitelist_lifecycle.whitelist_api.DEFAULT_SIDECAR_FILE,
+            backup_dir=client_whitelist_lifecycle.whitelist_api.DEFAULT_BACKUP_DIR,
+            state_file=state_file,
+            subscription_api_call_fn=subscription_api_call_fn,
+            template_api_call_fn=template_api_call_fn,
+            expected_candidate_artifact_sha256=fresh["candidate_artifact_sha256"],
+            expected_candidate_sidecar_sha256=fresh["candidate_sidecar_sha256"],
+            expected_lifecycle_state_sha256=(
+                None if lifecycle_state_sha == "ABSENT" else lifecycle_state_sha
+            ),
+            expected_lifecycle_state_absent=(lifecycle_state_sha == "ABSENT"),
+            enforce_current_sources=enforce_current_sources,
+        )
+    except Exception as exc:
+        try:
+            lifecycle_status = client_whitelist_lifecycle.status(state_file).get("status", "UNKNOWN")
+        except Exception:
+            lifecycle_status = "UNKNOWN"
+        recovery_required = lifecycle_status in {
+            "APPLYING", "DISABLING", "RECOVERY_REQUIRED", "UNKNOWN"
+        }
+        status = ActionStatus.RECOVERY_REQUIRED if recovery_required else ActionStatus.FAILED
+        recovery_reference = str(state_file) if recovery_required else None
+        typed = ActionResult.build(
+            plan,
+            status,
+            message_code=(
+                "CLIENT_WHITELIST_ENABLE_RECOVERY_REQUIRED"
+                if recovery_required else "CLIENT_WHITELIST_ENABLE_FAILED"
+            ),
+            message=(
+                "Client Whitelist Lifecycle outcome is uncertain; inspect the lifecycle recovery state."
+                if recovery_required else
+                "Client Whitelist enable did not complete; no successful Panel synchronization was verified."
+            ),
+            changed=lifecycle_status in {"APPLYING", "DISABLING", "RECOVERY_REQUIRED"},
+            recovery_reference=recovery_reference,
+        ).to_dict()
+        return {
+            "mode": "RECOVERY_REQUIRED" if recovery_required else "FAILED",
+            "status": "RECOVERY_REQUIRED" if recovery_required else "FAILED",
+            "operation_id": plan.operation_id,
+            "action_id": plan.action_id,
+            "error": str(exc),
+            "recovery_reference": recovery_reference,
+            "action_result": typed,
+            "panel_changed": None if recovery_required else False,
+            "firewall_changed": False,
+        }
+
+    typed = ActionResult.build(
+        plan,
+        ActionStatus.VERIFIED,
+        message_code="CLIENT_WHITELIST_ENABLED",
+        message="The confirmed Client Whitelist template plan was applied and verified by Lifecycle.",
+        changed=bool(result.get("panel_changed")),
+        verified_checks=(
+            "artifact_and_sidecar_fingerprints_revalidated",
+            "delivery_and_template_plan_revalidated",
+            "lifecycle_state_revalidated",
+            "panel_template_read_back_verified",
+        ),
+    ).to_dict()
+    return {
+        **result,
+        "operation_id": plan.operation_id,
+        "action_id": plan.action_id,
+        "template_plan_sha256": fresh["template_plan_sha256"],
+        "candidate_artifact_sha256": fresh["candidate_artifact_sha256"],
+        "candidate_sidecar_sha256": fresh["candidate_sidecar_sha256"],
+        "action_result": typed,
+    }
 
 
 def _result_from_lifecycle(
@@ -217,6 +592,12 @@ _REGISTRY = (
         apply=_manager_apply,
     ),
     RegisteredClientWhitelistAction(
+        action_id="routing.clientwhitelist.enable",
+        aliases=("client-enable", "client-enable-active"),
+        preview=_preview_enable,
+        apply=_apply_enable,
+    ),
+    RegisteredClientWhitelistAction(
         action_id="routing.clientwhitelist.disable",
         aliases=("client-disable",),
         preview=_preview_disable,
@@ -296,14 +677,12 @@ def dispatch(
                 arguments.get("candidate_file"), "__fspath__"
             ):
                 raise ClientWhitelistDispatchError(
-                    "Client Whitelist apply requires a persisted candidate path"
+                    "Client Whitelist candidate apply requires a persisted candidate path"
                 )
-            if arguments.get("expected_plan_sha256") != digest:
-                raise ClientWhitelistDispatchError("candidate plan digest is invalid")
         else:
             raw_plan = arguments.get("action_plan")
             if not isinstance(raw_plan, dict):
-                raise ClientWhitelistDispatchError("lifecycle mutation requires its confirmed ActionPlan")
+                raise ClientWhitelistDispatchError("Client Whitelist mutation requires its confirmed ActionPlan")
             plan = action_plan_from_dict(raw_plan)
             if (
                 plan.action_id != action.action_id
@@ -311,7 +690,7 @@ def dispatch(
                 or not plan.verify_digest()
                 or plan.confirmation_required is not True
             ):
-                raise ClientWhitelistDispatchError("lifecycle ActionPlan is invalid or stale")
+                raise ClientWhitelistDispatchError("Client Whitelist ActionPlan is invalid or stale")
         result = action.apply(_manager_module=manager_module, **arguments)
         if not isinstance(result, dict):
             raise ClientWhitelistDispatchError(
