@@ -445,29 +445,39 @@ with tempfile.TemporaryDirectory() as temp:
         try:
             dispatch_result = original_dispatch(*args, **kwargs)
         except Exception:
-            if len(input_snapshots) >= 2:
-                before, after = input_snapshots[-2:]
-                changed = {
-                    key: {"preview": before[0].get(key), "apply": after[0].get(key)}
-                    for key in before[0]
-                    if before[0].get(key) != after[0].get(key)
-                }
+            if args[:2] == ("routing.clientwhitelist.enable", "apply"):
+                raw_preview = next(
+                    (item[2] for item in reversed(dispatch_results)
+                     if item[0][:2] == ("routing.clientwhitelist.enable", "preview")),
+                    None,
+                )
+                supplied_plan = kwargs.get("action_plan")
+                apply_report = preview_reports[-1] if preview_reports else None
+                supplied_target = (
+                    supplied_plan.get("targets", [{}])[0].get("expected_state_sha256")
+                    if isinstance(supplied_plan, dict) else None
+                )
+                preview_target = (
+                    raw_preview.get("action_plan", {}).get("targets", [{}])[0].get("expected_state_sha256")
+                    if isinstance(raw_preview, dict) else None
+                )
                 print(
-                    "Client Whitelist preview/apply snapshot diagnostic: "
+                    "Client Whitelist typed ActionPlan diagnostic: "
                     + json.dumps(
                         {
-                            "preview_sha256": before[1],
-                            "apply_sha256": after[1],
-                            "changed_fields": changed,
-                            "preview_report": preview_reports[-2] if len(preview_reports) >= 2 else None,
-                            "apply_report": preview_reports[-1] if preview_reports else None,
-                            "target_matches_snapshot": (
-                                [
-                                    report.get("target_sha256") == snapshot[1]
-                                    for report, snapshot in zip(preview_reports[-2:], input_snapshots[-2:])
-                                ]
-                                if len(preview_reports) >= 2 else None
-                            ),
+                            "preview_plan_sha256": raw_preview.get("plan_sha256") if isinstance(raw_preview, dict) else None,
+                            "apply_supplied_plan_sha256": supplied_plan.get("plan_sha256") if isinstance(supplied_plan, dict) else None,
+                            "preview_target_sha256": preview_target,
+                            "apply_supplied_target_sha256": supplied_target,
+                            "apply_fresh_target_sha256": apply_report.get("target_sha256") if apply_report else None,
+                            "preview_template_plan_sha256": raw_preview.get("template_plan_sha256") if isinstance(raw_preview, dict) else None,
+                            "apply_template_plan_sha256": apply_report.get("template_plan_sha256") if apply_report else None,
+                            "preview_delivery_fingerprint": raw_preview.get("delivery_fingerprint") if isinstance(raw_preview, dict) else None,
+                            "apply_delivery_fingerprint": apply_report.get("delivery_fingerprint") if apply_report else None,
+                            "preview_scope_mode": raw_preview.get("scope_mode") if isinstance(raw_preview, dict) else None,
+                            "apply_scope_mode": apply_report.get("scope_mode") if apply_report else None,
+                            "preconditions": supplied_plan.get("preconditions") if isinstance(supplied_plan, dict) else None,
+                            "preview_action_plan": raw_preview.get("action_plan") if isinstance(raw_preview, dict) else None,
                         },
                         sort_keys=True,
                     )
