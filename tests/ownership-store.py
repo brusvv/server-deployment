@@ -726,6 +726,7 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
                 lifecycle.activate(specs, persist_enabled=lambda: None)
             self.assertTrue(state["active"])
             self.assertEqual({r["lifecycle"] for r in store.load()[0]["resources"]}, {"RECOVERY_REQUIRED"})
+            lifecycle.fault_hook = lambda _stage: None
             recovered = lifecycle.recover(
                 specs, persist_enabled=lambda: None,
                 confirmation="RECOVER server-deployment-routing-sources.timer ENABLE",
