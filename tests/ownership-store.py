@@ -930,25 +930,57 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
                 {"RECOVERY_REQUIRED"},
             )
 
-    def test_uncertain_enable_result_recovers_to_verified_active(self):
+    def test_uncertain_enable_result_is_compensated_before_config_persist(self):
         with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
             base = Path(tmp)
+            config_path = base / "enabled-state"
+            config_path.write_text("enabled=false", encoding="utf-8")
             def fail(stage):
                 if stage == "after_enable":
                     raise RuntimeError("lost response after enable")
-            lifecycle, store, _systemd_dir, state = self.make_lifecycle(base, fault_hook=fail)
+            lifecycle, store, systemd_dir, state = self.make_lifecycle(base, fault_hook=fail)
             specs = self.make_specs()
-            with self.assertRaises(SystemdLifecycleError):
-                lifecycle.activate(specs, persist_enabled=lambda: None)
-            self.assertTrue(state["active"])
-            self.assertEqual({r["lifecycle"] for r in store.load()[0]["resources"]}, {"RECOVERY_REQUIRED"})
-            lifecycle.fault_hook = lambda _stage: None
-            recovered = lifecycle.recover(
-                specs, persist_enabled=lambda: None,
-                confirmation="RECOVER server-deployment-routing-sources.timer ENABLE",
+            persist_enabled_calls = []
+            persist_disabled_calls = []
+
+            def persist_enabled():
+                persist_enabled_calls.append(True)
+                config_path.write_text("enabled=true", encoding="utf-8")
+
+            def persist_disabled():
+                persist_disabled_calls.append(True)
+                config_path.write_text("enabled=false", encoding="utf-8")
+
+            def verify_disabled():
+                return config_path.read_text(encoding="utf-8") == "enabled=false"
+
+            with self.assertRaisesRegex(SystemdLifecycleError, "lost response after enable"):
+                lifecycle.activate(
+                    specs,
+                    persist_enabled=persist_enabled,
+                    persist_disabled=persist_disabled,
+                    verify_disabled=verify_disabled,
+                )
+
+            self.assertEqual(persist_enabled_calls, [])
+            self.assertEqual(len(persist_disabled_calls), 1)
+            self.assertEqual(config_path.read_text(encoding="utf-8"), "enabled=false")
+            self.assertFalse(state["active"])
+            timer = next(spec for spec in specs if spec["name"].endswith(".timer"))
+            timer_state = lifecycle._show(timer)
+            self.assertEqual(timer_state["ActiveState"], "inactive")
+            self.assertEqual(timer_state["UnitFileState"], "disabled")
+            self.assertIn(("disable", "--now", timer["name"]), state["commands"])
+
+            for spec in specs:
+                fragment = systemd_dir / spec["name"]
+                self.assertTrue(fragment.is_file())
+                self.assertEqual(fragment.read_text(encoding="utf-8"), spec["content"])
+
+            self.assertEqual(
+                {record["lifecycle"] for record in store.load()[0]["resources"]},
+                {"RECOVERY_REQUIRED"},
             )
-            self.assertEqual(recovered["status"], "ACTIVE")
-            self.assertEqual({r["lifecycle"] for r in store.load()[0]["resources"]}, {"ACTIVE"})
 
 
 if __name__ == "__main__":
