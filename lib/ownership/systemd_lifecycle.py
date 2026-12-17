@@ -7,6 +7,7 @@ adoption. The module never removes unit files or other host resources.
 from __future__ import annotations
 
 import hashlib
+import fcntl
 import os
 import secrets
 import shlex
@@ -14,6 +15,7 @@ import stat
 import subprocess
 import uuid
 from datetime import datetime, timezone
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable
 
@@ -99,6 +101,36 @@ class SystemdUnitLifecycle:
         self.effective_uid = effective_uid
         self.fault_hook = fault_hook or (lambda _stage: None)
         self._systemctl = systemctl or self._default_systemctl
+
+    @contextmanager
+    def _operation_lock(self):
+        """Serialize the full multi-step systemd operation, not just ledger writes."""
+        with self.store._open_directory() as directory_fd:
+            name = ".routing-source-units.lock"
+            flags = (
+                os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+                | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
+            )
+            try:
+                lock_fd = os.open(name, flags, 0o600, dir_fd=directory_fd)
+            except OSError as exc:
+                raise SystemdLifecycleError(f"cannot safely open systemd lifecycle lock: {exc}") from exc
+            try:
+                info = os.fstat(lock_fd)
+                if (
+                    not stat.S_ISREG(info.st_mode)
+                    or info.st_uid != self.owner_uid
+                    or info.st_nlink != 1
+                    or stat.S_IMODE(info.st_mode) != 0o600
+                ):
+                    raise SystemdLifecycleError("systemd lifecycle lock has unsafe type, owner, links or mode")
+                try:
+                    fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError as exc:
+                    raise SystemdLifecycleError("another routing source systemd lifecycle operation is in progress") from exc
+                yield
+            finally:
+                os.close(lock_fd)
 
     @staticmethod
     def _default_systemctl(*args: str) -> subprocess.CompletedProcess[str]:
@@ -347,7 +379,11 @@ class SystemdUnitLifecycle:
                 f"resource operation is uncertain and RECOVERY_REQUIRED could not be persisted: {exc}"
             ) from exc
 
-    def activate(
+    def activate(self, specs: list[dict[str, Any]], *, persist_enabled: Callable[[], None]) -> dict[str, Any]:
+        with self._operation_lock():
+            return self._activate_locked(specs, persist_enabled=persist_enabled)
+
+    def _activate_locked(
         self, specs: list[dict[str, Any]], *, persist_enabled: Callable[[], None],
         _recovery_authorized: bool = False,
     ) -> dict[str, Any]:
@@ -424,6 +460,10 @@ class SystemdUnitLifecycle:
             raise SystemdLifecycleError(f"systemd resource operation requires recovery: {exc}") from exc
 
     def disable(self, specs: list[dict[str, Any]], *, persist_disabled: Callable[[], None]) -> dict[str, Any]:
+        with self._operation_lock():
+            return self._disable_locked(specs, persist_disabled=persist_disabled)
+
+    def _disable_locked(self, specs: list[dict[str, Any]], *, persist_disabled: Callable[[], None]) -> dict[str, Any]:
         if self.effective_uid() != self.owner_uid:
             raise SystemdLifecycleError("systemd resource lifecycle must run as the trusted owner")
         document, _revision = self.store.load()
@@ -455,6 +495,13 @@ class SystemdUnitLifecycle:
             raise SystemdLifecycleError(f"timer disable result is uncertain: {exc}") from exc
 
     def recover(
+        self, specs: list[dict[str, Any]], *, persist_enabled: Callable[[], None],
+        confirmation: str,
+    ) -> dict[str, Any]:
+        with self._operation_lock():
+            return self._recover_locked(specs, persist_enabled=persist_enabled, confirmation=confirmation)
+
+    def _recover_locked(
         self,
         specs: list[dict[str, Any]],
         *,
@@ -483,11 +530,18 @@ class SystemdUnitLifecycle:
                 raise SystemdLifecycleError("recorded resource identity no longer matches the recovery plan")
             record["lifecycle"] = "PLANNED"
         self.store.save(document, expected_digest=revision)
-        return self.activate(
+        return self._activate_locked(
             specs, persist_enabled=persist_enabled, _recovery_authorized=True
         )
 
     def recover_disable(
+        self, specs: list[dict[str, Any]], *, persist_disabled: Callable[[], None],
+        confirmation: str,
+    ) -> dict[str, Any]:
+        with self._operation_lock():
+            return self._recover_disable_locked(specs, persist_disabled=persist_disabled, confirmation=confirmation)
+
+    def _recover_disable_locked(
         self,
         specs: list[dict[str, Any]],
         *,
@@ -536,6 +590,10 @@ class SystemdUnitLifecycle:
             raise SystemdLifecycleError(f"disable recovery result is uncertain: {exc}") from exc
 
     def adopt(self, specs: list[dict[str, Any]], *, attestation_id: str, confirmation: str) -> dict[str, Any]:
+        with self._operation_lock():
+            return self._adopt_locked(specs, attestation_id=attestation_id, confirmation=confirmation)
+
+    def _adopt_locked(self, specs: list[dict[str, Any]], *, attestation_id: str, confirmation: str) -> dict[str, Any]:
         """Adopt exact matching fragments only after an exact typed confirmation."""
         if confirmation != "ADOPT server-deployment-routing-sources.timer":
             raise SystemdLifecycleError("typed adoption confirmation did not match the pilot resource")
