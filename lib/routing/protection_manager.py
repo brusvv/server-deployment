@@ -34,6 +34,7 @@ import remnawave_api  # noqa: E402
 from routing import (  # noqa: E402
     client_protection,
     client_whitelist_lifecycle,
+    client_whitelist_actions as client_whitelist_actions_module,
     client_whitelist_candidate as whitelist_candidate_module,
     domain_sources as domain_sources_module,
     generation_source as generation_source_module,
@@ -1557,6 +1558,7 @@ def _client_whitelist_candidate_observations(
         ("implementation.candidate_model", whitelist_candidate_module),
         ("implementation.common_models", common_models_module),
         ("implementation.action_contracts", action_contracts_module),
+        ("implementation.client_whitelist_actions", client_whitelist_actions_module),
         ("implementation.protection_manager", sys.modules[__name__]),
         ("implementation.remnawave_api", remnawave_api),
         ("implementation.server_guard", server_guard_module),
@@ -2011,7 +2013,7 @@ def _client_whitelist_action_result(
     ).to_dict()
 
 
-def apply_whitelist_candidate(
+def _apply_whitelist_candidate(
     candidate_file: str | Path,
     *,
     confirmed: bool = False,
@@ -2427,6 +2429,30 @@ def apply_whitelist_candidate(
             ),
         }
 
+def apply_whitelist_candidate(
+    candidate_file: str | Path,
+    *,
+    confirmed: bool = False,
+    expected_plan_sha256: str | None = None,
+    whitelist_api_state: str | Path = DEFAULT_WHITELIST_API_STATE,
+    lifecycle_state_file: str | Path = client_whitelist_lifecycle.DEFAULT_STATE_FILE,
+    subscription_api_call_fn: Any = None,
+    template_api_call_fn: Any = None,
+) -> dict[str, Any]:
+    """Public Client Whitelist mutation entrypoint: always use the action registry."""
+    return client_whitelist_actions_module.dispatch(
+        "routing.clientwhitelist.apply",
+        "apply",
+        candidate_file=candidate_file,
+        confirmed=confirmed,
+        expected_plan_sha256=expected_plan_sha256,
+        whitelist_api_state=whitelist_api_state,
+        lifecycle_state_file=lifecycle_state_file,
+        subscription_api_call_fn=subscription_api_call_fn,
+        template_api_call_fn=template_api_call_fn,
+    )
+
+
 def update_whitelist_and_templates(
     *,
     repo_dir: str | Path | None = None,
@@ -2439,7 +2465,9 @@ def update_whitelist_and_templates(
     template_api_call_fn: Any = None,
 ) -> dict[str, Any]:
     """Preview then apply one exact candidate; never publish without explicit plan confirmation."""
-    preview = preview_whitelist_candidate(
+    preview = client_whitelist_actions_module.dispatch(
+        "routing.clientwhitelist.apply",
+        "preview",
         repo_dir=repo_dir,
         ru_zone=ru_zone,
         output=output,
@@ -2473,8 +2501,10 @@ def update_whitelist_and_templates(
             "panel_changed": False,
             "firewall_changed": False,
         }
-    result = apply_whitelist_candidate(
-        preview["candidate_file"],
+    result = client_whitelist_actions_module.dispatch(
+        "routing.clientwhitelist.apply",
+        "apply",
+        candidate_file=preview["candidate_file"],
         confirmed=True,
         expected_plan_sha256=preview["plan_sha256"],
         whitelist_api_state=whitelist_api_state,
