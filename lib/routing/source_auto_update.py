@@ -428,6 +428,155 @@ def copy_private(source: Path, target: Path) -> None:
     atomic(target, raw)
 
 
+def _preview_source_candidate_panel(candidate: Path) -> dict:
+    """Capture the active Panel template plan against the exact temporary candidate bytes."""
+    from routing import client_protection, client_whitelist_lifecycle
+    from routing.whitelist import api as whitelist_api
+
+    lifecycle_path = Path(client_whitelist_lifecycle.DEFAULT_STATE_FILE)
+    before, _raw_before = observe_file(
+        "source-update-lifecycle-state",
+        lifecycle_path,
+        max_bytes=1024 * 1024,
+    )
+    lifecycle = client_whitelist_lifecycle.status(lifecycle_path)
+    status = lifecycle.get("status", "UNKNOWN")
+    base = {
+        "schema_version": 1,
+        "lifecycle_status": status,
+        "lifecycle_state_sha256": before.sha256 if before.state == "present" else None,
+        "delivery_fingerprint": None,
+        "plan_sha256": None,
+        "formats": [],
+    }
+    if status == "OFF":
+        after, _raw_after = observe_file(
+            "source-update-lifecycle-state",
+            lifecycle_path,
+            max_bytes=1024 * 1024,
+        )
+        if after.to_dict() != before.to_dict():
+            raise UpdateError("Client Whitelist lifecycle state changed while source candidate was prepared")
+        return base
+    if status != "ACTIVE":
+        raise UpdateRecoveryRequired(
+            f"cannot prepare source candidate while Client Whitelist lifecycle is {status!r}"
+        )
+    if before.state != "present" or not before.sha256:
+        raise UpdateRecoveryRequired("ACTIVE Client Whitelist lifecycle has no fingerprinted state file")
+
+    artifact = candidate / "client-whitelist.txt"
+    sidecar = candidate / "client-whitelist.txt.manifest.json"
+    artifact_fp, _ = observe_file(
+        "source-update-panel-artifact",
+        artifact,
+        max_bytes=BUNDLE_MAX_FILE_BYTES,
+    )
+    sidecar_fp, _ = observe_file(
+        "source-update-panel-sidecar",
+        sidecar,
+        max_bytes=BUNDLE_MAX_FILE_BYTES,
+    )
+    if artifact_fp.state != "present" or sidecar_fp.state != "present":
+        raise UpdateError("source candidate is missing its exact artifact/sidecar pair")
+
+    explicit_modes = {
+        "EXPLICIT_ALL_FIVE_FORMATS",
+        "ALL_FIVE_FORMATS_INSTALL_PROFILE",
+    }
+    if lifecycle.get("scope_mode") in explicit_modes:
+        formats = lifecycle.get("formats")
+        if (
+            not isinstance(formats, list)
+            or not formats
+            or set(formats) != set(whitelist_api.FORMATS)
+            or len(formats) != len(set(formats))
+        ):
+            raise UpdateRecoveryRequired("explicit Client Whitelist lifecycle has an invalid format scope")
+        plan = whitelist_api.preview_client_whitelist(
+            artifact,
+            formats=formats,
+            state_file=client_protection.DEFAULT_CLIENT_WHITELIST_STATE,
+            host_state_file=client_protection.DEFAULT_HOST_INSPECTOR_STATE,
+            selectors_file=client_protection.DEFAULT_SELECTORS_FILE,
+            sidecar_file=sidecar,
+            expected_candidate_artifact_sha256=artifact_fp.sha256,
+            expected_candidate_sidecar_sha256=sidecar_fp.sha256,
+            enforce_current_sources=False,
+        )
+        delivery_fingerprint = "EXPLICIT_ALL_FIVE_FORMATS"
+    else:
+        preview = client_protection.preview_active_client_protection(
+            artifact,
+            client_whitelist_state_file=client_protection.DEFAULT_CLIENT_WHITELIST_STATE,
+            host_inspector_state_file=client_protection.DEFAULT_HOST_INSPECTOR_STATE,
+            selectors_file=client_protection.DEFAULT_SELECTORS_FILE,
+            sidecar_file=sidecar,
+            expected_candidate_artifact_sha256=artifact_fp.sha256,
+            expected_candidate_sidecar_sha256=sidecar_fp.sha256,
+            enforce_current_sources=False,
+        )
+        if preview.get("status") != "READY":
+            raise UpdatePartialRequired(
+                "active Client Whitelist Panel preview is not READY for the source candidate: "
+                + str(preview.get("status"))
+            )
+        plan = preview.get("client_whitelist_preview")
+        delivery_fingerprint = preview.get("delivery_fingerprint")
+
+    if (
+        not isinstance(plan, dict)
+        or not isinstance(plan.get("plan_sha256"), str)
+        or not re.fullmatch(r"[0-9a-f]{64}", plan["plan_sha256"])
+    ):
+        raise UpdateError("source candidate Panel preview did not produce a valid plan fingerprint")
+    if plan.get("total_templates") != len(lifecycle.get("formats", [])) and lifecycle.get("scope_mode") not in explicit_modes:
+        raise UpdateError("source candidate Panel preview did not cover the active lifecycle format scope")
+
+    after, _raw_after = observe_file(
+        "source-update-lifecycle-state",
+        lifecycle_path,
+        max_bytes=1024 * 1024,
+    )
+    if after.state != before.state or after.sha256 != before.sha256:
+        raise UpdateError("Client Whitelist lifecycle state changed while Panel candidate plan was prepared")
+    return {
+        **base,
+        "delivery_fingerprint": delivery_fingerprint,
+        "plan_sha256": plan["plan_sha256"],
+        "formats": list(lifecycle.get("formats", [])),
+    }
+
+
+def _verify_source_candidate_panel_binding(candidate: Path, bundle: dict) -> None:
+    expected = bundle.get("panel_binding")
+    if not isinstance(expected, dict):
+        raise UpdateError("source candidate has no sealed Panel plan binding")
+    actual = _preview_source_candidate_panel(candidate)
+    if actual != expected:
+        raise UpdateError(
+            "active Client Whitelist lifecycle or Panel template plan changed after source candidate preview"
+        )
+
+
+def _verify_lifecycle_binding_under_resource_locks(panel_binding: dict) -> None:
+    from routing import client_whitelist_lifecycle
+
+    state_path = Path(client_whitelist_lifecycle.DEFAULT_STATE_FILE)
+    fingerprint, _raw = observe_file(
+        "source-update-lifecycle-state",
+        state_path,
+        max_bytes=1024 * 1024,
+    )
+    status = client_whitelist_lifecycle.status(state_path).get("status", "UNKNOWN")
+    actual_sha = fingerprint.sha256 if fingerprint.state == "present" else None
+    if (
+        status != panel_binding.get("lifecycle_status")
+        or actual_sha != panel_binding.get("lifecycle_state_sha256")
+    ):
+        raise UpdateError("Client Whitelist lifecycle state changed while source promotion was acquiring locks")
+
+
 def _canonical_bundle_bytes(document: dict) -> bytes:
     return json.dumps(
         document,
@@ -445,8 +594,10 @@ def _seal_candidate_bundle(
     repository: str,
     ref: str,
     commit: str,
+    panel_binding: dict | None = None,
 ) -> dict:
-    """Bind all source snapshots, generated bytes and the clean DLC checkout."""
+    """Bind source snapshots, generated bytes, clean checkout and Panel plan."""
+
     checkout = candidate / "checkout"
     if checkout.is_symlink() or not checkout.is_dir():
         raise UpdateError("candidate checkout is missing or unsafe")
@@ -478,8 +629,28 @@ def _seal_candidate_bundle(
     ):
         raise UpdateError("candidate provider document does not match the reviewed source snapshot")
 
+    if panel_binding is None:
+        panel_binding = {
+            "schema_version": 1,
+            "lifecycle_status": "OFF",
+            "lifecycle_state_sha256": None,
+            "delivery_fingerprint": None,
+            "plan_sha256": None,
+            "formats": [],
+        }
+    if (
+        not isinstance(panel_binding, dict)
+        or set(panel_binding) != {
+            "schema_version", "lifecycle_status", "lifecycle_state_sha256",
+            "delivery_fingerprint", "plan_sha256", "formats",
+        }
+        or panel_binding.get("schema_version") != 1
+        or panel_binding.get("lifecycle_status") not in {"OFF", "ACTIVE"}
+        or not isinstance(panel_binding.get("formats"), list)
+    ):
+        raise UpdateError("candidate Panel binding has an invalid schema")
     payload = {
-        "schema_version": 1,
+        "schema_version": 2,
         "kind": "server-deployment-routing-source-update-candidate",
         "checked_at": checked_at,
         "provider_id": provider_id,
@@ -490,6 +661,7 @@ def _seal_candidate_bundle(
         "checkout_origin": origin,
         "checkout_head": head,
         "checkout_clean": True,
+        "panel_binding": panel_binding,
     }
     document = {
         **payload,
@@ -524,13 +696,14 @@ def _read_candidate_bundle(
     required = {
         "schema_version", "kind", "checked_at", "provider_id", "repository",
         "ref", "commit", "files", "checkout_origin", "checkout_head",
-        "checkout_clean", "bundle_sha256",
+        "checkout_clean", "panel_binding", "bundle_sha256",
     }
     if (
         not isinstance(document, dict)
         or set(document) != required
-        or document.get("schema_version") != 1
+        or document.get("schema_version") != 2
         or document.get("kind") != "server-deployment-routing-source-update-candidate"
+        or not isinstance(document.get("panel_binding"), dict)
         or not isinstance(document.get("files"), dict)
         or set(document["files"]) != set(BUNDLE_PAYLOAD_FILES)
         or document.get("checkout_clean") is not True
@@ -846,6 +1019,7 @@ def _promote_under_resource_locks(
     )
     if hashlib.sha256(bundle_files["provider.yaml"]).hexdigest() != expected_candidate_provider_sha256:
         raise UpdateError("pending provider candidate changed while acquiring promotion locks")
+    _verify_lifecycle_binding_under_resource_locks(bundle["panel_binding"])
 
     provider_file = candidate / "provider.yaml"
     checkout = candidate / "checkout"
@@ -933,6 +1107,7 @@ def _promote_under_resource_locks(
         "candidate_bundle_sha256": bundle["bundle_sha256"],
         "candidate_artifact_sha256": bundle["files"]["client-whitelist.txt"],
         "candidate_sidecar_sha256": bundle["files"]["client-whitelist.txt.manifest.json"],
+        "panel_binding": bundle["panel_binding"],
         "candidate_directory": str(candidate),
         "published_targets": [],
     }
@@ -1067,6 +1242,7 @@ def synchronize_active_client_templates(
     *,
     expected_artifact_sha256: str | None = None,
     expected_sidecar_sha256: str | None = None,
+    panel_binding: dict | None = None,
 ) -> dict:
     """Sync only the exact promoted artifact pair through the active lifecycle."""
     from routing import client_protection, client_whitelist_lifecycle
@@ -1081,6 +1257,22 @@ def synchronize_active_client_templates(
         ):
             raise UpdateError("active Client Whitelist artifact pair no longer matches the promoted candidate")
         lifecycle_status = client_whitelist_lifecycle.status().get("status", "UNKNOWN")
+        if panel_binding is not None:
+            current_binding = _preview_source_candidate_panel(
+                Path(GENERATED).parent / ".unused-candidate-binding"
+            ) if False else None
+            lifecycle_path = Path(client_whitelist_lifecycle.DEFAULT_STATE_FILE)
+            lifecycle_fp, _ = observe_file(
+                "source-update-lifecycle-state",
+                lifecycle_path,
+                max_bytes=1024 * 1024,
+            )
+            current_lifecycle_sha = lifecycle_fp.sha256 if lifecycle_fp.state == "present" else None
+            if (
+                lifecycle_status != panel_binding.get("lifecycle_status")
+                or current_lifecycle_sha != panel_binding.get("lifecycle_state_sha256")
+            ):
+                raise UpdateError("Client Whitelist lifecycle state no longer matches the sealed source candidate")
         if lifecycle_status == "OFF":
             return {
                 "mode": "SKIPPED_INACTIVE",
@@ -1101,6 +1293,15 @@ def synchronize_active_client_templates(
             }
         sync_result = client_protection.sync_active_client_whitelist(
             GENERATED,
+            expected_plan_fingerprint=(
+                panel_binding.get("plan_sha256") if panel_binding else None
+            ),
+            expected_delivery_fingerprint=(
+                panel_binding.get("delivery_fingerprint") if panel_binding else None
+            ),
+            expected_lifecycle_state_sha256=(
+                panel_binding.get("lifecycle_state_sha256") if panel_binding else None
+            ),
             expected_candidate_artifact_sha256=expected_artifact_sha256,
             expected_candidate_sidecar_sha256=expected_sidecar_sha256,
             enforce_current_sources=False,
@@ -1281,6 +1482,7 @@ def recover_incomplete_promotions() -> dict:
             sync = synchronize_active_client_templates(
                 expected_artifact_sha256=index.get("candidate_artifact_sha256"),
                 expected_sidecar_sha256=index.get("candidate_sidecar_sha256"),
+                panel_binding=index.get("panel_binding"),
             )
             if sync.get("mode") in {"SYNCHRONIZED", "SKIPPED_INACTIVE"}:
                 _write_index_phase(
@@ -1329,9 +1531,11 @@ def attach_template_sync(result: dict) -> dict:
     bundle_sha256 = result.get("candidate_bundle_sha256")
     artifact_sha256 = result.get("candidate_artifact_sha256")
     sidecar_sha256 = result.get("candidate_sidecar_sha256")
+    panel_binding = result.get("panel_binding")
     sync = synchronize_active_client_templates(
         expected_artifact_sha256=artifact_sha256,
         expected_sidecar_sha256=sidecar_sha256,
+        panel_binding=panel_binding,
     )
     if artifact_sha256 is None:
         artifact_sha256 = sync.get("candidate_artifact_sha256")
@@ -1465,6 +1669,7 @@ def run_update(scheduled: bool = False) -> dict:
             ):
                 copy_private(source, candidate / name)
             shutil.copytree(repo, candidate / "checkout", symlinks=True)
+            panel_binding = _preview_source_candidate_panel(candidate)
             bundle = _seal_candidate_bundle(
                 candidate,
                 checked_at=checked,
@@ -1472,6 +1677,7 @@ def run_update(scheduled: bool = False) -> dict:
                 repository=pin["repository"],
                 ref=ref,
                 commit=commit,
+                panel_binding=panel_binding,
             )
             result = {
                 "mode": "REVIEW_REQUIRED" if diff["review_required"] else "PREPARED",
@@ -1487,6 +1693,7 @@ def run_update(scheduled: bool = False) -> dict:
                 "candidate_bundle_sha256": bundle["bundle_sha256"],
                 "candidate_artifact_sha256": bundle["files"]["client-whitelist.txt"],
                 "candidate_sidecar_sha256": bundle["files"]["client-whitelist.txt.manifest.json"],
+                "panel_binding": bundle["panel_binding"],
                 "panel_changed": False, "firewall_changed": False,
             }
             atomic(candidate / "report.json", (json.dumps(result, indent=2) + "\n").encode())
@@ -1497,6 +1704,7 @@ def run_update(scheduled: bool = False) -> dict:
             result["pending_candidate"] = str(PENDING)
             persist(result)
             return result
+        _verify_source_candidate_panel_binding(PENDING, bundle)
         promoted = promote(PENDING)
         result["mode"] = "PREPARED"
         result["promoted_at"] = datetime.now(timezone.utc).isoformat()
@@ -1563,6 +1771,7 @@ def _rollback_backup_under_resource_locks(
     journal_fields = {
         "phase", "previous_sha256", "previous_modes", "previous_checkout_existed",
         "new_checkout_existed_before", "candidate_directory", "published_targets",
+        "panel_binding",
     }
     optional_journal_fields = {
         "local_committed_at", "updated_at", "panel_result", "panel_error",
@@ -1898,6 +2107,7 @@ def approve_pending() -> dict:
             "candidate_bundle_sha256": bundle["bundle_sha256"],
             "candidate_artifact_sha256": bundle["files"]["client-whitelist.txt"],
             "candidate_sidecar_sha256": bundle["files"]["client-whitelist.txt.manifest.json"],
+            "panel_binding": bundle["panel_binding"],
             "candidate_commit": bundle["commit"],
             "provider_id": bundle["provider_id"],
             "repository": bundle["repository"],
@@ -1909,8 +2119,10 @@ def approve_pending() -> dict:
         print(_operator_text(f"Domain changes: +{diff.get('added_domains_count', 0)} / -{diff.get('removed_domains_count', 0)}", f"Изменения доменов: +{diff.get('added_domains_count', 0)} / -{diff.get('removed_domains_count', 0)}"))
         print(_operator_text(f"IPv4 CIDR changes: +{diff.get('added_cidrs_count', 0)} / -{diff.get('removed_cidrs_count', 0)}", f"Изменения IPv4 CIDR: +{diff.get('added_cidrs_count', 0)} / -{diff.get('removed_cidrs_count', 0)}"))
         print(_operator_text("After promotion, an already-ACTIVE Client Whitelist will be synchronized automatically; OFF stays OFF. Server Guard and the live firewall are not changed.", "После применения уже АКТИВНЫЙ Client Whitelist будет автоматически синхронизирован; выключенный останется выключенным. Server Guard и активный firewall не изменяются."))
+        _verify_source_candidate_panel_binding(PENDING, bundle)
         if input(_operator_text("Type PROMOTE to accept: ", "Введи PROMOTE, чтобы принять обновление: ")).strip() != "PROMOTE":
             return {"mode": "CANCELLED", "panel_changed": False, "firewall_changed": False}
+        _verify_source_candidate_panel_binding(PENDING, bundle)
         promoted = promote(PENDING)
         result["mode"] = "PREPARED"
         result["manual_approval"] = True
