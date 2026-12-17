@@ -379,6 +379,29 @@ class SystemdUnitLifecycle:
                 f"resource operation is uncertain and RECOVERY_REQUIRED could not be persisted: {exc}"
             ) from exc
 
+    def verify_active(self, specs: list[dict[str, Any]]) -> dict[str, Any]:
+        """Read-only authorization gate for scheduled execution."""
+        with self._operation_lock():
+            document, _revision = self.store.load()
+            records = self._find_records(document, specs)
+            expected_names = {spec["name"] for spec in specs}
+            if {r["identity"]["unit_name"] for r in records} != expected_names:
+                raise SystemdLifecycleError("scheduled execution has no complete ownership record set")
+            if any(record["lifecycle"] != "ACTIVE" for record in records):
+                raise SystemdLifecycleError("scheduled execution is blocked by non-ACTIVE ownership state")
+            for record in records:
+                spec = next(item for item in specs if item["name"] == record["identity"]["unit_name"])
+                expected = self._new_record(
+                    spec, record["ownership"]["operation_id"],
+                    record["ownership"]["method"], record["ownership"]["attestation_id"],
+                )
+                if record["identity"] != expected["identity"]:
+                    raise SystemdLifecycleError("scheduled unit identity differs from its ownership record")
+            observations = self._readback(specs, timer_active=True)
+            return {"status": "VERIFIED_ACTIVE", "resources": [
+                item["identity"]["unit_name"] for item in observations
+            ]}
+
     def activate(self, specs: list[dict[str, Any]], *, persist_enabled: Callable[[], None]) -> dict[str, Any]:
         with self._operation_lock():
             return self._activate_locked(specs, persist_enabled=persist_enabled)
