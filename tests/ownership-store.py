@@ -282,15 +282,15 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
 
     def make_specs(self) -> list[dict]:
         service = (
-            "[Unit]\\nDescription=Routing source test\\n"
-            "[Service]\\nType=oneshot\\nUser=root\\n"
-            f"ExecStart={self.EXEC}\\n"
+            "[Unit]\nDescription=Routing source test\n"
+            "[Service]\nType=oneshot\nUser=root\n"
+            f"ExecStart={self.EXEC}\n"
         )
         timer = (
-            "[Unit]\\nDescription=Routing source timer test\\n"
-            "[Timer]\\n"
-            f"OnCalendar={self.CALENDAR}\\n"
-            f"Unit={self.SERVICE}\\n"
+            "[Unit]\nDescription=Routing source timer test\n"
+            "[Timer]\n"
+            f"OnCalendar={self.CALENDAR}\n"
+            f"Unit={self.SERVICE}\n"
         )
         return [
             {"name": self.SERVICE, "content": service, "directive_name": "ExecStart", "directive_value": self.EXEC},
@@ -320,11 +320,11 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
                 unit = args[-1]
                 path = systemd_dir / unit
                 if not state["loaded"]:
-                    return subprocess.CompletedProcess(args, 0, f"Id={unit}\\nLoadState=not-found\\nFragmentPath=\\n", "")
+                    return subprocess.CompletedProcess(args, 0, f"Id={unit}\nLoadState=not-found\nFragmentPath=\n", "")
                 if not path.is_file():
-                    return subprocess.CompletedProcess(args, 0, f"Id={unit}\\nLoadState=not-found\\nFragmentPath=\\n", "")
+                    return subprocess.CompletedProcess(args, 0, f"Id={unit}\nLoadState=not-found\nFragmentPath=\n", "")
                 content = path.read_text(encoding="utf-8")
-                common = f"Id={unit}\\nLoadState=loaded\\nFragmentPath={path}\\nDropInPaths={state.get('dropins', '')}\\n"
+                common = f"Id={unit}\nLoadState=loaded\nFragmentPath={path}\nDropInPaths={state.get('dropins', '')}\n"
                 if unit.endswith(".timer"):
                     calendar_property = state.get(
                         "calendar",
@@ -333,16 +333,16 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
                     return subprocess.CompletedProcess(
                         args, 0,
                         common
-                        + f"ActiveState={'active' if state['active'] else 'inactive'}\\n"
-                        + f"UnitFileState={'enabled' if state['active'] else 'disabled'}\\n"
-                        + f"TimersCalendar={calendar_property}\\nUnit={self.SERVICE}\\n",
+                        + f"ActiveState={'active' if state['active'] else 'inactive'}\n"
+                        + f"UnitFileState={'enabled' if state['active'] else 'disabled'}\n"
+                        + f"TimersCalendar={calendar_property}\nUnit={self.SERVICE}\n",
                         "",
                     )
                 return subprocess.CompletedProcess(
                     args, 0,
                     common
-                    + "ActiveState=inactive\\nUnitFileState=static\\n"
-                    + f"ExecStart={{ path=/usr/bin/python3 ; argv[]={state.get('exec_start', self.EXEC)} ; ignore_errors=no ; }}\\n",
+                    + "ActiveState=inactive\nUnitFileState=static\n"
+                    + f"ExecStart={{ path=/usr/bin/python3 ; argv[]={state.get('exec_start', self.EXEC)} ; ignore_errors=no ; }}\n",
                     "",
                 )
             return subprocess.CompletedProcess(args, 0, "", "")
@@ -385,7 +385,7 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
             lifecycle.activate(specs, persist_enabled=lambda: None)
             self.assertEqual(lifecycle.verify_active(specs)["status"], "VERIFIED_ACTIVE")
             timer_path = systemd_dir / self.TIMER
-            timer_path.write_text(timer_path.read_text(encoding="utf-8") + "# drift\\n", encoding="utf-8")
+            timer_path.write_text(timer_path.read_text(encoding="utf-8") + "# drift\n", encoding="utf-8")
             with self.assertRaises(SystemdLifecycleError):
                 lifecycle.verify_active(specs)
             self.assertEqual(
@@ -555,7 +555,7 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
             specs = self.make_specs()
             lifecycle.activate(specs, persist_enabled=lambda: None)
             timer_path = systemd_dir / self.TIMER
-            timer_path.write_text(timer_path.read_text(encoding="utf-8") + "# drift\\n", encoding="utf-8")
+            timer_path.write_text(timer_path.read_text(encoding="utf-8") + "# drift\n", encoding="utf-8")
             with self.assertRaises(SystemdLifecycleError):
                 lifecycle.activate(specs, persist_enabled=lambda: None)
             self.assertEqual({r["lifecycle"] for r in store.load()[0]["resources"]}, {"RECOVERY_REQUIRED"})
