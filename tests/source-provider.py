@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -919,3 +920,162 @@ with tempfile.TemporaryDirectory() as temp:
     assert provider_path.stat().st_mode & 0o777 == 0o600
 
 print("Provider selection transaction, path/manifest binding, custom provider, rollback and interruption recovery tests passed.")
+
+
+# Scheduled source candidates are sealed as one exact bundle; any source,
+# generated artifact or provenance byte drift invalidates the whole snapshot.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    candidate = root / "pending" / "source-update"
+    checkout = candidate / "checkout"
+    checkout.mkdir(parents=True)
+    provider = {
+        "schema_version": 1,
+        "provider_id": "v2fly",
+        "repository": "https://github.com/v2fly/domain-list-community.git",
+        "ref": "refs/heads/master",
+        "commit": "a" * 40,
+        "tags": ["youtube", "google"],
+    }
+    (candidate / "provider.yaml").write_text(
+        yaml.safe_dump(provider, sort_keys=False), encoding="utf-8"
+    )
+    for name, raw in (
+        ("ru.zone", b"ipv4-zone-snapshot"),
+        ("ru6.zone", b"ipv6-zone-snapshot"),
+        ("client-whitelist.txt", b"domain:example.org\\n"),
+        ("client-whitelist.txt.manifest.json", b'{"artifact_sha256":"test"}\\n'),
+    ):
+        (candidate / name).write_bytes(raw)
+
+    def fake_bundle_git(args, cwd=None, timeout=300):
+        if args == ["remote", "get-url", "origin"]:
+            return provider["repository"]
+        if args == ["rev-parse", "--verify", "HEAD"]:
+            return provider["commit"]
+        if args == ["status", "--porcelain", "--untracked-files=all"]:
+            return ""
+        raise AssertionError(args)
+
+    with patch.object(auto, "git", side_effect=fake_bundle_git):
+        sealed = auto._seal_candidate_bundle(
+            candidate,
+            checked_at="2026-12-17T01:00:00+00:00",
+            provider_id=provider["provider_id"],
+            repository=provider["repository"],
+            ref=provider["ref"],
+            commit=provider["commit"],
+        )
+        verified, payload = auto._read_candidate_bundle(candidate)
+        assert verified["bundle_sha256"] == sealed["bundle_sha256"]
+        assert payload["ru.zone"] == b"ipv4-zone-snapshot"
+        assert payload["ru6.zone"] == b"ipv6-zone-snapshot"
+        assert (candidate / auto.BUNDLE_MANIFEST_NAME).read_bytes().endswith(b"\\n")
+
+        (candidate / "ru6.zone").write_bytes(b"tampered-ipv6-zone")
+        try:
+            auto._read_candidate_bundle(candidate, expected_bundle_sha256=sealed["bundle_sha256"])
+        except auto.UpdateError as exc:
+            assert "changed after it was sealed" in str(exc)
+        else:
+            raise AssertionError("tampered source snapshot passed bundle verification")
+
+
+# Active Panel synchronization is bound to the exact promoted artifact+sidecar
+# fingerprints. A mismatch fails closed and cannot invoke the Panel writer.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    auto.GENERATED = root / "state" / "routing" / "generated" / "client-whitelist.txt"
+    auto.GENERATED.parent.mkdir(parents=True, mode=0o700)
+    auto.GENERATED.write_bytes(b"domain:example.org\\n")
+    sidecar_path = Path(str(auto.GENERATED) + ".manifest.json")
+    sidecar_path.write_bytes(b'{"source":"fixture"}\\n')
+    artifact_sha = hashlib.sha256(auto.GENERATED.read_bytes()).hexdigest()
+    sidecar_sha = hashlib.sha256(sidecar_path.read_bytes()).hexdigest()
+
+    from routing import client_protection as client_protection_module
+    from routing import client_whitelist_lifecycle as client_lifecycle_module
+    with patch.object(
+        client_protection_module,
+        "sync_active_client_whitelist",
+        return_value={"mode": "SYNCHRONIZED", "status": "ACTIVE", "panel_changed": True},
+    ) as panel_sync:
+        synced = auto.synchronize_active_client_templates(
+            expected_artifact_sha256=artifact_sha,
+            expected_sidecar_sha256=sidecar_sha,
+        )
+        panel_sync.assert_called_once_with(
+            auto.GENERATED,
+            expected_candidate_artifact_sha256=artifact_sha,
+            expected_candidate_sidecar_sha256=sidecar_sha,
+            enforce_current_sources=False,
+        )
+        assert synced["candidate_artifact_sha256"] == artifact_sha
+        assert synced["candidate_sidecar_sha256"] == sidecar_sha
+
+    with patch.object(client_lifecycle_module, "status", return_value={"status": "ACTIVE"}), \\
+         patch.object(
+             client_protection_module,
+             "sync_active_client_whitelist",
+             side_effect=AssertionError("Panel writer must not run for a stale source pair"),
+         ):
+        stale = auto.synchronize_active_client_templates(
+            expected_artifact_sha256="0" * 64,
+            expected_sidecar_sha256=sidecar_sha,
+        )
+        assert stale["mode"] == "FAILED"
+        assert stale["status"] == "ACTIVE"
+        assert stale["panel_changed"] is False
+        assert "does not match" in stale["error"]
+
+
+# A source-update journal is not considered committed until the Panel result
+# is durably attached to the same backup/candidate fingerprints.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    old_backups, old_backup_dir = auto.BACKUPS, root / "backups"
+    auto.BACKUPS = old_backup_dir
+    backup = old_backup_dir / "20261217T010000.000001Z"
+    backup.mkdir(parents=True)
+    index = {
+        "schema_version": 5,
+        "phase": "LOCAL_COMMITTED_PANEL_PENDING",
+        "created_at": "2026-12-17T01:00:00+00:00",
+        "files_existed": {},
+        "previous_sha256": {},
+        "previous_modes": {},
+        "previous_checkout": "/tmp/previous",
+        "new_checkout": "/tmp/new",
+        "previous_checkout_existed": False,
+        "new_checkout_existed_before": False,
+        "previous_checkout_moved": False,
+        "new_checkout_installed": True,
+        "previous_provider_id": "v2fly",
+        "previous_commit": "1" * 40,
+        "new_provider_id": "v2fly",
+        "new_commit": "2" * 40,
+        "promoted_sha256": {},
+        "candidate_bundle_sha256": "a" * 64,
+        "candidate_artifact_sha256": "b" * 64,
+        "candidate_sidecar_sha256": "c" * 64,
+        "candidate_directory": "/tmp/candidate",
+        "published_targets": [],
+    }
+    (backup / "backup-index.json").write_text(json.dumps(index), encoding="utf-8")
+    promoted = {
+        "backup": str(backup),
+        "candidate_bundle_sha256": "a" * 64,
+        "candidate_artifact_sha256": "b" * 64,
+        "candidate_sidecar_sha256": "c" * 64,
+    }
+    auto._mark_promotion_panel_result(
+        promoted,
+        {"mode": "SYNCHRONIZED", "status": "ACTIVE", "panel_changed": True},
+    )
+    saved_index = json.loads((backup / "backup-index.json").read_text(encoding="utf-8"))
+    assert saved_index["phase"] == "COMMITTED"
+    assert saved_index["panel_result"]["status"] == "ACTIVE"
+    auto.BACKUPS = old_backups
+
+
+print("Source auto-update bundle sealing and Panel binding regressions passed.")
