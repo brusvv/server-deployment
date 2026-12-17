@@ -1004,6 +1004,77 @@ with tempfile.TemporaryDirectory() as temp:
             raise AssertionError("tampered source snapshot passed bundle verification")
 
 
+# Source auto-update captures the active Panel plan before promotion and
+# includes the plan, delivery and lifecycle-state fingerprints in the bundle.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    candidate = root / "candidate"
+    candidate.mkdir()
+    lifecycle_state = root / "lifecycle.json"
+    lifecycle_state.write_text('{"status":"ACTIVE"}', encoding="utf-8")
+    lifecycle_fingerprint = hashlib.sha256(lifecycle_state.read_bytes()).hexdigest()
+    from routing import client_whitelist_lifecycle as panel_lifecycle
+    from routing import client_protection as panel_protection
+    old_lifecycle_path = panel_lifecycle.DEFAULT_STATE_FILE
+    panel_lifecycle.DEFAULT_STATE_FILE = lifecycle_state
+    try:
+        with (
+            patch.object(
+                panel_lifecycle,
+                "status",
+                return_value={
+                    "status": "ACTIVE",
+                    "scope_mode": "RESPONSE_RULES",
+                    "formats": ["sing-box", "xray"],
+                },
+            ),
+            patch.object(
+                panel_protection,
+                "preview_active_client_protection",
+                return_value={
+                    "status": "READY",
+                    "delivery_fingerprint": "1" * 64,
+                    "client_whitelist_preview": {
+                        "plan_sha256": "2" * 64,
+                        "total_templates": 2,
+                    },
+                },
+            ) as panel_preview,
+        ):
+            binding = auto._preview_source_candidate_panel(candidate)
+            assert binding["lifecycle_status"] == "ACTIVE"
+            assert binding["lifecycle_state_sha256"] == lifecycle_fingerprint
+            assert binding["delivery_fingerprint"] == "1" * 64
+            assert binding["plan_sha256"] == "2" * 64
+            panel_preview.assert_called_once()
+            assert panel_preview.call_args.args[0] == candidate / "client-whitelist.txt"
+            assert panel_preview.call_args.kwargs["sidecar_file"] == candidate / "client-whitelist.txt.manifest.json"
+
+            bundle = {
+                "panel_binding": binding,
+            }
+            with patch.object(
+                panel_protection,
+                "preview_active_client_protection",
+                return_value={
+                    "status": "READY",
+                    "delivery_fingerprint": "3" * 64,
+                    "client_whitelist_preview": {
+                        "plan_sha256": "2" * 64,
+                        "total_templates": 2,
+                    },
+                },
+            ):
+                try:
+                    auto._verify_source_candidate_panel_binding(candidate, bundle)
+                except auto.UpdateError as exc:
+                    assert "Panel template plan changed" in str(exc)
+                else:
+                    raise AssertionError("changed Panel delivery fingerprint passed candidate revalidation")
+    finally:
+        panel_lifecycle.DEFAULT_STATE_FILE = old_lifecycle_path
+
+
 # Active Panel synchronization is bound to the exact promoted artifact+sidecar
 # fingerprints. A mismatch fails closed and cannot invoke the Panel writer.
 with tempfile.TemporaryDirectory() as temp:
