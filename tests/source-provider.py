@@ -191,7 +191,9 @@ assert auto.compare(ChangedRules())["review_required"] is True
 # Enabling the timer is fail-closed: a systemd failure leaves config disabled.
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
-    auto.CONFIG = root / "state" / "routing" / "auto-update.yaml"
+    auto.STATE = root / "state"
+    auto.STATE.mkdir(mode=0o700)
+    auto.CONFIG = auto.STATE / "routing" / "auto-update.yaml"
     auto.SYSTEMD = root / "systemd"
     real_geteuid = auto.os.geteuid
     real_systemctl = auto.systemctl
