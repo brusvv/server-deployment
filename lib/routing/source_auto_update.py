@@ -20,6 +20,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import uuid
 from contextlib import contextmanager
 
 import yaml
@@ -220,7 +221,13 @@ def adopt_existing_units() -> dict:
         "Review the exact service/timer pair and their unit files. This records ownership only; it does not start, stop, replace or remove them. Type exactly: ADOPT server-deployment-routing-sources.timer",
     ):
         return {"mode": "CANCELLED", "ownership_changed": False}
-    store = initialize_empty_ownership_store(STATE)
+    ownership_dir = STATE / "ownership"
+    if ownership_dir.exists() or ownership_dir.is_symlink():
+        from ownership.store import OwnershipLedgerStore
+        store = OwnershipLedgerStore(ownership_dir)
+        store.load()
+    else:
+        store = initialize_empty_ownership_store(STATE)
     lifecycle = SystemdUnitLifecycle(store, systemd_dir=SYSTEMD)
     result = lifecycle.adopt(specs, attestation_id=str(uuid.uuid4()))
     return {"mode": result["status"], "ownership_changed": True, **result}
@@ -238,11 +245,11 @@ def configure(enabled: bool, schedule: str) -> dict:
     }
     enabled_settings = {**disabled_settings, "enabled": True}
     specs = _systemd_unit_specs(schedule)
-    lifecycle = _systemd_lifecycle(specs)
 
-    # Disable the scheduler guard before any systemd operation. The resource
-    # manager refuses unmanaged units and never performs implicit adoption.
+    # Disable the scheduler guard before ledger inspection or any systemd
+    # operation. Unmanaged units are preserved, but scheduled-run stays off.
     atomic(CONFIG, yaml.safe_dump(disabled_settings, sort_keys=False).encode())
+    lifecycle = _systemd_lifecycle(specs)
     if enabled:
         result = lifecycle.activate(
             specs,
