@@ -88,11 +88,15 @@ def _identity(resource_type: str, value: Any, installation_id: str, path: str) -
         raise OwnershipError(f"{path} must be an object")
 
     if resource_type == "systemd_unit":
-        _keys(value, {"unit_name", "fragment_path", "fragment_sha256", "exec_start_sha256"}, set(), path)
-        _text(value["unit_name"], f"{path}.unit_name", pattern=_UNIT_RE, max_length=255)
+        _keys(value, {"unit_name", "fragment_path", "fragment_sha256", "directive_name", "directive_sha256"}, set(), path)
+        unit_name = _text(value["unit_name"], f"{path}.unit_name", pattern=_UNIT_RE, max_length=255)
         _absolute_path(value["fragment_path"], f"{path}.fragment_path")
         _digest(value["fragment_sha256"], f"{path}.fragment_sha256")
-        _digest(value["exec_start_sha256"], f"{path}.exec_start_sha256")
+        directive_name = _text(value["directive_name"], f"{path}.directive_name", max_length=32)
+        expected_directive = "ExecStart" if unit_name.endswith(".service") else "OnCalendar" if unit_name.endswith(".timer") else None
+        if directive_name != expected_directive:
+            raise OwnershipError(f"{path}.directive_name does not match the systemd unit type")
+        _digest(value["directive_sha256"], f"{path}.directive_sha256")
         return
 
     if resource_type == "compose_project":
