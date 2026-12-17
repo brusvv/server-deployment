@@ -475,29 +475,38 @@ class SystemdUnitLifecycle:
             ) from exc
 
     def verify_active(self, specs: list[dict[str, Any]]) -> dict[str, Any]:
-        """Read-only authorization gate for scheduled execution."""
+        """Verify and authorize scheduled execution; drift is persisted as recovery-required."""
         self._validate_specs(specs)
         with self._operation_lock():
             document, _revision = self.store.load()
             records = self._find_records(document, specs)
             expected_names = {spec["name"] for spec in specs}
             if {r["identity"]["unit_name"] for r in records} != expected_names:
+                self._mark_recovery(records)
                 raise SystemdLifecycleError("scheduled execution has no complete ownership record set")
             if any(record["lifecycle"] != "ACTIVE" for record in records):
+                if any(record["lifecycle"] == "PLANNED" for record in records):
+                    self._mark_recovery(records)
                 raise SystemdLifecycleError("scheduled execution is blocked by non-ACTIVE ownership state")
-            for record in records:
-                spec = next(item for item in specs if item["name"] == record["identity"]["unit_name"])
-                expected = self._new_record(
-                    spec, record["ownership"]["operation_id"],
-                    record["ownership"]["method"], record["ownership"]["attestation_id"],
-                )
-                if record["identity"] != expected["identity"]:
-                    raise SystemdLifecycleError("scheduled unit identity differs from its ownership record")
-            observations = self._readback(specs, timer_active=True)
-            self._assert_stable_evidence(records, observations, require_existing=True)
-            return {"status": "VERIFIED_ACTIVE", "resources": [
-                item["identity"]["unit_name"] for item in observations
-            ]}
+            try:
+                for record in records:
+                    spec = next(item for item in specs if item["name"] == record["identity"]["unit_name"])
+                    expected = self._new_record(
+                        spec, record["ownership"]["operation_id"],
+                        record["ownership"]["method"], record["ownership"]["attestation_id"],
+                    )
+                    if record["identity"] != expected["identity"]:
+                        raise SystemdLifecycleError("scheduled unit identity differs from its ownership record")
+                observations = self._readback(specs, timer_active=True)
+                self._assert_stable_evidence(records, observations, require_existing=True)
+                return {"status": "VERIFIED_ACTIVE", "resources": [
+                    item["identity"]["unit_name"] for item in observations
+                ]}
+            except Exception as exc:
+                self._mark_recovery(records)
+                if isinstance(exc, SystemdLifecycleError):
+                    raise
+                raise SystemdLifecycleError(f"scheduled unit verification is uncertain: {exc}") from exc
 
     def activate(self, specs: list[dict[str, Any]], *, persist_enabled: Callable[[], None]) -> dict[str, Any]:
         with self._operation_lock():
