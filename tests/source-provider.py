@@ -943,7 +943,7 @@ with tempfile.TemporaryDirectory() as temp:
     for name, raw in (
         ("ru.zone", b"ipv4-zone-snapshot"),
         ("ru6.zone", b"ipv6-zone-snapshot"),
-        ("client-whitelist.txt", b"domain:example.org\\n"),
+        ("client-whitelist.txt", b"domain:example.org\n"),
         ("client-whitelist.txt.manifest.json", b'{"artifact_sha256":"test"}\\n'),
     ):
         (candidate / name).write_bytes(raw)
@@ -989,7 +989,7 @@ with tempfile.TemporaryDirectory() as temp:
     auto.GENERATED.parent.mkdir(parents=True, mode=0o700)
     auto.GENERATED.write_bytes(b"domain:example.org\\n")
     sidecar_path = Path(str(auto.GENERATED) + ".manifest.json")
-    sidecar_path.write_bytes(b'{"source":"fixture"}\\n')
+    sidecar_path.write_bytes(b'{"source":"fixture"}\n')
     artifact_sha = hashlib.sha256(auto.GENERATED.read_bytes()).hexdigest()
     sidecar_sha = hashlib.sha256(sidecar_path.read_bytes()).hexdigest()
 
@@ -1013,12 +1013,14 @@ with tempfile.TemporaryDirectory() as temp:
         assert synced["candidate_artifact_sha256"] == artifact_sha
         assert synced["candidate_sidecar_sha256"] == sidecar_sha
 
-    with patch.object(client_lifecycle_module, "status", return_value={"status": "ACTIVE"}), \\
-         patch.object(
-             client_protection_module,
-             "sync_active_client_whitelist",
-             side_effect=AssertionError("Panel writer must not run for a stale source pair"),
-         ):
+    with (
+        patch.object(client_lifecycle_module, "status", return_value={"status": "ACTIVE"}),
+        patch.object(
+            client_protection_module,
+            "sync_active_client_whitelist",
+            side_effect=AssertionError("Panel writer must not run for a stale source pair"),
+        ),
+    ):
         stale = auto.synchronize_active_client_templates(
             expected_artifact_sha256="0" * 64,
             expected_sidecar_sha256=sidecar_sha,
