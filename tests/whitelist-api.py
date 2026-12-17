@@ -287,7 +287,11 @@ def setup_host_inspector_state(root: Path) -> Path:
 
 def _make_selector_file(root: Path, overrides: dict[str, str | None]) -> Path:
     path = root / "state" / "routing" / "template-selectors.json"
-    document = {"schema_version": 1, "templates": {fmt: None for fmt in FORMATS}}
+    document = {
+        "schema_version": 1,
+        "templates": {fmt: None for fmt in FORMATS},
+        "xray_proxy_tag": "custom-vless-out",
+    }
     document["templates"].update(overrides)
     private_file(path, document)
     return path
