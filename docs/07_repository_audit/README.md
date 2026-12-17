@@ -78,3 +78,12 @@ For current continuation, use these documents together:
 - [Routing-control-plane GeoIP hardening](../03_workstreams/routing-control-plane/GEOIP_TRANSACTION_HARDENING.md) — implementation invariants and required next slice.
 
 The latest estimate is **51% (uncertainty 47–55%)**. Do not treat this as a runtime-readiness percentage: Client Whitelist orchestration, the majority of mutation callsites, GeoIP end-to-end dirfd migration, ownership registration, restore, task-oriented navigation and disposable-VM/live acceptance remain open. No production mutation is authorized by this audit.
+
+
+## Latest verified branch status — 2026-12-17
+
+The current implementation checkpoint is exact HEAD 762ad4eff77e848574586807f0e0071542355ddf. PR #18 remains open, Draft and mergeable; GeoIP lifecycle PR #30 is closed/merged into the working branch. Exact-HEAD Push Fast/static + Integration/filesystem passed in run [49945099104](https://github.com/brusvv/server-deployment/actions/runs/49945099104), PR Fast/static + Integration/filesystem passed in [49935150529](https://github.com/brusvv/server-deployment/actions/runs/49935150529), and Migration/API fixtures passed in [49935150484](https://github.com/brusvv/server-deployment/actions/runs/49935150484).
+
+The full GeoIP descriptor-relative apply/recovery lifecycle is now implemented and tested. Its parent-directory substitution finding is closed within the documented same-effective-UID trust model. GeoIP remains private-cache-only (runtime_active=false) and has no TUI/CLI action or active Xray Resource Directory integration.
+
+Current overall weighted refactor estimate: 52% (48–56% uncertainty range). The next implementation task is WL-01, the Client Whitelist all-input preview plan. Read the current branch checkpoint, roadmap, execution guide and GeoIP transaction design together.
