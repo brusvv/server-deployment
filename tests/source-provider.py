@@ -1031,6 +1031,141 @@ with tempfile.TemporaryDirectory() as temp:
         assert "does not match" in stale["error"]
 
 
+
+# Injected failure between the generated artifact and sidecar replacements
+# exercises process-level promotion rollback from the durable journal.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    old_globals = {
+        "STATE": auto.STATE,
+        "DEFAULT_PROVIDER_FILE": auto.DEFAULT_PROVIDER_FILE,
+        "ZONE": auto.ZONE,
+        "IPV6_ZONE": auto.IPV6_ZONE,
+        "GENERATED": auto.GENERATED,
+        "BACKUPS": auto.BACKUPS,
+    }
+    state = root / "state"
+    routing = state / "routing"
+    generated_dir = routing / "generated"
+    source_dir = routing / "sources"
+    backups = routing / "backups" / "source-auto-update"
+    for path in (routing, generated_dir, source_dir, backups):
+        path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    auto.STATE = state
+    auto.DEFAULT_PROVIDER_FILE = routing / "provider.yaml"
+    auto.ZONE = routing / "ru.zone"
+    auto.IPV6_ZONE = routing / "ru6.zone"
+    auto.GENERATED = generated_dir / "client-whitelist.txt"
+    auto.BACKUPS = backups
+
+    repo_url = "https://github.com/v2fly/domain-list-community.git"
+    old_commit, new_commit = "1" * 40, "2" * 40
+    old_provider = {
+        "schema_version": 1, "provider_id": "v2fly", "repository": repo_url,
+        "ref": "refs/heads/master", "commit": old_commit, "tags": ["youtube"],
+    }
+    new_provider = dict(old_provider, commit=new_commit)
+    old_manifest = {"dlc": {"repository": repo_url, "commit": old_commit, "tags": ["youtube"]}}
+    new_manifest = {"dlc": {"repository": repo_url, "commit": new_commit, "tags": ["youtube"]}}
+
+    auto.DEFAULT_PROVIDER_FILE.write_text(yaml.safe_dump(old_provider), encoding="utf-8")
+    auto.ZONE.write_bytes(b"old-ipv4-zone")
+    auto.IPV6_ZONE.write_bytes(b"old-ipv6-zone")
+    auto.GENERATED.write_bytes(b"old-artifact")
+    Path(str(auto.GENERATED) + ".manifest.json").write_bytes(b"old-sidecar")
+
+    old_checkout = source_dir / f"v2fly-{old_commit[:12]}"
+    old_checkout.mkdir()
+    (old_checkout / ".git").mkdir()
+    candidate = routing / "pending" / "source-update"
+    candidate.mkdir(parents=True)
+    (candidate / "provider.yaml").write_text(yaml.safe_dump(new_provider), encoding="utf-8")
+    (candidate / "ru.zone").write_bytes(b"new-ipv4-zone")
+    (candidate / "ru6.zone").write_bytes(b"new-ipv6-zone")
+    (candidate / "client-whitelist.txt").write_bytes(b"new-artifact")
+    (candidate / "client-whitelist.txt.manifest.json").write_bytes(b"new-sidecar")
+    new_candidate_checkout = candidate / "checkout"
+    new_candidate_checkout.mkdir()
+    (new_candidate_checkout / ".git").mkdir()
+
+    def fake_checkout_path(provider_id, commit, *, state_dir):
+        return Path(state_dir) / "routing" / "sources" / f"{provider_id}-{commit[:12]}"
+
+    def fake_manifest(*, provider_config_path=None, provider_config_raw=None, **kwargs):
+        if provider_config_path is None:
+            return old_manifest
+        if Path(provider_config_path).name == "candidate-provider.yaml":
+            return new_manifest
+        return new_manifest if Path(provider_config_path) == candidate / "provider.yaml" else old_manifest
+
+    def fake_load_provider(path=None):
+        if path is None or Path(path) == auto.DEFAULT_PROVIDER_FILE:
+            return old_provider, None
+        if Path(path).name == "candidate-provider.yaml":
+            return new_provider, None
+        if Path(path).name == "provider.yaml":
+            return old_provider, None
+        return old_provider, None
+
+    def fake_auto_git(args, cwd=None, timeout=300):
+        if args == ["remote", "get-url", "origin"]:
+            return repo_url
+        if args == ["rev-parse", "--verify", "HEAD"]:
+            return new_commit
+        if args == ["status", "--porcelain", "--untracked-files=all"]:
+            return ""
+        raise AssertionError(args)
+
+    bundle = None
+    with patch.object(auto, "git", side_effect=fake_auto_git), \\
+         patch.object(auto, "checkout_path", side_effect=fake_checkout_path), \\
+         patch.object(auto, "load_source_manifest", side_effect=fake_manifest), \\
+         patch.object(auto, "load_provider_config", side_effect=fake_load_provider), \\
+         patch.object(auto, "verify_dlc_checkout"), \\
+         patch.object(auto, "load_ru_zone", return_value=object()), \\
+         patch.object(auto, "load_ru_ipv6_zone", return_value=object()), \\
+         patch.object(auto, "load_generated_expansion", return_value=object()):
+        bundle = auto._seal_candidate_bundle(
+            candidate,
+            checked_at="2026-12-17T01:00:00+00:00",
+            provider_id="v2fly",
+            repository=repo_url,
+            ref="refs/heads/master",
+            commit=new_commit,
+        )
+        real_atomic = auto.atomic
+        failed_once = {"value": False}
+        sidecar_target = Path(str(auto.GENERATED) + ".manifest.json")
+
+        def fail_between_artifact_and_sidecar(path, data, mode=0o600):
+            if Path(path) == sidecar_target and not failed_once["value"]:
+                failed_once["value"] = True
+                raise OSError("injected crash between artifact and sidecar publication")
+            return real_atomic(path, data, mode)
+
+        with patch.object(auto, "atomic", side_effect=fail_between_artifact_and_sidecar):
+            try:
+                auto.promote(candidate)
+            except auto.UpdateError as exc:
+                assert "previous local state was restored" in str(exc)
+            else:
+                raise AssertionError("fault-injected source promotion unexpectedly succeeded")
+
+    assert auto.DEFAULT_PROVIDER_FILE.read_text(encoding="utf-8") == yaml.safe_dump(old_provider)
+    assert auto.ZONE.read_bytes() == b"old-ipv4-zone"
+    assert auto.IPV6_ZONE.read_bytes() == b"old-ipv6-zone"
+    assert auto.GENERATED.read_bytes() == b"old-artifact"
+    assert Path(str(auto.GENERATED) + ".manifest.json").read_bytes() == b"old-sidecar"
+    assert old_checkout.is_dir()
+    assert new_candidate_checkout.is_dir()
+    journals = list(backups.glob("*/backup-index.json"))
+    assert len(journals) == 1
+    journal = json.loads(journals[0].read_text(encoding="utf-8"))
+    assert journal["schema_version"] == 5
+    assert journal["phase"] == "ROLLED_BACK"
+    for name, value in old_globals.items():
+        setattr(auto, name, value)
+
 # A source-update journal is not considered committed until the Panel result
 # is durably attached to the same backup/candidate fingerprints.
 with tempfile.TemporaryDirectory() as temp:
