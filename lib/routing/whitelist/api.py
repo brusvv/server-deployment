@@ -1355,8 +1355,9 @@ def apply_client_whitelist(
     )
     typed = result.get("action_result", {})
     if typed.get("status") != "verified":
+        diagnostic = result.get("error") or typed.get("message")
         raise WhitelistAPIError(
-            str(typed.get("message") or "Client Whitelist Lifecycle did not verify the apply result")
+            str(diagnostic or "Client Whitelist Lifecycle did not verify the apply result")
         )
 
     template_result = result.get("template_apply", {})
