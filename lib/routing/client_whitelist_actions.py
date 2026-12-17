@@ -114,10 +114,15 @@ def _result_from_lifecycle(
         ActionStatus.VERIFIED,
         message_code=message_code,
         message=message,
-        changed=bool(lifecycle_result.get("panel_changed")),
+        changed=lifecycle_result.get("mode") not in {"NO_CHANGE", "ALREADY_OFF"},
         verified_checks=verified_checks,
     ).to_dict()
-    return {**lifecycle_result, "action_result": typed}
+    return {
+        **lifecycle_result,
+        "operation_id": plan.operation_id,
+        "action_id": plan.action_id,
+        "action_result": typed,
+    }
 
 
 def _apply_disable(
