@@ -1,0 +1,440 @@
+"""Fail-closed ownership lifecycle for the Routing Sources systemd units.
+
+This pilot manages only the exact Server Deployment routing-source service and
+timer. Discovery never grants ownership; existing units require explicit
+adoption. The module never removes unit files or other host resources.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import secrets
+import shlex
+import stat
+import subprocess
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+from .schema import OwnershipError
+from .store import (
+    LedgerConflictError,
+    LedgerNotFoundError,
+    LedgerStoreError,
+    OwnershipLedgerStore,
+)
+
+OWNER_UID = 0
+COMPONENT = "routing_source_auto_update"
+PROVIDER = "SERVER_DEPLOYMENT_SYSTEMD"
+MAX_UNIT_BYTES = 256 * 1024
+
+
+class SystemdLifecycleError(OwnershipError):
+    """The resource could not be safely created, adopted or verified."""
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _stat_identity(value: os.stat_result) -> tuple[int, int, int, int, int]:
+    return value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns
+
+
+def _open_directory(path: Path, owner_uid: int) -> int:
+    if not path.is_absolute() or ".." in path.parts:
+        raise SystemdLifecycleError("systemd directory must be an absolute normalized path")
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    current = os.open("/", flags)
+    try:
+        for part in path.parts[1:]:
+            next_fd = os.open(part, flags, dir_fd=current)
+            info = os.fstat(next_fd)
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != owner_uid:
+                os.close(next_fd)
+                raise SystemdLifecycleError(f"untrusted systemd path component: {part}")
+            if stat.S_IMODE(info.st_mode) & 0o022:
+                os.close(next_fd)
+                raise SystemdLifecycleError(f"writable systemd path component: {part}")
+            os.close(current)
+            current = next_fd
+        return current
+    except Exception:
+        os.close(current)
+        raise
+
+
+def _exec_start(content: bytes) -> str:
+    try:
+        lines = content.decode("utf-8").splitlines()
+    except UnicodeDecodeError as exc:
+        raise SystemdLifecycleError("unit fragment is not UTF-8") from exc
+    values = [line.split("=", 1)[1] for line in lines if line.startswith("ExecStart=")]
+    if len(values) != 1 or not values[0].strip():
+        raise SystemdLifecycleError("unit must contain exactly one non-empty ExecStart")
+    return values[0]
+
+
+class SystemdUnitLifecycle:
+    """Transaction coordinator for one explicitly scoped service/timer pair."""
+
+    def __init__(
+        self,
+        store: OwnershipLedgerStore,
+        *,
+        systemd_dir: str | os.PathLike[str] = "/etc/systemd/system",
+        systemctl: Callable[..., Any] | None = None,
+        owner_uid: int = OWNER_UID,
+        effective_uid: Callable[[], int] = os.geteuid,
+        fault_hook: Callable[[str], None] | None = None,
+    ) -> None:
+        self.store = store
+        self.systemd_dir = Path(systemd_dir)
+        self.owner_uid = owner_uid
+        self.effective_uid = effective_uid
+        self.fault_hook = fault_hook or (lambda _stage: None)
+        self._systemctl = systemctl or self._default_systemctl
+
+    @staticmethod
+    def _default_systemctl(*args: str) -> subprocess.CompletedProcess[str]:
+        exe = shutil_which_systemctl()
+        if not exe:
+            raise SystemdLifecycleError("systemctl is not available")
+        return subprocess.run(
+            [exe, *args], capture_output=True, text=True, timeout=60, check=False
+        )
+
+    def _run(self, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+        result = self._systemctl(*args)
+        if check and getattr(result, "returncode", 1) != 0:
+            detail = (getattr(result, "stderr", "") or getattr(result, "stdout", "") or "systemctl failed").strip()
+            raise SystemdLifecycleError(f"systemctl {' '.join(args)} failed: {detail}")
+        return result
+
+    def _path(self, spec: dict[str, Any]) -> Path:
+        name = spec["name"]
+        if not isinstance(name, str) or not name.endswith((".service", ".timer")) or "/" in name:
+            raise SystemdLifecycleError("invalid systemd unit name")
+        return self.systemd_dir / name
+
+    def _read_fragment(self, spec: dict[str, Any]) -> tuple[dict[str, Any], bytes]:
+        path = self._path(spec)
+        parent_fd = _open_directory(self.systemd_dir, self.owner_uid)
+        fd = -1
+        try:
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            try:
+                fd = os.open(path.name, flags, dir_fd=parent_fd)
+            except OSError as exc:
+                raise SystemdLifecycleError(f"cannot safely open unit fragment {path}: {exc}") from exc
+            before = os.fstat(fd)
+            if not stat.S_ISREG(before.st_mode) or before.st_uid != self.owner_uid or before.st_nlink != 1:
+                raise SystemdLifecycleError(f"unit fragment must be a single-link regular file owned by UID {self.owner_uid}: {path}")
+            if stat.S_IMODE(before.st_mode) != 0o644:
+                raise SystemdLifecycleError(f"unit fragment must have mode 0644: {path}")
+            if before.st_size > MAX_UNIT_BYTES:
+                raise SystemdLifecycleError(f"unit fragment exceeds size limit: {path}")
+            chunks: list[bytes] = []
+            remaining = MAX_UNIT_BYTES + 1
+            while remaining:
+                chunk = os.read(fd, min(65536, remaining))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            payload = b"".join(chunks)
+            after = os.fstat(fd)
+            if _stat_identity(before) != _stat_identity(after) or len(payload) > MAX_UNIT_BYTES:
+                raise SystemdLifecycleError(f"unit fragment changed while being read: {path}")
+        finally:
+            if fd >= 0:
+                os.close(fd)
+            os.close(parent_fd)
+
+        expected = spec["content"].encode("utf-8")
+        if payload != expected:
+            raise SystemdLifecycleError(f"unit fragment content drift or mismatch: {path}")
+        exec_line = _exec_start(payload)
+        if exec_line != spec["exec_start"]:
+            raise SystemdLifecycleError(f"unit ExecStart does not match the planned command: {path}")
+        identity = {
+            "unit_name": spec["name"],
+            "fragment_path": str(path),
+            "fragment_sha256": sha256(payload),
+            "exec_start_sha256": sha256(exec_line.encode("utf-8")),
+        }
+        evidence = {
+            "kind": "unit_fragment_sha256",
+            "value": identity["fragment_sha256"],
+            "observed_at": utc_now(),
+        }
+        return {"identity": identity, "evidence": evidence, "stat": after}, payload
+
+    def _show(self, spec: dict[str, Any], *, require_active: bool = False) -> dict[str, str]:
+        result = self._run(
+            "show", "--no-pager",
+            "--property=Id", "--property=LoadState", "--property=FragmentPath",
+            "--property=ActiveState", "--property=UnitFileState", "--property=ExecStart",
+            spec["name"],
+        )
+        values: dict[str, str] = {}
+        for line in (getattr(result, "stdout", "") or "").splitlines():
+            key, sep, value = line.partition("=")
+            if sep:
+                values[key] = value
+        if values.get("Id") != spec["name"] or values.get("LoadState") != "loaded":
+            raise SystemdLifecycleError(f"systemd did not load the expected unit {spec['name']}")
+        if values.get("FragmentPath") != str(self._path(spec)):
+            raise SystemdLifecycleError(f"systemd FragmentPath mismatch for {spec['name']}")
+        exec_value = values.get("ExecStart", "")
+        for token in shlex.split(spec["exec_start"]):
+            if token not in exec_value:
+                raise SystemdLifecycleError(f"systemd ExecStart read-back mismatch for {spec['name']}")
+        if require_active and values.get("ActiveState") != "active":
+            raise SystemdLifecycleError(f"systemd unit {spec['name']} is not active after activation")
+        return values
+
+    def _readback(self, specs: list[dict[str, Any]], *, timer_active: bool) -> list[dict[str, Any]]:
+        observations = []
+        for spec in specs:
+            fragment, _payload = self._read_fragment(spec)
+            properties = self._show(
+                spec,
+                require_active=timer_active and spec["name"].endswith(".timer"),
+            )
+            if spec["name"].endswith(".timer") and timer_active and properties.get("UnitFileState") != "enabled":
+                raise SystemdLifecycleError("routing source timer is not enabled")
+            observations.append({
+                "identity": fragment["identity"],
+                "evidence": [
+                    fragment["evidence"],
+                    {"kind": "systemd_load_state", "value": properties["LoadState"], "observed_at": utc_now()},
+                    {"kind": "systemd_fragment_path", "value": properties["FragmentPath"], "observed_at": utc_now()},
+                    {"kind": "systemd_active_state", "value": properties.get("ActiveState", "unknown"), "observed_at": utc_now()},
+                    {"kind": "systemd_unit_file_state", "value": properties.get("UnitFileState", "unknown"), "observed_at": utc_now()},
+                ],
+            })
+        return observations
+
+    def _publish_create_only(self, spec: dict[str, Any]) -> None:
+        path = self._path(spec)
+        parent_fd = _open_directory(self.systemd_dir, self.owner_uid)
+        temp_name = f".{path.name}.{secrets.token_hex(12)}.tmp"
+        fd = -1
+        try:
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(temp_name, flags, 0o600, dir_fd=parent_fd)
+            os.fchmod(fd, 0o644)
+            payload = spec["content"].encode("utf-8")
+            view = memoryview(payload)
+            while view:
+                written = os.write(fd, view)
+                if written <= 0:
+                    raise SystemdLifecycleError("short write while creating systemd unit")
+                view = view[written:]
+            os.fsync(fd)
+            os.close(fd)
+            fd = -1
+            # link() is create-only: an unexpected existing unit is never overwritten.
+            os.link(temp_name, path.name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd, follow_symlinks=False)
+            os.unlink(temp_name, dir_fd=parent_fd)
+            os.fsync(parent_fd)
+        except Exception:
+            if fd >= 0:
+                os.close(fd)
+            try:
+                os.unlink(temp_name, dir_fd=parent_fd)
+            except OSError:
+                pass
+            raise
+        finally:
+            os.close(parent_fd)
+
+    def _new_record(
+        self, spec: dict[str, Any], operation_id: str, method: str, attestation_id: str | None
+    ) -> dict[str, Any]:
+        expected = spec["content"].encode("utf-8")
+        exec_line = spec["exec_start"]
+        return {
+            "resource_id": str(uuid.uuid4()),
+            "resource_type": "systemd_unit",
+            "component": COMPONENT,
+            "provider": PROVIDER,
+            "identity": {
+                "unit_name": spec["name"],
+                "fragment_path": str(self._path(spec)),
+                "fragment_sha256": sha256(expected),
+                "exec_start_sha256": sha256(exec_line.encode("utf-8")),
+            },
+            "ownership": {
+                "method": method,
+                "operation_id": operation_id,
+                "workflow": "routing_source_auto_update",
+                "recorded_at": utc_now(),
+                "attestation_id": attestation_id,
+            },
+            "evidence": [],
+            "lifecycle": "PLANNED",
+        }
+
+    @staticmethod
+    def _find_records(document: dict[str, Any], specs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        names = {spec["name"] for spec in specs}
+        records = [
+            record for record in document["resources"]
+            if record["resource_type"] == "systemd_unit"
+            and record["component"] == COMPONENT
+            and record["identity"]["unit_name"] in names
+        ]
+        return records
+
+    def _save_state(self, records: list[dict[str, Any]], lifecycle: str, observations: list[dict[str, Any]] | None = None) -> str:
+        document, revision = self.store.load()
+        ids = {record["resource_id"] for record in records}
+        found = [record for record in document["resources"] if record["resource_id"] in ids]
+        if len(found) != len(ids):
+            raise LedgerConflictError("ownership records changed while systemd lifecycle was running")
+        for record in found:
+            record["lifecycle"] = lifecycle
+            if observations is not None:
+                match = next(item for item in observations if item["identity"]["unit_name"] == record["identity"]["unit_name"])
+                record["evidence"] = match["evidence"]
+        return self.store.save(document, expected_digest=revision)
+
+    def _mark_recovery(self, records: list[dict[str, Any]]) -> None:
+        try:
+            self._save_state(records, "RECOVERY_REQUIRED")
+        except Exception as exc:
+            raise SystemdLifecycleError(
+                f"resource operation is uncertain and RECOVERY_REQUIRED could not be persisted: {exc}"
+            ) from exc
+
+    def activate(
+        self, specs: list[dict[str, Any]], *, persist_enabled: Callable[[], None]
+    ) -> dict[str, Any]:
+        if self.effective_uid() != self.owner_uid:
+            raise SystemdLifecycleError("systemd resource lifecycle must run as the trusted owner")
+        if not specs or sum(spec["name"].endswith(".timer") for spec in specs) != 1:
+            raise SystemdLifecycleError("pilot activation requires a non-empty unit set with exactly one timer")
+        document, revision = self.store.load()
+        records = self._find_records(document, specs)
+        expected_names = {spec["name"] for spec in specs}
+        if records:
+            if {r["identity"]["unit_name"] for r in records} != expected_names:
+                raise SystemdLifecycleError("partial ownership ledger record set; manual recovery required")
+            if any(r["lifecycle"] == "RECOVERY_REQUIRED" for r in records):
+                raise SystemdLifecycleError("routing source units require explicit recovery before retry")
+            if any(r["lifecycle"] not in {"PLANNED", "ACTIVE"} for r in records):
+                raise SystemdLifecycleError("routing source unit ledger state is not activatable")
+            for record in records:
+                spec = next(s for s in specs if s["name"] == record["identity"]["unit_name"])
+                expected = self._new_record(spec, record["ownership"]["operation_id"], record["ownership"]["method"], record["ownership"]["attestation_id"])
+                if record["identity"] != expected["identity"]:
+                    raise SystemdLifecycleError(f"ownership identity does not match expected unit {spec['name']}")
+        else:
+            # Existing files are never silently taken over.
+            for spec in specs:
+                path = self._path(spec)
+                if path.exists() or path.is_symlink():
+                    raise SystemdLifecycleError(f"unmanaged systemd unit exists; explicit adoption required: {path}")
+            operation_id = str(uuid.uuid4())
+            records = [self._new_record(spec, operation_id, "CREATED", None) for spec in specs]
+            document["resources"].extend(records)
+            self.store.save(document, expected_digest=revision)
+        self.fault_hook("after_planned")
+        try:
+            for index, spec in enumerate(specs):
+                path = self._path(spec)
+                if path.exists() or path.is_symlink():
+                    self._read_fragment(spec)
+                else:
+                    self._publish_create_only(spec)
+                self.fault_hook(f"after_unit_create_{index}")
+            self._run("daemon-reload")
+            self.fault_hook("after_daemon_reload")
+            timer = next(spec for spec in specs if spec["name"].endswith(".timer"))
+            self._run("enable", "--now", timer["name"])
+            self.fault_hook("after_enable")
+            persist_enabled()
+            self.fault_hook("after_config_persisted")
+            observations = self._readback(specs, timer_active=True)
+            self.fault_hook("after_readback")
+            self._save_state(records, "ACTIVE", observations)
+            self.fault_hook("after_active_commit")
+            return {"status": "ACTIVE", "operation_id": records[0]["ownership"]["operation_id"], "resources": [r["identity"]["unit_name"] for r in records]}
+        except Exception as exc:
+            self._mark_recovery(records)
+            if isinstance(exc, SystemdLifecycleError):
+                raise
+            raise SystemdLifecycleError(f"systemd resource operation requires recovery: {exc}") from exc
+
+    def disable(self, specs: list[dict[str, Any]], *, persist_disabled: Callable[[], None]) -> dict[str, Any]:
+        if self.effective_uid() != self.owner_uid:
+            raise SystemdLifecycleError("systemd resource lifecycle must run as the trusted owner")
+        document, _revision = self.store.load()
+        records = self._find_records(document, specs)
+        if not records:
+            if any(self._path(spec).exists() or self._path(spec).is_symlink() for spec in specs):
+                raise SystemdLifecycleError("unmanaged routing source units were found; they will be preserved")
+            persist_disabled()
+            return {"status": "DISABLED_UNMANAGED", "resources": []}
+        if {r["identity"]["unit_name"] for r in records} != {s["name"] for s in specs}:
+            raise SystemdLifecycleError("partial ownership ledger record set; refusing to disable")
+        if any(r["lifecycle"] != "ACTIVE" for r in records):
+            raise SystemdLifecycleError("routing source units are not in ACTIVE ownership state")
+        self._readback(specs, timer_active=False)
+        try:
+            persist_disabled()
+            timer = next(spec for spec in specs if spec["name"].endswith(".timer"))
+            self._run("disable", "--now", timer["name"])
+            result = self._run("show", "--no-pager", "--property=Id", "--property=ActiveState", timer["name"])
+            values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+            if values.get("Id") != timer["name"] or values.get("ActiveState") not in {"inactive", "failed"}:
+                raise SystemdLifecycleError("timer state could not be verified inactive")
+            return {"status": "DISABLED", "resources": [r["identity"]["unit_name"] for r in records]}
+        except Exception as exc:
+            self._mark_recovery(records)
+            if isinstance(exc, SystemdLifecycleError):
+                raise
+            raise SystemdLifecycleError(f"timer disable result is uncertain: {exc}") from exc
+
+    def adopt(self, specs: list[dict[str, Any]], *, attestation_id: str) -> dict[str, Any]:
+        """Adopt only exact matching existing fragments after external typed confirmation."""
+        if self.effective_uid() != self.owner_uid:
+            raise SystemdLifecycleError("adoption must run as the trusted owner")
+        try:
+            uuid.UUID(attestation_id)
+        except (ValueError, TypeError) as exc:
+            raise SystemdLifecycleError("adoption attestation must be a UUID") from exc
+        document, revision = self.store.load()
+        if self._find_records(document, specs):
+            raise SystemdLifecycleError("a routing source unit already has an ownership record")
+        operation_id = str(uuid.uuid4())
+        records = [self._new_record(spec, operation_id, "ADOPTED", attestation_id) for spec in specs]
+        observations = self._readback(specs, timer_active=False)
+        for record in records:
+            observed = next(item for item in observations if item["identity"]["unit_name"] == record["identity"]["unit_name"])
+            if observed["identity"] != record["identity"]:
+                raise SystemdLifecycleError("live unit identity does not match the expected routing source unit")
+        document["resources"].extend(records)
+        self.store.save(document, expected_digest=revision)
+        try:
+            self.fault_hook("after_adoption_planned")
+            observations = self._readback(specs, timer_active=False)
+            self.fault_hook("after_adoption_readback")
+            self._save_state(records, "ACTIVE", observations)
+            return {"status": "ADOPTED", "operation_id": operation_id, "resources": [r["identity"]["unit_name"] for r in records]}
+        except Exception as exc:
+            self._mark_recovery(records)
+            raise SystemdLifecycleError(f"adoption result is uncertain: {exc}") from exc
+
+
+def shutil_which_systemctl() -> str | None:
+    import shutil
+    return shutil.which("systemctl")
