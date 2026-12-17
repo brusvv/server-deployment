@@ -326,12 +326,16 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
                 content = path.read_text(encoding="utf-8")
                 common = f"Id={unit}\\nLoadState=loaded\\nFragmentPath={path}\\nDropInPaths={state.get('dropins', '')}\\n"
                 if unit.endswith(".timer"):
+                    calendar_property = state.get(
+                        "calendar",
+                        "{ OnCalendar=" + self.CALENDAR + " ; next_elapse=not-available }",
+                    )
                     return subprocess.CompletedProcess(
                         args, 0,
                         common
                         + f"ActiveState={'active' if state['active'] else 'inactive'}\\n"
                         + f"UnitFileState={'enabled' if state['active'] else 'disabled'}\\n"
-                        + f"TimersCalendar={state.get('calendar', '{ OnCalendar=' + self.CALENDAR + ' ; next_elapse=not-available }')}\\nUnit={self.SERVICE}\\n",
+                        + f"TimersCalendar={calendar_property}\\nUnit={self.SERVICE}\\n",
                         "",
                     )
                 return subprocess.CompletedProcess(
@@ -390,17 +394,26 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
             )
 
     def test_systemd_dropins_and_extra_calendar_entries_are_rejected(self):
-        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
-            lifecycle, store, _systemd_dir, state = self.make_lifecycle(Path(tmp))
-            specs = self.make_specs()
-            lifecycle.activate(specs, persist_enabled=lambda: None)
-            state["dropins"] = "/etc/systemd/system/server-deployment-routing-sources.timer.d/override.conf"
-            with self.assertRaises(SystemdLifecycleError):
-                lifecycle.verify_active(specs)
-            self.assertEqual(
-                {r["lifecycle"] for r in store.load()[0]["resources"]},
-                {"RECOVERY_REQUIRED"},
-            )
+        cases = (
+            ("dropins", "/etc/systemd/system/server-deployment-routing-sources.timer.d/override.conf"),
+            (
+                "calendar",
+                "{ OnCalendar=" + self.CALENDAR + " ; next_elapse=one }, "
+                "{ OnCalendar=Tue *-*-* 04:23:00 UTC ; next_elapse=two }",
+            ),
+        )
+        for field, value in cases:
+            with self.subTest(field=field), tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+                lifecycle, store, _systemd_dir, state = self.make_lifecycle(Path(tmp))
+                specs = self.make_specs()
+                lifecycle.activate(specs, persist_enabled=lambda: None)
+                state[field] = value
+                with self.assertRaises(SystemdLifecycleError):
+                    lifecycle.verify_active(specs)
+                self.assertEqual(
+                    {r["lifecycle"] for r in store.load()[0]["resources"]},
+                    {"RECOVERY_REQUIRED"},
+                )
 
     def test_same_content_inode_replacement_is_identity_drift(self):
         with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
