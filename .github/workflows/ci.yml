@@ -49,15 +49,16 @@ jobs:
           sudo apt-get install --yes shellcheck
           python3 -m pip install --disable-pip-version-check PyYAML
 
-      - name: Run fast/static suite
+      - name: Prepare trusted ownership fixture root
         run: |
           ownership_root="$RUNNER_TEMP/ownership-test-root"
           sudo install -d -o root -g root -m 0700 "$ownership_root"
-          cleanup() {
-            sudo rm -rf -- "$ownership_root"
-          }
-          trap cleanup EXIT
-          sudo --preserve-env=OWNERSHIP_TEST_ROOT env OWNERSHIP_TEST_ROOT="$ownership_root" bash tests/ci-fast.sh
+          echo "OWNERSHIP_TEST_ROOT=$ownership_root" >> "$GITHUB_ENV"
+
+      - name: Run fast/static suite
+        run: |
+          bash tests/ci-fast.sh
+          sudo rm -rf -- "$OWNERSHIP_TEST_ROOT"
 
   integration-regression:
     name: Integration and filesystem regressions
