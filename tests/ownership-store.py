@@ -371,6 +371,19 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
             self.assertEqual(second["operation_id"], first["operation_id"])
             self.assertEqual(len(store.load()[0]["resources"]), 2)
 
+    def test_scheduled_execution_requires_live_active_ownership(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            lifecycle, _store, systemd_dir, _state = self.make_lifecycle(Path(tmp))
+            specs = self.make_specs()
+            with self.assertRaises(SystemdLifecycleError):
+                lifecycle.verify_active(specs)
+            lifecycle.activate(specs, persist_enabled=lambda: None)
+            self.assertEqual(lifecycle.verify_active(specs)["status"], "VERIFIED_ACTIVE")
+            timer_path = systemd_dir / self.TIMER
+            timer_path.write_text(timer_path.read_text(encoding="utf-8") + "# drift\\n", encoding="utf-8")
+            with self.assertRaises(SystemdLifecycleError):
+                lifecycle.verify_active(specs)
+
     def test_partial_create_is_recovery_required_and_resumes_only_explicitly(self):
         with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
             base = Path(tmp)
