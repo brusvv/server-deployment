@@ -718,12 +718,178 @@ except whitelist_actions.ClientWhitelistDispatchError:
 else:
     raise AssertionError("unregistered Client Whitelist action was accepted")
 
-# Disable and reconcile are registered lifecycle actions, not separate CLI writers.
+# Explicit-format and active-Response-Rules enables share the action registry.
 from routing import client_whitelist_lifecycle as lifecycle_actions  # noqa: E402
+from routing import client_protection as client_protection_actions  # noqa: E402
+from routing.whitelist import api as whitelist_api_actions  # noqa: E402
 
-with patch.object(
-    lifecycle_actions,
-    "preview_disable",
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    artifact = root / "client-whitelist.txt"
+    sidecar = root / "client-whitelist.txt.manifest.json"
+    lifecycle_state = root / "client-whitelist-lifecycle.json"
+    artifact.write_bytes(b"domain:registry-candidate.example\\n")
+    sidecar.write_bytes(b'{"kind":"registry-test"}\\n')
+
+    explicit_template_plan = {
+        "plan_sha256": "a" * 64,
+        "total_templates": 1,
+        "changed_templates": 1,
+        "templates": [{"format": "sing-box", "name": "registry-fixture"}],
+    }
+    lifecycle_report = {"status": "OFF"}
+    with (
+        patch.object(lifecycle_actions, "status", return_value=lifecycle_report),
+        patch.object(
+            whitelist_api_actions,
+            "preview_client_whitelist",
+            return_value=explicit_template_plan,
+        ) as explicit_preview,
+    ):
+        enable_preview = whitelist_actions.dispatch(
+            "routing.clientwhitelist.enable",
+            "preview",
+            expanded_list_path=artifact,
+            formats=["sing-box"],
+            scope_mode="EXPLICIT_API_FORMAT_SCOPE",
+            client_whitelist_state_file=root / "client-whitelist-api.json",
+            host_inspector_state_file=root / "host-inspector.json",
+            selectors_file=root / "selectors.json",
+            sidecar_file=sidecar,
+            lifecycle_state_file=lifecycle_state,
+        )
+        assert enable_preview["status"] == "READY"
+        assert enable_preview["action_plan"]["action_id"] == "routing.clientwhitelist.enable"
+        assert enable_preview["lifecycle_state_absent"] is True
+        explicit_preview.assert_called_once()
+
+    with (
+        patch.object(lifecycle_actions, "status", return_value=lifecycle_report),
+        patch.object(
+            whitelist_api_actions,
+            "preview_client_whitelist",
+            return_value=explicit_template_plan,
+        ),
+        patch.object(
+            lifecycle_actions,
+            "enable_or_update",
+            return_value={
+                "mode": "CLIENT_WHITELIST_ENABLED",
+                "status": "ACTIVE",
+                "formats": ["sing-box"],
+                "scope_mode": "EXPLICIT_API_FORMAT_SCOPE",
+                "state_file": str(lifecycle_state),
+                "template_apply": {"applied": True, "changed_templates": 1},
+                "panel_changed": True,
+            },
+        ) as lifecycle_apply,
+    ):
+        enable_result = whitelist_actions.dispatch(
+            "routing.clientwhitelist.enable",
+            "apply",
+            confirmed=True,
+            action_plan=enable_preview["action_plan"],
+            expected_plan_sha256=enable_preview["plan_sha256"],
+            expanded_list_path=artifact,
+            formats=["sing-box"],
+            scope_mode="EXPLICIT_API_FORMAT_SCOPE",
+            client_whitelist_state_file=root / "client-whitelist-api.json",
+            host_inspector_state_file=root / "host-inspector.json",
+            selectors_file=root / "selectors.json",
+            sidecar_file=sidecar,
+            lifecycle_state_file=lifecycle_state,
+            backup_dir=root / "backups",
+        )
+        lifecycle_apply.assert_called_once()
+        assert lifecycle_apply.call_args.kwargs["expected_lifecycle_state_absent"] is True
+        assert lifecycle_apply.call_args.kwargs["expected_plan_fingerprint"] == "a" * 64
+        assert enable_result["action_result"]["status"] == "verified"
+        assert enable_result["action_result"]["action_id"] == "routing.clientwhitelist.enable"
+
+    # A changed artifact after preview is rejected before the Lifecycle writer.
+    artifact.write_bytes(b"domain:external-mutation.example\\n")
+    with (
+        patch.object(lifecycle_actions, "status", return_value=lifecycle_report),
+        patch.object(
+            whitelist_api_actions,
+            "preview_client_whitelist",
+            return_value=explicit_template_plan,
+        ),
+        patch.object(
+            lifecycle_actions,
+            "enable_or_update",
+            side_effect=AssertionError("stale candidate must not reach Lifecycle"),
+        ),
+    ):
+        try:
+            whitelist_actions.dispatch(
+                "routing.clientwhitelist.enable",
+                "apply",
+                confirmed=True,
+                action_plan=enable_preview["action_plan"],
+                expected_plan_sha256=enable_preview["plan_sha256"],
+                expanded_list_path=artifact,
+                formats=["sing-box"],
+                scope_mode="EXPLICIT_API_FORMAT_SCOPE",
+                client_whitelist_state_file=root / "client-whitelist-api.json",
+                host_inspector_state_file=root / "host-inspector.json",
+                selectors_file=root / "selectors.json",
+                sidecar_file=sidecar,
+                lifecycle_state_file=lifecycle_state,
+            )
+        except whitelist_actions.ClientWhitelistDispatchError as exc:
+            assert "changed after preview" in str(exc)
+        else:
+            raise AssertionError("artifact changed after preview was accepted")
+
+# Active Response Rules preview is also represented by the same typed enable action.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    artifact = root / "client-whitelist.txt"
+    sidecar = root / "sidecar.json"
+    artifact.write_bytes(b"domain:active-scope.example\\n")
+    sidecar.write_bytes(b'{"kind":"active-scope"}\\n')
+    active_preview = {
+        "status": "READY",
+        "delivery_fingerprint": "b" * 64,
+        "protection_scope": {
+            "scope_mode": "RESPONSE_RULES",
+            "formats_to_protect": ["sing-box"],
+            "apply_allowed": True,
+            "manual_review_reasons": [],
+        },
+        "client_whitelist_preview": {
+            "plan_sha256": "c" * 64,
+            "total_templates": 1,
+            "changed_templates": 1,
+        },
+    }
+    with (
+        patch.object(lifecycle_actions, "status", return_value={"status": "ACTIVE"}),
+        patch.object(
+            client_protection_actions,
+            "preview_active_client_protection",
+            return_value=active_preview,
+        ),
+    ):
+        active_action_preview = whitelist_actions.dispatch(
+            "routing.clientwhitelist.enable",
+            "preview",
+            expanded_list_path=artifact,
+            formats=None,
+            client_whitelist_state_file=root / "client-whitelist-api.json",
+            host_inspector_state_file=root / "host-inspector.json",
+            selectors_file=root / "selectors.json",
+            sidecar_file=sidecar,
+            lifecycle_state_file=root / "lifecycle.json",
+        )
+    assert active_action_preview["status"] == "READY"
+    assert active_action_preview["scope_mode"] == "RESPONSE_RULES"
+    assert active_action_preview["template_plan_sha256"] == "c" * 64
+
+
+# Disable and reconcile are registered lifecycle actions, not separate CLI writers.
+
     return_value={
         "status": "READY",
         "can_disable": True,
