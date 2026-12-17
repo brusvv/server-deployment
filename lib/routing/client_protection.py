@@ -614,13 +614,17 @@ def main(argv: list[str] | None = None) -> int:
             _print_json(result)
             return 0
         if args.action in {"install-preview", "install-enable"}:
-            install_preview = whitelist_api.preview_client_whitelist(
-                args.expanded_list,
+            install_preview = client_whitelist_actions_module.dispatch(
+                "routing.clientwhitelist.enable",
+                "preview",
+                expanded_list_path=args.expanded_list,
                 formats=list(whitelist_api.FORMATS),
-                state_file=args.client_whitelist_state,
-                host_state_file=args.host_inspector_state,
+                scope_mode="ALL_FIVE_FORMATS_INSTALL_PROFILE",
+                client_whitelist_state_file=args.client_whitelist_state,
+                host_inspector_state_file=args.host_inspector_state,
                 selectors_file=args.selectors_file,
                 sidecar_file=args.sidecar_file,
+                lifecycle_state_file=lifecycle_state,
             )
             _print_json({
                 "mode": "EXTENDED_PLUS_ALL_FORMATS_TEMPLATE_PREVIEW",
@@ -638,12 +642,17 @@ def main(argv: list[str] | None = None) -> int:
             if input(_operator_text("Type APPLY to enable Client Whitelist for all five formats: ", "Введи APPLY, чтобы включить Client Whitelist для всех пяти форматов: ")).strip() != "APPLY":
                 print(_operator_text("Cancelled; no Panel template was changed.", "Отменено; шаблоны Panel не изменены."))
                 return 10
-            result = lifecycle.enable_all_formats(
-                args.expanded_list,
+            result = client_whitelist_actions_module.dispatch(
+                "routing.clientwhitelist.enable",
+                "apply",
                 confirmed=True,
-                expected_plan_fingerprint=install_preview["plan_sha256"],
+                action_plan=install_preview["action_plan"],
+                expected_plan_sha256=install_preview["plan_sha256"],
+                expanded_list_path=args.expanded_list,
+                formats=list(whitelist_api.FORMATS),
+                scope_mode="ALL_FIVE_FORMATS_INSTALL_PROFILE",
                 backup_dir=args.backup_dir,
-                state_file=lifecycle_state,
+                lifecycle_state_file=lifecycle_state,
                 client_whitelist_state_file=args.client_whitelist_state,
                 host_inspector_state_file=args.host_inspector_state,
                 selectors_file=args.selectors_file,
@@ -655,14 +664,27 @@ def main(argv: list[str] | None = None) -> int:
             _print_json(lifecycle.status(lifecycle_state))
             return 0
         if args.action == "disable-preview":
-            _print_json(lifecycle.preview_disable(
+            _print_json(client_whitelist_actions_module.dispatch(
+                "routing.clientwhitelist.disable",
+                "preview",
                 client_whitelist_state_file=args.client_whitelist_state,
                 sidecar_file=args.sidecar_file,
                 state_file=lifecycle_state,
             ))
             return 0
         if args.action == "preview":
-            preview = preview_active_client_protection(args.expanded_list, **options)
+            preview = client_whitelist_actions_module.dispatch(
+                "routing.clientwhitelist.enable",
+                "preview",
+                expanded_list_path=args.expanded_list,
+                formats=None,
+                subscription_settings_state_file=args.subscription_settings_state,
+                client_whitelist_state_file=args.client_whitelist_state,
+                host_inspector_state_file=args.host_inspector_state,
+                selectors_file=args.selectors_file,
+                sidecar_file=args.sidecar_file,
+                lifecycle_state_file=lifecycle_state,
+            )
             preview["client_whitelist_lifecycle"] = lifecycle.status(lifecycle_state)
             _print_json(preview)
             return 0
@@ -719,14 +741,21 @@ def main(argv: list[str] | None = None) -> int:
         if input(_operator_text("Type APPLY to enable/update Client Whitelist: ", "Введи APPLY, чтобы включить или обновить Client Whitelist: ")).strip() != "APPLY":
             print(_operator_text("Cancelled; no Panel template was changed.", "Отменено; шаблоны Panel не изменены."))
             return 10
-        result = lifecycle.enable_or_update(
-            args.expanded_list,
+        result = client_whitelist_actions_module.dispatch(
+            "routing.clientwhitelist.enable",
+            "apply",
             confirmed=True,
-            expected_delivery_fingerprint=preview["delivery_fingerprint"],
-            expected_plan_fingerprint=preview["client_whitelist_preview"]["plan_sha256"],
+            action_plan=preview["action_plan"],
+            expected_plan_sha256=preview["plan_sha256"],
+            expanded_list_path=args.expanded_list,
+            formats=None,
+            subscription_settings_state_file=args.subscription_settings_state,
+            client_whitelist_state_file=args.client_whitelist_state,
+            host_inspector_state_file=args.host_inspector_state,
+            selectors_file=args.selectors_file,
+            sidecar_file=args.sidecar_file,
+            lifecycle_state_file=lifecycle_state,
             backup_dir=args.backup_dir,
-            state_file=lifecycle_state,
-            **options,
         )
         _print_json(result)
         return 0
