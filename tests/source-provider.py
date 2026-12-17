@@ -1101,16 +1101,30 @@ with tempfile.TemporaryDirectory() as temp:
             return_value={"mode": "SYNCHRONIZED", "status": "ACTIVE", "panel_changed": True},
         ) as panel_sync,
     ):
+        panel_binding = {
+            "schema_version": 1,
+            "lifecycle_status": "ACTIVE",
+            "lifecycle_state_sha256": None,
+            "delivery_fingerprint": "1" * 64,
+            "plan_sha256": "2" * 64,
+            "formats": ["sing-box"],
+        }
         synced = auto.synchronize_active_client_templates(
             expected_artifact_sha256=artifact_sha,
             expected_sidecar_sha256=sidecar_sha,
+            panel_binding=panel_binding,
         )
         panel_sync.assert_called_once_with(
             auto.GENERATED,
+            expected_plan_fingerprint="2" * 64,
+            expected_delivery_fingerprint="1" * 64,
+            expected_lifecycle_state_sha256=None,
             expected_candidate_artifact_sha256=artifact_sha,
             expected_candidate_sidecar_sha256=sidecar_sha,
             enforce_current_sources=False,
         )
+        assert synced["plan_sha256"] == "2" * 64
+        assert synced["delivery_fingerprint"] == "1" * 64
         assert synced["candidate_artifact_sha256"] == artifact_sha
         assert synced["candidate_sidecar_sha256"] == sidecar_sha
 
