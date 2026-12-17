@@ -718,6 +718,93 @@ except whitelist_actions.ClientWhitelistDispatchError:
 else:
     raise AssertionError("unregistered Client Whitelist action was accepted")
 
+# Disable and reconcile are registered lifecycle actions, not separate CLI writers.
+from routing import client_whitelist_lifecycle as lifecycle_actions  # noqa: E402
+
+with patch.object(
+    lifecycle_actions,
+    "preview_disable",
+    return_value={
+        "status": "READY",
+        "can_disable": True,
+        "state_sha256": "e" * 64,
+        "templates": [{"format": "sing-box", "name": "fixture"}],
+        "conflicts": [],
+    },
+):
+    disable_preview = whitelist_actions.dispatch(
+        "client-disable",
+        "preview",
+        state_file="/tmp/lifecycle-disable.json",
+    )
+assert disable_preview["action_plan"]["action_id"] == "routing.clientwhitelist.disable"
+with patch.object(
+    lifecycle_actions,
+    "disable",
+    return_value={
+        "mode": "CLIENT_WHITELIST_DISABLED",
+        "status": "OFF",
+        "panel_changed": True,
+    },
+) as disable_apply:
+    disable_result = whitelist_actions.dispatch(
+        "routing.clientwhitelist.disable",
+        "apply",
+        confirmed=True,
+        action_plan=disable_preview["action_plan"],
+        expected_plan_sha256=disable_preview["plan_sha256"],
+        state_file="/tmp/lifecycle-disable.json",
+    )
+    disable_apply.assert_called_once_with(
+        confirmed=True,
+        expected_state_sha256="e" * 64,
+        state_file="/tmp/lifecycle-disable.json",
+    )
+assert disable_result["action_result"]["status"] == "verified"
+assert disable_result["action_result"]["action_id"] == "routing.clientwhitelist.disable"
+
+with patch.object(
+    lifecycle_actions,
+    "preview_managed_state_reconcile",
+    return_value={
+        "status": "READY",
+        "state_sha256": "f" * 64,
+        "reconcile_sha256": "1" * 64,
+        "conflicts": [],
+    },
+):
+    reconcile_preview = whitelist_actions.dispatch(
+        "client-reconcile-state",
+        "preview",
+        state_file="/tmp/lifecycle-reconcile.json",
+    )
+assert reconcile_preview["action_plan"]["action_id"] == "routing.clientwhitelist.reconcile"
+with patch.object(
+    lifecycle_actions,
+    "reconcile_managed_state",
+    return_value={
+        "mode": "CLIENT_WHITELIST_LIFECYCLE_RECONCILED",
+        "status": "ACTIVE",
+        "panel_changed": False,
+    },
+) as reconcile_apply:
+    reconcile_result = whitelist_actions.dispatch(
+        "routing.clientwhitelist.reconcile",
+        "apply",
+        confirmed=True,
+        action_plan=reconcile_preview["action_plan"],
+        expected_plan_sha256=reconcile_preview["plan_sha256"],
+        state_file="/tmp/lifecycle-reconcile.json",
+    )
+    reconcile_apply.assert_called_once_with(
+        confirmed=True,
+        expected_state_sha256="f" * 64,
+        expected_reconcile_sha256="1" * 64,
+        state_file="/tmp/lifecycle-reconcile.json",
+    )
+assert reconcile_result["action_result"]["status"] == "verified"
+assert reconcile_result["action_result"]["action_id"] == "routing.clientwhitelist.reconcile"
+
 
 # The legacy client-update backend entrypoint is now preview-first and fail-closed.
 candidate_preview = {
