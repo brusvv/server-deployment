@@ -713,7 +713,7 @@ class SystemdUnitLifecycle:
                     "operation_id": records[0]["ownership"]["operation_id"],
                     "resources": [r["identity"]["unit_name"] for r in records]}
         except Exception as exc:
-            if enabled_config_attempted or enabled_config_published:
+            if timer_enable_attempted or enabled_config_attempted or enabled_config_published:
                 compensated, detail = self._compensate_activation(
                     specs, records, persist_disabled=persist_disabled,
                     verify_disabled=verify_disabled,
