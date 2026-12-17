@@ -116,7 +116,11 @@ class UpdateError(RuntimeError):
 
 
 class UpdateRecoveryRequired(UpdateError):
-    """A local promotion rollback could not prove restoration of the prior state."""
+    """A source or Panel promotion result is not known to be safe."""
+
+
+class UpdatePartialRequired(UpdateError):
+    """Local source promotion is complete, but Panel synchronization is pending."""
 
 
 def atomic(path: Path, data: bytes, mode: int = 0o600) -> None:
@@ -988,7 +992,7 @@ def _promote_under_resource_locks(
                 raise UpdateError("promotion journal was not durably created")
         except Exception as rollback_exc:
             try:
-                index["phase"] = "RECOVERY_REQUIRED"
+                index["phase"] = "LOCAL_RECOVERY_REQUIRED"
                 index["recovery_error"] = str(rollback_exc)
                 _write_promotion_journal(index_path, index)
             except Exception:
@@ -1100,6 +1104,204 @@ def synchronize_active_client_templates(
         }
 
 
+def _read_promotion_index(backup: Path) -> dict:
+    index_path = backup / "backup-index.json"
+    if (
+        backup.is_symlink()
+        or not backup.is_dir()
+        or backup.parent != BACKUPS
+        or index_path.is_symlink()
+        or not index_path.is_file()
+    ):
+        raise UpdateRecoveryRequired(f"unsafe source-promotion journal: {backup}")
+    try:
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise UpdateRecoveryRequired(f"cannot read source-promotion journal {index_path}: {exc}") from exc
+    if not isinstance(index, dict):
+        raise UpdateRecoveryRequired(f"source-promotion journal is not an object: {index_path}")
+    return index
+
+
+def _write_index_phase(backup: Path, index: dict, phase: str, **fields: Any) -> None:
+    if backup.is_symlink() or backup.parent != BACKUPS or not backup.is_dir():
+        raise UpdateRecoveryRequired("source-promotion journal path is unsafe")
+    index.update(fields)
+    index["phase"] = phase
+    index["updated_at"] = datetime.now(timezone.utc).isoformat()
+    _write_promotion_journal(backup / "backup-index.json", index)
+
+
+def _promotion_lock_paths(index: dict) -> tuple[Path, Path]:
+    previous_id = index.get("previous_provider_id")
+    previous_commit = index.get("previous_commit")
+    new_id = index.get("new_provider_id")
+    new_commit = index.get("new_commit")
+    if (
+        not isinstance(previous_id, str)
+        or not isinstance(previous_commit, str)
+        or not re.fullmatch(r"[0-9a-f]{40}", previous_commit)
+        or not isinstance(new_id, str)
+        or not isinstance(new_commit, str)
+        or not re.fullmatch(r"[0-9a-f]{40}", new_commit)
+    ):
+        raise UpdateRecoveryRequired("source-promotion journal provider identity is invalid")
+    return (
+        checkout_path(previous_id, previous_commit, state_dir=STATE),
+        checkout_path(new_id, new_commit, state_dir=STATE),
+    )
+
+
+def _mark_promotion_panel_result(result: dict, sync: dict) -> None:
+    backup_value = result.get("backup")
+    if not isinstance(backup_value, str) or not backup_value:
+        return
+    backup = Path(backup_value).expanduser().absolute()
+    if backup.parent != BACKUPS:
+        raise UpdateRecoveryRequired("promotion backup reference is outside the managed backup directory")
+    index = _read_promotion_index(backup)
+    for result_key, index_key in (
+        ("candidate_bundle_sha256", "candidate_bundle_sha256"),
+        ("candidate_artifact_sha256", "candidate_artifact_sha256"),
+        ("candidate_sidecar_sha256", "candidate_sidecar_sha256"),
+    ):
+        expected = index.get(index_key)
+        actual = result.get(result_key)
+        if expected is not None and actual != expected:
+            raise UpdateRecoveryRequired("Panel result is not bound to the committed source candidate")
+    mode = sync.get("mode")
+    lifecycle_status = sync.get("status")
+    if mode in {"SYNCHRONIZED", "SKIPPED_INACTIVE"}:
+        _write_index_phase(
+            backup,
+            index,
+            "COMMITTED",
+            panel_result={
+                "mode": mode,
+                "status": lifecycle_status,
+                "panel_changed": sync.get("panel_changed"),
+                "changed_templates": sync.get("changed_templates", 0),
+                "delivery_fingerprint": sync.get("delivery_fingerprint"),
+                "plan_sha256": sync.get("plan_sha256"),
+            },
+        )
+        return
+    if lifecycle_status in {"APPLYING", "DISABLING", "RECOVERY_REQUIRED", "UNKNOWN"} or sync.get("panel_changed") is None:
+        _write_index_phase(
+            backup,
+            index,
+            "PANEL_RECOVERY_REQUIRED",
+            panel_error=str(sync.get("error") or sync.get("mode") or "Panel synchronization outcome is uncertain"),
+        )
+        return
+    _write_index_phase(
+        backup,
+        index,
+        "PANEL_SYNC_FAILED",
+        panel_error=str(sync.get("error") or sync.get("mode") or "Panel synchronization was not completed"),
+    )
+
+
+def recover_incomplete_promotions() -> dict:
+    """Recover local crash journals and reconcile exact pending Panel generations.
+
+    The caller must hold the source updater state lock. This function takes
+    only the same globally ordered resource leases used by candidate apply and
+    source promotion.
+    """
+    if BACKUPS.is_symlink():
+        raise UpdateRecoveryRequired("source-update backup directory must not be a symlink")
+    if not BACKUPS.exists():
+        return {"mode": "NO_PENDING_RECOVERY", "recovered": []}
+    if not BACKUPS.is_dir():
+        raise UpdateRecoveryRequired("source-update backup path is not a directory")
+
+    recovered: list[dict[str, Any]] = []
+    entries = sorted(
+        (
+            item for item in BACKUPS.iterdir()
+            if item.is_dir() and not item.is_symlink()
+            and (item / "backup-index.json").is_file()
+            and not (item / "backup-index.json").is_symlink()
+        ),
+        key=lambda item: item.name,
+    )
+    for backup in entries:
+        index = _read_promotion_index(backup)
+        if index.get("schema_version") != 5:
+            continue
+        phase = index.get("phase")
+        if phase in {"COMMITTED", "ROLLED_BACK"}:
+            continue
+        old_checkout, new_checkout = _promotion_lock_paths(index)
+        with ordered_lock_lease(_managed_resource_lock_paths(old_checkout, new_checkout)):
+            index = _read_promotion_index(backup)
+            phase = index.get("phase")
+            if phase in {"PREPARED", "APPLYING", "LOCAL_RECOVERY_REQUIRED"}:
+                try:
+                    _restore_promotion_snapshot_under_locks(backup, index)
+                except Exception as exc:
+                    try:
+                        _write_index_phase(
+                            backup,
+                            index,
+                            "LOCAL_RECOVERY_REQUIRED",
+                            recovery_error=str(exc),
+                        )
+                    except Exception:
+                        pass
+                    raise UpdateRecoveryRequired(
+                        f"source promotion recovery is incomplete; inspect {backup}"
+                    ) from exc
+                recovered.append({"backup": str(backup), "phase": "ROLLED_BACK"})
+                continue
+
+            if phase not in {"LOCAL_COMMITTED_PANEL_PENDING", "PANEL_SYNC_FAILED", "PANEL_RECOVERY_REQUIRED"}:
+                raise UpdateRecoveryRequired(f"unsupported source-promotion journal phase {phase!r}: {backup}")
+
+            sync = synchronize_active_client_templates(
+                expected_artifact_sha256=index.get("candidate_artifact_sha256"),
+                expected_sidecar_sha256=index.get("candidate_sidecar_sha256"),
+            )
+            if sync.get("mode") in {"SYNCHRONIZED", "SKIPPED_INACTIVE"}:
+                _write_index_phase(
+                    backup,
+                    index,
+                    "COMMITTED",
+                    panel_result={
+                        "mode": sync.get("mode"),
+                        "status": sync.get("status"),
+                        "panel_changed": sync.get("panel_changed"),
+                        "changed_templates": sync.get("changed_templates", 0),
+                        "delivery_fingerprint": sync.get("delivery_fingerprint"),
+                        "plan_sha256": sync.get("plan_sha256"),
+                    },
+                )
+                recovered.append({"backup": str(backup), "phase": "COMMITTED"})
+                continue
+
+            known_failure = (
+                sync.get("status") == "ACTIVE"
+                and sync.get("panel_changed") is False
+            )
+            next_phase = "PANEL_SYNC_FAILED" if known_failure else "PANEL_RECOVERY_REQUIRED"
+            _write_index_phase(
+                backup,
+                index,
+                next_phase,
+                panel_error=str(sync.get("error") or sync.get("mode") or "Panel synchronization failed"),
+            )
+            if known_failure:
+                raise UpdatePartialRequired(
+                    f"local source promotion is committed but Client Whitelist Panel synchronization is pending; inspect {backup}"
+                )
+            raise UpdateRecoveryRequired(
+                f"source promotion Panel outcome is uncertain; inspect lifecycle state and {backup}"
+            )
+
+    return {"mode": "RECOVERY_COMPLETED", "recovered": recovered}
+
+
 def attach_template_sync(result: dict) -> dict:
     """Bind the Panel lifecycle operation to the exact source-bundle artifact bytes."""
     from routing import client_whitelist_lifecycle
@@ -1158,6 +1360,7 @@ def run_update(scheduled: bool = False) -> dict:
     with LOCK.open("a+") as lock:
         os.chmod(LOCK, 0o600)
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        recover_incomplete_promotions()
         if PENDING.exists():
             result = {"mode": "REVIEW_ALREADY_PENDING", "pending_candidate": str(PENDING),
                       "panel_changed": False, "firewall_changed": False}
@@ -1216,7 +1419,6 @@ def run_update(scheduled: bool = False) -> dict:
                     "ru6_zone": ipv6_zone_info,
                     "panel_changed": False, "firewall_changed": False,
                 }
-                result = attach_template_sync(result)
                 persist(result)
                 return result
 
@@ -1325,13 +1527,24 @@ def _rollback_backup_under_resource_locks(
     candidate_fields = {
         "candidate_bundle_sha256", "candidate_artifact_sha256", "candidate_sidecar_sha256",
     }
-    if not isinstance(index, dict) or index.get("schema_version") not in {2, 3, 4}:
+    journal_fields = {
+        "phase", "previous_sha256", "previous_modes", "previous_checkout_existed",
+        "new_checkout_existed_before", "candidate_directory", "published_targets",
+    }
+    if not isinstance(index, dict) or index.get("schema_version") not in {2, 3, 4, 5}:
         raise UpdateError("backup is legacy or has an invalid rollback schema; refusing unsafe rollback")
-    expected_fields = required | (candidate_fields if index["schema_version"] == 4 else set())
+    version = index["schema_version"]
+    expected_fields = required
+    if version in {4, 5}:
+        expected_fields |= candidate_fields
+    if version == 5:
+        expected_fields |= journal_fields
+        if index.get("phase") != "COMMITTED":
+            raise UpdateError("source promotion is not fully committed; recover Panel synchronization before rollback")
     if set(index) != expected_fields:
         raise UpdateError("backup index fields do not match its schema")
-    targets = _rollback_targets(include_ipv6=index["schema_version"] in {3, 4})
-    if index["schema_version"] == 4:
+    targets = _rollback_targets(include_ipv6=version in {3, 4, 5})
+    if version in {4, 5}:
         for key in candidate_fields:
             value = index.get(key)
             if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
@@ -1351,6 +1564,17 @@ def _rollback_backup_under_resource_locks(
             != index["candidate_sidecar_sha256"]
         ):
             raise UpdateError("source-update backup candidate seal does not match its index")
+        if version == 5:
+            candidate_provider = backup / "candidate-provider.yaml"
+            if candidate_provider.is_symlink() or not candidate_provider.is_file():
+                raise UpdateError("source-update candidate provider snapshot is missing")
+            provider_fingerprint, _ = observe_file(
+                "rollback-candidate-provider",
+                candidate_provider,
+                max_bytes=1024 * 1024,
+            )
+            if provider_fingerprint.sha256 != candidate_document.get("files", {}).get("provider.yaml"):
+                raise UpdateError("source-update candidate provider snapshot does not match its seal")
     existed = index["files_existed"]
     promoted_hashes = index["promoted_sha256"]
     if not isinstance(existed, dict) or set(existed) != set(targets):
@@ -1572,6 +1796,7 @@ def rollback_latest() -> dict:
     if os.geteuid() != 0 or not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise UpdateError("manual rollback requires root and an interactive terminal")
     with state_lock():
+        recover_incomplete_promotions()
         if PENDING.exists() or PENDING.is_symlink():
             raise UpdateError("a pending source candidate exists; review or discard it before rollback")
         if BACKUPS.is_symlink() or not BACKUPS.is_dir():
@@ -1607,12 +1832,27 @@ def approve_pending() -> dict:
     if os.geteuid() != 0 or not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise UpdateError("pending promotion requires root and an interactive terminal")
     with state_lock():
+        recover_incomplete_promotions()
         if PENDING.is_symlink() or not PENDING.is_dir():
             raise UpdateError("no safe pending source candidate exists")
+        bundle, _bundle_files = _read_candidate_bundle(PENDING)
         report_file = PENDING / "report.json"
         if report_file.is_symlink() or not report_file.is_file():
             raise UpdateError("pending report is missing or unsafe")
-        result = json.loads(report_file.read_text(encoding="utf-8"))
+        try:
+            result = json.loads(report_file.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise UpdateError(f"pending candidate report is invalid: {exc}") from exc
+        expected_report = {
+            "candidate_bundle_sha256": bundle["bundle_sha256"],
+            "candidate_artifact_sha256": bundle["files"]["client-whitelist.txt"],
+            "candidate_sidecar_sha256": bundle["files"]["client-whitelist.txt.manifest.json"],
+            "candidate_commit": bundle["commit"],
+            "provider_id": bundle["provider_id"],
+            "repository": bundle["repository"],
+        }
+        if any(result.get(key) != value for key, value in expected_report.items()):
+            raise UpdateError("pending candidate report does not match its sealed source bundle")
         diff = result.get("diff", {})
         print(_operator_text(f"Candidate commit: {result.get('candidate_commit')}", f"Кандидат commit: {result.get('candidate_commit')}"))
         print(_operator_text(f"Domain changes: +{diff.get('added_domains_count', 0)} / -{diff.get('removed_domains_count', 0)}", f"Изменения доменов: +{diff.get('added_domains_count', 0)} / -{diff.get('removed_domains_count', 0)}"))
@@ -1734,7 +1974,7 @@ def main() -> int:
         except Exception:
             pass
         print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
-        return 1
+        return 2 if recovery_required else (3 if isinstance(exc, UpdatePartialRequired) else 1)
 
 
 if __name__ == "__main__":
