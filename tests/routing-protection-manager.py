@@ -802,6 +802,7 @@ with tempfile.TemporaryDirectory() as temp:
         )
         lifecycle_apply.assert_called_once()
         assert lifecycle_apply.call_args.kwargs["expected_lifecycle_state_absent"] is True
+        assert lifecycle_apply.call_args.kwargs["expected_managed_sidecar_absent"] is True
         assert lifecycle_apply.call_args.kwargs["expected_plan_fingerprint"] == "a" * 64
         assert enable_result["action_result"]["status"] == "verified"
         assert enable_result["action_result"]["action_id"] == "routing.clientwhitelist.enable"
