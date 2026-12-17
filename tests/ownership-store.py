@@ -384,6 +384,30 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
             timer_path.write_text(timer_path.read_text(encoding="utf-8") + "# drift\\n", encoding="utf-8")
             with self.assertRaises(SystemdLifecycleError):
                 lifecycle.verify_active(specs)
+            self.assertEqual(
+                {r["lifecycle"] for r in _store.load()[0]["resources"]},
+                {"RECOVERY_REQUIRED"},
+            )
+
+    def test_same_content_inode_replacement_is_identity_drift(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            base = Path(tmp)
+            lifecycle, store, systemd_dir, _state = self.make_lifecycle(base)
+            specs = self.make_specs()
+            lifecycle.activate(specs, persist_enabled=lambda: None)
+            unit_path = systemd_dir / self.SERVICE
+            original_inode = unit_path.stat().st_ino
+            replacement = base / "replacement.service"
+            replacement.write_text(specs[0]["content"], encoding="utf-8")
+            os.chmod(replacement, 0o644)
+            os.replace(replacement, unit_path)
+            self.assertNotEqual(unit_path.stat().st_ino, original_inode)
+            with self.assertRaises(SystemdLifecycleError):
+                lifecycle.verify_active(specs)
+            self.assertEqual(
+                {r["lifecycle"] for r in store.load()[0]["resources"]},
+                {"RECOVERY_REQUIRED"},
+            )
 
     def test_partial_create_is_recovery_required_and_resumes_only_explicitly(self):
         with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
