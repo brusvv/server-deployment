@@ -242,7 +242,7 @@ class SystemdUnitLifecycle:
         result = self._run(
             "show", "--no-pager",
             "--property=Id", "--property=LoadState", "--property=FragmentPath",
-            "--property=ActiveState", "--property=UnitFileState", "--property=ExecStart", "--property=TimersCalendar", "--property=Unit", "--property=DropInPaths",
+            "--property=NeedDaemonReload", "--property=ActiveState", "--property=UnitFileState", "--property=ExecStart", "--property=TimersCalendar", "--property=Unit", "--property=DropInPaths",
             spec["name"],
         )
         values: dict[str, str] = {}
@@ -254,6 +254,10 @@ class SystemdUnitLifecycle:
             raise SystemdLifecycleError(f"systemd did not load the expected unit {spec['name']}")
         if values.get("FragmentPath") != str(self._path(spec)):
             raise SystemdLifecycleError(f"systemd FragmentPath mismatch for {spec['name']}")
+        if values.get("NeedDaemonReload") != "no":
+            raise SystemdLifecycleError(
+                f"systemd has not confirmed the current on-disk fragment was loaded for {spec['name']}"
+            )
         if "DropInPaths" not in values:
             raise SystemdLifecycleError(f"systemd does not expose DropInPaths for {spec['name']}")
         if values["DropInPaths"].strip():
