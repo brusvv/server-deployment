@@ -598,6 +598,9 @@ def make_report(result: dict) -> str:
         f"- {_operator_text('Repository', 'Репозиторий')}: {result.get('repository')}",
         f"- {_operator_text('Previous commit', 'Предыдущий commit')}: {result.get('previous_commit')}",
         f"- {_operator_text('Candidate commit', 'Commit-кандидат')}: {result.get('candidate_commit')}",
+        f"- {_operator_text('Candidate bundle SHA-256', 'SHA-256 bundle-кандидата')}: {result.get('candidate_bundle_sha256')}",
+        f"- {_operator_text('Candidate artifact SHA-256', 'SHA-256 artifact-кандидата')}: {result.get('candidate_artifact_sha256')}",
+        f"- {_operator_text('Candidate sidecar SHA-256', 'SHA-256 sidecar-кандидата')}: {result.get('candidate_sidecar_sha256')}",
         f"- {_operator_text('Previous ru.zone SHA-256', 'Предыдущий SHA-256 ru.zone')}: {result.get('previous_ru_zone_sha256')}",
         f"- {_operator_text('Candidate ru.zone SHA-256', 'SHA-256 ru.zone кандидата')}: {result.get('candidate_ru_zone_sha256')}",
         f"- {_operator_text('Previous ru6.zone SHA-256', 'Предыдущий SHA-256 ru6.zone')}: {result.get('previous_ru6_zone_sha256')}",
@@ -1155,13 +1158,35 @@ def _rollback_backup_under_resource_locks(
         "previous_provider_id", "previous_commit", "new_provider_id", "new_commit",
         "promoted_sha256",
     }
-    if (
-        not isinstance(index, dict)
-        or set(index) != required
-        or index["schema_version"] not in {2, 3}
-    ):
+    candidate_fields = {
+        "candidate_bundle_sha256", "candidate_artifact_sha256", "candidate_sidecar_sha256",
+    }
+    if not isinstance(index, dict) or index.get("schema_version") not in {2, 3, 4}:
         raise UpdateError("backup is legacy or has an invalid rollback schema; refusing unsafe rollback")
-    targets = _rollback_targets(include_ipv6=index["schema_version"] == 3)
+    expected_fields = required | (candidate_fields if index["schema_version"] == 4 else set())
+    if set(index) != expected_fields:
+        raise UpdateError("backup index fields do not match its schema")
+    targets = _rollback_targets(include_ipv6=index["schema_version"] in {3, 4})
+    if index["schema_version"] == 4:
+        for key in candidate_fields:
+            value = index.get(key)
+            if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+                raise UpdateError(f"backup candidate fingerprint is invalid: {key}")
+        candidate_manifest = backup / BUNDLE_MANIFEST_NAME
+        if candidate_manifest.is_symlink() or not candidate_manifest.is_file():
+            raise UpdateError("sealed candidate manifest is missing from source-update backup")
+        try:
+            candidate_document = json.loads(candidate_manifest.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise UpdateError(f"sealed candidate manifest in backup is invalid: {exc}") from exc
+        if (
+            candidate_document.get("bundle_sha256") != index["candidate_bundle_sha256"]
+            or candidate_document.get("files", {}).get("client-whitelist.txt")
+            != index["candidate_artifact_sha256"]
+            or candidate_document.get("files", {}).get("client-whitelist.txt.manifest.json")
+            != index["candidate_sidecar_sha256"]
+        ):
+            raise UpdateError("source-update backup candidate seal does not match its index")
     existed = index["files_existed"]
     promoted_hashes = index["promoted_sha256"]
     if not isinstance(existed, dict) or set(existed) != set(targets):
@@ -1436,6 +1461,9 @@ def approve_pending() -> dict:
         result["manual_approval"] = True
         result["promoted_at"] = datetime.now(timezone.utc).isoformat()
         result["backup"] = promoted["backup"]
+        result["candidate_bundle_sha256"] = promoted["candidate_bundle_sha256"]
+        result["candidate_artifact_sha256"] = promoted["candidate_artifact_sha256"]
+        result["candidate_sidecar_sha256"] = promoted["candidate_sidecar_sha256"]
         shutil.rmtree(PENDING)
         result = attach_template_sync(result)
         persist(result)
@@ -1525,11 +1553,18 @@ def main() -> int:
         else:
             result = rollback_latest()
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 1 if result.get("mode") == "TEMPLATE_SYNC_FAILED" else 0
+        return 2 if result.get("mode") == "RECOVERY_REQUIRED" else (3 if result.get("mode") == "PARTIAL" else (1 if result.get("mode") == "TEMPLATE_SYNC_FAILED" else 0))
     except Exception as exc:
-        failed = {"mode": "FAILED", "error": str(exc),
-                  "checked_at": datetime.now(timezone.utc).isoformat(),
-                  "panel_changed": False, "firewall_changed": False}
+        recovery_required = isinstance(exc, UpdateRecoveryRequired)
+        failed = {
+            "mode": "RECOVERY_REQUIRED" if recovery_required else "FAILED",
+            "status": "RECOVERY_REQUIRED" if recovery_required else "FAILED",
+            "error": str(exc),
+            "recovery_reference": str(BACKUPS) if recovery_required else None,
+            "checked_at": datetime.now(timezone.utc).isoformat(),
+            "panel_changed": None if recovery_required else False,
+            "firewall_changed": False,
+        }
         try:
             persist(failed)
         except Exception:
