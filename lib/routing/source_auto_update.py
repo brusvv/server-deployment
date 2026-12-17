@@ -1339,6 +1339,10 @@ def synchronize_active_client_templates(
             raise UpdateError("Client Whitelist lifecycle returned an invalid synchronization result")
         sync_result["candidate_artifact_sha256"] = expected_artifact_sha256
         sync_result["candidate_sidecar_sha256"] = expected_sidecar_sha256
+        if panel_binding is not None:
+            sync_result["plan_sha256"] = panel_binding.get("plan_sha256")
+            sync_result["delivery_fingerprint"] = panel_binding.get("delivery_fingerprint")
+            sync_result["lifecycle_state_sha256"] = panel_binding.get("lifecycle_state_sha256")
         return sync_result
     except Exception as exc:
         try:
@@ -1421,6 +1425,18 @@ def _mark_promotion_panel_result(result: dict, sync: dict) -> None:
             raise UpdateRecoveryRequired("Panel result is not bound to the committed source candidate")
     mode = sync.get("mode")
     lifecycle_status = sync.get("status")
+    panel_binding = index.get("panel_binding")
+    if (
+        isinstance(panel_binding, dict)
+        and panel_binding.get("lifecycle_status") == "ACTIVE"
+        and mode == "SYNCHRONIZED"
+        and (
+            sync.get("plan_sha256") != panel_binding.get("plan_sha256")
+            or sync.get("delivery_fingerprint") != panel_binding.get("delivery_fingerprint")
+            or sync.get("lifecycle_state_sha256") != panel_binding.get("lifecycle_state_sha256")
+        )
+    ):
+        raise UpdateRecoveryRequired("Panel synchronization did not confirm the sealed candidate plan")
     if mode in {"SYNCHRONIZED", "SKIPPED_INACTIVE"}:
         _write_index_phase(
             backup,
