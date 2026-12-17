@@ -236,10 +236,14 @@ def _preview_enable(
         template_preview = report.get("client_whitelist_preview")
         scope = report.get("protection_scope", {})
         resolved_formats = scope.get("formats_to_protect")
-        resolved_scope = scope.get("scope_mode")
+        resolved_scope = scope.get("mode")
         delivery_fingerprint = report.get("delivery_fingerprint")
         if not isinstance(template_preview, dict) or not isinstance(resolved_formats, list):
             raise ClientWhitelistDispatchError("active Client Whitelist preview is incomplete")
+        if not isinstance(resolved_scope, str) or not resolved_scope.strip():
+            raise ClientWhitelistDispatchError(
+                "active Client Whitelist preview has no resolved protection scope mode"
+            )
     else:
         resolved_formats = list(formats)
         if not resolved_formats or any(item not in whitelist_api.FORMATS for item in resolved_formats):
