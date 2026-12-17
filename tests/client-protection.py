@@ -337,10 +337,10 @@ ready_preview = {
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     expanded_file = root / "generated-list.txt"
-    expanded_file.write_text("domain:example.org\\n", encoding="utf-8")
+    expanded_file.write_text("domain:example.org\n", encoding="utf-8")
     expanded_file.chmod(0o600)
     provenance_file = Path(str(expanded_file) + ".manifest.json")
-    provenance_file.write_text('{"schema_version": 2}\\n', encoding="utf-8")
+    provenance_file.write_text('{"schema_version": 2}'\n', encoding="utf-8")
     provenance_file.chmod(0o600)
 
     subscription_state_file = root / "subscription-settings-api.json"
@@ -427,7 +427,7 @@ with tempfile.TemporaryDirectory() as temp:
         module.whitelist_api,
         "preview_client_whitelist",
         side_effect=lambda *args, **kwargs: copy.deepcopy(template_plan),
-    ) as renderer_preview, \\
+    ) as renderer_preview, \
          patch.object(
              lifecycle,
              "enable_or_update",
@@ -437,7 +437,7 @@ with tempfile.TemporaryDirectory() as temp:
                  "panel_changed": True,
                  "template_apply": {"applied": True, "changed_templates": 3},
              },
-         ) as lifecycle_apply, \\
+         ) as lifecycle_apply, \
          patch.object(
              module.client_whitelist_actions_module,
              "dispatch",
@@ -485,7 +485,7 @@ with tempfile.TemporaryDirectory() as temp:
 # Absence of the dedicated Subscription Settings token remains fail-closed.
 with tempfile.TemporaryDirectory() as temp:
     missing_token_state = Path(temp) / "missing-subscription-settings-api.json"
-    with patch.object(lifecycle, "status", return_value={"status": "ACTIVE"}), \\
+    with patch.object(lifecycle, "status", return_value={"status": "ACTIVE"}), \
          patch.object(module.client_whitelist_actions_module, "dispatch") as dispatch:
         try:
             module.sync_active_client_whitelist(
