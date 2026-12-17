@@ -324,7 +324,11 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
                 if not path.is_file():
                     return subprocess.CompletedProcess(args, 0, f"Id={unit}\nLoadState=not-found\nFragmentPath=\n", "")
                 content = path.read_text(encoding="utf-8")
-                common = f"Id={unit}\nLoadState=loaded\nFragmentPath={path}\nDropInPaths={state.get('dropins', '')}\n"
+                common = (
+                    f"Id={unit}\nLoadState=loaded\nFragmentPath={path}\n"
+                    f"NeedDaemonReload={state.get('need_daemon_reload', 'no')}\n"
+                    f"DropInPaths={state.get('dropins', '')}\n"
+                )
                 if unit.endswith(".timer"):
                     calendar_property = state.get(
                         "calendar",
@@ -395,6 +399,7 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
 
     def test_systemd_dropins_and_extra_calendar_entries_are_rejected(self):
         cases = (
+            ("need_daemon_reload", "yes"),
             ("dropins", "/etc/systemd/system/server-deployment-routing-sources.timer.d/override.conf"),
             (
                 "calendar",
