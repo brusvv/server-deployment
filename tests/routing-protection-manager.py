@@ -903,7 +903,7 @@ for candidate_result in (
         assert result["status"] == candidate_result["status"]
         assert result["preview"]["operation_id"] == candidate_preview["operation_id"]
         apply.assert_called_once_with(
-            candidate_preview["candidate_file"],
+            candidate_file=candidate_preview["candidate_file"],
             confirmed=True,
             expected_plan_sha256=candidate_preview["plan_sha256"],
             whitelist_api_state="/tmp/whitelist-api.json",
