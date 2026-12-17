@@ -970,7 +970,7 @@ with tempfile.TemporaryDirectory() as temp:
         assert verified["bundle_sha256"] == sealed["bundle_sha256"]
         assert payload["ru.zone"] == b"ipv4-zone-snapshot"
         assert payload["ru6.zone"] == b"ipv6-zone-snapshot"
-        assert (candidate / auto.BUNDLE_MANIFEST_NAME).read_bytes().endswith(b"\\n")
+        assert (candidate / auto.BUNDLE_MANIFEST_NAME).read_bytes().endswith(b"\n")
 
         (candidate / "ru6.zone").write_bytes(b"tampered-ipv6-zone")
         try:
