@@ -757,7 +757,18 @@ def main(argv: list[str] | None = None) -> int:
             _print_json(result)
             return 0
 
-        preview = preview_active_client_protection(args.expanded_list, **options)
+        preview = client_whitelist_actions_module.dispatch(
+            "routing.clientwhitelist.enable",
+            "preview",
+            expanded_list_path=args.expanded_list,
+            formats=None,
+            subscription_settings_state_file=args.subscription_settings_state,
+            client_whitelist_state_file=args.client_whitelist_state,
+            host_inspector_state_file=args.host_inspector_state,
+            selectors_file=args.selectors_file,
+            sidecar_file=args.sidecar_file,
+            lifecycle_state_file=lifecycle_state,
+        )
         _print_json(preview)
         formats = preview["protection_scope"]["formats_to_protect"]
         if not formats:
@@ -801,6 +812,7 @@ def main(argv: list[str] | None = None) -> int:
         whitelist_api.RendererError,
         remnawave_api.RemnawaveAPIError,
         lifecycle.ClientWhitelistLifecycleError,
+        client_whitelist_actions_module.ClientWhitelistDispatchError,
     ) as exc:
         print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
         return 1
