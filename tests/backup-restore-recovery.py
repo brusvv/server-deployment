@@ -219,7 +219,7 @@ def main() -> None:
         restart["plan"] = None
         rediscovered = rediscover_restore_operation(restart_state, restart_operation_id)
         assert rediscovered["phase"] == "PREPARED"
-        assert rediscovered["inputs_verified"] is True
+        assert rediscovered["inputs_verified"] is True, rediscovered["blockers"]
         assert rediscovered["archive_sha256"]
         assert rediscovered["plan_sha256"]
         assert rediscovered["inspection"]["recoverable_evidence_verified"] is True
