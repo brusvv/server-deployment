@@ -122,7 +122,7 @@ def _observe_enable_inputs(
         max_bytes=64 * 1024 * 1024,
     )
     sidecar_fp, _ = observe_file(
-        "client_whitelist_sidecar",
+        "client_whitelist_managed_sidecar",
         Path(sidecar_file).expanduser().absolute(),
         max_bytes=4 * 1024 * 1024,
     )
@@ -133,8 +133,10 @@ def _observe_enable_inputs(
     )
     if artifact_fp.state != "present" or not artifact_fp.sha256:
         raise ClientWhitelistDispatchError("Client Whitelist artifact is missing or unreadable")
-    if sidecar_fp.state != "present" or not sidecar_fp.sha256:
-        raise ClientWhitelistDispatchError("Client Whitelist provenance sidecar is missing or unreadable")
+    if sidecar_fp.state not in {"present", "absent"}:
+        raise ClientWhitelistDispatchError("Client Whitelist managed sidecar state is unreadable")
+    if sidecar_fp.state == "present" and not sidecar_fp.sha256:
+        raise ClientWhitelistDispatchError("Client Whitelist managed sidecar has no byte fingerprint")
     if not isinstance(template_plan_sha256, str) or len(template_plan_sha256) != 64:
         raise ClientWhitelistDispatchError("Client Whitelist template plan fingerprint is invalid")
     if not isinstance(delivery_fingerprint, str) or not delivery_fingerprint:
@@ -144,7 +146,7 @@ def _observe_enable_inputs(
         raise ClientWhitelistDispatchError("Client Whitelist format scope is empty or duplicated")
     snapshot = {
         "artifact": {"state": artifact_fp.state, "sha256": artifact_fp.sha256},
-        "sidecar": {"state": sidecar_fp.state, "sha256": sidecar_fp.sha256},
+        "managed_sidecar": {"state": sidecar_fp.state, "sha256": sidecar_fp.sha256},
         "lifecycle": {
             "state": lifecycle_fp.state,
             "sha256": lifecycle_fp.sha256,
@@ -304,7 +306,8 @@ def _preview_enable(
         ),
         preconditions=(
             f"artifact_sha256:{snapshot['artifact']['sha256']}",
-            f"sidecar_sha256:{snapshot['sidecar']['sha256']}",
+            "managed_sidecar_sha256:"
+            + (snapshot["managed_sidecar"]["sha256"] or "ABSENT"),
             (
                 "lifecycle_state_sha256:"
                 + (snapshot["lifecycle"]["sha256"] or "ABSENT")
