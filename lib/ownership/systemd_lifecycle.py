@@ -256,10 +256,16 @@ class SystemdUnitLifecycle:
         if values.get("DropInPaths", "").strip():
             raise SystemdLifecycleError(f"systemd drop-ins alter the owned unit identity: {spec['name']}")
         if spec["name"].endswith(".service"):
-            exec_value = values.get("ExecStart", "")
-            for token in shlex.split(spec["directive_value"]):
-                if token not in exec_value:
-                    raise SystemdLifecycleError(f"systemd ExecStart read-back mismatch for {spec['name']}")
+            exec_value = values.get("ExecStart", "").strip().strip("{}")
+            fields = [part.strip() for part in exec_value.split(";") if part.strip()]
+            paths = [part[len("path="):].strip() for part in fields if part.startswith("path=")]
+            argv = [part[len("argv[]="):].strip() for part in fields if part.startswith("argv[]=")]
+            expected_tokens = shlex.split(spec["directive_value"])
+            if len(paths) != 1 or len(argv) != 1 or not expected_tokens:
+                raise SystemdLifecycleError(f"systemd ExecStart shape mismatch for {spec['name']}")
+            if paths[0] != expected_tokens[0] or argv[0] != spec["directive_value"]:
+                raise SystemdLifecycleError(f"systemd ExecStart read-back mismatch for {spec['name']}")
+            values["ExecStartIdentity"] = f"path={paths[0]};argv[]={argv[0]}"
         elif spec["directive_name"] == "OnCalendar":
             calendar_property = values.get("TimersCalendar", "")
             marker = "OnCalendar="
@@ -276,6 +282,8 @@ class SystemdUnitLifecycle:
                 raise SystemdLifecycleError(f"systemd TimersCalendar read-back mismatch for {spec['name']}")
             if values.get("Unit") != "server-deployment-routing-sources.service":
                 raise SystemdLifecycleError("routing source timer does not reference its expected service")
+            values["CalendarIdentity"] = observed_calendars[0]
+            values["UnitIdentity"] = values["Unit"]
         else:
             raise SystemdLifecycleError("unsupported timer identity directive")
         if require_active and values.get("ActiveState") != "active":
