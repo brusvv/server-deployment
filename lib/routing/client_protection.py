@@ -523,32 +523,64 @@ def sync_active_client_whitelist(
             "panel_changed": False,
         }
 
-    lifecycle_options = {
-        "confirmed": True,
-        "expected_plan_fingerprint": plan["plan_sha256"],
-        "subscription_settings_state_file": subscription_settings_state_file,
-        "client_whitelist_state_file": client_whitelist_state_file,
-        "host_inspector_state_file": host_inspector_state_file,
-        "selectors_file": selectors_file,
-        "sidecar_file": sidecar_file,
-        "backup_dir": backup_dir,
-        "state_file": lifecycle_state_file,
-        "subscription_api_call_fn": subscription_api_call_fn,
-        "template_api_call_fn": template_api_call_fn,
-        "expected_candidate_artifact_sha256": expected_candidate_artifact_sha256,
-        "expected_candidate_sidecar_sha256": expected_candidate_sidecar_sha256,
-        "expected_lifecycle_state_sha256": expected_lifecycle_state_sha256,
-        "enforce_current_sources": enforce_current_sources,
-    }
-    if explicit_all_formats:
-        lifecycle_options["formats_override"] = formats
-        lifecycle_options["scope_mode_override"] = scope_mode
-    else:
-        lifecycle_options["expected_delivery_fingerprint"] = preview["delivery_fingerprint"]
-    result = client_whitelist_lifecycle.enable_or_update(
-        expanded_list_path,
-        **lifecycle_options,
+    action_preview = client_whitelist_actions_module.dispatch(
+        "routing.clientwhitelist.enable",
+        "preview",
+        expanded_list_path=expanded_list_path,
+        formats=formats if explicit_all_formats else None,
+        scope_mode=scope_mode if explicit_all_formats else "EXPLICIT_API_FORMAT_SCOPE",
+        subscription_settings_state_file=subscription_settings_state_file,
+        client_whitelist_state_file=client_whitelist_state_file,
+        host_inspector_state_file=host_inspector_state_file,
+        selectors_file=selectors_file,
+        sidecar_file=sidecar_file,
+        lifecycle_state_file=lifecycle_state_file,
+        subscription_api_call_fn=subscription_api_call_fn,
+        template_api_call_fn=template_api_call_fn,
+        expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+        expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+        expected_plan_fingerprint=expected_plan_fingerprint,
+        expected_delivery_fingerprint=expected_delivery_fingerprint,
+        expected_lifecycle_state_sha256=expected_lifecycle_state_sha256,
+        enforce_current_sources=enforce_current_sources,
     )
+    if (
+        action_preview.get("status") != "READY"
+        or action_preview.get("template_plan_sha256") != plan["plan_sha256"]
+        or action_preview.get("delivery_fingerprint") != preview["delivery_fingerprint"]
+    ):
+        raise ClientProtectionError(
+            "Client Whitelist action registry preview no longer matches the verified candidate; no Panel PATCH was attempted"
+        )
+    result = client_whitelist_actions_module.dispatch(
+        "routing.clientwhitelist.enable",
+        "apply",
+        confirmed=True,
+        action_plan=action_preview["action_plan"],
+        expected_plan_sha256=action_preview["plan_sha256"],
+        expanded_list_path=expanded_list_path,
+        formats=formats if explicit_all_formats else None,
+        scope_mode=scope_mode if explicit_all_formats else "EXPLICIT_API_FORMAT_SCOPE",
+        subscription_settings_state_file=subscription_settings_state_file,
+        client_whitelist_state_file=client_whitelist_state_file,
+        host_inspector_state_file=host_inspector_state_file,
+        selectors_file=selectors_file,
+        sidecar_file=sidecar_file,
+        lifecycle_state_file=lifecycle_state_file,
+        backup_dir=backup_dir,
+        subscription_api_call_fn=subscription_api_call_fn,
+        template_api_call_fn=template_api_call_fn,
+        expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+        expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+        expected_plan_fingerprint=expected_plan_fingerprint,
+        expected_delivery_fingerprint=expected_delivery_fingerprint,
+        expected_lifecycle_state_sha256=expected_lifecycle_state_sha256,
+        enforce_current_sources=enforce_current_sources,
+    )
+    if result.get("action_result", {}).get("status") != "verified":
+        raise ClientProtectionError(
+            str(result.get("action_result", {}).get("message") or "Client Whitelist lifecycle did not verify synchronization")
+        )
     template_apply = result.get("template_apply", {})
     return {
         "mode": "SYNCHRONIZED",
