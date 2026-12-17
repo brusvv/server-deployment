@@ -299,7 +299,7 @@ class SystemdUnitLifecycle:
             values = dict(line.split("=", 1) for line in (getattr(result, "stdout", "") or "").splitlines() if "=" in line)
             load_state = values.get("LoadState", "unknown")
             fragment = values.get("FragmentPath", "")
-            if load_state not in {"not-found", "error"}:
+            if load_state != "not-found":
                 raise SystemdLifecycleError(
                     f"systemd already resolves {spec['name']} from {fragment or 'an unknown fragment'}; explicit adoption is required"
                 )
@@ -517,6 +517,7 @@ class SystemdUnitLifecycle:
         expected_names = {spec["name"] for spec in specs}
         if records:
             if {r["identity"]["unit_name"] for r in records} != expected_names:
+                self._mark_recovery(records)
                 raise SystemdLifecycleError("partial ownership ledger record set; manual recovery required")
             if any(r["lifecycle"] == "RECOVERY_REQUIRED" for r in records):
                 raise SystemdLifecycleError("routing source units require explicit recovery before retry")
@@ -608,8 +609,11 @@ class SystemdUnitLifecycle:
             return {"status": "DISABLED_UNMANAGED", "ownership_lifecycle": "UNMANAGED",
                     "scheduler_state": "DISABLED", "resources": []}
         if {r["identity"]["unit_name"] for r in records} != {s["name"] for s in specs}:
+            self._mark_recovery(records)
             raise SystemdLifecycleError("partial ownership ledger record set; refusing to disable")
         if any(r["lifecycle"] != "ACTIVE" for r in records):
+            if any(r["lifecycle"] == "PLANNED" for r in records):
+                self._mark_recovery(records)
             raise SystemdLifecycleError("routing source units are not in ACTIVE ownership state")
         try:
             observations_before = self._readback(specs, timer_active=False)
@@ -623,6 +627,7 @@ class SystemdUnitLifecycle:
                 raise SystemdLifecycleError("timer state could not be verified inactive")
             observations_after = self._readback(specs, timer_active=False)
             self._assert_stable_evidence(records, observations_after, require_existing=True)
+            self._save_state(records, "ACTIVE", observations_after)
             return {"status": "DISABLED", "ownership_lifecycle": "ACTIVE",
                     "scheduler_state": "DISABLED", "resources": [r["identity"]["unit_name"] for r in records]}
         except Exception as exc:
@@ -655,6 +660,7 @@ class SystemdUnitLifecycle:
         records = self._find_records(document, specs)
         expected_names = {spec["name"] for spec in specs}
         if {r["identity"]["unit_name"] for r in records} != expected_names:
+            self._mark_recovery(records)
             raise SystemdLifecycleError("no complete ownership record set exists for recovery")
         if any(r["lifecycle"] not in {"PLANNED", "RECOVERY_REQUIRED"} for r in records):
             raise SystemdLifecycleError("only PLANNED or RECOVERY_REQUIRED pilot records can be recovered")
@@ -696,6 +702,7 @@ class SystemdUnitLifecycle:
         records = self._find_records(document, specs)
         expected_names = {spec["name"] for spec in specs}
         if {r["identity"]["unit_name"] for r in records} != expected_names:
+            self._mark_recovery(records)
             raise SystemdLifecycleError("no complete ownership record set exists for disable recovery")
         if any(r["lifecycle"] != "RECOVERY_REQUIRED" for r in records):
             raise SystemdLifecycleError("disable recovery requires RECOVERY_REQUIRED ownership records")
@@ -749,7 +756,11 @@ class SystemdUnitLifecycle:
         except (ValueError, TypeError) as exc:
             raise SystemdLifecycleError("adoption attestation must be a canonical UUID") from exc
         document, revision = self.store.load()
-        if self._find_records(document, specs):
+        existing_records = self._find_records(document, specs)
+        if existing_records:
+            if {r["identity"]["unit_name"] for r in existing_records} != {s["name"] for s in specs}:
+                self._mark_recovery(existing_records)
+                raise SystemdLifecycleError("partial ownership ledger record set blocks adoption")
             raise SystemdLifecycleError("a routing source unit already has an ownership record")
         operation_id = str(uuid.uuid4())
         records = [self._new_record(spec, operation_id, "ADOPTED", attestation_id) for spec in specs]
