@@ -9,7 +9,7 @@
 
 ## 1. Executive conclusion
 
-Client Whitelist now has an explicit local candidate lifecycle, a routing-domain action registry for apply/disable/reconcile, guarded source configuration writers, and a source-auto-update candidate bundle that includes the exact active Panel plan binding.
+Client Whitelist has an explicit local candidate lifecycle, a routing-domain action registry for enable/apply/disable/reconcile, guarded source configuration writers, and a source-auto-update candidate bundle that includes the exact active Panel plan binding.
 
 The important separation is:
 
@@ -31,9 +31,19 @@ Management menu / CLI
   │              └─ preview_whitelist_candidate
   │                   └─ immutable ClientWhitelistCandidate
   │                        └─ apply_whitelist_candidate
-  │                             ├─ publish_expansion_candidate (artifact + sidecar CAS)
+  │                             ├─ publish_expansion_candidate (artifact + provenance CAS)
   │                             └─ client_whitelist_lifecycle.enable_or_update
   │                                  └─ Panel template PATCH + read-back + lifecycle state
+  │
+  ├─ public Whitelist API / active Protection CLI / Extended+ install CLI
+  │    └─ client_whitelist_actions.dispatch(enable)
+  │         ├─ ActionPlan binds artifact + provenance + managed-sidecar PRESENT/ABSENT
+  │         ├─ lifecycle state + Response Rules delivery + template plan
+  │         └─ client_whitelist_lifecycle.enable_or_update
+  │
+  ├─ disable / reconcile CLI
+  │    └─ client_whitelist_actions.dispatch(disable | reconcile)
+  │         └─ serialized Lifecycle handlers
   │
   ├─ disable
   │    └─ client_protection
@@ -76,7 +86,7 @@ Source configuration actions
 | Provider config removal (active path) | `source_provider.clear_provider_config` | Must use source-provider transaction | Active direct remover blocked |
 | Domain source override (active path) | `protection_manager.save_domain_source_overrides` | Confirmed ActionPlan, ordered lock, backup, final read-back | Active direct writer blocked |
 | Domain source override (staged/custom path) | `domain_sources.write_source_override` | Custom path only; private file writer | Staging only |
-| Panel subscription templates | `client_whitelist_lifecycle.enable_or_update` | Serialized Lifecycle; exact artifact/sidecar, plan and optional delivery/state fingerprints; backup, PATCH, read-back, compensation | Lifecycle-owned |
+| Panel subscription templates | `client_whitelist_actions.dispatch(enable)` → `client_whitelist_lifecycle.enable_or_update` | Typed ActionPlan; exact artifact + provenance; exact managed-sidecar PRESENT/ABSENT CAS; lifecycle state; template plan; delivery fingerprint; Lifecycle lock, backup, PATCH, read-back, compensation | Registry + Lifecycle-owned |
 | Panel template disable/restore | `client_whitelist_lifecycle.disable` | Serialized Lifecycle; expected state digest; restore original payload and sidecar, verify | Registry-dispatched from CLI |
 | Panel managed-state reconcile | `client_whitelist_lifecycle.reconcile_managed_state` | Serialized Lifecycle; expected state and reconcile digest | Registry-dispatched from CLI |
 | Lifecycle transaction state | Lifecycle state writer | Lifecycle lock; durable before/after state and recovery status | Lifecycle-owned |
@@ -86,11 +96,13 @@ Source configuration actions
 
 ### 3.1 Compatibility paths
 
-The public compatibility function `whitelist.api.apply_client_whitelist()` no longer invokes the low-level Panel patcher as an independent mutation path. It captures the current plan and delegates to `client_whitelist_lifecycle.enable_or_update()` with the exact plan fingerprint.
+The public compatibility function `whitelist.api.apply_client_whitelist()` no longer invokes the low-level Panel patcher or Lifecycle enable method as an independent mutation path. It performs an enable preview and delegates through `client_whitelist_actions.dispatch(enable)`. Active Response Rules CLI, Extended+ install-enable and scheduled source-update synchronization use the same enable action.
 
-The low-level `whitelist.api._apply_plan()` remains an internal Panel PATCH primitive for the Lifecycle engine. It is not a public apply entrypoint.
+The low-level `whitelist.api._apply_plan()` remains an internal Panel PATCH primitive called only by `client_whitelist_lifecycle.enable_or_update()`. It is not a public apply entrypoint. The registry handlers are the only routing-domain callers of Lifecycle enable/disable/reconcile methods.
 
 The public active-path source helpers `write_provider_config()`, `clear_provider_config()` and `write_source_override()` fail closed when pointed at the active managed files. The staged/custom-path behavior remains available for candidate construction and tests.
+
+The mandatory artifact provenance file (`generated/client-whitelist.txt.manifest.json`) is distinct from the optional Sing-box ownership sidecar configured by Lifecycle. The ActionPlan binds provenance SHA separately and binds the Sing-box managed sidecar as PRESENT with its exact SHA or as ABSENT. Lifecycle rechecks this before-image under its serialization lock and again in the final pre-PATCH guard. A first-enable ABSENT sidecar is therefore supported without treating a missing source provenance manifest as valid.
 
 ## 4. Source auto-update bundle and Panel binding
 
@@ -171,17 +183,25 @@ A stale or third-party-changed target is rejected, not overwritten.
 
 The routing-domain registry is `lib/routing/client_whitelist_actions.py`. Registered actions:
 
-| Canonical action | Existing CLI/menu alias | Mutation |
+| Canonical action | Existing CLI/API alias | Mutation |
 |---|---|---|
-| `routing.clientwhitelist.apply` | `client-update`, `routing.client_whitelist.update` | Candidate apply / Panel sync |
-| `routing.clientwhitelist.disable` | `client-disable` | Disable and restore baseline |
+| `routing.clientwhitelist.apply` | `client-update`, `routing.client_whitelist.update` | Apply an immutable generated candidate |
+| `routing.clientwhitelist.enable` | `client-enable`, active Protection CLI apply, Extended+ install-enable, public `whitelist.api.apply_client_whitelist()` | Enable/update a confirmed ActionPlan through Lifecycle |
+| `routing.clientwhitelist.disable` | `client-disable` | Disable and restore exact baseline |
 | `routing.clientwhitelist.reconcile` | `client-reconcile-state` | Reconcile only verified managed state |
 
-The dispatcher validates the typed plan before apply and checks the corresponding typed ActionResult afterwards. The legacy menu-facing command names are retained; their CLI backend now enters the registry. Disable and reconcile CLI branches were migrated to the registry.
+The dispatcher validates the typed plan (action ID, operation ID and digest) before apply and validates a typed ActionResult tied to that action/operation afterwards. The legacy menu-facing command names are retained. The management shell/menu scripts and shared action catalogue JSON are outside the allowed change boundary and were not redesigned; their existing command names reach the migrated CLI backends.
 
-The management shell/menu scripts and shared action catalogue JSON are outside this task's allowed change boundary, so they were intentionally not edited. Their existing commands continue to invoke the migrated CLI entrypoints. This means backend mutation dispatch is unified, while catalogue labels/metadata were not redesigned in this change.
+The enable ActionPlan binds:
+- generated artifact bytes and mandatory artifact provenance bytes separately;
+- the optional managed Sing-box sidecar as PRESENT + SHA or ABSENT;
+- Lifecycle state as PRESENT + SHA or ABSENT;
+- exact template plan and active Response Rules delivery fingerprints;
+- the selected format scope.
 
-Source auto-update is a programmatic Lifecycle workflow rather than an operator menu action. It uses the same Lifecycle serialization and expected plan/state fingerprint contract, but calls the internal `client_protection.sync_active_client_whitelist()` engine directly rather than pretending that a background source update had a human CLI confirmation. The auto-update candidate's Panel plan is nevertheless sealed and revalidated as described in §4.
+The dispatcher refreshes those observations immediately before Lifecycle entry. Lifecycle rechecks the expected lifecycle-state and managed-sidecar before-image under its serialization lock and again in `verify_before_patch` directly before the first Panel PATCH. A change after preview is rejected before mutation.
+
+Source auto-update is a programmatic Lifecycle workflow, not a human menu action. It enters the same enable dispatcher through `client_protection.sync_active_client_whitelist()`, while retaining the sealed candidate's expected plan/delivery/state fingerprints. It does not invent an operator confirmation for a scheduled task.
 
 ## 8. Test coverage and CI
 
@@ -198,13 +218,22 @@ The added source auto-update tests cover sealed bundle verification and tamper r
 
 The exact run IDs and conclusions for the final HEAD are recorded in `CLIENT_WHITELIST_REFACTORING_CHECKPOINT.md`. A run on an earlier HEAD is not treated as evidence for later code.
 
-## 9. Remaining risks and out-of-scope work
+## 9. Ownership integration boundary
+
+PR #35 (`feature/ownership-provenance-lifecycle`) is currently OPEN and not merged into the integration branch. Its implementation changes overlap this audit in `lib/routing/source_auto_update.py` and `tests/source-provider.py`.
+
+The Ownership branch contributes systemd service/timer ownership identity, verify/adopt/recovery and scheduled execution gating. The Client Whitelist source updater contributes immutable source snapshots, Panel plan binding, promotion journal, read-back/CAS rollback and source-update recovery. Both sets must be retained when PR #35 merges. No Ownership schema/lifecycle file has been changed in this branch.
+
+After PR #35 lands in integration, perform an ordinary merge and resolve those two overlapping files semantically. Do not select either complete file as the winner. Append the Ownership systemd/adoption/recovery tests to the existing comprehensive source-provider tests and add tests for scheduler verification plus source-update lock/recovery interaction. Until then, cross-system ownership/auto-update acceptance is pending, not passed.
+
+## 10. Remaining risks and out-of-scope work
 
 1. **Remote API uncertainty remains a distributed-systems boundary.** The recovery journal and Lifecycle state make it explicit; they do not make a remote Panel API transactional with local files.
 2. **Management catalogue metadata remains unchanged by scope.** The old menu command names are compatible and their CLI backend dispatches through the registry; the JSON catalogue/labels are intentionally untouched.
 3. **Live/staging acceptance is separate.** No production Panel/VPS calls or mutations were executed by this task.
-4. **No PR merge is performed.** The integration branch is a second parent of the working branch; this branch remains reviewable as a draft.
+4. **Ownership integration is pending PR #35.** Do not merge this PR until both overlapping files are reconciled and joint tests pass.
+5. **No PR merge is performed.** This branch remains reviewable as a draft.
 
-## 10. Production boundary
+## 11. Production boundary
 
 No production Panel, production VPS, live API token, live subscription template, server firewall or production Client Whitelist lifecycle state was changed. All Panel interactions in this task are mock-backed CI/test invocations or read-only code inspection; no live API synchronization was executed.
