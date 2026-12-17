@@ -518,6 +518,65 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
             self.assertEqual({r["ownership"]["method"] for r in records}, {"ADOPTED"})
             self.assertTrue(all(r["ownership"]["attestation_id"] for r in records))
 
+    def test_operation_lock_rejects_a_concurrent_creator(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            lifecycle, _store, systemd_dir, _state = self.make_lifecycle(Path(tmp))
+            with lifecycle._operation_lock():
+                with self.assertRaises(SystemdLifecycleError):
+                    lifecycle.activate(self.make_specs(), persist_enabled=lambda: None)
+            self.assertEqual(list(systemd_dir.iterdir()), [])
+
+    def test_stale_planned_record_requires_explicit_recovery(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            lifecycle, store, systemd_dir, _state = self.make_lifecycle(Path(tmp))
+            specs = self.make_specs()
+            operation_id = str(uuid.uuid4())
+            ledger, revision = store.load()
+            ledger["resources"].extend([
+                lifecycle._new_record(spec, operation_id, "CREATED", None)
+                for spec in specs
+            ])
+            store.save(ledger, expected_digest=revision)
+            with self.assertRaises(SystemdLifecycleError):
+                lifecycle.activate(specs, persist_enabled=lambda: None)
+            self.assertEqual(
+                {r["lifecycle"] for r in store.load()[0]["resources"]},
+                {"RECOVERY_REQUIRED"},
+            )
+            self.assertEqual(list(systemd_dir.iterdir()), [])
+
+    def test_uncertain_disable_has_a_separate_explicit_recovery_target(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            lifecycle, store, _systemd_dir, state = self.make_lifecycle(Path(tmp))
+            specs = self.make_specs()
+            lifecycle.activate(specs, persist_enabled=lambda: None)
+            original_systemctl = lifecycle._systemctl
+            fail = {"enabled": True}
+            def flaky_systemctl(*args):
+                if args[0] == "disable" and fail["enabled"]:
+                    return subprocess.CompletedProcess(args, 1, "", "injected disable failure")
+                return original_systemctl(*args)
+            lifecycle._systemctl = flaky_systemctl
+            with self.assertRaises(SystemdLifecycleError):
+                lifecycle.disable(specs, persist_disabled=lambda: None)
+            self.assertTrue(state["active"])
+            self.assertEqual(
+                {r["lifecycle"] for r in store.load()[0]["resources"]},
+                {"RECOVERY_REQUIRED"},
+            )
+            fail["enabled"] = False
+            recovered = lifecycle.recover_disable(
+                specs,
+                persist_disabled=lambda: None,
+                confirmation="RECOVER server-deployment-routing-sources.timer DISABLE",
+            )
+            self.assertEqual(recovered["status"], "DISABLED")
+            self.assertFalse(state["active"])
+            self.assertEqual(
+                {r["lifecycle"] for r in store.load()[0]["resources"]},
+                {"ACTIVE"},
+            )
+
     def test_uncertain_enable_result_recovers_to_verified_active(self):
         with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
             base = Path(tmp)
