@@ -127,6 +127,16 @@ class OwnershipSchemaTests(unittest.TestCase):
         with self.assertRaises(OwnershipError):
             validate_ledger(value)
 
+    def test_accepts_legacy_schema_v1_service_identity(self) -> None:
+        value = ledger()
+        value["resources"][0]["identity"] = {
+            "unit_name": "mtproxyl-haproxy.service",
+            "fragment_path": "/etc/systemd/system/mtproxyl-haproxy.service",
+            "fragment_sha256": DIGEST,
+            "exec_start_sha256": DIGEST,
+        }
+        self.assertEqual(validate_ledger(value), value)
+
     def test_accepts_timer_identity_with_oncalendar_directive(self) -> None:
         value = ledger()
         value["resources"][0]["identity"] = {
