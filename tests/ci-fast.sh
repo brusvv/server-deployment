@@ -32,6 +32,7 @@ python3 -m py_compile \
   lib/ownership/__init__.py \
   lib/ownership/schema.py \
   lib/ownership/store.py \
+  lib/ownership/systemd_lifecycle.py \
   tests/configuration-contract.py \
   lib/backup_archive.py \
   lib/haproxy_config.py \

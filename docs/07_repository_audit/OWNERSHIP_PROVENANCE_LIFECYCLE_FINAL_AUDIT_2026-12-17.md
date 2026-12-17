@@ -86,3 +86,16 @@ Client Whitelist source generation, candidate preparation/promotion, Panel templ
 ## Safety confirmation
 
 No production VPS, systemd daemon, Panel, firewall, Docker or live network state was changed. No unmanaged resource was deleted, overwritten or automatically adopted. `modules/09-uninstall-components.sh` remains unchanged and fail-closed. Client Whitelist and Backup/Restore were not modified.
+
+
+## Follow-up P2 review findings — 2026-12-17
+
+### Activation compensation
+
+The activation path tracks the timer-enable attempt and successful enabled-config publication. A later failure invokes compensating systemd disable and disabled-config persistence. Compensation is not accepted from command exit status: independent checks require timer `ActiveState=inactive`, `UnitFileState=disabled`, the config verifier to confirm `enabled=false`, and a fresh full file/systemd read-back with unchanged service/timer fragment identities and stable evidence. Recovery observations are saved with `RECOVERY_REQUIRED`; the original activation error is retained, and any compensation error is appended. The creator and explicit ENABLE recovery supply disabled-config persistence and an independent config verifier. Explicit DISABLE recovery is the restart path for an interrupted activation; no resources are removed.
+
+Fault injection covers post-publication failures, systemd read-back failure, ACTIVE-ledger commit failure, a successful disable exit code with the timer still enabled, secondary compensation failures, and process termination between publication, systemd disable, disabled-config persistence and independent read-back.
+
+### ACTIVE menu schedule actions
+
+The ACTIVE Routing Sources menu displays the current daily/weekly cadence as read-only and exposes only status, disable, run-now, report, approve and rollback. Its old schedule-change entries and handlers are absent. OFF retains its existing enable choices; UNKNOWN remains status/report only. PTY regressions exercise the old ACTIVE choice numbers and verify they map only to safe actions or invalid input, never to schedule reconfiguration.

@@ -195,3 +195,10 @@ Resource files are checked through no-follow directory/file descriptors, regular
 - The next reusable mechanisms are the operation lock, typed resource identity, create-only publication, CAS ledger transitions, independent read-back and explicit recovery. Their extraction into a generic framework should wait until a second resource family demonstrates the same needs.
 
 Unknown, drifted or ambiguous resources remain preserved. Compatibility discovery remains separate from ownership authorization.
+
+
+### Activation compensation after enabled-config publication
+
+Activation records whether timer enablement was attempted and whether the enabled scheduler configuration callback returned successfully. A failure after that point triggers a compensating timer disable and disabled-config persistence. Compensation is not accepted from command exit status: independent checks require timer `ActiveState=inactive`, `UnitFileState=disabled`, disabled-config read-back, and fresh service/timer fragment and systemd identity verification. The observed recovery evidence is saved with `RECOVERY_REQUIRED`; a failed activation remains incomplete and requires explicit recovery before retry. Any uncertain component remains `RECOVERY_REQUIRED`, and the error retains both the primary activation failure and any compensation failure. No unit file or other resource is removed.
+
+A process crash in a compensation window leaves the durable ledger at `PLANNED` or `RECOVERY_REQUIRED`. Ordinary activation never silently retries it. The operator must use the separately typed DISABLE recovery to reconcile an interrupted activation to a known disabled state, or explicitly choose ENABLE recovery to resume activation.

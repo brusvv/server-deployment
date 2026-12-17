@@ -241,6 +241,22 @@ def recover_existing_units(enabled: bool) -> dict:
                     sort_keys=False,
                 ).encode(),
             ),
+            persist_disabled=lambda: atomic(
+                CONFIG,
+                yaml.safe_dump(
+                    {
+                        "schema_version": 1,
+                        "enabled": False,
+                        "schedule": settings["schedule"],
+                        "updated_at": datetime.now(timezone.utc).isoformat(),
+                    },
+                    sort_keys=False,
+                ).encode(),
+            ),
+            verify_disabled=lambda: (
+                read_config()["enabled"] is False
+                and read_config()["schedule"] == settings["schedule"]
+            ),
             confirmation=confirmation,
         )
     else:
@@ -333,6 +349,13 @@ def configure(enabled: bool, schedule: str | None = None) -> dict:
             specs,
             persist_enabled=lambda: atomic(
                 CONFIG, yaml.safe_dump(enabled_settings, sort_keys=False).encode()
+            ),
+            persist_disabled=lambda: atomic(
+                CONFIG, yaml.safe_dump(disabled_settings, sort_keys=False).encode()
+            ),
+            verify_disabled=lambda: (
+                read_config()["enabled"] is False
+                and read_config()["schedule"] == schedule
             ),
         )
         mode = "AUTO_UPDATE_ENABLED"

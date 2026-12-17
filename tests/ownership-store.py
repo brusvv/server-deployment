@@ -302,7 +302,7 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
         store.initialize()
         systemd_dir = base / "systemd"
         systemd_dir.mkdir(mode=0o700)
-        state = state if state is not None else {"loaded": False, "active": False, "commands": []}
+        state = state if state is not None else {"loaded": False, "active": False, "commands": [], "config_enabled": False}
 
         def systemctl(*args):
             state["commands"].append(args)
@@ -529,6 +529,180 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
                         confirmation="RECOVER server-deployment-routing-sources.timer ENABLE",
                     )
                     self.assertEqual(recovered["status"], "ACTIVE")
+
+
+    def test_activation_failure_compensates_config_timer_and_fragments(self):
+        for failure_stage in ("after_config_persisted", "after_readback", "after_active_commit"):
+            with self.subTest(stage=failure_stage), tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+                base = Path(tmp)
+                def fail(stage, expected=failure_stage):
+                    if stage == expected:
+                        raise RuntimeError("primary activation failure")
+                lifecycle, store, systemd_dir, state = self.make_lifecycle(base, fault_hook=fail)
+                specs = self.make_specs()
+                def persist_enabled():
+                    state["config_enabled"] = True
+                def persist_disabled():
+                    state["config_enabled"] = False
+                with self.assertRaisesRegex(SystemdLifecycleError, "primary activation failure"):
+                    lifecycle.activate(
+                        specs, persist_enabled=persist_enabled,
+                        persist_disabled=persist_disabled,
+                        verify_disabled=lambda: state["config_enabled"] is False,
+                    )
+                self.assertFalse(state["active"])
+                self.assertFalse(state["config_enabled"])
+                self.assertEqual({r["lifecycle"] for r in store.load()[0]["resources"]}, {"RECOVERY_REQUIRED"})
+                for spec in specs:
+                    path = systemd_dir / spec["name"]
+                    self.assertTrue(path.is_file())
+                    self.assertEqual(path.read_text(encoding="utf-8"), spec["content"])
+
+    def test_post_enable_systemd_readback_failure_is_compensated(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            lifecycle, store, _systemd_dir, state = self.make_lifecycle(Path(tmp))
+            specs = self.make_specs()
+            original = lifecycle._readback
+            calls = {"count": 0}
+            def fail_second_readback(current_specs, *, timer_active):
+                calls["count"] += 1
+                if calls["count"] == 2:
+                    raise RuntimeError("post-enable read-back failed")
+                return original(current_specs, timer_active=timer_active)
+            lifecycle._readback = fail_second_readback
+            with self.assertRaisesRegex(SystemdLifecycleError, "post-enable read-back failed"):
+                lifecycle.activate(
+                    specs, persist_enabled=lambda: state.update(config_enabled=True),
+                    persist_disabled=lambda: state.update(config_enabled=False),
+                    verify_disabled=lambda: state["config_enabled"] is False,
+                )
+            self.assertFalse(state["active"])
+            self.assertFalse(state["config_enabled"])
+            self.assertEqual({r["lifecycle"] for r in store.load()[0]["resources"]}, {"RECOVERY_REQUIRED"})
+
+    def test_active_ledger_commit_failure_is_compensated(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            lifecycle, store, _systemd_dir, state = self.make_lifecycle(Path(tmp))
+            specs = self.make_specs()
+            original_save = store.save
+            def fail_active_commit(doc, *, expected_digest):
+                if doc["resources"] and all(item["lifecycle"] == "ACTIVE" for item in doc["resources"]):
+                    raise OSError("ACTIVE ledger write failed")
+                return original_save(doc, expected_digest=expected_digest)
+            store.save = fail_active_commit
+            with self.assertRaisesRegex(SystemdLifecycleError, "ACTIVE ledger write failed"):
+                lifecycle.activate(
+                    specs, persist_enabled=lambda: state.update(config_enabled=True),
+                    persist_disabled=lambda: state.update(config_enabled=False),
+                    verify_disabled=lambda: state["config_enabled"] is False,
+                )
+            self.assertFalse(state["active"])
+            self.assertFalse(state["config_enabled"])
+            self.assertEqual({r["lifecycle"] for r in original_save.__self__.load()[0]["resources"]}, {"RECOVERY_REQUIRED"})
+
+    def test_compensation_does_not_trust_successful_disable_exit_code(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            lifecycle, store, _systemd_dir, state = self.make_lifecycle(Path(tmp))
+            specs = self.make_specs()
+            original = lifecycle._systemctl
+            def dishonest_systemctl(*args):
+                if args[0] == "disable":
+                    return subprocess.CompletedProcess(args, 0, "", "")
+                return original(*args)
+            lifecycle._systemctl = dishonest_systemctl
+            def fail(stage):
+                if stage == "after_config_persisted":
+                    raise RuntimeError("primary publication failure")
+            lifecycle.fault_hook = fail
+            with self.assertRaisesRegex(SystemdLifecycleError, "compensation is incomplete"):
+                lifecycle.activate(
+                    specs, persist_enabled=lambda: state.update(config_enabled=True),
+                    persist_disabled=lambda: state.update(config_enabled=False),
+                    verify_disabled=lambda: state["config_enabled"] is False,
+                )
+            self.assertTrue(state["active"])
+            self.assertFalse(state["config_enabled"])
+            self.assertEqual({r["lifecycle"] for r in store.load()[0]["resources"]}, {"RECOVERY_REQUIRED"})
+
+    def test_compensation_error_does_not_hide_primary_activation_error(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            lifecycle, store, _systemd_dir, state = self.make_lifecycle(Path(tmp))
+            specs = self.make_specs()
+            def fail(stage):
+                if stage == "after_config_persisted":
+                    raise RuntimeError("primary failure")
+                if stage == "after_compensation_config_persisted":
+                    raise RuntimeError("secondary failure")
+            lifecycle.fault_hook = fail
+            with self.assertRaises(SystemdLifecycleError) as caught:
+                lifecycle.activate(
+                    specs, persist_enabled=lambda: state.update(config_enabled=True),
+                    persist_disabled=lambda: state.update(config_enabled=False),
+                    verify_disabled=lambda: state["config_enabled"] is False,
+                )
+            self.assertIn("primary failure", str(caught.exception))
+            self.assertIn("secondary failure", str(caught.exception))
+            self.assertEqual({r["lifecycle"] for r in store.load()[0]["resources"]}, {"RECOVERY_REQUIRED"})
+
+    def test_activation_compensation_process_crash_windows_require_explicit_disable_recovery(self):
+        if not hasattr(os, "fork"):
+            self.skipTest("process crash injection requires POSIX fork")
+        stages = (
+            "after_config_persisted", "after_compensation_disable",
+            "after_compensation_config_persisted", "after_compensation_config_readback",
+            "after_compensation_readback", "after_compensation_recovery_commit",
+        )
+        for stage in stages:
+            with self.subTest(stage=stage), tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+                base = Path(tmp)
+                config_path = base / "enabled-state"
+                lifecycle, store, _systemd_dir, fake_state = self.make_lifecycle(base)
+                specs = self.make_specs()
+                pid = os.fork()
+                if pid == 0:
+                    def persist_enabled():
+                        config_path.write_text("enabled=true", encoding="utf-8")
+                    def persist_disabled():
+                        config_path.write_text("enabled=false", encoding="utf-8")
+                    def verify_disabled():
+                        return config_path.read_text(encoding="utf-8") == "enabled=false"
+                    def crash(current, expected=stage):
+                        if current == expected:
+                            os._exit(79)
+                    lifecycle.fault_hook = crash
+                    lifecycle.activate(
+                        specs, persist_enabled=persist_enabled,
+                        persist_disabled=persist_disabled, verify_disabled=verify_disabled,
+                    )
+                    os._exit(0)
+                waited, status = os.waitpid(pid, 0)
+                self.assertEqual(waited, pid)
+                self.assertTrue(os.WIFEXITED(status))
+                self.assertEqual(os.WEXITSTATUS(status), 79)
+                ledger_state = {r["lifecycle"] for r in store.load()[0]["resources"]}
+                self.assertIn(ledger_state, ({"PLANNED"}, {"RECOVERY_REQUIRED"}))
+                if config_path.exists():
+                    config = config_path.read_text(encoding="utf-8")
+                    if stage in {
+                        "after_compensation_config_persisted", "after_compensation_config_readback",
+                        "after_compensation_readback", "after_compensation_recovery_commit",
+                    }:
+                        self.assertEqual(config, "enabled=false")
+                    else:
+                        self.assertEqual(config, "enabled=true")
+                document, revision = store.load()
+                for record in document["resources"]:
+                    record["lifecycle"] = "RECOVERY_REQUIRED"
+                store.save(document, expected_digest=revision)
+                fake_state["loaded"] = True
+                fake_state["active"] = True
+                lifecycle.fault_hook = lambda _stage: None
+                lifecycle.recover_disable(
+                    specs, persist_disabled=lambda: config_path.write_text("enabled=false", encoding="utf-8"),
+                    confirmation="RECOVER server-deployment-routing-sources.timer DISABLE",
+                )
+                self.assertEqual(config_path.read_text(encoding="utf-8"), "enabled=false")
+                self.assertFalse(fake_state["active"])
 
     def test_stale_compare_and_swap_prevents_first_side_effect(self):
         with tempfile.TemporaryDirectory(dir=ROOT) as tmp:

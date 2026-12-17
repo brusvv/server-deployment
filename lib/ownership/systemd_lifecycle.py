@@ -519,12 +519,92 @@ class SystemdUnitLifecycle:
                     raise
                 raise SystemdLifecycleError(f"scheduled unit verification is uncertain: {exc}") from exc
 
-    def activate(self, specs: list[dict[str, Any]], *, persist_enabled: Callable[[], None]) -> dict[str, Any]:
+    def activate(
+        self, specs: list[dict[str, Any]], *,
+        persist_enabled: Callable[[], None],
+        persist_disabled: Callable[[], None] | None = None,
+        verify_disabled: Callable[[], bool] | None = None,
+    ) -> dict[str, Any]:
         with self._operation_lock():
-            return self._activate_locked(specs, persist_enabled=persist_enabled)
+            return self._activate_locked(
+                specs, persist_enabled=persist_enabled,
+                persist_disabled=persist_disabled, verify_disabled=verify_disabled,
+            )
+
+    def _compensate_activation(
+        self, specs: list[dict[str, Any]], records: list[dict[str, Any]], *,
+        persist_disabled: Callable[[], None] | None,
+        verify_disabled: Callable[[], bool] | None,
+    ) -> tuple[bool, str]:
+        """Roll back an activation attempt and prove the resulting disabled state."""
+        failures: list[str] = []
+        observations = None
+        config_verified = False
+        timer = next(spec for spec in specs if spec["name"].endswith(".timer"))
+        try:
+            self._run("disable", "--now", timer["name"], check=False)
+            self.fault_hook("after_compensation_disable")
+        except Exception as exc:
+            failures.append(f"disable request: {exc}")
+        persist_error = None
+        if persist_disabled is None:
+            failures.append("disabled-config persistence callback was not supplied")
+        else:
+            try:
+                persist_disabled()
+            except Exception as exc:
+                persist_error = exc
+        try:
+            self.fault_hook("after_compensation_config_persisted")
+        except Exception as exc:
+            failures.append(f"disabled-config persistence boundary: {exc}")
+        try:
+            properties = self._show(timer)
+            if properties.get("ActiveState") != "inactive":
+                raise SystemdLifecycleError("timer ActiveState is not inactive")
+            if properties.get("UnitFileState") != "disabled":
+                raise SystemdLifecycleError("timer UnitFileState is not disabled")
+            if verify_disabled is None or verify_disabled() is not True:
+                raise SystemdLifecycleError("independent config read-back did not confirm enabled=false")
+            config_verified = True
+            self.fault_hook("after_compensation_config_readback")
+            observations = self._readback(specs, timer_active=False)
+            self._assert_stable_evidence(
+                records, observations,
+                require_existing=any(bool(self._stable_evidence(r["evidence"])) for r in records),
+            )
+            timer_observation = next(
+                item for item in observations
+                if item["identity"]["unit_name"] == timer["name"]
+            )
+            evidence = {item["kind"]: item["value"] for item in timer_observation["evidence"]}
+            if evidence.get("systemd_active_state") != "inactive":
+                raise SystemdLifecycleError("timer state changed during compensation read-back")
+            if evidence.get("systemd_unit_file_state") != "disabled":
+                raise SystemdLifecycleError("timer enablement changed during compensation read-back")
+            self.fault_hook("after_compensation_readback")
+        except Exception as exc:
+            failures.append(f"independent compensation read-back: {exc}")
+        try:
+            self._save_state(records, "RECOVERY_REQUIRED", observations)
+            self.fault_hook("after_compensation_recovery_commit")
+        except Exception as exc:
+            failures.append(f"recovery evidence persistence: {exc}")
+            try:
+                self._mark_recovery(records)
+            except Exception as marker_exc:
+                failures.append(f"RECOVERY_REQUIRED fallback persistence: {marker_exc}")
+        if persist_error is not None and not config_verified:
+            failures.append(f"disabled-config persistence: {persist_error}")
+        if failures:
+            return False, "; ".join(failures)
+        return True, "timer inactive/disabled, disabled config and exact unit identities independently verified; RECOVERY_REQUIRED evidence persisted"
 
     def _activate_locked(
-        self, specs: list[dict[str, Any]], *, persist_enabled: Callable[[], None],
+        self, specs: list[dict[str, Any]], *,
+        persist_enabled: Callable[[], None],
+        persist_disabled: Callable[[], None] | None = None,
+        verify_disabled: Callable[[], bool] | None = None,
         _recovery_authorized: bool = False,
     ) -> dict[str, Any]:
         self._validate_specs(specs)
@@ -565,6 +645,9 @@ class SystemdUnitLifecycle:
             records = [self._new_record(spec, operation_id, "CREATED", None) for spec in specs]
             document["resources"].extend(records)
             self.store.save(document, expected_digest=revision)
+        timer_enable_attempted = False
+        enabled_config_attempted = False
+        enabled_config_published = False
         try:
             self.fault_hook("after_planned")
             for index, spec in enumerate(specs):
@@ -604,9 +687,12 @@ class SystemdUnitLifecycle:
                     record["evidence"] = match["evidence"]
             self.fault_hook("after_pre_enable_readback")
             timer = next(spec for spec in specs if spec["name"].endswith(".timer"))
+            timer_enable_attempted = True
             self._run("enable", "--now", timer["name"])
             self.fault_hook("after_enable")
+            enabled_config_attempted = True
             persist_enabled()
+            enabled_config_published = True
             self.fault_hook("after_config_persisted")
             observations = self._readback(specs, timer_active=True)
             self._assert_stable_evidence(records, observations)
@@ -617,7 +703,22 @@ class SystemdUnitLifecycle:
                     "operation_id": records[0]["ownership"]["operation_id"],
                     "resources": [r["identity"]["unit_name"] for r in records]}
         except Exception as exc:
-            self._mark_recovery(records)
+            if timer_enable_attempted or enabled_config_attempted or enabled_config_published:
+                compensated, detail = self._compensate_activation(
+                    specs, records, persist_disabled=persist_disabled,
+                    verify_disabled=verify_disabled,
+                )
+                if compensated:
+                    message = f"activation failed: {exc}; compensation confirmed: {detail}"
+                else:
+                    message = f"activation failed: {exc}; compensation is incomplete/uncertain: {detail}"
+                raise SystemdLifecycleError(message) from exc
+            try:
+                self._mark_recovery(records)
+            except Exception as recovery_exc:
+                raise SystemdLifecycleError(
+                    f"activation failed: {exc}; RECOVERY_REQUIRED persistence also failed: {recovery_exc}"
+                ) from exc
             if isinstance(exc, SystemdLifecycleError):
                 raise
             raise SystemdLifecycleError(f"systemd resource operation requires recovery: {exc}") from exc
@@ -676,16 +777,22 @@ class SystemdUnitLifecycle:
 
     def recover(
         self, specs: list[dict[str, Any]], *, persist_enabled: Callable[[], None],
+        persist_disabled: Callable[[], None] | None = None,
+        verify_disabled: Callable[[], bool] | None = None,
         confirmation: str,
     ) -> dict[str, Any]:
         with self._operation_lock():
-            return self._recover_locked(specs, persist_enabled=persist_enabled, confirmation=confirmation)
+            return self._recover_locked(
+                specs, persist_enabled=persist_enabled,
+                persist_disabled=persist_disabled, verify_disabled=verify_disabled,
+                confirmation=confirmation,
+            )
 
     def _recover_locked(
-        self,
-        specs: list[dict[str, Any]],
-        *,
+        self, specs: list[dict[str, Any]], *,
         persist_enabled: Callable[[], None],
+        persist_disabled: Callable[[], None] | None = None,
+        verify_disabled: Callable[[], bool] | None = None,
         confirmation: str,
     ) -> dict[str, Any]:
         """Resume only the exact previously journaled pilot operation."""
@@ -715,7 +822,9 @@ class SystemdUnitLifecycle:
             record["lifecycle"] = "PLANNED"
         self.store.save(document, expected_digest=revision)
         return self._activate_locked(
-            specs, persist_enabled=persist_enabled, _recovery_authorized=True
+            specs, persist_enabled=persist_enabled,
+            persist_disabled=persist_disabled, verify_disabled=verify_disabled,
+            _recovery_authorized=True,
         )
 
     def recover_disable(
