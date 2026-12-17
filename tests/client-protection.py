@@ -417,13 +417,29 @@ with tempfile.TemporaryDirectory() as temp:
 
     original_dispatch = module.client_whitelist_actions_module.dispatch
     original_observe_inputs = module.client_whitelist_actions_module._observe_enable_inputs
+    original_preview_enable = module.client_whitelist_actions_module._preview_enable
     dispatch_results = []
     input_snapshots = []
+    preview_reports = []
 
     def recording_observe_inputs(*args, **kwargs):
         snapshot, digest = original_observe_inputs(*args, **kwargs)
         input_snapshots.append((copy.deepcopy(snapshot), digest))
         return snapshot, digest
+
+    def recording_preview_enable(*args, **kwargs):
+        report = original_preview_enable(*args, **kwargs)
+        raw_plan = report.get("action_plan")
+        target_sha = (
+            raw_plan.get("targets", [{}])[0].get("expected_state_sha256")
+            if isinstance(raw_plan, dict) else None
+        )
+        preview_reports.append({
+            "status": report.get("status"),
+            "target_sha256": target_sha,
+            "plan_sha256": report.get("plan_sha256"),
+        })
+        return report
 
     def recording_dispatch(*args, **kwargs):
         try:
@@ -443,6 +459,15 @@ with tempfile.TemporaryDirectory() as temp:
                             "preview_sha256": before[1],
                             "apply_sha256": after[1],
                             "changed_fields": changed,
+                            "preview_report": preview_reports[-2] if len(preview_reports) >= 2 else None,
+                            "apply_report": preview_reports[-1] if preview_reports else None,
+                            "target_matches_snapshot": (
+                                [
+                                    report.get("target_sha256") == snapshot[1]
+                                    for report, snapshot in zip(preview_reports[-2:], input_snapshots[-2:])
+                                ]
+                                if len(preview_reports) >= 2 else None
+                            ),
                         },
                         sort_keys=True,
                     )
@@ -475,6 +500,11 @@ with tempfile.TemporaryDirectory() as temp:
              module.client_whitelist_actions_module,
              "_observe_enable_inputs",
              side_effect=recording_observe_inputs,
+         ), \
+         patch.object(
+             module.client_whitelist_actions_module,
+             "_preview_enable",
+             side_effect=recording_preview_enable,
          ):
         result = module.sync_active_client_whitelist(
             str(expanded_file),
