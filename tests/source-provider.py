@@ -14,6 +14,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
+from ownership.systemd_lifecycle import SystemdLifecycleError  # noqa: E402
+
 from routing.source_provider import (  # noqa: E402
     ROSCOMVPN_PROXY_TAGS,
     SourceProviderError,
@@ -200,11 +202,56 @@ with tempfile.TemporaryDirectory(dir=os.environ.get("OWNERSHIP_TEST_ROOT", str(R
     real_geteuid = auto.os.geteuid
     real_systemctl = auto.systemctl
     calls = []
+    systemd_state = {"loaded": False, "active": False, "unit_file_state": "disabled"}
+    specs_by_name = {
+        spec["name"]: spec for spec in auto._systemd_unit_specs("weekly")
+    }
 
     def fail_enable(*args, check=True):
         calls.append(args)
-        if args and args[0] == "enable" and check:
-            raise auto.UpdateError("injected systemd enable failure")
+        command = args[0] if args else ""
+        if command == "daemon-reload":
+            systemd_state["loaded"] = True
+        elif command == "enable":
+            # Simulate an ambiguous enable result: systemd applied the change,
+            # but the caller received an error and must prove compensation.
+            systemd_state["active"] = True
+            systemd_state["unit_file_state"] = "enabled"
+            if check:
+                raise auto.UpdateError("injected uncertain systemd enable result")
+        elif command == "disable":
+            systemd_state["active"] = False
+            systemd_state["unit_file_state"] = "disabled"
+        elif command == "show":
+            unit_name = args[-1]
+            spec = specs_by_name[unit_name]
+            fragment = auto.SYSTEMD / unit_name
+            if not systemd_state["loaded"] or not fragment.is_file():
+                return subprocess.CompletedProcess(
+                    args, 0,
+                    f"Id={unit_name}\\nLoadState=not-found\\nFragmentPath=\\n",
+                    "",
+                )
+            properties = [
+                f"Id={unit_name}",
+                "LoadState=loaded",
+                f"FragmentPath={fragment}",
+                "NeedDaemonReload=no",
+                "DropInPaths=",
+                f"ActiveState={'active' if systemd_state['active'] else 'inactive'}",
+                f"UnitFileState={systemd_state['unit_file_state'] if unit_name.endswith('.timer') else 'static'}",
+            ]
+            if unit_name.endswith(".service"):
+                executable = spec["directive_value"].split(maxsplit=1)[0]
+                properties.append(
+                    f"ExecStart={{ path={executable} ; argv[]={spec['directive_value']} ; ignore_errors=no ; }}"
+                )
+            else:
+                properties.extend([
+                    f"TimersCalendar={{ OnCalendar={spec['directive_value']} ; next_elapse=not-available }}",
+                    f"Unit={auto.SERVICE}",
+                ])
+            return subprocess.CompletedProcess(args, 0, "\\n".join(properties) + "\\n", "")
         return subprocess.CompletedProcess(args, 0, "", "")
 
     try:
@@ -212,10 +259,11 @@ with tempfile.TemporaryDirectory(dir=os.environ.get("OWNERSHIP_TEST_ROOT", str(R
         auto.systemctl = fail_enable
         try:
             auto.configure(True, "weekly")
-        except auto.UpdateError as exc:
-            assert "remains disabled" in str(exc)
+        except SystemdLifecycleError as exc:
+            assert "injected uncertain systemd enable result" in str(exc)
+            assert "compensation confirmed" in str(exc)
         else:
-            raise AssertionError("systemd enable failure was not reported")
+            raise AssertionError("uncertain systemd enable result was not compensated")
         assert auto.read_config()["enabled"] is False
         assert ("disable", "--now", auto.TIMER) in calls
     finally:
