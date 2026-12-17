@@ -133,3 +133,19 @@ Retain and adapt tests for:
 - Every transaction write follows the durability order above.
 - The complete fast/static and integration/filesystem suites pass on the same exact HEAD; migration fixtures also remain green.
 - No production host or runtime resource is modified.
+
+
+## Descriptor-relative GeoIP transaction — integrated acceptance (2026-12-17)
+
+The full GeoIP transaction hardening described in this workstream has been merged into feature/mtproxyl-haproxy-nginx-inspector. At branch HEAD 762ad4eff77e848574586807f0e0071542355ddf, the public apply and recovery entry points use one pinned descriptor context and lock for the complete lifecycle. All former pathname transaction helpers have been removed.
+
+Final acceptance:
+- Push Fast/static + Integration/filesystem: [49945099104](https://github.com/brusvv/server-deployment/actions/runs/49945099104) — both jobs SUCCESS.
+- PR Fast/static + Integration/filesystem: [49935150529](https://github.com/brusvv/server-deployment/actions/runs/49935150529) — both jobs SUCCESS.
+- Migration/API fixtures: [49935150484](https://github.com/brusvv/server-deployment/actions/runs/49935150484) — SUCCESS.
+
+Public entry-point regressions prove descriptor-relative lock, target and journal operations; root/child path substitution; FD cleanup; bounded orphan listing; and fault recovery across journal, replace, file/directory fsync and cleanup boundaries. The test runner includes tests/geoip-provider.py in Fast/static.
+
+GEOIP-01/02 are COMPLETE. The next repository workstream is Client Whitelist all-input planning and lock/lifecycle integration. No GeoIP action, CLI exposure, runtime Resource Directory update, Panel mutation or service reload was introduced. runtime_active remains false.
+
+The trust model assumes other processes under the same effective UID are trusted; pinned directory FDs do not provide isolation against a hostile same-UID process.
