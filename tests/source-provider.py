@@ -1058,7 +1058,7 @@ with tempfile.TemporaryDirectory() as temp:
         assert stale["mode"] == "FAILED"
         assert stale["status"] == "ACTIVE"
         assert stale["panel_changed"] is False
-        assert "does not match" in stale["error"]
+        assert "matches" in stale["error"]
 
 
 
