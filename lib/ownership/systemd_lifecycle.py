@@ -404,7 +404,8 @@ class SystemdUnitLifecycle:
             pre_enable_observations = self._readback(specs, timer_active=False)
             # Persist the independent systemd/file read-back while still
             # PLANNED. ACTIVE is reserved for the post-enable verification.
-            self._save_state(records, "PLANNED", pre_enable_observations)
+            if any(record["lifecycle"] == "PLANNED" for record in records):
+                self._save_state(records, "PLANNED", pre_enable_observations)
             self.fault_hook("after_pre_enable_readback")
             timer = next(spec for spec in specs if spec["name"].endswith(".timer"))
             self._run("enable", "--now", timer["name"])
