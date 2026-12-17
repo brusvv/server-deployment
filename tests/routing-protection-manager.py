@@ -889,7 +889,9 @@ with tempfile.TemporaryDirectory() as temp:
 
 
 # Disable and reconcile are registered lifecycle actions, not separate CLI writers.
-
+with patch.object(
+    lifecycle_actions,
+    "preview_disable",
     return_value={
         "status": "READY",
         "can_disable": True,
