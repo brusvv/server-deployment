@@ -181,7 +181,7 @@ class SystemdUnitLifecycle:
         result = self._run(
             "show", "--no-pager",
             "--property=Id", "--property=LoadState", "--property=FragmentPath",
-            "--property=ActiveState", "--property=UnitFileState", "--property=ExecStart",
+            "--property=ActiveState", "--property=UnitFileState", "--property=ExecStart", "--property=OnCalendar", "--property=Unit",
             spec["name"],
         )
         values: dict[str, str] = {}
@@ -198,7 +198,12 @@ class SystemdUnitLifecycle:
             for token in shlex.split(spec["directive_value"]):
                 if token not in exec_value:
                     raise SystemdLifecycleError(f"systemd ExecStart read-back mismatch for {spec['name']}")
-        elif spec["directive_name"] != "OnCalendar":
+        elif spec["directive_name"] == "OnCalendar":
+            if values.get("OnCalendar") != spec["directive_value"]:
+                raise SystemdLifecycleError(f"systemd OnCalendar read-back mismatch for {spec['name']}")
+            if values.get("Unit") != "server-deployment-routing-sources.service":
+                raise SystemdLifecycleError("routing source timer does not reference its expected service")
+        else:
             raise SystemdLifecycleError("unsupported timer identity directive")
         if require_active and values.get("ActiveState") != "active":
             raise SystemdLifecycleError(f"systemd unit {spec['name']} is not active after activation")
@@ -501,4 +506,38 @@ def open_or_initialize_ownership_store(
             raise SystemdLifecycleError(f"new ownership ledger initialization failed: {exc}") from exc
     else:
         store.load()
+    return store
+
+
+
+def initialize_empty_ownership_store(
+    state_dir: str | os.PathLike[str], *, owner_uid: int = OWNER_UID
+) -> OwnershipLedgerStore:
+    """Explicitly initialize an empty ledger; never replace or repair one."""
+    state_path = Path(state_dir)
+    state_fd = _open_directory(state_path, owner_uid)
+    created = False
+    try:
+        try:
+            info = os.stat("ownership", dir_fd=state_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            os.mkdir("ownership", mode=0o700, dir_fd=state_fd)
+            os.fsync(state_fd)
+            created = True
+        else:
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != owner_uid or stat.S_IMODE(info.st_mode) != 0o700:
+                raise SystemdLifecycleError("ownership ledger directory must be trusted-owner mode 0700")
+    finally:
+        os.close(state_fd)
+    store = OwnershipLedgerStore(state_path / "ownership", _owner_uid=owner_uid)
+    if not created:
+        try:
+            store.load()
+        except LedgerNotFoundError as exc:
+            raise SystemdLifecycleError("ownership directory exists but ledger is missing; refusing implicit reinitialization") from exc
+        raise SystemdLifecycleError("ownership ledger is already initialized")
+    try:
+        store.initialize()
+    except Exception as exc:
+        raise SystemdLifecycleError(f"ownership ledger initialization failed: {exc}") from exc
     return store
