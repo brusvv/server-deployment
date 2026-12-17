@@ -1322,8 +1322,12 @@ def attach_template_sync(result: dict) -> dict:
         sync["candidate_bundle_sha256"] = bundle_sha256
     if artifact_sha256:
         sync["candidate_artifact_sha256"] = artifact_sha256
+        result["candidate_artifact_sha256"] = artifact_sha256
     if sidecar_sha256:
         sync["candidate_sidecar_sha256"] = sidecar_sha256
+        result["candidate_sidecar_sha256"] = sidecar_sha256
+    if bundle_sha256:
+        result["candidate_bundle_sha256"] = bundle_sha256
     result["template_sync"] = sync
     if sync.get("mode") == "FAILED":
         result["source_update_mode"] = source_mode
@@ -1345,6 +1349,16 @@ def attach_template_sync(result: dict) -> dict:
         result["panel_changed"] = sync.get("panel_changed")
     else:
         result["panel_changed"] = bool(sync.get("panel_changed"))
+
+    if result.get("backup") and result.get("candidate_bundle_sha256"):
+        try:
+            _mark_promotion_panel_result(result, sync)
+        except Exception as exc:
+            result["mode"] = "RECOVERY_REQUIRED"
+            result["status"] = "RECOVERY_REQUIRED"
+            result["panel_changed"] = None
+            result["recovery_reference"] = str(result.get("backup"))
+            result["journal_error"] = str(exc)
     return result
 
 
