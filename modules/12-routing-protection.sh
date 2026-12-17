@@ -267,7 +267,7 @@ case "$auto_update_answer" in
     if STATE_DIR="$STATE_ROOT" SD_RU_ZONE_FILE="$ZONE_FILE" python3 "$SD_ROOT/lib/routing/source_auto_update.py" configure --disable; then
       info "$(_sd_msg "Routing source auto-update is disabled. Enable it later from Manage → Routing." "Автоматическое обновление источников выключено. Его можно включить позже через меню управления → Маршрутизация.")"
     else
-      warn "$(_sd_msg "Could not verify scheduler disable. The updater guard remains disabled; inspect ownership recovery before retrying." "Не удалось подтвердить отключение таймера. Защита обновления остаётся выключенной; перед повтором проверь восстановление ownership.")"
+      warn "$(_sd_msg "Could not verify scheduler disable. The updater config guard is disabled; existing units were preserved. Inspect ownership before retrying." "Не удалось подтвердить отключение таймера. Конфигурация обновления выключена; существующие units сохранены. Перед повтором проверь ownership.")"
     fi
     ;;
 esac
