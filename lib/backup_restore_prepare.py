@@ -24,6 +24,7 @@ from backup_restore_inputs import (
     RestoreInputsError,
     create_restore_inputs_directory,
     describe_restore_inputs,
+    open_verified_restore_inputs,
     persist_restore_inputs,
 )
 from backup_restore_snapshot import (
@@ -349,7 +350,7 @@ def prepare_restore_operation(
         )
         if inputs_name != input_metadata["inputs_name"]:
             raise RestorePrepareError("durable input directory name differs from operation identity")
-        _journal(
+        started_event = _journal(
             state_dir, plan, "restore_started",
             snapshot_name, staging_name, root_identities_sha256,
             snapshot_parent_path, snapshot_parent_identity,
@@ -465,6 +466,33 @@ def prepare_restore_operation(
             raise RestorePrepareError(f"{reason}; operation marked RECOVERY_REQUIRED") from exc
 
         try:
+            _assert_private_artifact_directory(
+                snapshot_parent_fd, inputs_name, inputs_root_identity,
+                "durable input",
+            )
+            verified_archive_fd, verified_plan = open_verified_restore_inputs(
+                snapshot_parent_path,
+                snapshot_parent_identity,
+                started_event,
+                operation_id,
+            )
+            try:
+                if verified_plan != plan:
+                    raise RestorePrepareError("durable input plan differs from the in-memory confirmed plan")
+            finally:
+                os.close(verified_archive_fd)
+            final_revalidated = revalidate_restore_plan(
+                archive_fd, roots, plan, plan.get("filesystem_root")
+            )
+            if (
+                not final_revalidated.get("revalidated")
+                or final_revalidated.get("plan_sha256") != plan.get("plan_sha256")
+            ):
+                raise RestorePrepareError("destination state changed during preparation; refusing PREPARED")
+            _assert_private_artifact_directory(
+                snapshot_parent_fd, inputs_name, inputs_root_identity,
+                "durable input",
+            )
             _assert_private_parent(
                 snapshot_parent_fd, "snapshot parent", snapshot_parent_path,
                 snapshot_parent_identity,
