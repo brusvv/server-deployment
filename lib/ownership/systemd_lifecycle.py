@@ -344,7 +344,8 @@ class SystemdUnitLifecycle:
             ) from exc
 
     def activate(
-        self, specs: list[dict[str, Any]], *, persist_enabled: Callable[[], None]
+        self, specs: list[dict[str, Any]], *, persist_enabled: Callable[[], None],
+        _recovery_authorized: bool = False,
     ) -> dict[str, Any]:
         if self.effective_uid() != self.owner_uid:
             raise SystemdLifecycleError("systemd resource lifecycle must run as the trusted owner")
@@ -358,7 +359,7 @@ class SystemdUnitLifecycle:
                 raise SystemdLifecycleError("partial ownership ledger record set; manual recovery required")
             if any(r["lifecycle"] == "RECOVERY_REQUIRED" for r in records):
                 raise SystemdLifecycleError("routing source units require explicit recovery before retry")
-            if any(r["lifecycle"] == "PLANNED" for r in records):
+            if any(r["lifecycle"] == "PLANNED" for r in records) and not _recovery_authorized:
                 self._save_state(records, "RECOVERY_REQUIRED")
                 raise SystemdLifecycleError("an interrupted PLANNED operation was found; run explicit recovery")
             if any(r["lifecycle"] != "ACTIVE" for r in records):
@@ -472,7 +473,9 @@ class SystemdUnitLifecycle:
                 raise SystemdLifecycleError("recorded resource identity no longer matches the recovery plan")
             record["lifecycle"] = "PLANNED"
         self.store.save(document, expected_digest=revision)
-        return self.activate(specs, persist_enabled=persist_enabled)
+        return self.activate(
+            specs, persist_enabled=persist_enabled, _recovery_authorized=True
+        )
 
     def adopt(self, specs: list[dict[str, Any]], *, attestation_id: str, confirmation: str) -> dict[str, Any]:
         """Adopt exact matching fragments only after an exact typed confirmation."""
