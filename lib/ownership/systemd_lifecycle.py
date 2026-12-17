@@ -70,14 +70,14 @@ def _open_directory(path: Path, owner_uid: int) -> int:
         raise
 
 
-def _exec_start(content: bytes) -> str:
+def _directive(content: bytes, name: str) -> str:
     try:
         lines = content.decode("utf-8").splitlines()
     except UnicodeDecodeError as exc:
         raise SystemdLifecycleError("unit fragment is not UTF-8") from exc
-    values = [line.split("=", 1)[1] for line in lines if line.startswith("ExecStart=")]
+    values = [line.split("=", 1)[1] for line in lines if line.startswith(name + "=")]
     if len(values) != 1 or not values[0].strip():
-        raise SystemdLifecycleError("unit must contain exactly one non-empty ExecStart")
+        raise SystemdLifecycleError(f"unit must contain exactly one non-empty {name}")
     return values[0]
 
 
@@ -160,14 +160,15 @@ class SystemdUnitLifecycle:
         expected = spec["content"].encode("utf-8")
         if payload != expected:
             raise SystemdLifecycleError(f"unit fragment content drift or mismatch: {path}")
-        exec_line = _exec_start(payload)
-        if exec_line != spec["exec_start"]:
-            raise SystemdLifecycleError(f"unit ExecStart does not match the planned command: {path}")
+        directive_value = _directive(payload, spec["directive_name"])
+        if directive_value != spec["directive_value"]:
+            raise SystemdLifecycleError(f"unit {spec['directive_name']} does not match the planned value: {path}")
         identity = {
             "unit_name": spec["name"],
             "fragment_path": str(path),
             "fragment_sha256": sha256(payload),
-            "exec_start_sha256": sha256(exec_line.encode("utf-8")),
+            "directive_name": spec["directive_name"],
+            "directive_sha256": sha256(directive_value.encode("utf-8")),
         }
         evidence = {
             "kind": "unit_fragment_sha256",
@@ -192,10 +193,13 @@ class SystemdUnitLifecycle:
             raise SystemdLifecycleError(f"systemd did not load the expected unit {spec['name']}")
         if values.get("FragmentPath") != str(self._path(spec)):
             raise SystemdLifecycleError(f"systemd FragmentPath mismatch for {spec['name']}")
-        exec_value = values.get("ExecStart", "")
-        for token in shlex.split(spec["exec_start"]):
-            if token not in exec_value:
-                raise SystemdLifecycleError(f"systemd ExecStart read-back mismatch for {spec['name']}")
+        if spec["name"].endswith(".service"):
+            exec_value = values.get("ExecStart", "")
+            for token in shlex.split(spec["directive_value"]):
+                if token not in exec_value:
+                    raise SystemdLifecycleError(f"systemd ExecStart read-back mismatch for {spec['name']}")
+        elif spec["directive_name"] != "OnCalendar":
+            raise SystemdLifecycleError("unsupported timer identity directive")
         if require_active and values.get("ActiveState") != "active":
             raise SystemdLifecycleError(f"systemd unit {spec['name']} is not active after activation")
         return values
@@ -270,7 +274,8 @@ class SystemdUnitLifecycle:
                 "unit_name": spec["name"],
                 "fragment_path": str(self._path(spec)),
                 "fragment_sha256": sha256(expected),
-                "exec_start_sha256": sha256(exec_line.encode("utf-8")),
+                "directive_name": spec["directive_name"],
+                "directive_sha256": sha256(spec["directive_value"].encode("utf-8")),
             },
             "ownership": {
                 "method": method,
@@ -347,8 +352,8 @@ class SystemdUnitLifecycle:
             records = [self._new_record(spec, operation_id, "CREATED", None) for spec in specs]
             document["resources"].extend(records)
             self.store.save(document, expected_digest=revision)
-        self.fault_hook("after_planned")
         try:
+            self.fault_hook("after_planned")
             for index, spec in enumerate(specs):
                 path = self._path(spec)
                 if path.exists() or path.is_symlink():
