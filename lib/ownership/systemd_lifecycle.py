@@ -21,7 +21,6 @@ from .schema import OwnershipError
 from .store import (
     LedgerConflictError,
     LedgerNotFoundError,
-    LedgerStoreError,
     OwnershipLedgerStore,
 )
 
@@ -50,7 +49,7 @@ def _stat_identity(value: os.stat_result) -> tuple[int, int, int, int, int]:
 def _open_directory(path: Path, owner_uid: int) -> int:
     if not path.is_absolute() or ".." in path.parts:
         raise SystemdLifecycleError("systemd directory must be an absolute normalized path")
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
     current = os.open("/", flags)
     try:
         for part in path.parts[1:]:
@@ -128,7 +127,7 @@ class SystemdUnitLifecycle:
         parent_fd = _open_directory(self.systemd_dir, self.owner_uid)
         fd = -1
         try:
-            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
             try:
                 fd = os.open(path.name, flags, dir_fd=parent_fd)
             except OSError as exc:
@@ -253,7 +252,7 @@ class SystemdUnitLifecycle:
         temp_name = f".{path.name}.{secrets.token_hex(12)}.tmp"
         fd = -1
         try:
-            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
             fd = os.open(temp_name, flags, 0o600, dir_fd=parent_fd)
             os.fchmod(fd, 0o644)
             payload = spec["content"].encode("utf-8")
@@ -329,6 +328,11 @@ class SystemdUnitLifecycle:
             original = next(item for item in records if item["resource_id"] == record["resource_id"])
             if record["identity"] != original["identity"] or record["ownership"] != original["ownership"]:
                 raise LedgerConflictError("ownership identity or provenance changed during systemd operation")
+            if record["lifecycle"] != original["lifecycle"] and not (
+                lifecycle == "RECOVERY_REQUIRED"
+                and record["lifecycle"] in {"PLANNED", "ACTIVE", "RECOVERY_REQUIRED"}
+            ):
+                raise LedgerConflictError("ownership lifecycle changed during systemd operation")
             record["lifecycle"] = lifecycle
             if observations is not None:
                 match = next(item for item in observations if item["identity"]["unit_name"] == record["identity"]["unit_name"])
@@ -386,6 +390,8 @@ class SystemdUnitLifecycle:
                 path = self._path(spec)
                 if path.exists() or path.is_symlink():
                     self._read_fragment(spec)
+                elif any(r["ownership"]["method"] == "ADOPTED" for r in records):
+                    raise SystemdLifecycleError(f"adopted unit fragment is missing; refusing to recreate an adopted resource: {path}")
                 elif any(r["lifecycle"] == "ACTIVE" for r in records):
                     raise SystemdLifecycleError(f"owned ACTIVE unit fragment is missing; refusing implicit recreation: {path}")
                 else:
@@ -395,7 +401,10 @@ class SystemdUnitLifecycle:
             self.fault_hook("after_daemon_reload")
             # Resolve the units from systemd before enabling the timer. A
             # successful daemon-reload alone is not identity evidence.
-            self._readback(specs, timer_active=False)
+            pre_enable_observations = self._readback(specs, timer_active=False)
+            # Persist the independent systemd/file read-back while still
+            # PLANNED. ACTIVE is reserved for the post-enable verification.
+            self._save_state(records, "PLANNED", pre_enable_observations)
             self.fault_hook("after_pre_enable_readback")
             timer = next(spec for spec in specs if spec["name"].endswith(".timer"))
             self._run("enable", "--now", timer["name"])
@@ -484,9 +493,11 @@ class SystemdUnitLifecycle:
         if self.effective_uid() != self.owner_uid:
             raise SystemdLifecycleError("adoption must run as the trusted owner")
         try:
-            uuid.UUID(attestation_id)
+            parsed_attestation = uuid.UUID(attestation_id)
+            if str(parsed_attestation) != attestation_id:
+                raise ValueError("non-canonical UUID")
         except (ValueError, TypeError) as exc:
-            raise SystemdLifecycleError("adoption attestation must be a UUID") from exc
+            raise SystemdLifecycleError("adoption attestation must be a canonical UUID") from exc
         document, revision = self.store.load()
         if self._find_records(document, specs):
             raise SystemdLifecycleError("a routing source unit already has an ownership record")
