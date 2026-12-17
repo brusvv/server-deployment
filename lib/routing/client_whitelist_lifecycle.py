@@ -840,7 +840,7 @@ def enable_or_update(
     except Exception as exc:
         raise ClientWhitelistLifecycleError(
             "Client Whitelist template plan could not be rebuilt after preview; "
-            "template content changed or became invalid, so no Panel mutation was attempted. "
+            "template content changed after preview or became invalid, so no Panel mutation was attempted. "
             + str(exc)
         ) from exc
     if (
