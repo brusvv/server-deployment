@@ -194,6 +194,17 @@ def _preview_enable(
     selectors_file = selectors_file or client_protection.DEFAULT_SELECTORS_FILE
     sidecar_file = sidecar_file or client_protection.DEFAULT_SIDECAR_FILE
     lifecycle_state_file = lifecycle_state_file or client_whitelist_lifecycle.DEFAULT_STATE_FILE
+    lifecycle_status = client_whitelist_lifecycle.status(lifecycle_state_file).get("status", "UNKNOWN")
+    if lifecycle_status not in {"OFF", "ACTIVE"}:
+        return {
+            "mode": "LIFECYCLE_BLOCKED",
+            "status": "BLOCKED",
+            "error": (
+                f"Client Whitelist lifecycle is {lifecycle_status}; inspect recovery before enabling."
+            ),
+            "panel_changed": False,
+            "firewall_changed": False,
+        }
 
     if formats is None:
         report = client_protection.preview_active_client_protection(
