@@ -177,6 +177,9 @@ def _preview_enable(
     template_api_call_fn: Callable | None = None,
     expected_candidate_artifact_sha256: str | None = None,
     expected_candidate_sidecar_sha256: str | None = None,
+    expected_plan_fingerprint: str | None = None,
+    expected_delivery_fingerprint: str | None = None,
+    expected_lifecycle_state_sha256: str | None = None,
     enforce_current_sources: bool = True,
     **_ignored: Any,
 ) -> dict[str, Any]:
@@ -246,6 +249,30 @@ def _preview_enable(
         Path(lifecycle_state_file).expanduser().absolute(),
         max_bytes=1024 * 1024,
     )
+    if expected_plan_fingerprint is not None and template_plan_sha256 != expected_plan_fingerprint:
+        return {
+            "mode": "STALE_PLAN",
+            "status": "STALE",
+            "error": "Panel template plan changed after the caller's confirmed candidate.",
+            "panel_changed": False,
+            "firewall_changed": False,
+        }
+    if expected_delivery_fingerprint is not None and delivery_fingerprint != expected_delivery_fingerprint:
+        return {
+            "mode": "STALE_DELIVERY",
+            "status": "STALE",
+            "error": "Subscription Settings delivery rules changed after the caller's confirmed candidate.",
+            "panel_changed": False,
+            "firewall_changed": False,
+        }
+    if expected_lifecycle_state_sha256 is not None and lifecycle_fp.sha256 != expected_lifecycle_state_sha256:
+        return {
+            "mode": "STALE_LIFECYCLE",
+            "status": "STALE",
+            "error": "Client Whitelist lifecycle state changed after the caller's confirmed candidate.",
+            "panel_changed": False,
+            "firewall_changed": False,
+        }
     snapshot, snapshot_sha256 = _observe_enable_inputs(
         expanded_list_path,
         sidecar_file=sidecar_file,
@@ -326,10 +353,14 @@ def _apply_enable(
     selectors_file: str | Path | None = None,
     sidecar_file: str | Path | None = None,
     lifecycle_state_file: str | Path | None = None,
+    backup_dir: str | Path | None = None,
     subscription_api_call_fn: Callable | None = None,
     template_api_call_fn: Callable | None = None,
     expected_candidate_artifact_sha256: str | None = None,
     expected_candidate_sidecar_sha256: str | None = None,
+    expected_plan_fingerprint: str | None = None,
+    expected_delivery_fingerprint: str | None = None,
+    expected_lifecycle_state_sha256: str | None = None,
     enforce_current_sources: bool = True,
     before_apply_check: Callable[[], None] | None = None,
     **_ignored: Any,
@@ -358,6 +389,9 @@ def _apply_enable(
         lifecycle_state_file=lifecycle_state_file,
         subscription_api_call_fn=subscription_api_call_fn,
         template_api_call_fn=template_api_call_fn,
+        expected_plan_fingerprint=expected_plan_fingerprint,
+        expected_delivery_fingerprint=expected_delivery_fingerprint,
+        expected_lifecycle_state_sha256=expected_lifecycle_state_sha256,
         expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
         expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
         enforce_current_sources=enforce_current_sources,
