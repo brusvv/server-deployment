@@ -324,14 +324,14 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
                 if not path.is_file():
                     return subprocess.CompletedProcess(args, 0, f"Id={unit}\\nLoadState=not-found\\nFragmentPath=\\n", "")
                 content = path.read_text(encoding="utf-8")
-                common = f"Id={unit}\\nLoadState=loaded\\nFragmentPath={path}\\n"
+                common = f"Id={unit}\\nLoadState=loaded\\nFragmentPath={path}\\nDropInPaths=\\n"
                 if unit.endswith(".timer"):
                     return subprocess.CompletedProcess(
                         args, 0,
                         common
                         + f"ActiveState={'active' if state['active'] else 'inactive'}\\n"
                         + f"UnitFileState={'enabled' if state['active'] else 'disabled'}\\n"
-                        + f"TimersCalendar={{ OnCalendar={self.CALENDAR} ; next_elapse=not-available }}\\nUnit={self.SERVICE}\\nDropInPaths=\\n",
+                        + f"TimersCalendar={{ OnCalendar={self.CALENDAR} ; next_elapse=not-available }}\\nUnit={self.SERVICE}\\n",
                         "",
                     )
                 return subprocess.CompletedProcess(
