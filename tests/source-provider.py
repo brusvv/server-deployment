@@ -229,7 +229,7 @@ with tempfile.TemporaryDirectory(dir=os.environ.get("OWNERSHIP_TEST_ROOT", str(R
             if not systemd_state["loaded"] or not fragment.is_file():
                 return subprocess.CompletedProcess(
                     args, 0,
-                    f"Id={unit_name}\\nLoadState=not-found\\nFragmentPath=\\n",
+                    f"Id={unit_name}\nLoadState=not-found\nFragmentPath=\n",
                     "",
                 )
             properties = [
@@ -251,7 +251,7 @@ with tempfile.TemporaryDirectory(dir=os.environ.get("OWNERSHIP_TEST_ROOT", str(R
                     f"TimersCalendar={{ OnCalendar={spec['directive_value']} ; next_elapse=not-available }}",
                     f"Unit={auto.SERVICE}",
                 ])
-            return subprocess.CompletedProcess(args, 0, "\\n".join(properties) + "\\n", "")
+            return subprocess.CompletedProcess(args, 0, "\n".join(properties) + "\n", "")
         return subprocess.CompletedProcess(args, 0, "", "")
 
     try:
