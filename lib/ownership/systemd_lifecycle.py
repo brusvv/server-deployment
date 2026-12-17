@@ -209,6 +209,22 @@ class SystemdUnitLifecycle:
             raise SystemdLifecycleError(f"systemd unit {spec['name']} is not active after activation")
         return values
 
+    def _ensure_not_loaded_elsewhere(self, specs: list[dict[str, Any]]) -> None:
+        for spec in specs:
+            result = self._run(
+                "show", "--no-pager", "--property=Id", "--property=LoadState",
+                "--property=FragmentPath", spec["name"], check=False,
+            )
+            values = dict(line.split("=", 1) for line in (getattr(result, "stdout", "") or "").splitlines() if "=" in line)
+            load_state = values.get("LoadState", "unknown")
+            fragment = values.get("FragmentPath", "")
+            if load_state not in {"not-found", "error"}:
+                raise SystemdLifecycleError(
+                    f"systemd already resolves {spec['name']} from {fragment or 'an unknown fragment'}; explicit adoption is required"
+                )
+            if getattr(result, "returncode", 1) not in {0, 1}:
+                raise SystemdLifecycleError(f"could not establish that {spec['name']} is absent from systemd")
+
     def _readback(self, specs: list[dict[str, Any]], *, timer_active: bool) -> list[dict[str, Any]]:
         observations = []
         for spec in specs:
@@ -310,6 +326,9 @@ class SystemdUnitLifecycle:
         if len(found) != len(ids):
             raise LedgerConflictError("ownership records changed while systemd lifecycle was running")
         for record in found:
+            original = next(item for item in records if item["resource_id"] == record["resource_id"])
+            if record["identity"] != original["identity"] or record["ownership"] != original["ownership"]:
+                raise LedgerConflictError("ownership identity or provenance changed during systemd operation")
             record["lifecycle"] = lifecycle
             if observations is not None:
                 match = next(item for item in observations if item["identity"]["unit_name"] == record["identity"]["unit_name"])
@@ -347,7 +366,8 @@ class SystemdUnitLifecycle:
                 if record["identity"] != expected["identity"]:
                     raise SystemdLifecycleError(f"ownership identity does not match expected unit {spec['name']}")
         else:
-            # Existing files are never silently taken over.
+            # Existing files or vendor units are never silently taken over.
+            self._ensure_not_loaded_elsewhere(specs)
             for spec in specs:
                 path = self._path(spec)
                 if path.exists() or path.is_symlink():
@@ -420,8 +440,10 @@ class SystemdUnitLifecycle:
                 raise
             raise SystemdLifecycleError(f"timer disable result is uncertain: {exc}") from exc
 
-    def adopt(self, specs: list[dict[str, Any]], *, attestation_id: str) -> dict[str, Any]:
-        """Adopt only exact matching existing fragments after external typed confirmation."""
+    def adopt(self, specs: list[dict[str, Any]], *, attestation_id: str, confirmation: str) -> dict[str, Any]:
+        """Adopt exact matching fragments only after an exact typed confirmation."""
+        if confirmation != "ADOPT server-deployment-routing-sources.timer":
+            raise SystemdLifecycleError("typed adoption confirmation did not match the pilot resource")
         if self.effective_uid() != self.owner_uid:
             raise SystemdLifecycleError("adoption must run as the trusted owner")
         try:
