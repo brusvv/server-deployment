@@ -734,3 +734,34 @@ The home menu remains the legacy nine-choice arrangement (Backups, Diagnostics, 
 - GeoIP provider/cache is not an action, menu row or dispatcher route. It remains a separate backend with `runtime_active: false`; its descriptor-relative filesystem helpers are not yet integrated into the active GeoIP apply/recovery lifecycle.
 
 Exact-HEAD CI: Push [49711150721](https://github.com/brusvv/server-deployment/actions/runs/49711150721), PR [49711155857](https://github.com/brusvv/server-deployment/actions/runs/49711155857) and Migration/API fixtures [49711155881](https://github.com/brusvv/server-deployment/actions/runs/49711155881) all **PASS** for source/test HEAD `2ca41cc3addb35bbd9dc5502fbb79154839df163`. This remains repository CI evidence, not live VPS acceptance.
+
+
+## Current UI/action inventory — exact branch HEAD 762ad4eff77e848574586807f0e0071542355ddf (2026-12-17)
+
+The GeoIP descriptor-relative transaction work changes no management registry or menu callsites. Current metrics remain:
+
+| Measure | Current |
+|---|---:|
+| Registered actions | 30 |
+| Read-only / mutating registered actions | 25 / 5 |
+| Unique dispatcher cases | 30 |
+| Menu rows / unique action IDs | 60 / 56 |
+| Shared-dispatcher / legacy-direct rows | 32 / 28 |
+| Read-only / mutating / destructive menu rows | 24 / 35 / 1 |
+| Mutating rows through dispatcher | 8 / 35 |
+| Mutating legacy-direct rows | 27 / 35 |
+| Destructive legacy-direct rows | 1 |
+| Unique CLI action IDs | 25 |
+| Mutating CLI IDs | 0 |
+
+All 24 read-only rows use the dispatcher. Five registered mutating actions remain TUI-only. The eight migrated menu callsites represent five mutating action IDs.
+
+### GeoIP backend is not a management action
+
+GeoIP now has a completed descriptor-relative private cache transaction and crash-recovery path, but no action registry entry, menu option or CLI route. It remains runtime_active=false; its private cache is not the active Xray Resource Directory. Do not count it as a new UI migration.
+
+### Current boundaries
+
+The target task-oriented navigation remains design-only. The legacy home menu is still implemented. Registry metadata, dispatcher cases, CLI parser and TUI screen handlers remain separate handwritten/runtime structures. The menu catalog is not a complete navigation graph or inventory of every subprocess/state probe. The remaining 27 mutating and one destructive callsites remain direct. Component uninstall and restore remain fail-closed.
+
+Exact source/test HEAD and CI are recorded in the current branch checkpoint.
