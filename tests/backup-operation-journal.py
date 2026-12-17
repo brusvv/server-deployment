@@ -161,6 +161,139 @@ def main() -> None:
         assert "ambiguous=1" in result.stdout, result.stdout
         assert archive3.read_bytes() == b"do not delete", "ambiguous published archive was deleted"
 
+        # Per-resource journal records bind the before object, its parent,
+        # expected replacement inode, independent read-back and rollback peer.
+        resource_op = "f" * 32
+        append_restore(state, resource_op, "restore_started")
+        append_restore(
+            state, resource_op, "restore_snapshot",
+            snapshot_sha256="1" * 64,
+            snapshot_manifest_file_sha256="2" * 64,
+            resource_count=1,
+            total_file_bytes=128,
+        )
+        append_restore(
+            state, resource_op, "restore_stage",
+            staged_manifest_sha256="c" * 64,
+            file_count=1,
+            total_file_bytes=96,
+        )
+        append_restore(state, resource_op, "restore_phase", phase="PREPARED")
+        append_restore(state, resource_op, "restore_phase", phase="APPLYING")
+
+        before_identity = {
+            "device": 1, "inode": 20, "mode": 0o640,
+            "uid": os.geteuid(), "gid": os.getegid(),
+            "nlink": 1, "size": 12, "mtime_ns": 100, "ctime_ns": 200,
+        }
+        parent_identity = {
+            "device": 1, "inode": 21, "mode": 0o755,
+            "uid": os.geteuid(), "gid": os.getegid(),
+            "nlink": 2, "size": 4096, "mtime_ns": 101, "ctime_ns": 201,
+        }
+        expected_identity = {
+            "device": 1, "inode": 22, "mode": 0o640,
+            "uid": os.geteuid(), "gid": os.getegid(),
+            "nlink": 1, "size": 14, "mtime_ns": 102, "ctime_ns": 202,
+        }
+        before_after_rename = dict(before_identity, ctime_ns=203)
+        expected_after_rename = dict(expected_identity, ctime_ns=204)
+        snapshot_blob = "resource-000000.blob"
+        temporary_name = f".sd-restore-{resource_op}-r000000.swap"
+        common_resource = {
+            "resource_index": 0,
+            "resource_path": "opt/app/settings.yml",
+            "resource_type": "file",
+            "before_state": "present",
+            "before_sha256": "3" * 64,
+            "after_sha256": "4" * 64,
+            "snapshot_blob": snapshot_blob,
+            "before_identity": before_identity,
+            "parent_identity": parent_identity,
+            "expected_size": 14,
+            "temporary_name": temporary_name,
+        }
+        append_restore(
+            state, resource_op, "restore_resource",
+            **common_resource,
+            step="apply_intent", action="apply",
+            expected_identity=None, observed_identity=None, counterpart_identity=None,
+            classification="intent",
+        )
+        append_restore(
+            state, resource_op, "restore_resource",
+            **common_resource,
+            step="apply_ready", action="apply",
+            expected_identity=expected_identity, observed_identity=None, counterpart_identity=None,
+            classification="ready",
+        )
+        append_restore(
+            state, resource_op, "restore_resource",
+            **common_resource,
+            step="applied", action="apply",
+            expected_identity=expected_identity,
+            observed_identity=expected_after_rename,
+            counterpart_identity=before_after_rename,
+            classification="applied",
+        )
+        progress = inspect_restore_operations(state)[resource_op]
+        assert progress["resource_steps"][0] == "applied"
+        assert progress["resource_progress"][0]["expected_identity"] == expected_identity
+        assert progress["resource_progress"][0]["observed_identity"] == expected_after_rename
+
+        # Recovery observations do not erase the last durable operation step.
+        append_restore(
+            state, resource_op, "restore_resource",
+            **common_resource,
+            step="recovery_observed", action="recovery",
+            expected_identity=expected_identity,
+            observed_identity=expected_after_rename,
+            counterpart_identity=before_after_rename,
+            classification="applied",
+        )
+        progress = inspect_restore_operations(state)[resource_op]
+        assert progress["resource_steps"][0] == "applied"
+        assert progress["resource_observations"][0][-1]["classification"] == "applied"
+
+        append_restore(
+            state, resource_op, "restore_resource",
+            **common_resource,
+            step="rollback_intent", action="rollback",
+            expected_identity=expected_identity,
+            observed_identity=expected_after_rename,
+            counterpart_identity=before_after_rename,
+            classification="intent",
+        )
+        append_restore(
+            state, resource_op, "restore_resource",
+            **common_resource,
+            step="rolled_back", action="rollback",
+            expected_identity=expected_identity,
+            observed_identity=before_after_rename,
+            counterpart_identity=expected_after_rename,
+            classification="rolled_back",
+        )
+        progress = inspect_restore_operations(state)[resource_op]
+        assert progress["resource_steps"][0] == "rolled_back"
+        assert progress["resource_progress"][0]["observed_identity"] == before_after_rename
+
+        # An immutable after digest cannot be silently changed by a later event.
+        try:
+            changed_resource = dict(common_resource, after_sha256="5" * 64)
+            append_restore(
+                state, resource_op, "restore_resource",
+                **changed_resource,
+                step="recovery_observed", action="recovery",
+                expected_identity=expected_identity,
+                observed_identity=before_after_rename,
+                counterpart_identity=expected_after_rename,
+                classification="rolled_back",
+            )
+        except JournalError:
+            pass
+        else:
+            raise AssertionError("Restore resource journal accepted a changed immutable after digest")
+
         # Restore operations share the JSONL journal but are not Backup
         # publication records. Backup reconcile must preserve both pending
         # Restore artifacts and return a non-zero quiescence status.

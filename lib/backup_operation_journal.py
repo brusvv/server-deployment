@@ -18,7 +18,20 @@ from typing import Any
 EVENTS = {"started", "staging", "staged", "published", "verified", "failed", "interrupted", "ambiguous"}
 RESTORE_EVENTS = {"restore_started", "restore_snapshot", "restore_stage", "restore_phase", "restore_resource"}
 RESTORE_PHASES = {"PREPARED", "APPLYING", "COMMITTED", "ROLLED_BACK", "RECOVERY_REQUIRED"}
-RESTORE_RESOURCE_STEPS = {"apply_intent", "applied", "rollback_intent", "rolled_back", "recovery_required"}
+RESTORE_RESOURCE_STEPS = {
+    "apply_intent", "apply_ready", "applied", "rollback_intent",
+    "rolled_back", "recovery_required", "recovery_observed",
+}
+RESTORE_RESOURCE_IDENTITY_FIELDS = (
+    "device", "inode", "mode", "uid", "gid", "nlink", "size",
+    "mtime_ns", "ctime_ns",
+)
+RESTORE_RESOURCE_CLASSIFICATIONS = {
+    "intent", "ready", "applied", "rolled_back", "not_applied",
+    "prepared", "conflict", "unknown", "absent_unchanged",
+    "external_change", "missing_expected_temp", "partial",
+    "recovery_required", "unchanged",
+}
 RESTORE_TERMINAL_PHASES = {"COMMITTED", "ROLLED_BACK"}
 TERMINAL = {"verified", "failed", "interrupted", "ambiguous"}
 OP_RE = re.compile(r"^[0-9a-f]{32}$")
@@ -206,6 +219,31 @@ def _validate_restore_directory_identity(
         raise JournalError(f"restore journal record {record_number} has an unsafe {label} identity")
 
 
+def _validate_resource_identity(
+    identity: Any,
+    label: str,
+    record_number: int | str,
+    *,
+    optional: bool = False,
+) -> None:
+    if identity is None and optional:
+        return
+    if not isinstance(identity, dict) or set(identity) != set(RESTORE_RESOURCE_IDENTITY_FIELDS):
+        raise JournalError(f"Restore resource record {record_number} has invalid {label}")
+    for field in RESTORE_RESOURCE_IDENTITY_FIELDS:
+        value = identity.get(field)
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise JournalError(
+                f"Restore resource record {record_number} has invalid {label}.{field}"
+            )
+    if identity["inode"] == 0 or identity["nlink"] == 0 or identity["mode"] > 0o7777:
+        raise JournalError(f"Restore resource record {record_number} has unsafe {label}")
+
+
+def _resource_temp_name(operation_id: str, resource_index: int) -> str:
+    return f".sd-restore-{operation_id}-r{resource_index:06d}.swap"
+
+
 def _validate_restore_record(item: dict[str, Any], number: int | str) -> None:
     op = item.get("operation_id")
     if item.get("operation_type") != "restore":
@@ -303,7 +341,8 @@ def _validate_restore_record(item: dict[str, Any], number: int | str) -> None:
             raise JournalError(f"restore resource record {number} has an unsafe resource_path")
         if item.get("resource_type") not in ("file", "dir"):
             raise JournalError(f"restore resource record {number} has an invalid resource_type")
-        if item.get("step") not in RESTORE_RESOURCE_STEPS:
+        step = item.get("step")
+        if step not in RESTORE_RESOURCE_STEPS:
             raise JournalError(f"restore resource record {number} has an invalid step")
         if item.get("before_state") not in ("present", "absent", "absent-parent"):
             raise JournalError(f"restore resource record {number} has an invalid before_state")
@@ -319,6 +358,101 @@ def _validate_restore_record(item: dict[str, Any], number: int | str) -> None:
         if item.get("before_state") == "present" and item.get("resource_type") == "file":
             if before_sha is None or blob is None:
                 raise JournalError(f"restore resource record {number} lacks its before digest or snapshot blob")
+
+        # Every new per-resource record must carry the immutable pre-state and
+        # parent binding, the expected content, its operation-owned swap name,
+        # and a classification of what was actually observed.
+        required = {
+            "action", "before_identity", "parent_identity", "expected_identity",
+            "observed_identity", "counterpart_identity", "expected_size",
+            "temporary_name", "classification",
+        }
+        missing = required - set(item)
+        if missing:
+            raise JournalError(
+                f"Restore resource record {number} lacks transaction evidence: {sorted(missing)}"
+            )
+        action = item.get("action")
+        expected_action = {
+            "apply_intent": "apply", "apply_ready": "apply", "applied": "apply",
+            "rollback_intent": "rollback", "rolled_back": "rollback",
+            "recovery_required": "recovery", "recovery_observed": "recovery",
+        }[step]
+        if action != expected_action:
+            raise JournalError(f"Restore resource record {number} has an action inconsistent with step {step}")
+        _validate_resource_identity(
+            item.get("before_identity"), "before_identity", number,
+            optional=item.get("before_state") != "present",
+        )
+        _validate_resource_identity(item.get("parent_identity"), "parent_identity", number)
+        _validate_resource_identity(
+            item.get("expected_identity"), "expected_identity", number, optional=True
+        )
+        _validate_resource_identity(
+            item.get("observed_identity"), "observed_identity", number, optional=True
+        )
+        _validate_resource_identity(
+            item.get("counterpart_identity"), "counterpart_identity", number, optional=True
+        )
+        expected_size = item.get("expected_size")
+        if not isinstance(expected_size, int) or isinstance(expected_size, bool) or expected_size < 0:
+            raise JournalError(f"Restore resource record {number} has an invalid expected_size")
+        if item.get("resource_type") == "file" and after_sha is None:
+            raise JournalError(f"Restore file resource record {number} lacks its expected after_sha256")
+        if item.get("resource_type") == "dir" and (expected_size != 0 or after_sha is not None):
+            raise JournalError(f"Restore directory resource record {number} has invalid file publication metadata")
+        temporary_name = item.get("temporary_name")
+        if item.get("resource_type") == "file":
+            if temporary_name != _resource_temp_name(op, index):
+                raise JournalError(f"Restore resource record {number} has an unsafe operation temp name")
+        elif temporary_name is not None:
+            raise JournalError(f"Restore directory resource record {number} must not declare a swap file")
+        classification = item.get("classification")
+        if classification not in RESTORE_RESOURCE_CLASSIFICATIONS:
+            raise JournalError(f"Restore resource record {number} has an unknown classification")
+        if step == "apply_intent":
+            if (
+                classification != "intent"
+                or item.get("expected_identity") is not None
+                or item.get("observed_identity") is not None
+                or item.get("counterpart_identity") is not None
+                or item.get("before_state") != "present"
+                or item.get("resource_type") != "file"
+            ):
+                raise JournalError(f"Restore apply intent record {number} is incomplete or not safely publishable")
+        elif step == "apply_ready":
+            if classification != "ready" or item.get("expected_identity") is None:
+                raise JournalError(f"Restore apply-ready record {number} lacks the prepared target identity")
+        elif step == "applied":
+            if (
+                classification != "applied"
+                or item.get("expected_identity") is None
+                or item.get("observed_identity") is None
+                or item.get("counterpart_identity") is None
+            ):
+                raise JournalError(f"Restore applied record {number} lacks independent read-back identities")
+        elif step == "rollback_intent":
+            if (
+                classification != "intent"
+                or item.get("expected_identity") is None
+                or item.get("observed_identity") is None
+                or item.get("counterpart_identity") is None
+            ):
+                raise JournalError(f"Restore rollback intent record {number} lacks current-state identities")
+        elif step == "rolled_back":
+            if (
+                classification != "rolled_back"
+                or item.get("expected_identity") is None
+                or item.get("observed_identity") is None
+                or item.get("counterpart_identity") is None
+            ):
+                raise JournalError(f"Restore rolled-back record {number} lacks independent read-back identities")
+        elif step == "recovery_observed":
+            if item.get("action") != "recovery":
+                raise JournalError(f"Restore recovery observation {number} has invalid action")
+        elif step == "recovery_required":
+            if classification != "recovery_required":
+                raise JournalError(f"Restore recovery-required record {number} has invalid classification")
         return
     raise JournalError(f"restore journal record {number} has an unknown event")
 
@@ -358,6 +492,9 @@ def _restore_operation_states(records: list[dict[str, Any]]) -> dict[str, dict[s
         terminal = False
         resource_steps: dict[int, str] = {}
         resource_identity: dict[int, tuple[Any, ...]] = {}
+        resource_expected_identity: dict[int, dict[str, Any]] = {}
+        resource_progress: dict[int, dict[str, Any]] = {}
+        resource_observations: dict[int, list[dict[str, Any]]] = {}
 
         for index, item in enumerate(events):
             for key, value in identity.items():
@@ -426,23 +563,38 @@ def _restore_operation_states(records: list[dict[str, Any]]) -> dict[str, dict[s
                     item["resource_path"], item["resource_type"],
                     item["before_state"], item.get("before_sha256"),
                     item.get("snapshot_blob"), item.get("after_sha256"),
+                    item.get("expected_size"), item.get("before_identity"),
+                    item.get("parent_identity"), item.get("temporary_name"),
                 )
                 previous_identity = resource_identity.get(resource_index)
-                if previous_identity is not None and previous_identity[:5] != immutable[:5]:
+                if previous_identity is not None and previous_identity != immutable:
                     raise JournalError(
-                        f"Restore operation {operation_id} changed the plan for resource {resource_index}"
+                        f"Restore operation {operation_id} changed immutable pre-state or target plan for resource {resource_index}"
                     )
                 resource_identity[resource_index] = immutable
                 step = item["step"]
                 previous_step = resource_steps.get(resource_index)
+                if step == "recovery_observed":
+                    resource_observations.setdefault(resource_index, []).append({
+                        "classification": item["classification"],
+                        "observed_identity": item.get("observed_identity"),
+                        "counterpart_identity": item.get("counterpart_identity"),
+                        "timestamp": item.get("timestamp"),
+                    })
+                    resource_progress.setdefault(resource_index, {})["last_observation"] = (
+                        resource_observations[resource_index][-1]
+                    )
+                    continue
+
                 allowed_steps = {
                     None: {"apply_intent", "recovery_required"},
-                    "apply_intent": {"applied", "recovery_required"},
+                    "apply_intent": {"apply_ready", "recovery_required"},
+                    "apply_ready": {"applied", "recovery_required"},
                     "applied": {"rollback_intent", "recovery_required"},
                     "rollback_intent": {"rolled_back", "recovery_required"},
                     "rolled_back": set(),
                     "recovery_required": {
-                        "apply_intent", "applied", "rollback_intent",
+                        "apply_intent", "apply_ready", "applied", "rollback_intent",
                         "rolled_back", "recovery_required",
                     },
                 }
@@ -450,7 +602,33 @@ def _restore_operation_states(records: list[dict[str, Any]]) -> dict[str, dict[s
                     raise JournalError(
                         f"Restore operation {operation_id} has invalid resource step {previous_step} -> {step}"
                     )
+                candidate_expected = item.get("expected_identity")
+                if candidate_expected is not None:
+                    previous_expected = resource_expected_identity.get(resource_index)
+                    if previous_expected is not None and previous_expected != candidate_expected:
+                        raise JournalError(
+                            f"Restore operation {operation_id} changed expected publication identity for resource {resource_index}"
+                        )
+                    resource_expected_identity[resource_index] = candidate_expected
                 resource_steps[resource_index] = step
+                resource_progress[resource_index] = {
+                    "step": step,
+                    "action": item["action"],
+                    "classification": item["classification"],
+                    "resource_path": item["resource_path"],
+                    "resource_type": item["resource_type"],
+                    "before_state": item["before_state"],
+                    "before_identity": item.get("before_identity"),
+                    "parent_identity": item.get("parent_identity"),
+                    "expected_identity": candidate_expected or resource_expected_identity.get(resource_index),
+                    "observed_identity": item.get("observed_identity"),
+                    "counterpart_identity": item.get("counterpart_identity"),
+                    "temporary_name": item.get("temporary_name"),
+                    "expected_size": item.get("expected_size"),
+                    "before_sha256": item.get("before_sha256"),
+                    "after_sha256": item.get("after_sha256"),
+                    "snapshot_blob": item.get("snapshot_blob"),
+                }
                 continue
             raise JournalError(f"Restore operation {operation_id} has an unknown event")
 
@@ -463,6 +641,8 @@ def _restore_operation_states(records: list[dict[str, Any]]) -> dict[str, dict[s
             "staging_root_identity": staging_root_identity,
             "terminal": terminal,
             "resource_steps": resource_steps,
+            "resource_progress": resource_progress,
+            "resource_observations": resource_observations,
             "input_bundle": (
                 {
                     "name": events[0].get("inputs_name"),
@@ -615,6 +795,9 @@ def append_restore_event(
         "restore_resource": {
             "resource_index", "resource_path", "resource_type", "step",
             "before_state", "before_sha256", "after_sha256", "snapshot_blob",
+            "action", "before_identity", "parent_identity", "expected_identity",
+            "observed_identity", "counterpart_identity", "expected_size",
+            "temporary_name", "classification",
         },
     }
     unexpected = set(details) - allowed_details[event]
