@@ -564,10 +564,20 @@ class SystemdUnitLifecycle:
                 raise SystemdLifecycleError("timer ActiveState is not inactive")
             if properties.get("UnitFileState") != "disabled":
                 raise SystemdLifecycleError("timer UnitFileState is not disabled")
+        except Exception as exc:
+            failures.append(f"timer state read-back: {exc}")
+
+        # Configuration verification is independent: a failed systemd query
+        # must not suppress the attempt to establish the persisted config state.
+        try:
             if verify_disabled is None or verify_disabled() is not True:
                 raise SystemdLifecycleError("independent config read-back did not confirm enabled=false")
             config_verified = True
             self.fault_hook("after_compensation_config_readback")
+        except Exception as exc:
+            failures.append(f"disabled-config read-back: {exc}")
+
+        try:
             observations = self._readback(specs, timer_active=False)
             self._assert_stable_evidence(
                 records, observations,
@@ -584,7 +594,7 @@ class SystemdUnitLifecycle:
                 raise SystemdLifecycleError("timer enablement changed during compensation read-back")
             self.fault_hook("after_compensation_readback")
         except Exception as exc:
-            failures.append(f"independent compensation read-back: {exc}")
+            failures.append(f"fragment/systemd identity read-back: {exc}")
         try:
             self._save_state(records, "RECOVERY_REQUIRED", observations)
             self.fault_hook("after_compensation_recovery_commit")
@@ -703,7 +713,7 @@ class SystemdUnitLifecycle:
                     "operation_id": records[0]["ownership"]["operation_id"],
                     "resources": [r["identity"]["unit_name"] for r in records]}
         except Exception as exc:
-            if timer_enable_attempted or enabled_config_attempted or enabled_config_published:
+            if enabled_config_attempted or enabled_config_published:
                 compensated, detail = self._compensate_activation(
                     specs, records, persist_disabled=persist_disabled,
                     verify_disabled=verify_disabled,

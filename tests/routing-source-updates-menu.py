@@ -35,9 +35,7 @@ manage_source_updates_menu
         pid, fd = pty.fork()
         if pid == 0:
             os.execvp("bash", ["bash", "-c", script, "bash", str(ROOT), str(calls), state])
-        os.write(fd, (choice + "
-0
-").encode())
+        os.write(fd, (choice + "\n0\n").encode())
         output = bytearray()
         deadline = time.time() + 5
         status = None

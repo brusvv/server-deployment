@@ -614,12 +614,17 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
                 if stage == "after_config_persisted":
                     raise RuntimeError("primary publication failure")
             lifecycle.fault_hook = fail
+            config_checks = []
+            def verify_disabled():
+                config_checks.append(True)
+                return state["config_enabled"] is False
             with self.assertRaisesRegex(SystemdLifecycleError, "compensation is incomplete"):
                 lifecycle.activate(
                     specs, persist_enabled=lambda: state.update(config_enabled=True),
                     persist_disabled=lambda: state.update(config_enabled=False),
-                    verify_disabled=lambda: state["config_enabled"] is False,
+                    verify_disabled=verify_disabled,
                 )
+            self.assertTrue(config_checks)
             self.assertTrue(state["active"])
             self.assertFalse(state["config_enabled"])
             self.assertEqual({r["lifecycle"] for r in store.load()[0]["resources"]}, {"RECOVERY_REQUIRED"})
@@ -667,6 +672,8 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
                     def verify_disabled():
                         return config_path.read_text(encoding="utf-8") == "enabled=false"
                     def crash(current, expected=stage):
+                        if current == "after_config_persisted" and expected != "after_config_persisted":
+                            raise RuntimeError("force compensating path")
                         if current == expected:
                             os._exit(79)
                     lifecycle.fault_hook = crash
