@@ -670,7 +670,9 @@ def main(argv: list[str] | None = None) -> int:
             raise ClientProtectionError(_operator_text(f"{args.action} requires an interactive TTY.", f"{args.action} требует интерактивного терминала."))
 
         if args.action == "disable":
-            preview = lifecycle.preview_disable(
+            preview = client_whitelist_actions_module.dispatch(
+                "routing.clientwhitelist.disable",
+                "preview",
                 client_whitelist_state_file=args.client_whitelist_state,
                 sidecar_file=args.sidecar_file,
                 state_file=lifecycle_state,
@@ -686,9 +688,12 @@ def main(argv: list[str] | None = None) -> int:
             if input(_operator_text("Type DISABLE to continue: ", "Введи DISABLE, чтобы продолжить: ")).strip() != "DISABLE":
                 print(_operator_text("Cancelled; no Panel template was changed.", "Отменено; шаблоны Panel не изменены."))
                 return 10
-            result = lifecycle.disable(
+            result = client_whitelist_actions_module.dispatch(
+                "routing.clientwhitelist.disable",
+                "apply",
                 confirmed=True,
-                expected_state_sha256=preview["state_sha256"],
+                action_plan=preview["action_plan"],
+                expected_plan_sha256=preview["plan_sha256"],
                 client_whitelist_state_file=args.client_whitelist_state,
                 sidecar_file=args.sidecar_file,
                 backup_dir=args.backup_dir,
