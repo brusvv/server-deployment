@@ -162,11 +162,11 @@ The lifecycle is:
 5. Enable the timer, persist the enabled scheduler config, then read back the active/enabled timer and exact unit identities again.
 6. Only after all checks pass are both records committed as `ACTIVE`.
 
-The `scheduled-run` entrypoint also performs a read-only ownership gate before beginning a scheduled refresh: both ledger records must be `ACTIVE`, both unit identities must match the current expected fragments, and systemd must report the timer active/enabled. A manual `run-now` remains a separate operator action.
+The `scheduled-run` entrypoint also performs a read-only ownership gate before beginning a scheduled refresh: both ledger records must be `ACTIVE`, both unit identities must match the current expected fragments, systemd must report the timer active/enabled, and no systemd drop-ins may alter the units. A manual `run-now` remains a separate operator action.
 
 Any exception after the plan is persisted attempts to move both records to `RECOVERY_REQUIRED`. A process interruption that leaves `PLANNED` is detected on the next ordinary activation and requires explicit recovery. A private operation lock serializes the full lifecycle; the ledger lock separately serializes CAS writes.
 
-Resource files are checked through no-follow directory/file descriptors, regular-file type, trusted owner, exact mode 0644, single-link count, bounded size, stable metadata, exact fragment bytes and exact unit-specific directive. The timer identity uses `OnCalendar`; the service identity uses `ExecStart`. The typed directive form extends schema v1 for timer support while the validator continues accepting the prior ExecStart-only service shape for backward compatibility.
+Resource files are checked through no-follow directory/file descriptors, regular-file type, trusted owner, exact mode 0644, single-link count, bounded size, stable metadata, exact fragment bytes and exact unit-specific directive. The timer identity uses `OnCalendar`; the service identity uses `ExecStart`. Systemd `DropInPaths` must be empty and the loaded `TimersCalendar` property must contain exactly the expected single calendar expression. This prevents a drop-in from silently changing the command or schedule while the base fragment remains unchanged. The typed directive form extends schema v1 for timer support while the validator continues accepting the prior ExecStart-only service shape for backward compatibility.
 
 ### Explicit adoption and recovery
 
@@ -174,7 +174,8 @@ Resource files are checked through no-follow directory/file descriptors, regular
 - If the units already exist, an operator must first explicitly initialize an empty ledger with `initialize-ownership-ledger`, then run `adopt-existing-units`. Adoption requires the exact typed confirmation `ADOPT server-deployment-routing-sources.timer`, exact expected fragments, owner/mode/link checks and independent systemd read-back. It writes `ADOPTED` provenance with a distinct attestation UUID. Discovery never adopts.
 - Interrupted activation recovery is exposed as `recover-existing-units --enable` and requires `RECOVER server-deployment-routing-sources.timer ENABLE`.
 - Interrupted disable recovery is separately exposed as `recover-existing-units --disable` and requires `RECOVER server-deployment-routing-sources.timer DISABLE`.
-- Disable leaves the unit files in place. No unit removal, uninstall or automatic resource cleanup is implemented.
+- Disable leaves the unit files in place. The ledger remains `ACTIVE` because ownership and resource identity remain valid; scheduler runtime state is reported separately as `DISABLED`.
+- Changing daily/weekly cadence for an already-owned timer is rejected rather than rewriting the unit outside a dedicated update transaction. No unit removal, uninstall or automatic resource cleanup is implemented.
 
 ### Current implementation status
 
