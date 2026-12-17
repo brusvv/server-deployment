@@ -664,12 +664,40 @@ with contextlib.redirect_stderr(io.StringIO()):
         raise AssertionError("Protection manager unexpectedly exposed an apply action")
 
 
+# The candidate CLI alias resolves to the same registered action. The
+# dispatcher validates a typed immutable plan before it accepts confirmation.
+from routing import client_whitelist_actions as whitelist_actions  # noqa: E402
+
+def registered_test_plan():
+    return pm.ActionPlan.build(
+        "routing.clientwhitelist.apply",
+        targets=(
+            pm.PlanTarget("client_whitelist.artifact_pair", "managed", "c" * 64),
+            pm.PlanTarget("remnawave.subscription_templates", "managed", "d" * 64),
+        ),
+        preconditions=("candidate fingerprint: " + "b" * 64,),
+        expected_effects=("publish exact candidate artifact pair", "sync confirmed Panel plan"),
+        confirmation_required=True,
+        operation_id="a" * 32,
+    ).to_dict()
+
+assert whitelist_actions.resolve_action("client-update").action_id == "routing.clientwhitelist.apply"
+assert whitelist_actions.resolve_action("routing.client_whitelist.update").action_id == "routing.clientwhitelist.apply"
+try:
+    whitelist_actions.resolve_action("routing.client-whitelist.unknown")
+except whitelist_actions.ClientWhitelistDispatchError:
+    pass
+else:
+    raise AssertionError("unregistered Client Whitelist action was accepted")
+
+
 # The legacy client-update backend entrypoint is now preview-first and fail-closed.
 candidate_preview = {
     "mode": "READ_ONLY_CLIENT_WHITELIST_CANDIDATE",
     "status": "READY",
     "operation_id": "a" * 32,
     "plan_sha256": "b" * 64,
+    "action_plan": registered_test_plan(),
     "artifact_sha256": "c" * 64,
     "sidecar_sha256": "d" * 64,
     "candidate_file": "/tmp/candidates/" + "a" * 32 + ".json",
@@ -677,7 +705,7 @@ candidate_preview = {
     "panel_preview": {"active": False, "lifecycle_status": "OFF"},
 }
 with patch.object(pm, "preview_whitelist_candidate", return_value=candidate_preview) as preview, \
-     patch.object(pm, "apply_whitelist_candidate", side_effect=AssertionError("must not mutate before confirmation")):
+     patch.object(pm, "_apply_whitelist_candidate", side_effect=AssertionError("must not mutate before confirmation")):
     result = pm.update_whitelist_and_templates(
         ru_zone="/tmp/ru.zone",
         output="/tmp/generated/client-whitelist.txt",
@@ -700,7 +728,7 @@ with patch.object(pm, "preview_whitelist_candidate", return_value=candidate_prev
 
 # Explicit rejection does not publish the artifact or synchronize Panel.
 with patch.object(pm, "preview_whitelist_candidate", return_value=candidate_preview), \
-     patch.object(pm, "apply_whitelist_candidate", side_effect=AssertionError("cancelled candidate was applied")):
+     patch.object(pm, "_apply_whitelist_candidate", side_effect=AssertionError("cancelled candidate was applied")):
     result = pm.update_whitelist_and_templates(confirm_fn=lambda _preview: False)
     assert result["mode"] == "CANCELLED"
     assert result["plan_sha256"] == candidate_preview["plan_sha256"]
@@ -708,7 +736,7 @@ with patch.object(pm, "preview_whitelist_candidate", return_value=candidate_prev
 
 # Only a positive callback tied to the displayed preview digest reaches apply.
 with patch.object(pm, "preview_whitelist_candidate", return_value=candidate_preview), \
-     patch.object(pm, "apply_whitelist_candidate", return_value={
+     patch.object(pm, "_apply_whitelist_candidate", return_value={
          "mode": "CLIENT_WHITELIST_ARTIFACT_PUBLISHED",
          "status": "VERIFIED",
          "operation_id": "a" * 32,
@@ -814,6 +842,7 @@ candidate_preview = {
     "status": "READY",
     "operation_id": "a" * 32,
     "plan_sha256": "b" * 64,
+    "action_plan": registered_test_plan(),
     "artifact_sha256": "c" * 64,
     "sidecar_sha256": "d" * 64,
     "candidate_file": "/tmp/candidate.json",
@@ -821,7 +850,7 @@ candidate_preview = {
     "panel_preview": {"active": False, "lifecycle_status": "OFF"},
 }
 with patch.object(pm, "preview_whitelist_candidate", return_value=candidate_preview) as preview, \
-     patch.object(pm, "apply_whitelist_candidate") as apply:
+     patch.object(pm, "_apply_whitelist_candidate") as apply:
     result = pm.update_whitelist_and_templates(
         output="/tmp/generated/client-whitelist.txt",
     )
@@ -832,7 +861,7 @@ with patch.object(pm, "preview_whitelist_candidate", return_value=candidate_prev
     preview.assert_called_once()
 
 with patch.object(pm, "preview_whitelist_candidate", return_value=candidate_preview), \
-     patch.object(pm, "apply_whitelist_candidate") as apply:
+     patch.object(pm, "_apply_whitelist_candidate") as apply:
     result = pm.update_whitelist_and_templates(
         output="/tmp/generated/client-whitelist.txt",
         confirm_fn=lambda _preview: False,
@@ -863,7 +892,7 @@ for candidate_result in (
     },
 ):
     with patch.object(pm, "preview_whitelist_candidate", return_value=candidate_preview), \
-         patch.object(pm, "apply_whitelist_candidate", return_value=candidate_result) as apply:
+         patch.object(pm, "_apply_whitelist_candidate", return_value=candidate_result) as apply:
         result = pm.update_whitelist_and_templates(
             output="/tmp/generated/client-whitelist.txt",
             whitelist_api_state="/tmp/whitelist-api.json",
