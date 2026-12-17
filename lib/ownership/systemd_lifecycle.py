@@ -761,8 +761,14 @@ class SystemdUnitLifecycle:
         document["resources"].extend(records)
         self.store.save(document, expected_digest=revision)
         try:
+            self._save_state(records, "PLANNED", observations)
+            for record in records:
+                match = next(item for item in observations
+                             if item["identity"]["unit_name"] == record["identity"]["unit_name"])
+                record["evidence"] = match["evidence"]
             self.fault_hook("after_adoption_planned")
             observations = self._readback(specs, timer_active=False)
+            self._assert_stable_evidence(records, observations, require_existing=True)
             self.fault_hook("after_adoption_readback")
             self._save_state(records, "ACTIVE", observations)
             return {"status": "ADOPTED", "ownership_lifecycle": "ACTIVE",
