@@ -508,30 +508,47 @@ explicit_plan = {
     "total_templates": len(explicit_formats),
     "templates": [{"format": item} for item in explicit_formats],
 }
-with patch.object(lifecycle, "status", return_value={
-    "status": "ACTIVE",
-    "scope_mode": "ALL_FIVE_FORMATS_INSTALL_PROFILE",
-    "formats": explicit_formats,
-}), \
-     patch.object(module.whitelist_api, "preview_client_whitelist", return_value=explicit_plan) as preview, \
-     patch.object(module, "preview_active_client_protection") as response_rules_preview, \
-     patch.object(lifecycle, "enable_or_update", return_value={
-         "mode": "CLIENT_WHITELIST_UPDATED",
-         "panel_changed": True,
-         "template_apply": {"applied": True},
-     }) as update:
-    result = module.sync_active_client_whitelist(
-        "generated-list.txt",
-        lifecycle_state_file="lifecycle.json",
-    )
-    assert result["mode"] == "SYNCHRONIZED"
-    preview.assert_called_once()
-    response_rules_preview.assert_not_called()
-    _, kwargs = update.call_args
-    assert kwargs["formats_override"] == explicit_formats
-    assert kwargs["scope_mode_override"] == "ALL_FIVE_FORMATS_INSTALL_PROFILE"
-    assert kwargs["expected_plan_fingerprint"] == "f" * 64
-    assert "expected_delivery_fingerprint" not in kwargs
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    expanded_file = root / "generated-list.txt"
+    expanded_file.write_text("domain:example.org\\n", encoding="utf-8")
+    expanded_file.chmod(0o600)
+    provenance_file = Path(str(expanded_file) + ".manifest.json")
+    provenance_file.write_text('{"schema_version": 2}\\n', encoding="utf-8")
+    provenance_file.chmod(0o600)
+    sidecar_file = root / "managed-sidecar.json"
+    lifecycle_state_file = root / "client-whitelist-lifecycle.json"
+
+    with patch.object(lifecycle, "status", return_value={
+        "status": "ACTIVE",
+        "scope_mode": "ALL_FIVE_FORMATS_INSTALL_PROFILE",
+        "formats": explicit_formats,
+    }), \
+         patch.object(module.whitelist_api, "preview_client_whitelist", return_value=explicit_plan) as preview, \
+         patch.object(module, "preview_active_client_protection") as response_rules_preview, \
+         patch.object(lifecycle, "enable_or_update", return_value={
+             "mode": "CLIENT_WHITELIST_UPDATED",
+             "status": "ACTIVE",
+             "panel_changed": True,
+             "template_apply": {"applied": True},
+         }) as update:
+        result = module.sync_active_client_whitelist(
+            expanded_file,
+            client_whitelist_state_file=root / "client-whitelist-api.json",
+            host_inspector_state_file=root / "host-inspector-api.json",
+            selectors_file=root / "selectors.json",
+            sidecar_file=sidecar_file,
+            backup_dir=root / "backups",
+            lifecycle_state_file=lifecycle_state_file,
+        )
+        assert result["mode"] == "SYNCHRONIZED"
+        preview.assert_called_once()
+        response_rules_preview.assert_not_called()
+        _, kwargs = update.call_args
+        assert kwargs["formats_override"] == explicit_formats
+        assert kwargs["scope_mode_override"] == "ALL_FIVE_FORMATS_INSTALL_PROFILE"
+        assert kwargs["expected_plan_fingerprint"] == "f" * 64
+        assert "expected_delivery_fingerprint" not in kwargs
 
 # If a human-facing update is requested, cancellation prevents any write.
 with patch.object(lifecycle, "status", return_value={"status": "ACTIVE"}), \
