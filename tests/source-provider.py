@@ -28,6 +28,29 @@ from routing.source_provider import (  # noqa: E402
     write_provider_config,
 )
 
+# Direct provider writers must never mutate the active config path.
+active_provider_doc = {
+    "schema_version": 1,
+    "provider_id": "v2fly",
+    "repository": "https://github.com/v2fly/domain-list-community.git",
+    "ref": "refs/heads/master",
+    "commit": "a" * 40,
+    "tags": ["youtube"],
+}
+try:
+    write_provider_config(active_provider_doc)
+except SourceProviderError as exc:
+    assert "source_provider_transaction" in str(exc)
+else:
+    raise AssertionError("direct active provider write was not blocked")
+try:
+    clear_provider_config()
+except SourceProviderError as exc:
+    assert "source_provider_transaction" in str(exc)
+else:
+    raise AssertionError("direct active provider removal was not blocked")
+
+
 assert normalize_github_repository("https://github.com/brusvv/routing-sources") == (
     "https://github.com/brusvv/routing-sources.git"
 )
