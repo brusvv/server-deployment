@@ -1544,3 +1544,29 @@ The estimate moves from the previous approximate **50%** to **51%**, not by a la
 Repository CI must remain separate from deployment acceptance. Before a production rollout, run disposable-VM tests for Standard/Extended install, upgrade/idempotency, backup + restore + interrupted-restore recovery, HAProxy SNI/ACME/WEB service lifecycle, Xray/PROXY Protocol end-to-end and uninstall ownership boundaries. Then run live-but-nonproduction Panel/API tests, WARP/MASQUE egress, Remnawave template synchronization and a two-node Cascade A→B test with real VLESS/REALITY client traffic. Record the exact VM image, component versions, configs, logs and rollback outcome. No production VPS mutation is authorized by this roadmap.
 
 No branch merge is implied by these gates. The PR remains Draft until the relevant repository and runtime acceptance criteria are independently satisfied.
+
+
+## 46. GeoIP descriptor-relative transaction lifecycle — accepted and integrated (2026-12-17)
+
+Exact source/test baseline: 762ad4eff77e848574586807f0e0071542355ddf.
+
+PR #30 is closed/merged into feature/mtproxyl-haproxy-nginx-inspector. PR #18 remains open, Draft and mergeable.
+
+GEOIP-01 / GEOIP-02 are complete:
+- Both public entry points use one pinned GeoIPTransactionFS context and descriptor-relative lock for the entire transaction.
+- Lock, target validation, plan/current-state reads, backups/stages, journal read/write, replacement, read-back, rollback, recovery and orphan cleanup are descriptor-relative.
+- Legacy pathname transaction helper implementations were removed.
+- Root/child directory substitution, target/lock substitution, FIFO/symlink/hard-link rejection, bounded FD listing, FD closure, lock contention, journal publication uncertainty, file/directory fsync failure, rollback/recovery retry and process interruption are covered.
+
+Orphan scanning is limited to 4,096 enumerated names and 128 matching candidates per target directory. Only transaction-named, regular, effective-UID-owned, single-link, private files older than 24 hours are eligible.
+
+Exact-HEAD validation:
+- Push Fast/static + Integration/filesystem: PASS [49945099104](https://github.com/brusvv/server-deployment/actions/runs/49945099104).
+- PR Fast/static + Integration/filesystem: PASS [49935150529](https://github.com/brusvv/server-deployment/actions/runs/49935150529).
+- Migration/API fixtures: PASS [49935150484](https://github.com/brusvv/server-deployment/actions/runs/49935150484).
+
+This closes the audited parent-component substitution gap for the active transaction under the documented filesystem threat model. Pinned descriptors do not defend against a hostile process with the same effective UID.
+
+Scope remains private cache only: runtime_active=false, no registry/menu/dispatcher/CLI action, no Xray Resource Directory publication, no RemnaNode/Config Profile/Panel mutation and no service reload.
+
+The updated weighted estimate is 52% (48–56% uncertainty range). The next task is WL-01, Client Whitelist all-input planning; GeoIP runtime activation remains a separate future workstream.

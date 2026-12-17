@@ -684,12 +684,12 @@
       "area": "routing",
       "lifecycle": "active",
       "suite": "fast",
-      "evidence_level": "unit",
+      "evidence_level": "local_filesystem_and_fault_injection",
       "requires": [
         "python3",
         "PyYAML"
       ],
-      "notes": "Validates the Xray GeoIPList protobuf wire format, enumerates actual category codes, verifies Lite/Full asset identity and SHA-256, rejects missing/duplicate tags and malformed CIDRs, and tests private independent provider configuration."
+      "notes": "Validates Xray GeoIPList protobuf/release/checksum/tag contracts and the full private provider-config + cache transaction. Covers descriptor-relative pinned-directory traversal, lock/FD lifetime, root/child path substitution, bounded orphan scans, no-follow/FIFO/symlink/hard-link rejection, stale/concurrent target changes, durable journal/rename/fsync boundaries, rollback and crash-recovery retries. Uses local filesystem fixtures and injected failures; does not activate the Xray Resource Directory or prove live RemnaNode/Panel behavior."
     },
     {
       "id": "source-auto-update-i18n",

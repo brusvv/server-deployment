@@ -1026,3 +1026,120 @@ Improve consistent result rendering, progress, operator recovery guidance, dupli
 ### 11. Operational boundary
 
 This audit and its repository-documentation updates use GitHub repository APIs only. **No production VPS, Remnawave Panel, node, systemd service, firewall, Xray/HAProxy runtime or production configuration was accessed or changed.** PR #18 was not merged. The PR remains Draft.
+
+
+## Current branch checkpoint — exact code/test HEAD 762ad4eff77e848574586807f0e0071542355ddf (2026-12-17)
+
+This section supersedes the earlier current checkpoint at 2ca41cc3addb35bbd9dc5502fbb79154839df163. Older checkpoints remain historical and are valid only for their stated SHAs.
+
+### Branch, PR and CI
+
+- Repository: brusvv/server-deployment.
+- Branch: feature/mtproxyl-haproxy-nginx-inspector.
+- Exact source/test HEAD: 762ad4eff77e848574586807f0e0071542355ddf — Merge GeoIP descriptor-relative transaction lifecycle.
+- Since the previous source/test checkpoint 2ca41cc3addb35bbd9dc5502fbb79154839df163, the branch advanced 102 commits. The delta contains implementation, tests, documentation and merges; commit count is not a progress metric.
+- PR #18: OPEN, DRAFT, MERGEABLE; base feature/sni-cutover-manager-design; not merged.
+- GeoIP lifecycle PR #30: CLOSED / MERGED into this branch on 2026-12-16.
+- Recursive tree: 395 entries, 342 blobs, 102 Markdown files.
+
+Exact-HEAD CI:
+- Push shell checks: PASS, run [49945099104](https://github.com/brusvv/server-deployment/actions/runs/49945099104) — Fast/static and Integration/filesystem both succeeded.
+- PR shell checks: PASS, run [49935150529](https://github.com/brusvv/server-deployment/actions/runs/49935150529) — Fast/static and Integration/filesystem both succeeded.
+- Remnawave user migration fixtures: PASS, run [49935150484](https://github.com/brusvv/server-deployment/actions/runs/49935150484).
+
+These runs validate repository CI only, not live VPS, Panel/API, disposable-VM, public ingress or client traffic.
+
+### Changes since 2ca41cc
+
+The principal implementation delta is completion of the GeoIP descriptor-relative transaction lifecycle:
+
+- GeoIPTransactionFS pins the private state root and managed routing, sources, cache and geoip-transactions directories through no-follow directory descriptors.
+- Both public entry points — apply_geoip_preview_plan() and recover_geoip_cache_transaction() — use one pinned filesystem context and one descriptor-relative lock per operation.
+- Active apply/recovery uses descriptor-relative reads, locks, stage/backup creation, journal read/write, rename, unlink, metadata checks, fsync, read-back, rollback, recovery and orphan cleanup.
+- The previous pathname-based transaction helper implementations were removed. Regression tripwires reject accidental reintroduction/use.
+- Added root/child directory substitution, lock/target substitution, FD closure, lock contention/recovery, uncertain journal publication and fsync, rollback retry, COMMITTED cleanup retry and bounded directory-enumeration tests.
+- Orphan cleanup enumerates at most 4,096 names per target directory and processes at most 128 matching candidates. Candidates must be regular files, effective-UID-owned, single-link, private and older than 24 hours.
+- TUI manage_run() now displays RECOVERY_REQUIRED for all four registered plan-driven mutations; unrelated exit-code-2 actions remain ordinary failures.
+
+### Current Management UI / CLI metrics
+
+| Measure | Current |
+|---|---:|
+| Registered actions | 30 |
+| Registered read-only / mutating | 25 / 5 |
+| Unique Bash dispatcher cases | 30 |
+| Menu rows / menu keys | 60 / 60 |
+| Distinct menu action IDs | 56 |
+| Shared-dispatcher / legacy-direct rows | 32 / 28 |
+| Read-only / mutating / destructive rows | 24 / 35 / 1 |
+| Read-only rows on dispatcher | 24 / 24 |
+| Mutating rows on dispatcher | 8 / 35 |
+| Mutating legacy-direct rows | 27 / 35 |
+| Destructive legacy-direct rows | 1 / 1 |
+| Unique CLI action IDs | 25 |
+| Mutating CLI action IDs | 0 |
+
+All five registered mutating actions remain TUI-only. GeoIP is not registered as an action and is not included in dispatcher metrics. The legacy nine-choice home menu remains; target task-oriented navigation is not implemented. JSON registry/catalog, handwritten Bash dispatcher, CLI parser and screen handlers remain separate contracts rather than one executable source of truth.
+
+### GeoIP status — backend transaction complete, runtime integration absent
+
+Completed backend scope:
+- Xray GeoIPList protobuf validation, release/asset/checksum verification, available-tag enumeration and a digest-bound preview plan.
+- Separate private transaction for routing/sources/geoip-provider.yaml and managed routing/cache/geoip.dat.
+- One retained pinned-FD context and lock across recovery, freshness checks, staging, backup, journal, publication, read-back, rollback and cleanup.
+- Durable journal phases and recovery semantics; ambiguous publication/rollback retains recovery material; a verified COMMITTED pair is not rolled back merely because cleanup later fails.
+- Bounded FD-relative orphan enumeration, hard-link, owner/mode checks and fail-closed behavior when required filesystem capabilities are unavailable.
+- GeoIP and GeoSite remain independent; Client Whitelist state is outside this transaction.
+
+Explicit limits:
+- The operation reports runtime_active: false.
+- There is no GeoIP action registry entry, menu option, management CLI route or user-facing inspect/preview/apply/recover flow.
+- The cache is not installed into the effective Xray/RemnaNode Resource Directory; active runtime path, mount persistence and ownership policy remain unverified.
+- No Config Profile mutation, Panel update, container/service restart or runtime Xray activation is performed.
+- Pinned directory descriptors protect against pathname/parent-entry substitution after pinning. They do not defend against a hostile process running under the same effective UID and therefore the same discretionary-access principal.
+
+### Remaining architecture and workflow gaps
+
+- Client Whitelist update remains legacy-direct. The local artifact + provenance-sidecar transaction exists, but all Generation/DLC/provider/manifest/manual-source/RU-zone inputs are not yet bound to one all-input plan and retained lock lease through expansion/publication. Panel template synchronization is separate and needs explicit PARTIAL/retry outcomes.
+- The 27 remaining mutating legacy-direct callsites and one destructive callsite remain outside the shared dispatcher.
+- TUI/CLI convergence, registry-derived dispatch, complete navigation/state-probe inventory and the target task-oriented menu remain incomplete.
+- Configuration source-of-truth migration is incomplete; multiple legacy *.env readers/writers remain.
+- Ownership registration/adoption is incomplete. Component removal remains fail-closed.
+- Backup restore remains disabled; safe staged no-follow extraction, journal, rollback and recovery are not implemented.
+- Ingress inspectors and isolated real HAProxy/Xray PROXY wire tests do not establish live WEB/ACME, public :443 cutover, production Nginx client-IP preservation, VLESS/REALITY handshake or real client traffic.
+- Two-node Cascade A→B and live WARP/MASQUE egress remain unaccepted.
+
+### Updated weighted readiness
+
+Overall repository refactor readiness is estimated at 52% (uncertainty range 48–56%), approximately 48% remaining. This is a weighted engineering estimate, not a LOC, file-count, commit-count or number-of-tests ratio.
+
+The estimate increases from 51% because the GeoIP parent-directory TOCTOU gap was closed in the active apply/recovery lifecycle and accepted by exact-HEAD Fast/static and Integration/filesystem CI, including crash/fault/FD-closure coverage. The increase is deliberately modest: GeoIP is still not a management action and does not activate the runtime database. The legacy mutation surface, Client Whitelist orchestration, configuration/state convergence, ownership, restore, navigation and live acceptance remain large unfinished areas.
+
+| Direction | Weight | Readiness | Weighted points |
+|---|---:|---:|---:|
+| Architecture and layer boundaries | 10% | 55% | 5.50 |
+| Shared contracts and models | 8% | 68% | 5.44 |
+| Configuration and state management | 10% | 40% | 4.00 |
+| Management UI/CLI convergence | 10% | 55% | 5.50 |
+| Read-only action layer | 6% | 95% | 5.70 |
+| Mutating lifecycle | 12% | 43% | 5.16 |
+| Transactions and recovery | 12% | 63% | 7.56 |
+| Routing control plane | 10% | 44% | 4.40 |
+| Ingress and integrations | 8% | 45% | 3.60 |
+| Ownership and security | 5% | 45% | 2.25 |
+| Backup and restore | 4% | 55% | 2.20 |
+| Runtime acceptance | 5% | 15% | 0.75 |
+| Total | 100% | | 52.06 ≈ 52% |
+
+### Next implementation order
+
+1. WL-01 — Client Whitelist all-input plan. Capture exact bytes/digests and present/absent fingerprints for Generation config/source, DLC manifest/checkout, GeoSite provider, overrides, manual domain/IP inputs and RU-zone snapshot. Preserve supported dirty local Generation inputs while rejecting changes after preview.
+2. WL-02 — lock lease and local publication. Define deterministic lock order and retain relevant source locks across revalidation, expansion and artifact + provenance publication. Avoid nested same-flock reacquisition.
+3. WL-03 — Panel synchronization outcome. Treat Panel template sync as a separate resource; preserve each outcome and return honest PARTIAL/retry/recovery state.
+4. WL-04 — dispatcher migration. Move the Client Whitelist update entry only after the complete workflow and fault matrix pass.
+5. Continue Client Protection enable/disable/reconcile and source-update workflows individually, with workflow-specific recovery.
+6. Complete ownership registration/adoption and staged restore before any component-removal or restore enablement.
+7. Converge registry/dispatcher/CLI and then implement task-oriented navigation.
+8. Run disposable-VM, live Panel/API, full ingress and two-node/client-traffic acceptance as separate gates.
+
+No production VPS, Panel, node, service, firewall, Xray/HAProxy runtime or production configuration was accessed or changed. PR #18 was not merged.
