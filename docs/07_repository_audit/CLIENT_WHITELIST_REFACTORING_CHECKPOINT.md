@@ -128,24 +128,24 @@ It runs, in order:
 6. Whitelist API publication and Lifecycle regressions;
 7. branch diff formatting check.
 
-**Final dedicated Client Whitelist workflow on implementation verification HEAD `64fccbd8f9473a9302a512b96699fa26b32a97a4`:**
-- Push run `49966809663` — `SUCCESS`.
-- PR run `49966818208` — `SUCCESS`.
-- All six suites and `git diff --check` passed. Source-provider coverage includes concurrent updater state-lock entry, interrupted local-journal recovery orchestration, simulated lost Panel response → `PANEL_RECOVERY_REQUIRED`, and later same-bundle reconciliation → `COMMITTED`.
+**Client Whitelist candidate regressions:**
+- Code/test HEAD `64fccbd8f9473a9302a512b96699fa26b32a97a4`: push run `49966809663` — `SUCCESS`; PR run `49966818208` — `SUCCESS`.
+- After checkpoint/writer-audit refresh (HEAD `75a1a3d9299c56e77163a4d40f827ea2d2dcec1c`): push run `49967260501` — `SUCCESS`; all six suites and `git diff --check` passed. PR-event candidate run `49967265852` was still running when this checkpoint was written.
+- Source-provider coverage on the code/test HEAD includes concurrent updater state-lock entry, interrupted local-journal recovery orchestration, simulated lost Panel response → `PANEL_RECOVERY_REQUIRED`, and later same-bundle reconciliation → `COMMITTED`.
 
-**General shell checks on the same WL HEAD:**
+**General shell checks on code/test HEAD `64fccbd8f9473a9302a512b96699fa26b32a97a4`:**
 - Push run `49966809769`; PR run `49966818142`.
-- Fast/static fails at the manifest integrity check because this branch still has the old manifest value `local_filesystem_and_fault_injection`, which the old integration validator does not recognize.
-- Integration/filesystem was still running when this checkpoint was refreshed; do not infer its final status from the run on the earlier HEAD.
+- In both, Integration/filesystem is `SUCCESS`; Fast/static is `FAILURE` at manifest integrity because this branch still contains the previous manifest value `local_filesystem_and_fault_injection`, unsupported by this branch's older validator.
 
-**Current integration baseline `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`:**
-- Push shell run `49966658429` — both Fast/static and Integration/filesystem **SUCCESS**.
-- PR shell run `49966670309` — both Fast/static and Integration/filesystem **SUCCESS**.
-- The integration manifest now uses the validator-supported `local_fixture_and_fault_injection` evidence level. This clears the current integration branch's fast/static issue without changing the validator locally in this WL branch.
+**Current live integration baseline `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`:**
+- Push shell run `49966658429` — Fast/static and Integration/filesystem both `SUCCESS`.
+- PR shell run `49966670309` — Fast/static and Integration/filesystem both `SUCCESS`.
+- The integration manifest SHA is `8b3d72e8d9c9ec38b2ba311565b0c50a9acb60f2`; its GeoIP entry now uses `local_fixture_and_fault_injection`, which is already supported by the current integration validator.
+- The WL branch manifest remains SHA `468a937f886c9c3c5b7a49668a524ae20455a2a2` and uses `local_filesystem_and_fault_injection`. Neither the manifest nor shared validator/CI scripts were changed in this branch.
 
-PR #35's latest head `fc01c112150f7485756a7a2b69ecd47b835d996d` also contains the validator addition for `local_filesystem_and_fault_injection`. PR #35 remains OPEN. After it merges and the branch is synchronized to the resulting integration HEAD, rerun both shell workflows and candidate regressions on that new exact HEAD.
+PR #35 latest head `fc01c112150f7485756a7a2b69ecd47b835d996d` also adds support for `local_filesystem_and_fault_injection`. It remains OPEN and unmerged. Do not locally alter the WL manifest or validator. After PR #35 merges and this branch merges the new integration baseline, rerun both shell workflows and candidate regressions on that new exact HEAD.
 
-No common CI scripts, test validator or manifest have been edited in this WL branch.
+The source/test tree is verified by candidate runs listed above. Integration/filesystem was green on code/test HEAD; the fast/static blocker is the known stale manifest difference pending the scheduled post-PR-#35 synchronization.
 
 ## 8. Ownership integration status
 
