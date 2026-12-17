@@ -561,11 +561,18 @@ class SystemdUnitLifecycle:
                 path = self._path(spec)
                 if path.exists() or path.is_symlink():
                     self._read_fragment(spec)
-                elif any(r["ownership"]["method"] == "ADOPTED" for r in records):
-                    raise SystemdLifecycleError(f"adopted unit fragment is missing; refusing to recreate an adopted resource: {path}")
-                elif any(r["lifecycle"] == "ACTIVE" for r in records):
-                    raise SystemdLifecycleError(f"owned ACTIVE unit fragment is missing; refusing implicit recreation: {path}")
+                elif any(
+                    r["ownership"]["method"] == "ADOPTED"
+                    or r["lifecycle"] == "ACTIVE"
+                    or bool(self._stable_evidence(r["evidence"]))
+                    for r in records
+                    if r["identity"]["unit_name"] == spec["name"]
+                ):
+                    raise SystemdLifecycleError(f"previously observed or adopted unit fragment is missing; refusing implicit recreation: {path}")
                 else:
+                    # A missing fragment may be completed only for a PLANNED
+                    # create operation that has never been read back.
+                    self._ensure_not_loaded_elsewhere([spec])
                     self._publish_create_only(spec)
                 self.fault_hook(f"after_unit_create_{index}")
             self._run("daemon-reload")
