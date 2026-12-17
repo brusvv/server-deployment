@@ -1,168 +1,139 @@
 # Client Whitelist refactoring checkpoint
 
-> Status: **WL-01..WL-03 FOUNDATION — REPOSITORY CI ACCEPTANCE PASSED**. The branch now has an immutable candidate preview/apply path, exact-byte local publication, independently verified Panel synchronization, lifecycle serialization and a shared local resource-lock order. This does not claim cross-filesystem/remote-API atomicity, production acceptance or completed management-dispatcher migration.
+**Repository:** `brusvv/server-deployment`  
+**Working branch:** `feature/client-whitelist-transaction-lifecycle`  
+**Integration branch:** `feature/mtproxyl-haproxy-nginx-inspector`  
+**Checkpoint source HEAD:** `81791dfac301551300c42e96267f358d3c351a41`  
+**Integration baseline:** `0d428205b37b871e3d1f9123e79a1e9f105a2596`  
+**Initial accepted working HEAD:** `cccdd805446c00e2e8344a526f9ae7322524cc46`
 
-## 1. Git baseline and ownership
+> This checkpoint describes the architecture and code state at the recorded HEAD. Final CI evidence is recorded only for an exact matching commit. A later source/test/documentation change invalidates that evidence until CI is rerun.
 
-- Repository: `brusvv/server-deployment`
-- Integration branch: `feature/mtproxyl-haproxy-nginx-inspector`
-- Dedicated working branch: `feature/client-whitelist-transaction-lifecycle`
-- Exact source baseline: `7e55e49f06ba66af46ebbed71ef15cd4091fd4eb`
-- Current implementation HEAD at this checkpoint: `7b1e0e41e6621723650ce9bdf487460406afffa0`
-- The implementation branch is based directly on the source baseline (`behind_by=0`).
-- Parallel GeoIP branches and PRs were not merged or cherry-picked into this branch.
-- No changes were made to the integration branch, PR #18, shared `tests/ci-fast.sh`, `tests/ci-integration.sh` or `tests/test-manifest.json`.
+## 1. WL status
 
-The authoritative task design remains section 3 (WL-01..WL-03) of `docs/07_repository_audit/REFACTORING_EXECUTION_GUIDE_2026-12-17.md`.
-
-## 2. Source baseline and resulting route
-
-The original menu/backend flow was:
-
-`routing-domain-sources.sh` → `manage_routing_update_whitelist` → `protection_manager.py client-update` → local artifact build → active Panel template synchronization.
-
-The old implementation read Generation/DLC/source inputs independently for preview and build, published the local artifact pair, and then performed a separate Panel sync. It did not persist one immutable plan binding all exact source bytes, publication bytes and the Panel plan.
-
-The current `client-update` backend route now uses:
-
-1. `preview_whitelist_candidate()` to resolve and fingerprint Generation, provider, override, manual-list, recursive DLC-tag, RU-zone, renderer and current local state inputs.
-2. Exact artifact and provenance rendering without publishing either file.
-3. When Lifecycle is ACTIVE, read-only Panel discovery/rendering against the exact temporary candidate bytes, producing a delivery fingerprint, template-plan digest and target before/after fingerprints.
-4. A frozen, private, persisted candidate and a typed `ActionPlan` bound to the candidate digest.
-5. Explicit confirmation of that exact digest.
-6. `apply_whitelist_candidate()` to revalidate local observations under the ordered resource lease, publish exact candidate bytes through the existing file-pair transaction, then separately revalidate/apply the Panel plan.
-7. Typed `ActionResult` resource outcomes for local artifact/provenance and Panel templates.
-
-The legacy menu/CLI action name remains `client-update`; its backend implementation is candidate-backed, but a separate shared Action registry/dispatcher migration has not been done in this slice.
-
-## 3. Implemented code
-
-### 3.1 Immutable candidate and input capture
-
-Added `lib/routing/client_whitelist_candidate.py`:
-
-- Frozen `FileFingerprint` and `ClientWhitelistCandidate` models.
-- Bounded no-follow regular-file reads, exact content SHA-256, path/device/inode/mode/mtime/ctime identity and read-time mutation checks.
-- Explicit present/absent observations, so a file appearing after preview invalidates the plan.
-- ctime binding catches an ABA write/restore even when content and inode return to their prior values.
-- Canonical plan digest binds operation ID, observations, non-file context, exact artifact bytes and exact sidecar bytes.
-- Base64 serialization preserves the exact publication bytes across preview/confirmation/apply.
-- Exclusive no-overwrite persistence, private owner-controlled mode-0700 directory, candidate mode 0600, fsync and read-back.
-- Context drift checks bind Git checkout identity, Panel plan/delivery observations and execution/source module versions.
-- `ordered_lock_lease()` acquires no-follow private lock files in one lexicographical order of normalized absolute paths and releases in reverse.
-
-### 3.2 Source observations and exact rendering
-
-Updated `lib/routing/whitelist/dlc.py`:
-
-- Manifest loading records exact manifest/provider/override source paths and content digests.
-- DLC expansion can record every recursively read tag file and its exact digest.
-- `render_expansion_candidate()` returns exact artifact and provenance bytes without publication.
-- `publish_expansion_candidate()` publishes those exact bytes through the existing journaled artifact/sidecar transaction, with before-digest CAS, read-back and rollback.
-- An already-published exact pair is an idempotent retry.
-- `load_generated_expansion()` can require exact candidate artifact/sidecar hashes and avoid re-reading an unrelated default manifest during Panel preview/apply.
-
-The candidate observes the actual input bytes used by generation: Generation config/manifest, tracked manual suffix/exact/CIDR lists, provider config, domain overrides, recursively included DLC tag files and the validated IPv4 RU-zone snapshot. The current Client Whitelist renderer remains IPv4-only. If a separate IPv6 RU-zone exists, its path/content identity and validation state are bound to the candidate but IPv6 is not represented as a Client Whitelist overlap input.
-
-### 3.3 Shared local resource lock order
-
-The candidate builder/apply, build-only publisher and existing source writers use the same resource-scoped lock names and lexical order. The participating writer paths updated or verified are:
-
-- Generation source config and GitHub snapshot.
-- Provider config and domain overrides.
-- DLC checkout.
-- IPv4/IPv6 RU-zone source resources.
-- Generated artifact/provenance pair.
-- Client Whitelist lifecycle state.
-
-The shared lease is also used by source-auto-update promotion/rollback. Provider/override transaction locking retains its own two-file transaction semantics and the same lexical order.
-
-The domain-source editor already owns `.client-whitelist-overrides.lock` across backup, write and effective-manifest verification. Its call into `write_source_override()` therefore passes `lock_held=True`; the standalone writer still acquires the ordered lease itself. This avoids a nested flock on the same lock file (which had blocked `domain-sources.py` and the full Fast/static suite) without shortening the editor transaction's lock lifetime.
-
-Build-only routes (`client-build` and standalone `whitelist/dlc.py --apply`) use the shared lock-aware builder and refuse local-only publication while Client Whitelist Lifecycle is not OFF. This prevents a local artifact-only build from silently desynchronizing an ACTIVE Panel lifecycle. The standalone `--dry-run` remains read-only.
-
-The candidate builder verifies the prepared GitHub Generation snapshot under its lock: snapshot path, origin, exact HEAD and clean worktree must still match the preparation result. The DLC checkout is likewise checked against the pinned commit and clean worktree before expansion.
-
-### 3.4 Panel and lifecycle semantics
-
-Updated `lib/routing/whitelist/api.py`, `lib/routing/client_protection.py` and `lib/routing/client_whitelist_lifecycle.py`:
-
-- Panel preview and apply can bind exact candidate artifact/sidecar hashes.
-- Panel plan digest and Response Rules delivery fingerprint are checked against the preview.
-- Candidate apply also binds the persisted lifecycle state fingerprint.
-- Lifecycle mutators (enable/update, disable and managed-state reconciliation) are serialized by a lifecycle-specific lock.
-- Lifecycle revalidates the candidate artifact before Panel PATCH and after Panel read-back, before committing ACTIVE state.
-- Definite Panel failure after successful local publication returns PARTIAL and retains the local artifact.
-- Uncertain Panel/lifecycle outcome returns RECOVERY_REQUIRED with recovery evidence.
-- Full success returns VERIFIED and independent ResourceOutcome values.
-
-Do not describe this as one atomic transaction. Local filesystem publication and remote Panel API mutation remain separate resources/phases. The lifecycle operation lock currently serializes the lifecycle mutation through its Panel operation; this is intentionally a per-resource lock, not a global routing lock.
-
-### 3.5 Compatibility and source-update writers
-
-- `write_expansion()` remains as a low-level compatibility helper and delegates to the exact renderer/publisher pair transaction.
-- Production-facing build/apply entrypoints in this branch route through the shared ordered lease.
-- The standalone DLC `--apply` route now delegates to the lock-aware builder; its `--dry-run` remains a read-only expansion.
-- Source-auto-update promotion and rollback acquire the shared resource lock set and verify provider/checkout identity again after lock acquisition.
-- Source-auto-update active template synchronization still has its own existing preview/apply route after local promotion; it has not yet been collapsed into the same persisted Client Whitelist candidate record. This remains a follow-up for complete all-entrypoint orchestration.
-
-## 4. Tests added or extended
-
-Added:
-
-- `tests/client-whitelist-candidate.py`: candidate serialization, exact bytes, file drift, absent-to-present, tampering, private persistence, symlink rejection, ABA detection, lexical lock-order rejection and cross-process lock contention.
-- `tests/client-whitelist-transaction.py`: preview → typed ActionPlan → exact-byte apply, idempotent retry, stale local input rejection, Panel PARTIAL and RECOVERY_REQUIRED outcomes.
-
-Extended:
-
-- `tests/domain-sources.py`: actual manifest/provider/override and recursively read DLC tag fingerprints.
-- `tests/whitelist-api.py`: exact candidate artifact publication, idempotent re-apply and stale before-digest CAS.
-- `tests/routing-protection-manager.py`: candidate-backed update orchestration, typed ActionPlan, build-only shared lock, refusal to build while Lifecycle is ACTIVE, standalone DLC `--apply` delegation and Generation snapshot drift refusal.
-- `tests/source-provider.py`: provider-selection transaction and source-auto-update promotion rollback under the shared lock order.
-- `tests/domain-sources.py`: domain override edit/write/backup/read-back flow, including the outer-lock reuse path.
-- `tests/whitelist-api.py`: existing template apply/rollback/lifecycle checks plus exact candidate artifact publication and stale CAS.
-
-A dedicated workflow `.github/workflows/client-whitelist-candidate.yml` runs the candidate primitive tests, preview/apply transaction tests, Routing Protection manager regressions, source-provider regressions, domain-source/override regressions, Whitelist API publication/lifecycle regressions and `git diff --check` against the exact source baseline. Shared CI scripts and test manifests were left untouched.
-
-## 5. CI evidence at this checkpoint
-
-All acceptance runs below are on the exact same implementation commit `7b1e0e41e6621723650ce9bdf487460406afffa0`:
-
-- Dedicated Candidate workflow #49930195679: **SUCCESS**.
-  - Immutable candidate primitive regressions: SUCCESS.
-  - Preview/apply transaction regressions: SUCCESS.
-  - Routing Protection manager regressions: SUCCESS.
-  - Source-provider transaction regressions: SUCCESS.
-  - Domain-source and override regressions: SUCCESS.
-  - Whitelist API publication/lifecycle regressions: SUCCESS.
-  - Baseline-to-HEAD `git diff --check`: SUCCESS.
-- Full shell checks #49930195624: **SUCCESS**.
-  - Fast/static: SUCCESS.
-  - Integration/filesystem: SUCCESS.
-  - Integration installed HAProxy/archive tools and latest official Xray core, verified its published SHA-256, then passed `tests/ci-integration.sh`.
-
-The earlier full shell run #49928400189 on `3150c38986d28a0db3e352a92812879dfde0e138` was cancelled after the Fast/static job reached a nested override flock. That regression was traced to `save_domain_source_overrides()` re-acquiring the lock already held by its outer transaction. The writer now supports explicit lock reuse, the domain-source regression passes, and both full shell jobs pass on `7b1e0e4`.
-## 6. Status against WL scope
-
-| Area | Status | Evidence / remaining work |
+| Work item | Status | Evidence / result |
 |---|---|---|
-| WL-01 — immutable all-input candidate | Implemented foundation; repo CI verified | Exact input/output bytes, persisted digest, Generation/DLC/Panel observations; candidate and source regressions pass |
-| WL-02 — ordered local apply and exact publication | Implemented foundation; repo CI verified | Shared lock lease, CAS, journaled pair publisher, source-writer coordination, no nested override flock; full Fast/static and Integration pass |
-| WL-03 — Panel/lifecycle outcomes and recovery | Implemented foundation; repo CI verified | Panel plan revalidation, lifecycle lock, PARTIAL/RECOVERY_REQUIRED, typed ResourceOutcome; source-auto-update Panel phase remains a separate flow |
-| WL-04 — shared Action registry/dispatcher/menu migration | Not done | Existing `client-update` CLI remains the user-facing entrypoint, now internally candidate-backed |
-| Production/live Panel acceptance | Not performed | No live credentials/API mutation, no production VPS action |
+| WL-01 — immutable candidate and exact byte fingerprint | Implemented; candidate and transaction regressions pass on candidate workflow runs | Candidate persistence is no-overwrite/private; exact artifact bytes and sidecar provenance are fingerprinted |
+| WL-02 — serialized publication, lock/CAS and compensation | Implemented; transaction and fault-injection regressions pass | Ordered resource lease, stale-input rejection, before/after hashes, exact read-back, recovery state |
+| WL-03 — Lifecycle-owned Panel application | Implemented; Lifecycle and Whitelist API regressions are under final CI verification | Public API apply delegates to the serialized Lifecycle; exact plan candidate is passed to the Panel phase |
+| WL-04 — action registry, dispatcher and CLI backend routing | Implemented in routing backend; final test and integration evidence is under verification | Registry covers apply, disable and reconcile, validates ActionPlan and typed ActionResult; existing menu command names are retained |
+| Auto-update bundle + Panel plan binding | Implemented; source-provider suite passes on recent candidate runs | Candidate manifest v2 binds source snapshots, generated artifact pair, clean DLC checkout and the read-only Panel plan |
+| Writer-path audit | Completed for active routing-owned writers; documented separately | Active provider and source-override direct writers fail closed; build-only paths remain non-publishing while Lifecycle is ACTIVE |
 
-## 7. Remaining acceptance and risks
+WL-01–WL-03 must be interpreted as guarantees of the **current public writer graph**, not merely as properties of the candidate happy path. Their all-writer validation was completed in this branch by routing the compatibility API and CLI mutation paths into Lifecycle/dispatcher and by rejecting remaining active-file direct writer APIs.
 
-1. Complete WL-04: register the typed ActionPlan/action ID in the shared Action registry/dispatcher and migrate the management menu deliberately. The existing `client-update` backend action is already candidate-backed; do not change menu routing before the dispatcher contract tests pass.
-2. Review the source-auto-update active Panel synchronization path and decide whether it must persist/use the same candidate record, rather than its existing independently previewed sync.
-3. Review the lifecycle lock lifetime against the desired remote-network lock policy; it is deliberately per-lifecycle-resource and currently serializes an entire lifecycle mutation.
-4. Keep `write_expansion()` documented as a low-level compatibility helper; all user-facing publication routes in this branch go through the shared lease.
-5. Perform live acceptance only in a controlled staging environment with explicit approval; no live Panel/VPS mutation was done here.
-6. No PR or merge is created from this branch in this task. Integrate only after WL-04 and remaining ownership review.
-## 8. Execution limitations and safety boundary
+## 2. Synchronization
 
-- No local checkout is available in the execution container; repository edits and verification use GitHub branch operations and hosted Actions.
-- No local checkout or local Python execution is available in the execution container. Hosted Actions ran the full Fast/static and Integration/filesystem suites and the dedicated `git diff --check`.
-- No production API mutation, live Panel template change, production VPS action or Client Whitelist enable/disable was performed.
-- Cross-filesystem/remote-API atomicity is not claimed.
+The branch was synchronized by ordinary two-parent merge commits; no force update was used. The latest integration baseline incorporated by the working branch is `0d428205b37b871e3d1f9123e79a1e9f105a2596`.
+
+The branch comparison against the integration branch reports `ahead`, `behind_by = 0`; merge base equals the integration HEAD. The current PR diff does not include unrelated integration changes. `tests/test-manifest.json` is byte-identical to the integration branch (`content_sha = 468a937f886c9c3c5b7a49668a524ae20455a2a2)); it was not locally redesigned or edited.
+
+The obsolete `feature/client-whitelist-all-input-plan` branch and PR #33 were not used or revived.
+
+## 3. Writer-path inventory
+
+The full writer-path graph and per-resource details are in [CLIENT_WHITELIST_WRITER_PATH_AUDIT.md](CLIENT_WHITELIST_WRITER_PATH_AUDIT.md).
+
+| Resource | Active writer | Guard |
+|---|---|---|
+| Local whitelist artifact + sidecar | `whitelist.dlc.publish_expansion_candidate` | One candidate, same transaction, exact byte fingerprint pair, CAS, journal, read-back and rollback |
+| Candidate source snapshot | `client_whitelist_candidate.persist_candidate` | Private no-overwrite file and immutable candidate identity |
+| Active provider config | `source_provider_transaction` | Pair transaction; direct `write_provider_config` / `clear_provider_config` reject active path |
+| Active source override | `protection_manager.save_domain_source_overrides` | Reviewed ActionPlan, ordered lock, backup, read-back; public `write_source_override` rejects active path |
+| Panel apply/update | `client_whitelist_lifecycle.enable_or_update` | Serialized Lifecycle; preflight revalidation; exact plan and candidate bytes; backup/PATCH/read-back/compensation |
+| Panel disable | `client_whitelist_lifecycle.disable` | Expected lifecycle state fingerprint, restore and read-back; CLI enters registry |
+| Panel reconcile | `client_whitelist_lifecycle.reconcile_managed_state` | Expected state + reconcile fingerprint; CLI enters registry |
+| Lifecycle state | Lifecycle state writer | Lifecycle serialization lock and typed recovery state |
+| Auto-update local sources + generated artifacts | `source_auto_update._promote_under_resource_locks` | Sealed bundle, ordered resource lease, durable schema-v5 journal, per-file read-back and recovery |
+| Auto-update Panel synchronization | `client_protection.sync_active_client_whitelist` | Same sealed artifact/sidecar, Panel plan SHA, delivery fingerprint and lifecycle state SHA |
+
+Low-level primitives such as `whitelist.api._apply_plan()` remain internal implementation details and are not public mutation entrypoints. Compatibility APIs delegate into Lifecycle. The legacy build-only route does not publish active state while Lifecycle is ACTIVE.
+
+## 4. Auto-update and exact Panel binding
+
+A scheduled/manual source candidate contains:
+- provider config;
+- IPv4 and IPv6 RU-zone snapshots;
+- generated Client Whitelist artifact;
+- sidecar/provenance metadata;
+- pinned clean DLC Git checkout;
+- `candidate-manifest.json`.
+
+Manifest v2 seals SHA-256 values for every payload file and a Panel binding.
+
+For ACTIVE Lifecycle, the Panel binding is captured **before promotion** using a read-only preview against the candidate's temporary artifact/sidecar. It includes Lifecycle status and state-file SHA, active format scope, delivery fingerprint and Panel `plan_sha256`.
+
+Before promotion, the read-only Panel plan is recomputed against the candidate and compared byte-for-byte at the metadata/fingerprint level. Under the ordered resource locks, the Lifecycle status and state-file fingerprint are checked again. After local promotion, the same binding is sent to the Lifecycle synchronization entrypoint, where the expected artifact SHA, sidecar SHA, plan SHA, delivery fingerprint and lifecycle-state SHA are revalidated before the first Panel mutation. The result is not marked COMMITTED unless the Panel result matches the sealed plan binding.
+
+For OFF Lifecycle, the candidate seals OFF and the exact state observation; auto-update does not enable Client Whitelist as a side effect.
+
+Local filesystem writes and the remote Panel API do not share a distributed transaction. The journal makes that boundary explicit:
+- local promotion failure with proven rollback → `ROLLED_BACK`;
+- local promotion committed, Panel known failure → `PANEL_SYNC_FAILED` / PARTIAL;
+- ambiguous Panel outcome or lifecycle recovery state → `PANEL_RECOVERY_REQUIRED` / RECOVERY_REQUIRED;
+- local rollback uncertainty or third-party mutation → `LOCAL_RECOVERY_REQUIRED` / RECOVERY_REQUIRED.
+
+The recovery worker runs before another update, approval or rollback. It restores interrupted local promotions using before/after CAS evidence or retries exact Panel synchronization against the sealed candidate.
+
+## 5. Lock graph
+
+Resource locks are normalized, de-duplicated and acquired in one lexicographic path order; they are released in reverse order. The shared set covers provider, source override, IPv4/IPv6 zone, generated artifact pair, Client Whitelist Lifecycle state and old/new DLC checkout resources.
+
+Candidate publish releases the shared resource lease before entering the Lifecycle Panel phase. Source auto-update likewise releases its shared resource lease before remote Panel synchronization. Lifecycle then owns its own serialization lock. This prevents recursive acquisition of the same lock while avoiding holding the global local-resource lease during network/API calls.
+
+CAS/recovery rules:
+- exact candidate observations are rechecked after acquiring locks;
+- active resource identities are re-read after lock acquisition;
+- artifact and sidecar are validated and published as one pair;
+- publication read-back must equal the sealed candidate hashes;
+- source updater journals record before and candidate hashes and modes before active mutation;
+- during recovery, any current hash that is neither the before-image nor candidate-image causes a fail-closed recovery result;
+- Panel plan, delivery, artifact, sidecar and Lifecycle-state fingerprints are checked immediately before mutation.
+
+## 6. WL-04 registry and CLI
+
+Registry: `lib/routing/client_whitelist_actions.py`.
+
+| Action ID | Existing CLI alias | Operation |
+|---|---|---|
+| `routing.clientwhitelist.apply` | `client-update`, `routing.client_whitelist.update` | Preview/apply immutable candidate through Lifecycle |
+| `routing.clientwhitelist.disable` | `client-disable` | Restore baseline through Lifecycle |
+| `routing.clientwhitelist.reconcile` | `client-reconcile-state` | Reconcile only verified managed state |
+
+The dispatcher validates preview ActionPlans (action ID, operation ID and digest) and requires the caller to submit the exact confirmed plan digest. Apply handlers return typed ActionResults tied to the same action and operation ID.
+
+The existing menu shell scripts and shared action-catalogue metadata were not edited because they are outside the allowed `lib/routing/**` and Client Whitelist test/doc scope. Their command names remain compatible; the CLI backend branches now dispatch through the routing registry.
+
+The auto-update workflow is a programmatic Lifecycle orchestration, not a human menu action. It uses the same serialized Lifecycle and exact candidate plan contract through `client_protection.sync_active_client_whitelist`; it does not invent an operator confirmation for a scheduled task.
+
+## 7. CI and test evidence
+
+Dedicated workflow: `.github/workflows/client-whitelist-candidate.yml`.
+
+It runs, in order:
+1. immutable candidate primitive tests;
+2. preview/apply transaction tests;
+3. routing protection manager / registry regressions;
+4. source provider + source auto-update regressions;
+5. domain source and override regressions;
+6. Whitelist API publication and Lifecycle regressions;
+7. branch diff formatting check.
+
+Recent run history while correcting regression fixtures:
+- `49954403470` — candidate, transaction, routing manager, source-provider and domain-source steps SUCCESS; Whitelist API failed because the new fixture shadowed its helper.
+- `49954551113` — same five steps SUCCESS; Whitelist API fixture still had the wrong selector semantics.
+- `49954637723` — started for source HEAD `81791dfac301551300c42e96267f358d3c351a41`; final conclusion must be refreshed before review.
+- `49954637746` — shell checks started for the same source HEAD; final conclusion must be refreshed before review.
+
+**Do not treat these historical failures as final verification.** The current fix adds both the template-name selector and the separate root-level `xray_proxy_tag` to the Whitelist API fixture. A later documentation or code commit requires both workflows to be rerun on that exact new HEAD.
+
+## 8. Scope, risks and production boundary
+
+Remaining non-code acceptance:
+- live compatibility with a deployed Remnawave version and disposable Panel API acceptance;
+- a real server/VPS test of remote API ambiguity recovery;
+- operator review of the documented distinction between PARTIAL and RECOVERY_REQUIRED.
+
+No production Panel/VPS, live API token, live subscription template, server firewall or production Client Whitelist state was changed. All API interactions in this task are mock-backed CI/test invocations or read-only code inspection.
+
+The branch is not merged. PR #33 remains untouched. Prepare a new Draft PR against `feature/mtproxyl-haproxy-nginx-inspector` only after the final exact-HEAD CI runs complete successfully.
