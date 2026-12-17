@@ -989,21 +989,25 @@ for candidate_result in (
     {
         "mode": "CLIENT_WHITELIST_UPDATED_AND_TEMPLATES_SYNCED",
         "status": "VERIFIED",
+        "operation_id": "a" * 32,
         "action_result": typed_test_action_result("verified"),
     },
     {
         "mode": "PARTIAL",
         "status": "PARTIAL",
+        "operation_id": "a" * 32,
         "action_result": typed_test_action_result("partial"),
     },
     {
         "mode": "RECOVERY_REQUIRED",
         "status": "RECOVERY_REQUIRED",
+        "operation_id": "a" * 32,
         "action_result": typed_test_action_result("recovery_required"),
     },
     {
         "mode": "FAILED",
         "status": "FAILED",
+        "operation_id": "a" * 32,
         "action_result": typed_test_action_result("failed"),
     },
 ):
