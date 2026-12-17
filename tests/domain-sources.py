@@ -36,6 +36,23 @@ sys.modules[spec.name] = pm
 spec.loader.exec_module(pm)
 
 
+# The public source override writer is limited to custom/staged paths.
+active_override_document = {
+    "schema_version": 1,
+    "dlc": {"tags": ["youtube"]},
+    "client_whitelist": {"extra_domains": [], "extra_cidrs": []},
+}
+try:
+    write_source_override(
+        active_override_document,
+        path=domain_sources_module.DEFAULT_OVERRIDE_FILE,
+    )
+except DomainSourceError as exc:
+    assert "save_domain_source_overrides" in str(exc)
+else:
+    raise AssertionError("direct active source override write was not blocked")
+
+
 # Stale-artifact errors use localized templates and a menu path supplied by the
 # installer. Renaming a menu item only requires changing its locale entry.
 _rebuild_menu_path = (
