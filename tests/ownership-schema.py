@@ -127,6 +127,24 @@ class OwnershipSchemaTests(unittest.TestCase):
         with self.assertRaises(OwnershipError):
             validate_ledger(value)
 
+    def test_accepts_timer_identity_with_oncalendar_directive(self) -> None:
+        value = ledger()
+        value["resources"][0]["identity"] = {
+            "unit_name": "server-deployment-routing-sources.timer",
+            "fragment_path": "/etc/systemd/system/server-deployment-routing-sources.timer",
+            "fragment_sha256": DIGEST,
+            "directive_name": "OnCalendar",
+            "directive_sha256": DIGEST,
+        }
+        self.assertEqual(validate_ledger(value), value)
+
+    def test_rejects_unit_directive_mismatch(self) -> None:
+        value = ledger()
+        value["resources"][0]["identity"]["unit_name"] = "server-deployment-routing-sources.timer"
+        value["resources"][0]["identity"]["fragment_path"] = "/etc/systemd/system/server-deployment-routing-sources.timer"
+        with self.assertRaises(OwnershipError):
+            validate_ledger(value)
+
     def test_accepts_filesystem_identity(self) -> None:
         value = ledger()
         value["resources"][0]["resource_type"] = "filesystem_path"
