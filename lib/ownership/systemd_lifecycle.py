@@ -416,6 +416,35 @@ class SystemdUnitLifecycle:
         ]
         return records
 
+    @staticmethod
+    def _stable_evidence(items: list[dict[str, Any]]) -> dict[str, str]:
+        return {
+            item["kind"]: item["value"]
+            for item in items
+            if item["kind"] in STABLE_EVIDENCE_KINDS
+        }
+
+    def _assert_stable_evidence(
+        self,
+        records: list[dict[str, Any]],
+        observations: list[dict[str, Any]],
+        *,
+        require_existing: bool = False,
+    ) -> None:
+        for record in records:
+            observed = next(
+                item for item in observations
+                if item["identity"]["unit_name"] == record["identity"]["unit_name"]
+            )
+            previous = self._stable_evidence(record["evidence"])
+            current = self._stable_evidence(observed["evidence"])
+            if require_existing and not previous:
+                raise SystemdLifecycleError("ACTIVE ownership record has no stable read-back evidence")
+            if previous and previous != current:
+                raise SystemdLifecycleError(
+                    f"stable systemd/file identity evidence drifted for {record['identity']['unit_name']}"
+                )
+
     def _save_state(self, records: list[dict[str, Any]], lifecycle: str, observations: list[dict[str, Any]] | None = None) -> str:
         document, revision = self.store.load()
         ids = {record["resource_id"] for record in records}
