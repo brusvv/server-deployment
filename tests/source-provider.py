@@ -197,7 +197,9 @@ with tempfile.TemporaryDirectory() as temp:
     real_lifecycle_factory = auto._systemd_lifecycle
 
     class FailingLifecycle:
-        def activate(self, specs, *, persist_enabled):
+        def activate(
+            self, specs, *, persist_enabled, persist_disabled=None, verify_disabled=None
+        ):
             raise auto.UpdateError(
                 "injected systemd enable failure; auto-update remains disabled and recovery is required"
             )
