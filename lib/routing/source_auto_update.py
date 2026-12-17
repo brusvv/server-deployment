@@ -493,7 +493,7 @@ def _seal_candidate_bundle(
     }
     atomic(
         candidate / BUNDLE_MANIFEST_NAME,
-        (json.dumps(document, ensure_ascii=False, sort_keys=True, indent=2) + "\\n").encode("utf-8"),
+        (json.dumps(document, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8"),
     )
     return document
 
@@ -669,32 +669,38 @@ def _promote_under_resource_locks(
     expected_old_checkout: Path,
     expected_new_checkout: Path,
     expected_candidate_provider_sha256: str,
+    expected_candidate_bundle_sha256: str,
 ) -> dict:
-    if candidate.is_symlink() or not candidate.is_dir():
-        raise UpdateError("pending candidate directory is missing or unsafe")
-    provider_file = candidate / "provider.yaml"
-    zone_file = candidate / "ru.zone"
-    ipv6_zone_file = candidate / "ru6.zone"
-    list_file = candidate / "client-whitelist.txt"
-    sidecar = candidate / "client-whitelist.txt.manifest.json"
-    checkout = candidate / "checkout"
-    for path in (provider_file, zone_file, ipv6_zone_file, list_file, sidecar):
-        if path.is_symlink() or not path.is_file():
-            raise UpdateError(f"candidate is incomplete: {path.name}")
-    if checkout.is_symlink() or not (checkout / ".git").is_dir():
-        raise UpdateError("candidate Git checkout is missing or unsafe")
+    """Promote one sealed source bundle under the shared Client Whitelist lock set."""
+    bundle, bundle_files = _read_candidate_bundle(
+        candidate,
+        expected_bundle_sha256=expected_candidate_bundle_sha256,
+    )
+    if hashlib.sha256(bundle_files["provider.yaml"]).hexdigest() != expected_candidate_provider_sha256:
+        raise UpdateError("pending provider candidate changed while acquiring promotion locks")
 
-    proposed = validate_provider_document(yaml.safe_load(provider_file.read_text(encoding="utf-8")))
+    provider_file = candidate / "provider.yaml"
+    checkout = candidate / "checkout"
+    proposed = validate_provider_document(
+        yaml.safe_load(bundle_files["provider.yaml"].decode("utf-8"))
+    )
     active_manifest = load_source_manifest()
     active_provider, _ = load_provider_config()
     old_id = active_provider["provider_id"] if active_provider else "v2fly"
-    new_manifest = load_source_manifest(provider_config_path=provider_file)
+    new_manifest = load_source_manifest(
+        provider_config_path=provider_file,
+        provider_config_raw=bundle_files["provider.yaml"],
+    )
     old_checkout = checkout_path(old_id, active_manifest["dlc"]["commit"], state_dir=STATE)
     new_checkout = checkout_path(proposed["provider_id"], new_manifest["dlc"]["commit"], state_dir=STATE)
     if old_checkout != expected_old_checkout or new_checkout != expected_new_checkout:
         raise UpdateError("active provider/checkout identity changed while acquiring the promotion locks")
-    if hashlib.sha256(provider_file.read_bytes()).hexdigest() != expected_candidate_provider_sha256:
-        raise UpdateError("pending provider candidate changed while acquiring promotion locks")
+    if (
+        bundle["provider_id"] != proposed["provider_id"]
+        or bundle["repository"] != new_manifest["dlc"]["repository"]
+        or bundle["commit"] != new_manifest["dlc"]["commit"]
+    ):
+        raise UpdateError("sealed source bundle does not match the effective provider manifest")
     verify_dlc_checkout(checkout, new_manifest)
 
     BACKUPS.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -710,13 +716,22 @@ def _promote_under_resource_locks(
         "client-whitelist.txt": GENERATED,
         "client-whitelist.txt.manifest.json": Path(str(GENERATED) + ".manifest.json"),
     }
-    existed = {}
-    for name, source in targets.items():
-        if source.is_symlink() or (source.exists() and not source.is_file()):
-            raise UpdateError(f"active target is not a regular file: {source}")
-        existed[name] = source.is_file()
+    existed: dict[str, bool] = {}
+    for name, target in targets.items():
+        if target.is_symlink() or (target.exists() and not target.is_file()):
+            raise UpdateError(f"active target is not a regular file: {target}")
+        existed[name] = target.is_file()
         if existed[name]:
-            copy_private(source, backup / name)
+            copy_private(target, backup / name)
+    bundle_manifest_path = candidate / BUNDLE_MANIFEST_NAME
+    manifest_fingerprint, manifest_raw = observe_file(
+        "source-update-bundle-manifest",
+        bundle_manifest_path,
+        max_bytes=1024 * 1024,
+    )
+    if manifest_fingerprint.state != "present" or manifest_raw is None:
+        raise UpdateError("sealed candidate manifest disappeared before backup")
+    atomic(backup / BUNDLE_MANIFEST_NAME, manifest_raw)
 
     old_moved = False
     new_installed = False
@@ -733,26 +748,43 @@ def _promote_under_resource_locks(
             new_checkout.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             os.replace(checkout, new_checkout)
             new_installed = True
-        for source, target, mode in (
-            (provider_file, DEFAULT_PROVIDER_FILE, 0o600),
-            (zone_file, ZONE, 0o644),
-            (ipv6_zone_file, IPV6_ZONE, 0o644),
-            (list_file, GENERATED, 0o600),
-            (sidecar, Path(str(GENERATED) + ".manifest.json"), 0o600),
+
+        for name, target, mode in (
+            ("provider.yaml", DEFAULT_PROVIDER_FILE, 0o600),
+            ("ru.zone", ZONE, 0o644),
+            ("ru6.zone", IPV6_ZONE, 0o644),
+            ("client-whitelist.txt", GENERATED, 0o600),
+            ("client-whitelist.txt.manifest.json", Path(str(GENERATED) + ".manifest.json"), 0o600),
         ):
-            atomic(target, source.read_bytes(), mode)
+            atomic(target, bundle_files[name], mode)
+
+        # Verify each published byte sequence against the sealed bundle, not
+        # merely that the new files can be parsed independently.
+        for name, target in targets.items():
+            fingerprint, raw = observe_file(
+                "source-update-published:" + name,
+                target,
+                max_bytes=BUNDLE_MAX_FILE_BYTES,
+            )
+            if (
+                fingerprint.state != "present"
+                or raw is None
+                or fingerprint.sha256 != bundle["files"][name]
+            ):
+                raise UpdateError(f"published source bundle read-back mismatch: {name}")
 
         active = load_source_manifest()
         verify_dlc_checkout(new_checkout, active)
         load_ru_zone(ZONE)
         load_ru_ipv6_zone(IPV6_ZONE)
-        load_generated_expansion(GENERATED)
-        promoted_hashes = {
-            name: file_sha256(target) if target.is_file() else None
-            for name, target in targets.items()
-        }
+        load_generated_expansion(
+            GENERATED,
+            expected_artifact_sha256=bundle["files"]["client-whitelist.txt"],
+            expected_sidecar_sha256=bundle["files"]["client-whitelist.txt.manifest.json"],
+            enforce_current_sources=False,
+        )
         index = {
-            "schema_version": 3,
+            "schema_version": 4,
             "created_at": datetime.now(timezone.utc).isoformat(),
             "files_existed": existed,
             "previous_checkout": str(old_checkout),
@@ -763,10 +795,11 @@ def _promote_under_resource_locks(
             "previous_commit": active_manifest["dlc"]["commit"],
             "new_provider_id": proposed["provider_id"],
             "new_commit": new_manifest["dlc"]["commit"],
-            "promoted_sha256": promoted_hashes,
+            "promoted_sha256": dict(bundle["files"]),
+            "candidate_bundle_sha256": bundle["bundle_sha256"],
+            "candidate_artifact_sha256": bundle["files"]["client-whitelist.txt"],
+            "candidate_sidecar_sha256": bundle["files"]["client-whitelist.txt.manifest.json"],
         }
-        # The index is part of the promotion transaction. Without it this
-        # backup is not advertised as a completed rollback point.
         atomic(index_path, (json.dumps(index, indent=2) + "\n").encode())
     except Exception as exc:
         try:
@@ -783,54 +816,105 @@ def _promote_under_resource_locks(
                 os.replace(backup / "previous-checkout", old_checkout)
             for name, target in targets.items():
                 if existed.get(name):
-                    atomic(target, (backup / name).read_bytes(),
-                           0o644 if name in {"ru.zone", "ru6.zone"} else 0o600)
+                    atomic(
+                        target,
+                        (backup / name).read_bytes(),
+                        0o644 if name in {"ru.zone", "ru6.zone"} else 0o600,
+                    )
                 elif target.exists():
+                    if target.is_symlink() or not target.is_file():
+                        raise UpdateError(f"unsafe active file during rollback: {target}")
                     target.unlink()
         except Exception as rollback_exc:
-            raise UpdateError(
+            raise UpdateRecoveryRequired(
                 f"promotion failed ({exc}); rollback failed ({rollback_exc}); backup: {backup}"
             ) from exc
         raise UpdateError(f"promotion failed; previous local state was restored: {exc}") from exc
 
-    return {"backup": str(backup), "checkout": str(new_checkout)}
+    return {
+        "backup": str(backup),
+        "checkout": str(new_checkout),
+        "candidate_bundle_sha256": bundle["bundle_sha256"],
+        "candidate_artifact_sha256": bundle["files"]["client-whitelist.txt"],
+        "candidate_sidecar_sha256": bundle["files"]["client-whitelist.txt.manifest.json"],
+    }
 
 
 def promote(candidate: Path) -> dict:
     """Promote local source resources under the same ordered lease as Client Whitelist apply."""
     candidate = Path(candidate).expanduser().absolute()
-    if candidate.is_symlink() or not candidate.is_dir():
-        raise UpdateError("pending candidate directory is missing or unsafe")
+    bundle, bundle_files = _read_candidate_bundle(candidate)
     provider_file = candidate / "provider.yaml"
-    checkout = candidate / "checkout"
-    if provider_file.is_symlink() or not provider_file.is_file():
-        raise UpdateError("candidate provider.yaml is missing or unsafe")
-    if checkout.is_symlink() or not (checkout / ".git").is_dir():
-        raise UpdateError("candidate Git checkout is missing or unsafe")
-    proposed = validate_provider_document(yaml.safe_load(provider_file.read_text(encoding="utf-8")))
+    proposed = validate_provider_document(
+        yaml.safe_load(bundle_files["provider.yaml"].decode("utf-8"))
+    )
     active_manifest = load_source_manifest()
     active_provider, _ = load_provider_config()
     old_id = active_provider["provider_id"] if active_provider else "v2fly"
-    new_manifest = load_source_manifest(provider_config_path=provider_file)
+    new_manifest = load_source_manifest(
+        provider_config_path=provider_file,
+        provider_config_raw=bundle_files["provider.yaml"],
+    )
     old_checkout = checkout_path(old_id, active_manifest["dlc"]["commit"], state_dir=STATE)
     new_checkout = checkout_path(proposed["provider_id"], new_manifest["dlc"]["commit"], state_dir=STATE)
-    provider_digest = hashlib.sha256(provider_file.read_bytes()).hexdigest()
     lock_paths = _managed_resource_lock_paths(old_checkout, new_checkout)
     with ordered_lock_lease(lock_paths):
         return _promote_under_resource_locks(
             candidate,
             expected_old_checkout=old_checkout,
             expected_new_checkout=new_checkout,
-            expected_candidate_provider_sha256=provider_digest,
+            expected_candidate_provider_sha256=bundle["files"]["provider.yaml"],
+            expected_candidate_bundle_sha256=bundle["bundle_sha256"],
         )
 
 
-def synchronize_active_client_templates() -> dict:
-    """Sync promoted whitelist data when lifecycle is ACTIVE; never enable it."""
+def _active_whitelist_pair_hashes() -> tuple[str, str]:
+    artifact_fingerprint, artifact_raw = observe_file(
+        "source-update-active-artifact",
+        GENERATED,
+        max_bytes=BUNDLE_MAX_FILE_BYTES,
+    )
+    sidecar_path = Path(str(GENERATED) + ".manifest.json")
+    sidecar_fingerprint, sidecar_raw = observe_file(
+        "source-update-active-sidecar",
+        sidecar_path,
+        max_bytes=BUNDLE_MAX_FILE_BYTES,
+    )
+    if (
+        artifact_fingerprint.state != "present"
+        or artifact_raw is None
+        or sidecar_fingerprint.state != "present"
+        or sidecar_raw is None
+        or not artifact_fingerprint.sha256
+        or not sidecar_fingerprint.sha256
+    ):
+        raise UpdateError("active Client Whitelist artifact/provenance pair is incomplete")
+    return artifact_fingerprint.sha256, sidecar_fingerprint.sha256
+
+
+def synchronize_active_client_templates(
+    *,
+    expected_artifact_sha256: str | None = None,
+    expected_sidecar_sha256: str | None = None,
+) -> dict:
+    """Sync only the exact promoted artifact pair through the active lifecycle."""
     from routing import client_protection, client_whitelist_lifecycle
 
     try:
-        return client_protection.sync_active_client_whitelist(GENERATED)
+        active_artifact_sha256, active_sidecar_sha256 = _active_whitelist_pair_hashes()
+        expected_artifact_sha256 = expected_artifact_sha256 or active_artifact_sha256
+        expected_sidecar_sha256 = expected_sidecar_sha256 or active_sidecar_sha256
+        if (
+            active_artifact_sha256 != expected_artifact_sha256
+            or active_sidecar_sha256 != expected_sidecar_sha256
+        ):
+            raise UpdateError("active Client Whitelist artifact pair no longer matches the promoted candidate")
+        return client_protection.sync_active_client_whitelist(
+            GENERATED,
+            expected_candidate_artifact_sha256=expected_artifact_sha256,
+            expected_candidate_sidecar_sha256=expected_sidecar_sha256,
+            enforce_current_sources=False,
+        )
     except Exception as exc:
         try:
             lifecycle_state = client_whitelist_lifecycle.status().get("status", "UNKNOWN")
@@ -840,28 +924,54 @@ def synchronize_active_client_templates() -> dict:
             "mode": "FAILED",
             "status": lifecycle_state,
             "error": str(exc),
-            # ACTIVE means the lifecycle transaction restored the prior template
-            # payloads; a recovery marker means the Panel result is uncertain.
             "panel_changed": False if lifecycle_state == "ACTIVE" else None,
         }
 
 
 def attach_template_sync(result: dict) -> dict:
-    """Add an honest template-sync result to a successful source operation."""
-    sync = synchronize_active_client_templates()
+    """Bind the Panel lifecycle operation to the exact source-bundle artifact bytes."""
+    source_mode = result.get("mode")
+    bundle_sha256 = result.get("candidate_bundle_sha256")
+    artifact_sha256 = result.get("candidate_artifact_sha256")
+    sidecar_sha256 = result.get("candidate_sidecar_sha256")
+    sync = synchronize_active_client_templates(
+        expected_artifact_sha256=artifact_sha256,
+        expected_sidecar_sha256=sidecar_sha256,
+    )
+    if artifact_sha256 is None:
+        artifact_sha256 = sync.get("candidate_artifact_sha256")
+    if sidecar_sha256 is None:
+        sidecar_sha256 = sync.get("candidate_sidecar_sha256")
+    if bundle_sha256:
+        sync["candidate_bundle_sha256"] = bundle_sha256
+    if artifact_sha256:
+        sync["candidate_artifact_sha256"] = artifact_sha256
+    if sidecar_sha256:
+        sync["candidate_sidecar_sha256"] = sidecar_sha256
     result["template_sync"] = sync
     if sync.get("mode") == "FAILED":
-        result["source_update_mode"] = result.get("mode")
-        result["mode"] = "TEMPLATE_SYNC_FAILED"
-        result["panel_changed"] = sync.get("panel_changed")
+        result["source_update_mode"] = source_mode
         result["template_sync_required"] = True
         result["follow_up"] = (
             "Resolve the reported Client Whitelist/lifecycle issue, then run "
             "protection_manager.py client-update to reconcile templates."
         )
+        if (
+            sync.get("status") in {"APPLYING", "DISABLING", "RECOVERY_REQUIRED", "UNKNOWN"}
+            or sync.get("panel_changed") is None
+        ):
+            result["mode"] = "RECOVERY_REQUIRED"
+            result["status"] = "RECOVERY_REQUIRED"
+            result["recovery_reference"] = str(client_whitelist_lifecycle.DEFAULT_STATE_FILE)
+        else:
+            result["mode"] = "PARTIAL"
+            result["status"] = "PARTIAL"
+        result["panel_changed"] = sync.get("panel_changed")
     else:
         result["panel_changed"] = bool(sync.get("panel_changed"))
     return result
+
+
 def run_update(scheduled: bool = False) -> dict:
     settings = read_config()
     if scheduled and not settings["enabled"]:
