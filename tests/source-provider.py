@@ -1093,14 +1093,22 @@ with tempfile.TemporaryDirectory() as temp:
 
     def fake_manifest(*, provider_config_path=None, provider_config_raw=None, **kwargs):
         if provider_config_path is None:
-            return old_manifest
+            try:
+                current = yaml.safe_load(auto.DEFAULT_PROVIDER_FILE.read_text(encoding="utf-8"))
+            except OSError:
+                current = None
+            return new_manifest if isinstance(current, dict) and current.get("commit") == new_commit else old_manifest
         if Path(provider_config_path).name == "candidate-provider.yaml":
             return new_manifest
         return new_manifest if Path(provider_config_path) == candidate / "provider.yaml" else old_manifest
 
     def fake_load_provider(path=None):
         if path is None or Path(path) == auto.DEFAULT_PROVIDER_FILE:
-            return old_provider, None
+            try:
+                current = yaml.safe_load(auto.DEFAULT_PROVIDER_FILE.read_text(encoding="utf-8"))
+            except OSError:
+                current = None
+            return (new_provider if isinstance(current, dict) and current.get("commit") == new_commit else old_provider), None
         if Path(path).name == "candidate-provider.yaml":
             return new_provider, None
         if Path(path).name == "provider.yaml":
@@ -1117,14 +1125,16 @@ with tempfile.TemporaryDirectory() as temp:
         raise AssertionError(args)
 
     bundle = None
-    with patch.object(auto, "git", side_effect=fake_auto_git), \\
-         patch.object(auto, "checkout_path", side_effect=fake_checkout_path), \\
-         patch.object(auto, "load_source_manifest", side_effect=fake_manifest), \\
-         patch.object(auto, "load_provider_config", side_effect=fake_load_provider), \\
-         patch.object(auto, "verify_dlc_checkout"), \\
-         patch.object(auto, "load_ru_zone", return_value=object()), \\
-         patch.object(auto, "load_ru_ipv6_zone", return_value=object()), \\
-         patch.object(auto, "load_generated_expansion", return_value=object()):
+    with (
+        patch.object(auto, "git", side_effect=fake_auto_git),
+        patch.object(auto, "checkout_path", side_effect=fake_checkout_path),
+        patch.object(auto, "load_source_manifest", side_effect=fake_manifest),
+        patch.object(auto, "load_provider_config", side_effect=fake_load_provider),
+        patch.object(auto, "verify_dlc_checkout"),
+        patch.object(auto, "load_ru_zone", return_value=object()),
+        patch.object(auto, "load_ru_ipv6_zone", return_value=object()),
+        patch.object(auto, "load_generated_expansion", return_value=object()),
+    ):
         bundle = auto._seal_candidate_bundle(
             candidate,
             checked_at="2026-12-17T01:00:00+00:00",
