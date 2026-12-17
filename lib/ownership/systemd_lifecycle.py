@@ -437,8 +437,8 @@ class SystemdUnitLifecycle:
             raise SystemdLifecycleError("partial ownership ledger record set; refusing to disable")
         if any(r["lifecycle"] != "ACTIVE" for r in records):
             raise SystemdLifecycleError("routing source units are not in ACTIVE ownership state")
-        self._readback(specs, timer_active=False)
         try:
+            self._readback(specs, timer_active=False)
             persist_disabled()
             timer = next(spec for spec in specs if spec["name"].endswith(".timer"))
             self._run("disable", "--now", timer["name"])
@@ -462,7 +462,7 @@ class SystemdUnitLifecycle:
         confirmation: str,
     ) -> dict[str, Any]:
         """Resume only the exact previously journaled pilot operation."""
-        if confirmation != "RECOVER server-deployment-routing-sources.timer":
+        if confirmation != "RECOVER server-deployment-routing-sources.timer ENABLE":
             raise SystemdLifecycleError("typed recovery confirmation did not match the pilot resource")
         if self.effective_uid() != self.owner_uid:
             raise SystemdLifecycleError("recovery must run as the trusted owner")
@@ -486,6 +486,54 @@ class SystemdUnitLifecycle:
         return self.activate(
             specs, persist_enabled=persist_enabled, _recovery_authorized=True
         )
+
+    def recover_disable(
+        self,
+        specs: list[dict[str, Any]],
+        *,
+        persist_disabled: Callable[[], None],
+        confirmation: str,
+    ) -> dict[str, Any]:
+        """Finish a previously uncertain disable without deleting resources."""
+        if confirmation != "RECOVER server-deployment-routing-sources.timer DISABLE":
+            raise SystemdLifecycleError("typed disable-recovery confirmation did not match the pilot resource")
+        if self.effective_uid() != self.owner_uid:
+            raise SystemdLifecycleError("recovery must run as the trusted owner")
+        document, _revision = self.store.load()
+        records = self._find_records(document, specs)
+        expected_names = {spec["name"] for spec in specs}
+        if {r["identity"]["unit_name"] for r in records} != expected_names:
+            raise SystemdLifecycleError("no complete ownership record set exists for disable recovery")
+        if any(r["lifecycle"] != "RECOVERY_REQUIRED" for r in records):
+            raise SystemdLifecycleError("disable recovery requires RECOVERY_REQUIRED ownership records")
+        for record in records:
+            spec = next(item for item in specs if item["name"] == record["identity"]["unit_name"])
+            expected = self._new_record(
+                spec, record["ownership"]["operation_id"],
+                record["ownership"]["method"], record["ownership"]["attestation_id"],
+            )
+            if record["identity"] != expected["identity"]:
+                raise SystemdLifecycleError("recorded resource identity no longer matches the disable recovery plan")
+        try:
+            self._readback(specs, timer_active=False)
+            persist_disabled()
+            timer = next(spec for spec in specs if spec["name"].endswith(".timer"))
+            self._run("disable", "--now", timer["name"])
+            result = self._run(
+                "show", "--no-pager", "--property=Id", "--property=ActiveState", timer["name"]
+            )
+            values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+            if values.get("Id") != timer["name"] or values.get("ActiveState") not in {"inactive", "failed"}:
+                raise SystemdLifecycleError("timer state could not be verified inactive")
+            self._readback(specs, timer_active=False)
+            self._save_state(records, "ACTIVE")
+            return {"status": "DISABLED", "operation_id": records[0]["ownership"]["operation_id"],
+                    "resources": [r["identity"]["unit_name"] for r in records]}
+        except Exception as exc:
+            self._mark_recovery(records)
+            if isinstance(exc, SystemdLifecycleError):
+                raise
+            raise SystemdLifecycleError(f"disable recovery result is uncertain: {exc}") from exc
 
     def adopt(self, specs: list[dict[str, Any]], *, attestation_id: str, confirmation: str) -> dict[str, Any]:
         """Adopt exact matching fragments only after an exact typed confirmation."""
