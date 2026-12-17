@@ -542,7 +542,11 @@ with tempfile.TemporaryDirectory() as temp:
             lifecycle_state_file=lifecycle_state_file,
         )
         assert result["mode"] == "SYNCHRONIZED"
-        preview.assert_called_once()
+        assert preview.call_count == 3
+        assert all(
+            call.kwargs["formats"] == explicit_formats
+            for call in preview.call_args_list
+        )
         response_rules_preview.assert_not_called()
         _, kwargs = update.call_args
         assert kwargs["formats_override"] == explicit_formats
