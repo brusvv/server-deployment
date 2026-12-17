@@ -666,6 +666,167 @@ def persist(result: dict) -> None:
     atomic(REPORT, make_report(result).encode())
 
 
+def _write_promotion_journal(index_path: Path, index: dict) -> None:
+    atomic(
+        index_path,
+        (json.dumps(index, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8"),
+    )
+
+
+def _safe_file_hash(path: Path) -> str | None:
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise UpdateError(f"promotion target is not a regular file: {path}")
+    return file_sha256(path) if path.is_file() else None
+
+
+def _durable_unlink(path: Path) -> None:
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise UpdateError(f"refusing to unlink unsafe promotion target: {path}")
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        return
+    directory_fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(directory_fd)
+    finally:
+        os.close(directory_fd)
+
+
+def _restore_promotion_snapshot_under_locks(backup: Path, index: dict) -> None:
+    """Restore a PREPARED/APPLYING local promotion using its durable journal."""
+    if backup.is_symlink() or not backup.is_dir() or backup.parent != BACKUPS:
+        raise UpdateError("promotion recovery backup directory is missing or unsafe")
+    required = {
+        "schema_version", "phase", "created_at", "files_existed",
+        "previous_sha256", "previous_modes", "previous_checkout", "new_checkout",
+        "previous_checkout_existed", "new_checkout_existed_before",
+        "previous_checkout_moved", "new_checkout_installed",
+        "previous_provider_id", "previous_commit", "new_provider_id", "new_commit",
+        "promoted_sha256", "candidate_bundle_sha256", "candidate_artifact_sha256",
+        "candidate_sidecar_sha256", "candidate_directory", "published_targets",
+    }
+    if (
+        not isinstance(index, dict)
+        or index.get("schema_version") != 5
+        or not required.issubset(index)
+    ):
+        raise UpdateRecoveryRequired(f"promotion journal is invalid; inspect {backup / 'backup-index.json'}")
+
+    targets = _rollback_targets(include_ipv6=True)
+    existed = index["files_existed"]
+    before_hashes = index["previous_sha256"]
+    before_modes = index["previous_modes"]
+    after_hashes = index["promoted_sha256"]
+    if any(not isinstance(value, bool) for value in existed.values()) or set(existed) != set(targets):
+        raise UpdateRecoveryRequired("promotion journal has an invalid previous-file map")
+    if set(before_hashes) != set(targets) or set(before_modes) != set(targets) or set(after_hashes) != set(targets):
+        raise UpdateRecoveryRequired("promotion journal file fingerprints do not match managed targets")
+
+    for name, target in targets.items():
+        current_hash = _safe_file_hash(target)
+        previous_hash = before_hashes[name]
+        promoted_hash = after_hashes[name]
+        if current_hash not in {None, previous_hash, promoted_hash}:
+            raise UpdateRecoveryRequired(
+                f"active {name} has a third-party fingerprint; refusing automatic recovery"
+            )
+        if current_hash == previous_hash:
+            continue
+        if existed[name]:
+            snapshot = backup / name
+            fingerprint, raw = observe_file(
+                "promotion-recovery-snapshot:" + name,
+                snapshot,
+                max_bytes=BUNDLE_MAX_FILE_BYTES,
+            )
+            if (
+                fingerprint.state != "present"
+                or raw is None
+                or fingerprint.sha256 != previous_hash
+            ):
+                raise UpdateRecoveryRequired(f"promotion recovery snapshot is invalid: {name}")
+            mode = before_modes[name]
+            if type(mode) is not int or mode < 0 or mode > 0o777:
+                raise UpdateRecoveryRequired(f"promotion recovery mode is invalid: {name}")
+            atomic(target, raw, mode)
+        elif current_hash is not None:
+            _durable_unlink(target)
+
+    for name, target in targets.items():
+        if _safe_file_hash(target) != before_hashes[name]:
+            raise UpdateRecoveryRequired(f"previous {name} state could not be verified after recovery")
+
+    previous_provider_file = backup / "provider.yaml"
+    candidate_provider_file = backup / "candidate-provider.yaml"
+    if previous_provider_file.is_symlink() or candidate_provider_file.is_symlink():
+        raise UpdateRecoveryRequired("promotion recovery provider snapshot is unsafe")
+    try:
+        previous_provider, _ = load_provider_config(previous_provider_file)
+        previous_id = previous_provider["provider_id"] if previous_provider else "v2fly"
+        previous_manifest = load_source_manifest(provider_config_path=previous_provider_file)
+        candidate_provider, _ = load_provider_config(candidate_provider_file)
+        if candidate_provider is None:
+            raise UpdateError("candidate provider snapshot is missing")
+        candidate_manifest = load_source_manifest(provider_config_path=candidate_provider_file)
+    except Exception as exc:
+        raise UpdateRecoveryRequired(f"promotion recovery provider snapshots are invalid: {exc}") from exc
+    if (
+        previous_id != index["previous_provider_id"]
+        or previous_manifest["dlc"]["commit"] != index["previous_commit"]
+        or candidate_provider["provider_id"] != index["new_provider_id"]
+        or candidate_manifest["dlc"]["commit"] != index["new_commit"]
+    ):
+        raise UpdateRecoveryRequired("promotion recovery provider identities do not match the journal")
+
+    previous_checkout = checkout_path(
+        previous_id,
+        previous_manifest["dlc"]["commit"],
+        state_dir=STATE,
+    )
+    new_checkout = checkout_path(
+        candidate_provider["provider_id"],
+        candidate_manifest["dlc"]["commit"],
+        state_dir=STATE,
+    )
+    if (
+        previous_checkout != Path(index["previous_checkout"]).expanduser().absolute()
+        or new_checkout != Path(index["new_checkout"]).expanduser().absolute()
+    ):
+        raise UpdateRecoveryRequired("promotion recovery checkout paths do not match provider identities")
+
+    previous_existed = index["previous_checkout_existed"]
+    new_existed_before = index["new_checkout_existed_before"]
+    if type(previous_existed) is not bool or type(new_existed_before) is not bool:
+        raise UpdateRecoveryRequired("promotion journal checkout existence flags are invalid")
+
+    previous_snapshot = backup / "previous-checkout"
+    if previous_existed:
+        if previous_snapshot.is_symlink() or not previous_snapshot.is_dir():
+            raise UpdateRecoveryRequired("previous DLC checkout snapshot is missing or unsafe")
+        verify_dlc_checkout(previous_snapshot, previous_manifest)
+        if not previous_checkout.exists():
+            previous_checkout.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            shutil.copytree(previous_snapshot, previous_checkout, symlinks=True)
+        verify_dlc_checkout(previous_checkout, previous_manifest)
+    elif previous_checkout.exists():
+        raise UpdateRecoveryRequired("an unexpected previous DLC checkout appeared during recovery")
+
+    if new_checkout != previous_checkout and not new_existed_before and new_checkout.exists():
+        verify_dlc_checkout(new_checkout, candidate_manifest)
+        candidate_directory = Path(index["candidate_directory"]).expanduser().absolute()
+        candidate_checkout = candidate_directory / "checkout"
+        if candidate_directory.is_dir() and not candidate_directory.is_symlink() and not candidate_checkout.exists():
+            os.replace(new_checkout, candidate_checkout)
+        else:
+            shutil.rmtree(new_checkout)
+
+    index["phase"] = "ROLLED_BACK"
+    index["recovered_at"] = datetime.now(timezone.utc).isoformat()
+    index.pop("recovery_error", None)
+    _write_promotion_journal(backup / "backup-index.json", index)
+
+
 def _promote_under_resource_locks(
     candidate: Path,
     *,
@@ -674,7 +835,7 @@ def _promote_under_resource_locks(
     expected_candidate_provider_sha256: str,
     expected_candidate_bundle_sha256: str,
 ) -> dict:
-    """Promote one sealed source bundle under the shared Client Whitelist lock set."""
+    """Promote one sealed source bundle with a durable, recoverable journal."""
     bundle, bundle_files = _read_candidate_bundle(
         candidate,
         expected_bundle_sha256=expected_candidate_bundle_sha256,
@@ -712,45 +873,77 @@ def _promote_under_resource_locks(
     os.chmod(BACKUPS, 0o700)
     backup = BACKUPS / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     backup.mkdir(mode=0o700)
-    targets = {
-        "provider.yaml": DEFAULT_PROVIDER_FILE,
-        "ru.zone": ZONE,
-        "ru6.zone": IPV6_ZONE,
-        "client-whitelist.txt": GENERATED,
-        "client-whitelist.txt.manifest.json": Path(str(GENERATED) + ".manifest.json"),
-    }
+    targets = _rollback_targets(include_ipv6=True)
     existed: dict[str, bool] = {}
+    previous_hashes: dict[str, str | None] = {}
+    previous_modes: dict[str, int | None] = {}
     for name, target in targets.items():
-        if target.is_symlink() or (target.exists() and not target.is_file()):
-            raise UpdateError(f"active target is not a regular file: {target}")
-        existed[name] = target.is_file()
-        if existed[name]:
+        current_hash = _safe_file_hash(target)
+        existed[name] = current_hash is not None
+        previous_hashes[name] = current_hash
+        previous_modes[name] = stat.S_IMODE(target.stat().st_mode) if current_hash is not None else None
+        if current_hash is not None:
             copy_private(target, backup / name)
-    bundle_manifest_path = candidate / BUNDLE_MANIFEST_NAME
-    manifest_fingerprint, manifest_raw = observe_file(
+
+    previous_checkout_existed = old_checkout.exists()
+    if previous_checkout_existed:
+        if old_checkout.is_symlink() or not old_checkout.is_dir():
+            raise UpdateError("active DLC checkout is not a safe directory")
+        shutil.copytree(old_checkout, backup / "previous-checkout", symlinks=True)
+        verify_dlc_checkout(backup / "previous-checkout", active_manifest)
+
+    new_checkout_existed_before = new_checkout.exists()
+    if new_checkout_existed_before and new_checkout != old_checkout:
+        if new_checkout.is_symlink() or not new_checkout.is_dir():
+            raise UpdateError("pre-existing candidate checkout path is unsafe")
+        verify_dlc_checkout(new_checkout, new_manifest)
+
+    candidate_manifest_fingerprint, candidate_manifest_raw = observe_file(
         "source-update-bundle-manifest",
-        bundle_manifest_path,
+        candidate / BUNDLE_MANIFEST_NAME,
         max_bytes=1024 * 1024,
     )
-    if manifest_fingerprint.state != "present" or manifest_raw is None:
+    if candidate_manifest_fingerprint.state != "present" or candidate_manifest_raw is None:
         raise UpdateError("sealed candidate manifest disappeared before backup")
-    atomic(backup / BUNDLE_MANIFEST_NAME, manifest_raw)
+    atomic(backup / BUNDLE_MANIFEST_NAME, candidate_manifest_raw)
+    atomic(backup / "candidate-provider.yaml", bundle_files["provider.yaml"])
 
-    old_moved = False
-    new_installed = False
+    index = {
+        "schema_version": 5,
+        "phase": "PREPARED",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "files_existed": existed,
+        "previous_sha256": previous_hashes,
+        "previous_modes": previous_modes,
+        "previous_checkout": str(old_checkout),
+        "new_checkout": str(new_checkout),
+        "previous_checkout_existed": previous_checkout_existed,
+        "new_checkout_existed_before": new_checkout_existed_before,
+        "previous_checkout_moved": False,
+        "new_checkout_installed": False,
+        "previous_provider_id": old_id,
+        "previous_commit": active_manifest["dlc"]["commit"],
+        "new_provider_id": proposed["provider_id"],
+        "new_commit": new_manifest["dlc"]["commit"],
+        "promoted_sha256": dict(bundle["files"]),
+        "candidate_bundle_sha256": bundle["bundle_sha256"],
+        "candidate_artifact_sha256": bundle["files"]["client-whitelist.txt"],
+        "candidate_sidecar_sha256": bundle["files"]["client-whitelist.txt.manifest.json"],
+        "candidate_directory": str(candidate),
+        "published_targets": [],
+    }
     index_path = backup / "backup-index.json"
     try:
-        if new_checkout.exists() and new_checkout != old_checkout:
-            verify_dlc_checkout(new_checkout, new_manifest)
-        if old_checkout.exists():
-            if old_checkout.is_symlink() or not old_checkout.is_dir():
-                raise UpdateError("active DLC checkout is not a safe directory")
-            shutil.move(str(old_checkout), str(backup / "previous-checkout"))
-            old_moved = True
-        if not new_checkout.exists():
+        # The recovery record is durable before the first active-state change.
+        _write_promotion_journal(index_path, index)
+        index["phase"] = "APPLYING"
+        _write_promotion_journal(index_path, index)
+
+        if not new_checkout_existed_before:
             new_checkout.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             os.replace(checkout, new_checkout)
-            new_installed = True
+            index["new_checkout_installed"] = True
+            _write_promotion_journal(index_path, index)
 
         for name, target, mode in (
             ("provider.yaml", DEFAULT_PROVIDER_FILE, 0o600),
@@ -760,10 +953,6 @@ def _promote_under_resource_locks(
             ("client-whitelist.txt.manifest.json", Path(str(GENERATED) + ".manifest.json"), 0o600),
         ):
             atomic(target, bundle_files[name], mode)
-
-        # Verify each published byte sequence against the sealed bundle, not
-        # merely that the new files can be parsed independently.
-        for name, target in targets.items():
             fingerprint, raw = observe_file(
                 "source-update-published:" + name,
                 target,
@@ -775,6 +964,8 @@ def _promote_under_resource_locks(
                 or fingerprint.sha256 != bundle["files"][name]
             ):
                 raise UpdateError(f"published source bundle read-back mismatch: {name}")
+            index["published_targets"].append(name)
+            _write_promotion_journal(index_path, index)
 
         active = load_source_manifest()
         verify_dlc_checkout(new_checkout, active)
@@ -786,51 +977,24 @@ def _promote_under_resource_locks(
             expected_sidecar_sha256=bundle["files"]["client-whitelist.txt.manifest.json"],
             enforce_current_sources=False,
         )
-        index = {
-            "schema_version": 4,
-            "created_at": datetime.now(timezone.utc).isoformat(),
-            "files_existed": existed,
-            "previous_checkout": str(old_checkout),
-            "new_checkout": str(new_checkout),
-            "previous_checkout_moved": old_moved,
-            "new_checkout_installed": new_installed,
-            "previous_provider_id": old_id,
-            "previous_commit": active_manifest["dlc"]["commit"],
-            "new_provider_id": proposed["provider_id"],
-            "new_commit": new_manifest["dlc"]["commit"],
-            "promoted_sha256": dict(bundle["files"]),
-            "candidate_bundle_sha256": bundle["bundle_sha256"],
-            "candidate_artifact_sha256": bundle["files"]["client-whitelist.txt"],
-            "candidate_sidecar_sha256": bundle["files"]["client-whitelist.txt.manifest.json"],
-        }
-        atomic(index_path, (json.dumps(index, indent=2) + "\n").encode())
+        index["phase"] = "LOCAL_COMMITTED_PANEL_PENDING"
+        index["local_committed_at"] = datetime.now(timezone.utc).isoformat()
+        _write_promotion_journal(index_path, index)
     except Exception as exc:
         try:
-            if index_path.exists():
-                index_path.unlink()
-            if new_installed and new_checkout.exists():
-                if new_checkout.is_symlink():
-                    raise UpdateError("unsafe new checkout during rollback")
-                shutil.rmtree(new_checkout)
-            if old_moved:
-                old_checkout.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                if old_checkout.exists():
-                    raise UpdateError("old checkout destination occupied during rollback")
-                os.replace(backup / "previous-checkout", old_checkout)
-            for name, target in targets.items():
-                if existed.get(name):
-                    atomic(
-                        target,
-                        (backup / name).read_bytes(),
-                        0o644 if name in {"ru.zone", "ru6.zone"} else 0o600,
-                    )
-                elif target.exists():
-                    if target.is_symlink() or not target.is_file():
-                        raise UpdateError(f"unsafe active file during rollback: {target}")
-                    target.unlink()
+            if index_path.is_file() and not index_path.is_symlink():
+                _restore_promotion_snapshot_under_locks(backup, index)
+            else:
+                raise UpdateError("promotion journal was not durably created")
         except Exception as rollback_exc:
+            try:
+                index["phase"] = "RECOVERY_REQUIRED"
+                index["recovery_error"] = str(rollback_exc)
+                _write_promotion_journal(index_path, index)
+            except Exception:
+                pass
             raise UpdateRecoveryRequired(
-                f"promotion failed ({exc}); rollback failed ({rollback_exc}); backup: {backup}"
+                f"promotion failed ({exc}); recovery failed ({rollback_exc}); backup: {backup}"
             ) from exc
         raise UpdateError(f"promotion failed; previous local state was restored: {exc}") from exc
 
