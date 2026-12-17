@@ -24,6 +24,10 @@ from backup_operation_journal import (
     JournalError,
     inspect_restore_operations,
 )
+from backup_restore_inputs import (
+    RestoreInputsError,
+    open_verified_restore_inputs,
+)
 from backup_restore import (
     RestoreStageError,
     STAGE_PREFIX,
@@ -389,6 +393,8 @@ def inspect_restore_operation(
     archive_fd: int,
     allowed_roots: list[dict[str, str]],
     plan: dict[str, Any],
+    *,
+    revalidate_targets: bool = True,
 ) -> dict[str, Any]:
     """Read-only verify journaled parents, snapshot and staging evidence.
 
@@ -435,12 +441,21 @@ def inspect_restore_operation(
         }
 
     try:
-        revalidated = revalidate_restore_plan(
-            archive_fd,
-            allowed_roots,
-            plan,
-            plan.get("filesystem_root"),
-        )
+        if revalidate_targets:
+            revalidated = revalidate_restore_plan(
+                archive_fd,
+                allowed_roots,
+                plan,
+                plan.get("filesystem_root"),
+            )
+        else:
+            unsigned = {key: value for key, value in plan.items() if key != "plan_sha256"}
+            if (
+                not isinstance(plan.get("plan_sha256"), str)
+                or _sha256(_canonical_json(unsigned)) != plan.get("plan_sha256")
+            ):
+                raise RestorePlanError("immutable Restore plan digest is invalid")
+            revalidated = {"revalidated": True, "plan_sha256": plan["plan_sha256"]}
         manifest = inspect_archive_fd(
             archive_fd,
             [root["path"] for root in allowed_roots],
@@ -583,14 +598,15 @@ def inspect_restore_operation(
             staging_parent_fd,
             "staging parent",
         )
-        final_plan = revalidate_restore_plan(
-            archive_fd,
-            allowed_roots,
-            plan,
-            plan.get("filesystem_root"),
-        )
-        if not final_plan.get("revalidated") or final_plan.get("plan_sha256") != plan.get("plan_sha256"):
-            raise RestoreRecoveryInspectionError("destination plan changed during artifact inspection")
+        if revalidate_targets:
+            final_plan = revalidate_restore_plan(
+                archive_fd,
+                allowed_roots,
+                plan,
+                plan.get("filesystem_root"),
+            )
+            if not final_plan.get("revalidated") or final_plan.get("plan_sha256") != plan.get("plan_sha256"):
+                raise RestoreRecoveryInspectionError("destination plan changed during artifact inspection")
 
         try:
             final_states = inspect_restore_operations(state_dir)
@@ -613,6 +629,8 @@ def inspect_restore_operation(
         if not stage_ok:
             blockers.append("verified-staging-event-missing")
         blockers.append("recovery-executor-not-implemented")
+        if not revalidate_targets:
+            blockers.append("destination-state-not-classified-by-read-only-inspector")
         return {
             "operation_id": operation_id,
             "phase": state.get("phase"),
@@ -632,6 +650,115 @@ def inspect_restore_operation(
                     os.close(fd)
                 except OSError:
                     pass
+
+
+def rediscover_restore_operation(
+    state_dir: str | os.PathLike[str],
+    operation_id: str,
+) -> dict[str, Any]:
+    """Re-open durable plan/archive inputs and inspect an operation after restart.
+
+    This API does not depend on the caller's original archive FD or in-memory
+    plan. For PREPARED operations it also revalidates the original destination
+    fingerprints. For later/incomplete phases it verifies immutable inputs and
+    snapshot/stage evidence without treating changed destinations as stale;
+    actual per-resource crash classification/execution remains unimplemented.
+    """
+    if not isinstance(operation_id, str) or not OPERATION_ID_RE.fullmatch(operation_id):
+        raise RestoreRecoveryInspectionError("invalid Restore operation_id")
+    try:
+        states = inspect_restore_operations(state_dir)
+    except (JournalError, OSError) as exc:
+        raise RestoreRecoveryInspectionError(f"cannot read Restore operation journal: {exc}") from exc
+    state = states.get(operation_id)
+    if state is None:
+        raise RestoreRecoveryInspectionError("Restore operation is not present in the journal")
+    events = state.get("events", [])
+    if not events or events[0].get("event") != "restore_started":
+        raise RestoreRecoveryInspectionError("Restore operation does not begin with restore_started")
+    started = events[0]
+    phase = state.get("phase")
+
+    def unavailable(reason: str) -> dict[str, Any]:
+        try:
+            final_states = inspect_restore_operations(state_dir)
+        except (JournalError, OSError) as exc:
+            raise RestoreRecoveryInspectionError(
+                f"cannot re-read Restore journal after incomplete rediscovery: {exc}"
+            ) from exc
+        final_state = final_states.get(operation_id)
+        if final_state is None or final_state.get("events") != events:
+            raise RestoreRecoveryInspectionError("Restore journal changed during incomplete rediscovery")
+        return {
+            "operation_id": operation_id,
+            "phase": phase,
+            "terminal": bool(state.get("terminal")),
+            "inputs_verified": False,
+            "archive_sha256": started.get("archive_sha256"),
+            "archive_size": started.get("source_archive_size"),
+            "plan_sha256": started.get("plan_digest"),
+            "manifest_sha256": started.get("member_manifest_sha256"),
+            "resource_steps": dict(state.get("resource_steps", {})),
+            "inspection": None,
+            "apply_ready": False,
+            "blockers": ["durable-input-bundle-unavailable-or-invalid", reason],
+        }
+
+    if state.get("input_bundle") is None:
+        return unavailable("durable input metadata is absent from restore_started")
+
+    archive_fd: int | None = None
+    try:
+        try:
+            archive_fd, plan = open_verified_restore_inputs(
+                started["snapshot_parent_path"],
+                started["snapshot_parent_identity"],
+                started,
+                operation_id,
+            )
+        except (RestoreInputsError, OSError, KeyError, TypeError) as exc:
+            return unavailable(str(exc))
+        verify_original_targets = phase == "PREPARED" and not state.get("resource_steps")
+        inspection = inspect_restore_operation(
+            state_dir,
+            operation_id,
+            archive_fd,
+            plan.get("roots", []),
+            plan,
+            revalidate_targets=verify_original_targets,
+        )
+        try:
+            final_states = inspect_restore_operations(state_dir)
+        except (JournalError, OSError) as exc:
+            raise RestoreRecoveryInspectionError(
+                f"cannot re-read Restore journal after rediscovery: {exc}"
+            ) from exc
+        final_state = final_states.get(operation_id)
+        if final_state is None or final_state.get("events") != events:
+            raise RestoreRecoveryInspectionError("Restore journal changed during restart rediscovery")
+        return {
+            "operation_id": operation_id,
+            "phase": phase,
+            "terminal": bool(state.get("terminal")),
+            "inputs_verified": True,
+            "archive_sha256": started["archive_sha256"],
+            "archive_size": started["source_archive_size"],
+            "plan_sha256": plan["plan_sha256"],
+            "manifest_sha256": plan["manifest_sha256"],
+            "resource_steps": dict(state.get("resource_steps", {})),
+            "inspection": inspection,
+            "apply_ready": False,
+            "blockers": (
+                list(inspection.get("blockers", []))
+                if not state.get("terminal")
+                else ["operation-is-terminal", "no-recovery-or-apply-performed"]
+            ),
+        }
+    except (OSError, KeyError, TypeError) as exc:
+        raise RestoreRecoveryInspectionError(f"durable Restore rediscovery failed: {exc}") from exc
+    finally:
+        if archive_fd is not None:
+            os.close(archive_fd)
 
 
 def _recheck_parent_path(

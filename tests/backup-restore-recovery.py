@@ -21,6 +21,7 @@ import backup_restore_recovery
 from backup_restore_recovery import (
     RestoreRecoveryInspectionError,
     inspect_restore_operation,
+    rediscover_restore_operation,
 )
 from backup_operation_journal import inspect_restore_operations
 
@@ -115,6 +116,7 @@ def close_fixture(item: dict[str, object]) -> None:
         fd = item.get(key)
         if isinstance(fd, int):
             os.close(fd)
+            item[key] = None
 
 
 def tree_digest(root: Path) -> str:
@@ -205,6 +207,68 @@ def main() -> None:
             assert "journal changed" in error
         finally:
             close_fixture(happy)
+
+        # A fresh process can rediscover PREPARED from the journal after every original
+        # descriptor is closed. No archive FD or in-memory plan is passed to the API.
+        restart = fixture(base / "restart", "9" * 32)
+        restart_operation_id = restart["operation_id"]
+        restart_state = restart["state"]
+        restart_settings_before = restart["settings"].read_bytes()
+        close_fixture(restart)
+        restart["archive"].unlink()
+        restart["plan"] = None
+        rediscovered = rediscover_restore_operation(restart_state, restart_operation_id)
+        assert rediscovered["phase"] == "PREPARED"
+        assert rediscovered["inputs_verified"] is True
+        assert rediscovered["archive_sha256"]
+        assert rediscovered["plan_sha256"]
+        assert rediscovered["inspection"]["recoverable_evidence_verified"] is True
+        assert rediscovered["apply_ready"] is False
+        assert (restart["settings"]).read_bytes() == restart_settings_before
+
+        # The durable archive copy is independently digest-checked after restart.
+        archive_input_tamper = fixture(base / "archive-input-tamper", "a" * 32)
+        archive_input_state = archive_input_tamper["state"]
+        archive_input_id = archive_input_tamper["operation_id"]
+        archive_input_dir = archive_input_tamper["snapshot_parent"] / (".sd-restore-inputs-" + archive_input_id)
+        close_fixture(archive_input_tamper)
+        archive_copy = archive_input_dir / "source.archive"
+        archive_payload = archive_copy.read_bytes()
+        archive_copy.write_bytes(archive_payload[:-1] + bytes([archive_payload[-1] ^ 1]))
+        archive_unavailable = rediscover_restore_operation(archive_input_state, archive_input_id)
+        assert archive_unavailable["inputs_verified"] is False
+        assert archive_unavailable["phase"] == "PREPARED"
+        assert "durable-input-bundle-unavailable-or-invalid" in archive_unavailable["blockers"][0]
+        assert "archive" in archive_unavailable["blockers"][1] or "digest" in archive_unavailable["blockers"][1]
+
+        # The canonical plan copy is independently digest-checked after restart.
+        plan_input_tamper = fixture(base / "plan-input-tamper", "b" * 32)
+        plan_input_state = plan_input_tamper["state"]
+        plan_input_id = plan_input_tamper["operation_id"]
+        plan_input_dir = plan_input_tamper["snapshot_parent"] / (".sd-restore-inputs-" + plan_input_id)
+        close_fixture(plan_input_tamper)
+        plan_copy = plan_input_dir / "plan.json"
+        plan_payload = plan_copy.read_bytes()
+        plan_copy.write_bytes(plan_payload[:-1] + bytes([plan_payload[-1] ^ 1]))
+        plan_unavailable = rediscover_restore_operation(plan_input_state, plan_input_id)
+        assert plan_unavailable["inputs_verified"] is False
+        assert plan_unavailable["phase"] == "PREPARED"
+        assert "plan" in plan_unavailable["blockers"][1] or "digest" in plan_unavailable["blockers"][1] or "JSON" in plan_unavailable["blockers"][1]
+
+        # The input operation directory is reopened without following a symlink.
+        input_root_swap = fixture(base / "input-root-swap", "c" * 32)
+        input_root_state = input_root_swap["state"]
+        input_root_id = input_root_swap["operation_id"]
+        input_parent = input_root_swap["snapshot_parent"]
+        input_name = ".sd-restore-inputs-" + input_root_id
+        retained_input = input_parent / "input-root-retained"
+        close_fixture(input_root_swap)
+        (input_parent / input_name).rename(retained_input)
+        (input_parent / input_name).symlink_to(retained_input, target_is_directory=True)
+        root_unavailable = rediscover_restore_operation(input_root_state, input_root_id)
+        assert root_unavailable["inputs_verified"] is False
+        assert root_unavailable["phase"] == "PREPARED"
+        assert "input" in root_unavailable["blockers"][1] or "symlink" in root_unavailable["blockers"][1] or "directory" in root_unavailable["blockers"][1]
 
         # Snapshot blob tampering is detected from the manifest and before-state digest.
         snapshot_tamper = fixture(base / "snapshot-tamper", "2" * 32)

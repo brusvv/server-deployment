@@ -20,6 +20,12 @@ from backup_operation_journal import (
 )
 from backup_restore import STAGE_PREFIX, stage_archive_fd
 from backup_restore_plan import RestorePlanError, revalidate_restore_plan
+from backup_restore_inputs import (
+    RestoreInputsError,
+    create_restore_inputs_directory,
+    describe_restore_inputs,
+    persist_restore_inputs,
+)
 from backup_restore_snapshot import (
     SNAPSHOT_PREFIX,
     create_current_state_snapshot,
@@ -319,6 +325,7 @@ def prepare_restore_operation(
         staging_parent_fd, "staging parent", staging_parent_path
     )
     lock_fd: int | None = None
+    inputs_fd: int | None = None
     started = False
 
     try:
@@ -332,15 +339,36 @@ def prepare_restore_operation(
         if not revalidated.get("revalidated") or revalidated.get("plan_sha256") != plan.get("plan_sha256"):
             raise RestorePrepareError("Restore plan revalidation did not confirm the requested immutable plan")
 
+        # The operation-scoped input directory is pinned before the first
+        # journal event. A crash before restore_started leaves only an
+        # unreferenced private directory; a crash after it leaves a journaled
+        # identity and expected digests for restart rediscovery.
+        input_metadata = describe_restore_inputs(archive_fd, plan)
+        inputs_name, inputs_fd, inputs_root_identity = create_restore_inputs_directory(
+            snapshot_parent_fd, operation_id
+        )
+        if inputs_name != input_metadata["inputs_name"]:
+            raise RestorePrepareError("durable input directory name differs from operation identity")
         _journal(
             state_dir, plan, "restore_started",
             snapshot_name, staging_name, root_identities_sha256,
             snapshot_parent_path, snapshot_parent_identity,
             staging_parent_path, staging_parent_identity,
+            inputs_name=inputs_name,
+            inputs_root_identity=inputs_root_identity,
+            plan_file_sha256=input_metadata["plan_file_sha256"],
+            plan_file_size=input_metadata["plan_file_size"],
+            source_archive_sha256=input_metadata["source_archive_sha256"],
+            source_archive_size=input_metadata["source_archive_size"],
         )
         started = True
 
         try:
+            persisted_inputs = persist_restore_inputs(
+                inputs_fd, archive_fd, plan, input_metadata
+            )
+            if persisted_inputs.get("verified") is not True:
+                raise RestorePrepareError("durable Restore input bundle did not verify")
             snapshot = create_current_state_snapshot(
                 archive_fd, roots, plan, snapshot_parent_fd
             )
@@ -481,7 +509,7 @@ def prepare_restore_operation(
             "apply_ready": False,
             "blockers": list(plan.get("blockers", [])),
         }
-    except (JournalError, OSError) as exc:
+    except (JournalError, RestoreInputsError, OSError) as exc:
         if started:
             _mark_recovery_required(
                 state_dir, plan, snapshot_name, staging_name,
@@ -492,6 +520,8 @@ def prepare_restore_operation(
             )
         raise RestorePrepareError(f"Restore preparation refused: {exc}") from exc
     finally:
+        if inputs_fd is not None:
+            os.close(inputs_fd)
         if lock_fd is not None:
             os.close(lock_fd)
 

@@ -25,6 +25,7 @@ OP_RE = re.compile(r"^[0-9a-f]{32}$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 RESTORE_SNAPSHOT_RE = re.compile(r"^\.sd-restore-before-([0-9a-f]{32})$")
 RESTORE_STAGE_RE = re.compile(r"^\.sd-restore-([0-9a-f]{32})$")
+RESTORE_INPUTS_RE = re.compile(r"^\.sd-restore-inputs-([0-9a-f]{32})$")
 RESTORE_BLOB_RE = re.compile(r"^resource-[0-9]{6}\.blob$")
 MAX_JOURNAL_BYTES = 64 * 1024 * 1024
 MAX_LINE_BYTES = 1024 * 1024
@@ -235,6 +236,36 @@ def _validate_restore_record(item: dict[str, Any], number: int | str) -> None:
 
     event = item.get("event")
     if event == "restore_started":
+        input_keys = {
+            "inputs_name", "inputs_root_identity", "plan_file_sha256",
+            "plan_file_size", "source_archive_sha256", "source_archive_size",
+        }
+        present = input_keys.intersection(item)
+        if present:
+            if present != input_keys:
+                raise JournalError(f"restore start record {number} has incomplete durable input metadata")
+            inputs_name = item.get("inputs_name")
+            if (
+                not isinstance(inputs_name, str)
+                or not RESTORE_INPUTS_RE.fullmatch(inputs_name)
+                or RESTORE_INPUTS_RE.fullmatch(inputs_name).group(1) != op
+            ):
+                raise JournalError(f"restore start record {number} has an unsafe durable input directory name")
+            _validate_restore_directory_identity(item.get("inputs_root_identity"), "durable input root", number)
+            for key in ("plan_file_sha256", "source_archive_sha256"):
+                if not isinstance(item.get(key), str) or not SHA_RE.fullmatch(item[key]):
+                    raise JournalError(f"restore start record {number} has invalid {key}")
+            if item.get("source_archive_sha256") != item.get("archive_sha256"):
+                raise JournalError(f"restore start record {number} input archive digest differs from archive identity")
+            plan_size = item.get("plan_file_size")
+            archive_size = item.get("source_archive_size")
+            if (
+                not isinstance(plan_size, int) or isinstance(plan_size, bool)
+                or plan_size <= 0 or plan_size > 64 * 1024 * 1024
+                or not isinstance(archive_size, int) or isinstance(archive_size, bool)
+                or archive_size <= 0 or archive_size > 1024 * 1024 * 1024
+            ):
+                raise JournalError(f"restore start record {number} has invalid durable input size")
         return
     if event == "restore_stage":
         _validate_restore_directory_identity(item.get("staging_root_identity"), "staging root", number)
@@ -432,6 +463,18 @@ def _restore_operation_states(records: list[dict[str, Any]]) -> dict[str, dict[s
             "staging_root_identity": staging_root_identity,
             "terminal": terminal,
             "resource_steps": resource_steps,
+            "input_bundle": (
+                {
+                    "name": events[0].get("inputs_name"),
+                    "root_identity": events[0].get("inputs_root_identity"),
+                    "plan_file_sha256": events[0].get("plan_file_sha256"),
+                    "plan_file_size": events[0].get("plan_file_size"),
+                    "source_archive_sha256": events[0].get("source_archive_sha256"),
+                    "source_archive_size": events[0].get("source_archive_size"),
+                }
+                if events[0].get("inputs_name") is not None
+                else None
+            ),
         }
     return states
 
@@ -557,7 +600,10 @@ def append_restore_event(
         raise JournalError("invalid Restore event")
 
     allowed_details = {
-        "restore_started": set(),
+        "restore_started": {
+            "inputs_name", "inputs_root_identity", "plan_file_sha256",
+            "plan_file_size", "source_archive_sha256", "source_archive_size",
+        },
         "restore_snapshot": {
             "snapshot_sha256", "snapshot_manifest_file_sha256", "snapshot_root_identity",
             "resource_count", "total_file_bytes",
@@ -573,7 +619,12 @@ def append_restore_event(
     }
     unexpected = set(details) - allowed_details[event]
     missing = allowed_details[event] - set(details)
-    if unexpected or missing:
+    if event == "restore_started":
+        if details and (unexpected or missing):
+            raise JournalError(
+                f"Restore {event} details mismatch: missing={sorted(missing)}, unexpected={sorted(unexpected)}"
+            )
+    elif unexpected or missing:
         raise JournalError(
             f"Restore {event} details mismatch: missing={sorted(missing)}, unexpected={sorted(unexpected)}"
         )
