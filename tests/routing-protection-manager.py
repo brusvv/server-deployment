@@ -735,7 +735,7 @@ with tempfile.TemporaryDirectory() as temp:
         "plan_sha256": "a" * 64,
         "total_templates": 1,
         "changed_templates": 1,
-        "templates": [{"format": "sing-box", "name": "registry-fixture"}],
+        "templates": [{"format": "singbox", "name": "registry-fixture"}],
     }
     lifecycle_report = {"status": "OFF"}
     with (
@@ -750,7 +750,7 @@ with tempfile.TemporaryDirectory() as temp:
             "routing.clientwhitelist.enable",
             "preview",
             expanded_list_path=artifact,
-            formats=["sing-box"],
+            formats=["singbox"],
             scope_mode="EXPLICIT_API_FORMAT_SCOPE",
             client_whitelist_state_file=root / "client-whitelist-api.json",
             host_inspector_state_file=root / "host-inspector.json",
@@ -776,7 +776,7 @@ with tempfile.TemporaryDirectory() as temp:
             return_value={
                 "mode": "CLIENT_WHITELIST_ENABLED",
                 "status": "ACTIVE",
-                "formats": ["sing-box"],
+                "formats": ["singbox"],
                 "scope_mode": "EXPLICIT_API_FORMAT_SCOPE",
                 "state_file": str(lifecycle_state),
                 "template_apply": {"applied": True, "changed_templates": 1},
@@ -791,7 +791,7 @@ with tempfile.TemporaryDirectory() as temp:
             action_plan=enable_preview["action_plan"],
             expected_plan_sha256=enable_preview["plan_sha256"],
             expanded_list_path=artifact,
-            formats=["sing-box"],
+            formats=["singbox"],
             scope_mode="EXPLICIT_API_FORMAT_SCOPE",
             client_whitelist_state_file=root / "client-whitelist-api.json",
             host_inspector_state_file=root / "host-inspector.json",
@@ -829,7 +829,7 @@ with tempfile.TemporaryDirectory() as temp:
                 action_plan=enable_preview["action_plan"],
                 expected_plan_sha256=enable_preview["plan_sha256"],
                 expanded_list_path=artifact,
-                formats=["sing-box"],
+                formats=["singbox"],
                 scope_mode="EXPLICIT_API_FORMAT_SCOPE",
                 client_whitelist_state_file=root / "client-whitelist-api.json",
                 host_inspector_state_file=root / "host-inspector.json",
@@ -854,7 +854,7 @@ with tempfile.TemporaryDirectory() as temp:
         "delivery_fingerprint": "b" * 64,
         "protection_scope": {
             "scope_mode": "RESPONSE_RULES",
-            "formats_to_protect": ["sing-box"],
+            "formats_to_protect": ["singbox"],
             "apply_allowed": True,
             "manual_review_reasons": [],
         },
@@ -896,7 +896,7 @@ with patch.object(
         "status": "READY",
         "can_disable": True,
         "state_sha256": "e" * 64,
-        "templates": [{"format": "sing-box", "name": "fixture"}],
+        "templates": [{"format": "singbox", "name": "fixture"}],
         "conflicts": [],
     },
 ):
