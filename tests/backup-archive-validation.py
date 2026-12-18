@@ -345,6 +345,18 @@ def main() -> None:
             f"stdout: {publication_result.stdout}\\nstderr: {publication_result.stderr}"
         )
 
+        executor_result = subprocess.run(
+            [sys.executable, str(ROOT / "tests" / "backup-restore-executor.py")],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=90,
+        )
+        assert executor_result.returncode == 0, (
+            "Journal-driven Restore Apply/Recovery/Rollback suite failed\\n"
+            f"stdout: {executor_result.stdout}\\nstderr: {executor_result.stderr}"
+        )
+
         # A regular archive member cannot be an ancestor of another member.
         collision = folder / "file-directory-collision.tar.gz"
         make_archive(collision, [

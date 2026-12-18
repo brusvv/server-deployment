@@ -581,15 +581,26 @@ def _restore_operation_states(records: list[dict[str, Any]]) -> dict[str, dict[s
                         "counterpart_identity": item.get("counterpart_identity"),
                         "timestamp": item.get("timestamp"),
                     })
-                    resource_progress.setdefault(resource_index, {})["last_observation"] = (
-                        resource_observations[resource_index][-1]
-                    )
+                    observed_progress = resource_progress.setdefault(resource_index, {})
+                    # Preserve the immutable resource binding even when the
+                    # first durable event for a resource is a recovery
+                    # observation (for example, a crash before apply_intent).
+                    for field in (
+                        "resource_path", "resource_type", "before_state",
+                        "before_identity", "parent_identity", "temporary_name",
+                        "expected_size", "before_sha256", "after_sha256",
+                        "snapshot_blob",
+                    ):
+                        observed_progress.setdefault(field, item.get(field))
+                    if item.get("expected_identity") is not None:
+                        observed_progress.setdefault("expected_identity", item["expected_identity"])
+                    observed_progress["last_observation"] = resource_observations[resource_index][-1]
                     continue
 
                 allowed_steps = {
                     None: {"apply_intent", "recovery_required"},
                     "apply_intent": {"apply_ready", "recovery_required"},
-                    "apply_ready": {"applied", "recovery_required"},
+                    "apply_ready": {"applied", "rollback_intent", "recovery_required"},
                     "applied": {"rollback_intent", "recovery_required"},
                     "rollback_intent": {"rolled_back", "recovery_required"},
                     "rolled_back": set(),
