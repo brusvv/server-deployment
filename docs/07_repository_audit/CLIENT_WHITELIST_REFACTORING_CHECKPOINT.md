@@ -3,7 +3,8 @@
 **Repository:** `brusvv/server-deployment`
 **Working branch:** `feature/client-whitelist-transaction-lifecycle`
 **Integration branch:** `feature/mtproxyl-haproxy-nginx-inspector`
-**Implementation verification HEAD:** `64fccbd8f9473a9302a512b96699fa26b32a97a4`
+**Current WL code/test HEAD:** `219fd0831afbeaf77cd25fc7e03a406a8db0f567`
+**Current Ownership branch audit HEAD:** `e1c76d3971e952237676d6980b893cc24f9267d9`
 **Initial integration baseline:** `0d428205b37b871e3d1f9123e79a1e9f105a2596`
 **Live integration HEAD (not yet merged into this branch):** `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`
 **Initial accepted working HEAD:** `cccdd805446c00e2e8344a526f9ae7322524cc46`
@@ -25,16 +26,25 @@ WL-01–WL-03 must be interpreted as guarantees of the **current public writer g
 
 ## 2. Synchronization
 
-The branch initially merged the integration baseline `0d428205b37b871e3d1f9123e79a1e9f105a2596` by ordinary two-parent merge; no force update was used.
+The branch initially merged the integration baseline `0d428205b37b871e3d1f9123e79a1e9f105a2596` by an ordinary two-parent merge; no force update was used. PR #36 now includes the current integration HEAD `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`: compare reports 211 commits ahead, 0 behind, with that SHA as merge-base.
 
-During this task, integration subsequently advanced to `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36` while PR #35 remained open. That movement is **not** the merge of PR #35. PR #35 is still OPEN, head `52ccd975e24166009dce8f95e82be334ae028ad2`, base ref `feature/mtproxyl-haproxy-nginx-inspector` (its recorded base SHA is still `762ad4eff77e848574586807f0e0071542355ddf`).
+Current PR refs (read-only audit, 2026-12-18):
 
-The current branch was deliberately **not** synchronized to the new live integration HEAD because the requested sequence is to integrate PR #35 first, then merge the resulting integration baseline. The current comparison is diverged: working branch ahead by 4 and behind by 192 commits from the common merge base `0d428205...`; the visible changed paths in that comparison are integration audit documents and `tests/test-manifest.json`. PR #36 remains open against the integration branch; do not merge this stale-baseline PR before the post-PR-#35 synchronization.
+- PR #36 is OPEN / Draft / mergeable. Head: `219fd0831afbeaf77cd25fc7e03a406a8db0f567`; base: `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
+- PR #35 is OPEN / Ready for review / mergeable, not merged. Head: `e1c76d3971e952237676d6980b893cc24f9267d9`; recorded base: `762ad4eff77e848574586807f0e0071542355ddf`.
+- PR #35 is not synchronized to current integration: compare reports 113 commits ahead / 4 behind, merge-base `0d428205b37b871e3d1f9123e79a1e9f105a2596`.
+- PR #35's shared-file blob SHAs are unchanged from the audited prior Ownership head `b9daa2200de627156c88521b6cf329cbd4706f60`: source updater `8a73d069859f4dd256f4b723c39f09bcc1b5cb3e`; provider tests `a1c8b863d51cde828cf24f3cb36406e95daa7da7`. The one-commit advance to `e1c76d3` changes three documentation files only.
+
+The PR overlap remains exactly two files:
+- `lib/routing/source_auto_update.py`;
+- `tests/source-provider.py`.
+
+**Important sequence correction:** PR #35 must first absorb the current integration branch with an ordinary merge (not rebase), because it is 4 commits behind. Resolve any resulting conflicts semantically, rerun Ownership CI on that new exact HEAD, and re-check reviews. Only then can PR #35 be accepted into integration. After integration advances from that merge, merge the new integration HEAD into PR #36 with an ordinary merge and reconcile the two shared files. The current green PR #35 CI is valid for `e1c76d3` on its present branch, but does not validate a future synchronization merge.
 
 Manifest state:
-- Working branch `tests/test-manifest.json`: `468a937f886c9c3c5b7a49668a524ae20455a2a2`, evidence level `local_filesystem_and_fault_injection`.
-- Current integration `tests/test-manifest.json`: `8b3d72e8d9c9ec38b2ba311565b0c50a9acb60f2`, the GeoIP test entry now uses `local_fixture_and_fault_injection`, which is accepted by the current validator.
-- Both manifest files were left untouched in this WL branch; the upstream content difference is not copied before the scheduled PR #35 integration.
+- Current integration / Ownership branch `tests/test-manifest.json`: `8b3d72e8d9c9ec38b2ba311565b0c50a9acb60f2`; the GeoIP entry uses `local_fixture_and_fault_injection`.
+- `tests/validate-test-manifest.py` retains the finite, closed `EVIDENCE_LEVELS` allowlist; it does not accept the obsolete `local_filesystem_and_fault_injection` alias.
+- The WL branch was not changed in this audit except for this checkpoint document. The manifest/validator were not edited.
 
 The obsolete `feature/client-whitelist-all-input-plan` branch and PR #33 were not used or revived.
 
@@ -85,18 +95,31 @@ The recovery worker runs before another update, approval or rollback. It restore
 
 ## 5. Lock graph
 
-Resource locks are normalized, de-duplicated and acquired in one lexicographic path order; they are released in reverse order. The shared set covers provider, source override, IPv4/IPv6 zone, generated artifact pair, Client Whitelist Lifecycle state and old/new DLC checkout resources.
+The Client Whitelist candidate layer defines a normalized absolute-path order: `ordered_lock_lease()` rejects duplicate or unsorted paths, validates private lock files, acquires in lexicographic order and releases in reverse. The WL source updater's managed set covers provider config, source overrides, IPv4/IPv6 zones, generated artifact, Client Whitelist Lifecycle state and old/new DLC checkout resources. The source updater state lock `auto-update.lock` is a separate outer lock.
 
-Candidate publish releases the shared resource lease before entering the Lifecycle Panel phase. Source auto-update likewise releases its shared resource lease before remote Panel synchronization. Lifecycle then owns its own serialization lock. This prevents recursive acquisition of the same lock while avoiding holding the global local-resource lease during network/API calls.
+For the ordinary forward path, `promote()` releases its managed-resource lease before `attach_template_sync()` enters the Panel Lifecycle dispatcher. That boundary is correct and must be preserved.
 
-CAS/recovery rules:
-- exact candidate observations are rechecked after acquiring locks;
-- active resource identities are re-read after lock acquisition;
-- artifact and sidecar are validated and published as one pair;
-- publication read-back must equal the sealed candidate hashes;
-- source updater journals record before and candidate hashes and modes before active mutation;
-- during recovery, any current hash that is neither the before-image nor candidate-image causes a fail-closed recovery result;
-- Panel plan, delivery, artifact, sidecar and Lifecycle-state fingerprints are checked immediately before mutation.
+**New read-only finding — recovery path does not follow that boundary.** `recover_incomplete_promotions()` acquires `ordered_lock_lease(_managed_resource_lock_paths(...))`; this set includes `.client-whitelist-lifecycle.lock`. While still inside that lease, the recovery function calls `synchronize_active_client_templates()`. That calls `client_protection.sync_active_client_whitelist()`, which dispatches `routing.clientwhitelist.enable/apply`; the action calls the decorated `client_whitelist_lifecycle.enable_or_update()`, whose `_serialized_lifecycle` decorator opens and flocks the same `.client-whitelist-lifecycle.lock` again through a separate `open()`. On Linux, an independent open file description is a distinct flock owner, so the same thread can block waiting on its own still-held exclusive lock. This is a nested same-flock self-deadlock in recovery of `LOCAL_COMMITTED_PANEL_PENDING`, `PANEL_SYNC_FAILED` or `PANEL_RECOVERY_REQUIRED` journals. It also affects callers that invoke recovery while holding the source state lock: `run_update()`, `approve_pending()` and `rollback_latest()`.
+
+The existing source-provider recovery fixture does not detect this: before the retry tests it patches `auto.ordered_lock_lease = lambda _paths: nullcontext()`. That bypasses the production lock while testing the journal state transition. The existing concurrency probe tests two explicit `state_lock()` users, not full source update/Ownership operations. The green WL CI therefore does not prove that the real recovery lock path is deadlock-free.
+
+The earlier checkpoint statement that the recovery worker always releases the managed-resource lease before Panel synchronization was too broad. It is true for the normal forward promotion path; it is **not true for the journal recovery path** and is superseded by this finding.
+
+Ownership uses another lock hierarchy:
+- `SystemdUnitLifecycle._operation_lock()` takes `.routing-source-units.lock` in the Ownership ledger directory with non-blocking exclusive flock.
+- `OwnershipLedgerStore._locked_directory()` takes the separate `.ledger.lock`; lifecycle transitions can acquire this under the systemd operation lock.
+- The scheduled-run gate currently calls `verify_active()` before taking `auto-update.lock`; `verify_active()` releases the systemd operation lock on return.
+- Neither Ownership lock is part of the WL `_managed_resource_lock_paths()` set.
+
+Consequently, there is no combined lock graph or shared lease spanning Ownership verification/recovery and the WL source transaction. Do not solve this by simply nesting existing context managers. The semantic merge must define one explicit cross-subsystem acquisition order and avoid reacquiring an already-held flock via another file descriptor. Suitable designs include an explicit lock-lease/under-lock API or a deliberate release-and-revalidate boundary before Lifecycle Panel mutation; whichever design is selected must preserve the CAS and exact fingerprint checks.
+
+Required lock/CAS rules after reconciliation:
+- Re-read schedule enabled state after acquiring the updater admission lock; a scheduled invocation that only waited for the lock must not use a stale pre-lock `enabled=True`.
+- Keep already-started transaction work distinguishable from queued/not-yet-admitted work. Timer disable can block new admission but must not cancel an in-flight transaction.
+- Serialize ownership verification/recovery/configure with the admitted source transaction for the required lifetime, not only for a one-time preflight.
+- Keep provider/artifact/provenance/lifecycle/checkout locks globally ordered; define how the Ownership operation and ledger locks participate without inversion.
+- Never recursively open/flock the same lock while its exclusive lease is held. Recovery tests must exercise the real lock implementation with a subprocess timeout, not `nullcontext()`.
+- Revalidate the source journal, candidate/backup identity and the Panel binding after every intentional lock-release boundary.
 
 ## 6. WL-04 registry and CLI
 
@@ -140,30 +163,44 @@ A discovered contract mismatch is corrected in `lib/routing/client_whitelist_act
 
 These workflow results apply to the exact code/test HEAD above. The subsequent documentation-only checkpoint commit is validated separately by its own final-HEAD workflows; no source or test behavior is changed by that documentation batch.
 
+
+**Current exact-head evidence (2026-12-18):**
+- WL code/test HEAD `219fd0831afbeaf77cd25fc7e03a406a8db0f567`: Push candidate `50075502469` SUCCESS; Push shell `50075502555` SUCCESS (Fast/static job `154381972328`, Integration/filesystem job `154381971582`); PR candidate `50075516274` SUCCESS; PR shell `50075516436` SUCCESS (Fast/static job `154382024975`, Integration/filesystem job `154382025687`).
+- Ownership HEAD `e1c76d3971e952237676d6980b893cc24f9267d9`: Push shell `50310522751` SUCCESS (Integration/filesystem job `155187332390`, Fast/static job `155187333205`); PR shell `50310531789` SUCCESS (Fast/static job `155187360475`, Integration/filesystem job `155187361138`).
+- The Ownership branch moved from `b9daa220...` to `e1c76d3...` by one documentation-only commit; its two shared-file blob SHAs did not change.
+- All these runs validate their respective current branch HEADs only. None is joint Ownership + WL evidence on one HEAD, and the Ownership runs do not include the future merge of its four-behind integration base.
+
 ## 8. Ownership integration status
 
-PR #35 (`feature/ownership-provenance-lifecycle`) is still OPEN and unmerged at head `918ad0cc0c8995576deb1b4308a0a8855171005c`. Its recorded base SHA is `762ad4eff77e848574586807f0e0071542355ddf`. PR #36 remains Draft and targets the current integration branch at `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
+Current Ownership PR #35:
+- Branch: `feature/ownership-provenance-lifecycle`.
+- Current HEAD: `e1c76d3971e952237676d6980b893cc24f9267d9`.
+- State: OPEN, Ready for review, mergeable=true, not merged.
+- Base recorded by PR: `762ad4eff77e848574586807f0e0071542355ddf`.
+- Current integration: `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
+- Compare: 113 ahead / 4 behind; merge-base `0d428205b37b871e3d1f9123e79a1e9f105a2596`.
 
-The exact overlap between PR #35 and PR #36 is two files:
+The PR #35 review thread query returned three inline threads, all RESOLVED (one is outdated); there are no unresolved inline findings. Review submissions are COMMENTED rather than an approval. PR #36 has no current inline review threads or review submissions. Review state must be refreshed after the future synchronization merge.
 
+Ownership CI on exact HEAD `e1c76d3...` is green:
+- Push `50310522751`: Fast/static `155187333205` SUCCESS; Integration/filesystem `155187332390` SUCCESS.
+- PR `50310531789`: Fast/static `155187360475` SUCCESS; Integration/filesystem `155187361138` SUCCESS.
+
+The exact overlap between PR #35 and PR #36 remains:
 - `lib/routing/source_auto_update.py`;
 - `tests/source-provider.py`.
 
-PR #36 contains the Client Whitelist immutable candidate, Panel-plan binding, promotion journal, rollback and recovery behavior in its source updater. PR #35 contributes the systemd Ownership lifecycle, including creation/read-back, adoption/recovery and scheduled-run verification. Neither complete file is an acceptable merge winner. The full WL regression suite and all Ownership-specific tests must be retained.
+PR #36 must retain the complete WL immutable candidate, provenance, Panel binding, promotion journal, rollback and recovery behavior. PR #35 must retain its systemd Ownership creation/read-back, ledger, ACTIVE verification, explicit adoption/recovery, compensation and ACTIVE menu restrictions. Neither complete file is an acceptable merge winner.
 
-No post-PR-#35 synchronization or semantic merge was attempted because PR #35 is not merged. No rebase, force push, PR merge, Ownership schema change or extra edit to either shared file was made in this correction batch.
+**Required sequence (not executed in this audit):**
+1. Merge current integration `0ab33db...` into Ownership branch `feature/ownership-provenance-lifecycle` using an ordinary Git merge. Do not rebase or force-push. Resolve every conflict semantically, including the shared files if present.
+2. Run Fast/static and Integration/filesystem Push/PR on the new exact Ownership HEAD; refresh review threads and obtain the required review approval.
+3. Only after Ownership acceptance, merge PR #35 into integration.
+4. Merge the resulting new integration HEAD into WL branch with an ordinary merge. Do not change PR #36 base.
+5. Semantically reconcile the two shared files, add the joint tests in Section 10, and run Candidate Push/PR plus Fast/static and Integration/filesystem Push/PR on one exact final HEAD.
+6. Keep PR #36 Draft/unmerged until all joint acceptance tests pass.
 
-After PR #35 is merged into integration, the required sequence is an ordinary merge of the newly advanced integration branch into PR #36, semantic conflict resolution in both overlapping files, then joint tests for:
-
-1. ACTIVE Ownership is mandatory before scheduled source update.
-2. Ownership drift blocks update before any promotion or Panel mutation.
-3. Disabling the timer does not interrupt an already-started transaction.
-4. Source update cannot race Ownership verification or recovery.
-5. The combined lock order is deterministic and deadlock-free.
-6. An uncertain Panel response remains `PANEL_RECOVERY_REQUIRED`.
-7. The same sealed immutable bundle can be safely retried after recovery.
-
-Until those joint tests run on one final HEAD, Ownership + WL scheduled-update compatibility remains PENDING. It is not counted as complete by separate branch-level test success.
+No post-PR-#35 synchronization or semantic merge was attempted. No source updater, provider test, Ownership schema/lifecycle file, PR base, branch history or production state was changed in this audit.
 
 ## 9. Scope, risks and production boundary
 
@@ -175,3 +212,109 @@ Remaining non-code acceptance:
 No production Panel/VPS, live API token, live subscription template, server firewall or production Client Whitelist state was changed. All API interactions in this task are mock-backed CI/test invocations or read-only code inspection.
 
 The branch is not merged. PR #36 remains Draft and targets `feature/mtproxyl-haproxy-nginx-inspector`. PR #33 and `feature/client-whitelist-all-input-plan` remain untouched. Do not merge until PR #35 is merged, both overlapping source-update files are reconciled, joint Ownership/Client Whitelist tests pass, and the full CI is green.
+
+
+## 10. Read-only semantic compatibility audit — 2026-12-18
+
+### 10.1 Audited refs and blob identities
+
+| Item | Exact ref / blob SHA |
+|---|---|
+| WL PR #36 HEAD | `219fd0831afbeaf77cd25fc7e03a406a8db0f567` |
+| Ownership PR #35 HEAD | `e1c76d3971e952237676d6980b893cc24f9267d9` |
+| Current integration HEAD | `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36` |
+| WL `lib/routing/source_auto_update.py` | `93bda632c6fead7ca5971e81570e8d62e8d623de` |
+| Ownership `lib/routing/source_auto_update.py` | `8a73d069859f4dd256f4b723c39f09bcc1b5cb3e` |
+| Integration `lib/routing/source_auto_update.py` | `4b33937f864228690386a31afebf3da414661c1b` |
+| WL `tests/source-provider.py` | `1d96793ad52bc0d94ef76127a988bfad06dd52b5` |
+| Ownership `tests/source-provider.py` | `a1c8b863d51cde828cf24f3cb36406e95daa7da7` |
+| Integration `tests/source-provider.py` | `f2295eddc245fd6996f894cbba425dbe197620e7` |
+
+The PR changed-file intersection is exactly the two shared files above. Current Ownership HEAD `e1c76d3...` is one commit ahead of `b9daa220...`, but those two shared-file blobs are unchanged; the extra commit changes only documentation. Function maps below were therefore verified against the exact current Ownership HEAD.
+
+### 10.2 Shared file A — `lib/routing/source_auto_update.py`
+
+**Ownership-owned behavior to preserve:**
+- `_systemd_unit_specs()`: exact service/timer names, `ExecStart`, `OnCalendar`, timer-to-service binding and unit content.
+- `_systemd_lifecycle()`: Ownership store/lifecycle factory.
+- `_require_typed_tty_confirmation()`: root + controlling TTY + exact typed confirmation.
+- `initialize_ownership_ledger()`, `adopt_existing_units()`, `recover_existing_units()`: explicit ledger initialization, adoption and recovery; discovery must not imply adoption.
+- `configure()`: persist disabled admission state, use Ownership lifecycle for unit activate/disable, preserve compensation and read-back; reject unsupported cadence changes for owned units.
+- `run_update(scheduled=True)`: require active systemd ownership verification before scheduled source work.
+- CLI parser/main branches for initialize/adopt/recover and configure must survive.
+- Dependencies: `lib/ownership/schema.py`, `lib/ownership/store.py`, `lib/ownership/systemd_lifecycle.py`, current menu and its PTY regression.
+
+**Client Whitelist-owned behavior to preserve:**
+- `_managed_resource_lock_paths()` and its exact per-resource lock names.
+- `UpdateRecoveryRequired` / `UpdatePartialRequired`.
+- `_preview_source_candidate_panel()`, `_verify_source_candidate_panel_binding()`, `_verify_lifecycle_binding_under_resource_locks()`.
+- `_seal_candidate_bundle()` / `_read_candidate_bundle()`: five payload hashes, clean pinned checkout, Panel binding and canonical bundle SHA.
+- `_promote_under_resource_locks()`, `promote()`: exact candidate byte publication, provider/checkout identity, durable schema-v5 journal, per-target read-back and CAS compensation.
+- `_mark_promotion_panel_result()`, `recover_incomplete_promotions()`, `synchronize_active_client_templates()`, `attach_template_sync()`: Panel result classification, exact artifact/sidecar/plan/delivery/lifecycle binding and restart recovery.
+- WL's full `run_update()`, `rollback_backup()`, `rollback_latest()`, `approve_pending()`, result/CLI exit-code semantics and report handling.
+- Dependencies: `routing.client_whitelist_candidate`, `routing.client_whitelist_actions`, `routing.client_whitelist_lifecycle`, `routing.client_protection`, source provider/config/manifest code.
+
+**Function collisions / semantic merge points:**
+- imports and constants;
+- `configure()` — older unmanaged systemd writer in WL versus Ownership-aware Lifecycle orchestrator;
+- `state_lock()` and `run_update()` — source transaction serialization versus Ownership admission;
+- `promote()` and `synchronize_active_client_templates()` — older basic source promotion versus sealed bundle and exact Panel binding;
+- `attach_template_sync()`, `rollback_backup()`, `rollback_latest()`, `approve_pending()`, `main()` — Ownership command surface must coexist with WL recovery/journal behavior.
+
+**Order of semantic assembly:**
+1. Use the WL source pipeline as the preservation baseline for all candidate, publication, Panel and recovery functions.
+2. Port Ownership imports, unit-spec/factory/confirmation/ledger/adopt/recover helpers and the exact ACTIVE menu command contract.
+3. Replace only the old `configure()` semantics with the Ownership-aware lifecycle, retaining fail-closed config and verified compensation.
+4. Rework scheduled `run_update()` as one admission/transaction coordinator: obtain a well-defined updater admission lock, then read the current config; distinguish a transaction that has entered from an invocation merely waiting; verify Ownership while holding the intended operation lease; keep verification/recovery from racing the admitted update; invoke WL recovery/promotion without recursively acquiring an already-held flock.
+5. Preserve every WL journal and Panel binding field and all CLI exit codes.
+6. Reconcile `main()` command routing only after both command sets are listed; do not drop `initialize-ownership-ledger`, `adopt-existing-units`, `recover-existing-units`, or any WL action.
+
+**Specific contradictions to resolve before coding:**
+- Ownership currently reads `enabled` before taking `auto-update.lock` and verifies ACTIVE before that lock; a queued invocation can therefore carry stale `enabled=True` across timer disable, and the Ownership operation lock is released before source update begins.
+- The Ownership operation lock is not present in the WL ordered resource set; the ledger lock is a second nested lock owned by `OwnershipLedgerStore`.
+- WL journal recovery currently holds the lifecycle lock inside its ordered lease and dispatches a Lifecycle operation which reacquires that same lock. This must be fixed without weakening the Lifecycle serializer or candidate CAS.
+
+### 10.3 Shared file B — `tests/source-provider.py`
+
+The WL version is 1,545 lines and contains the expanded source-provider transaction and WL source-update regressions. The Ownership version is 974 lines and is based on the older test body. Its additions are:
+- `SystemdLifecycleError` import;
+- Ownership-aware `TemporaryDirectory(dir=OWNERSHIP_TEST_ROOT)` setup with root-owned private state fixture;
+- richer mocked systemctl state/read-back fixture;
+- fail-closed `configure(True, "weekly")` test for uncertain enable result and compensation.
+
+Do not replace the WL test file with the shorter Ownership version. Preserve the full WL suite and transplant/adapt the Ownership fixture. Keep `tests/ownership-schema.py` and `tests/ownership-store.py` as separate independent suites; the latter owns the deep SystemdUnitLifecycle create/read-back, drift, compensation, crash and recovery tests. Keep `tests/routing-source-updates-menu.py` and its ACTIVE read-only schedule restrictions.
+
+**Existing test gaps discovered:**
+- WL's concurrent lock test acquires `state_lock()` directly in worker threads; it does not run two full `run_update()` calls.
+- WL's Panel recovery fixture replaces `auto.ordered_lock_lease` with `nullcontext()`, so it cannot detect the nested same-flock deadlock described above.
+- Ownership unit tests prove `verify_active()` rejects missing/non-ACTIVE/drifted resources, but `tests/source-provider.py` does not exercise `source_auto_update.run_update(scheduled=True)` with that verifier wired in. The scheduled integration gate has no end-to-end source-provider regression yet.
+- Recovery fixtures store `candidate_bundle_sha256`, but do not assert that recovery revalidates the backup `candidate-manifest.json` canonical bundle digest against the journal and all sealed payload identities.
+
+### 10.4 Cross-subsystem contract and nine required joint tests
+
+| # | Test | Required assertions |
+|---|---|---|
+| 1 | ACTIVE Ownership admission | `run_update(scheduled=True)` rejects missing ledger, missing service/timer records, PLANNED, RECOVERY_REQUIRED, non-ACTIVE timer or failed live read-back before source download, candidate publication, promotion or Panel call. |
+| 2 | Ownership drift before mutation | Inject service/timer fragment, drop-in, unit identity or ledger drift after initial observation but before promotion; update must stop before any source target write or Panel mutation and persist/retain Recovery Required. |
+| 3 | Timer disable with in-flight transaction | A has entered its transaction; B is waiting for updater admission. Disable writes the disabled guard; A may finish its already-admitted transaction; B re-reads config after admission and returns SKIPPED_DISABLED without downloading, promoting or calling Panel. |
+| 4 | Update versus Ownership verification/recovery | Concurrent configure-disable, Ownership recover/adopt and scheduled update serialize according to the agreed lease lifetime. No operation observes a half-transition or changes unit/ledger evidence during the admitted update. Busy/failure paths must not publish a false ACTIVE config. |
+| 5 | Deterministic combined lock ordering | All participants use the documented global order; permutations of requested resources produce the same order; duplicate lock identities are rejected; concurrent reverse-entry probes complete without deadlock. |
+| 6 | No nested same-flock deadlock | Run the real schema-v5 Panel recovery path in a subprocess with real `ordered_lock_lease` and a mock Panel transport. Exercise `run_update`, `approve_pending` and `rollback_latest` recovery callers. Complete within a bounded timeout; no `nullcontext()` substitution. |
+| 7 | Uncertain Panel response | Simulate a lost/ambiguous response after remote apply; journal remains `PANEL_RECOVERY_REQUIRED`, never COMMITTED, and next scheduled/automatic update cannot overwrite the unresolved generation. |
+| 8 | Same sealed bundle identity | Recovery re-reads backup `candidate-manifest.json`, recomputes canonical `bundle_sha256`, compares it with journal `candidate_bundle_sha256`, verifies every payload fingerprint against `promoted_sha256`/active targets and retries the same artifact, sidecar and Panel binding. Any mismatch fails closed before Panel call. |
+| 9 | Recovery cannot bypass Ownership gate | A scheduled invocation with pending local/Panel recovery still verifies ACTIVE Ownership before calling recovery or mutating state. Missing/drifted ownership blocks scheduled recovery. Manual TTY-confirmed rollback/approval must remain a separately documented operator path, not an implicit scheduled bypass. |
+
+No one of these nine tests is currently proven as a combined suite on one HEAD. WL currently covers parts of #7 and the file-level inputs of #8, but the recovery-lock bypass and missing full-bundle revalidation mean those are partial until the real recovery path is corrected and tested. Ownership covers unit-level ACTIVE verification and drift, but not the scheduled updater call path.
+
+### 10.5 Current compatibility assessment
+
+- WL candidate/provenance/Panel plan/delivery/Lifecycle binding: implemented and green on the recorded WL HEAD.
+- Ownership systemd creation/read-back/adoption/recovery/ACTIVE verification: implemented and green on the recorded Ownership HEAD.
+- Scheduled Ownership gate timing and lock lifetime: NOT ACCEPTED; stale-config/race window remains.
+- Combined source updater/Ownership lock ordering: NOT ACCEPTED; no global graph.
+- WL recovery no-nested-flock requirement: BLOCKED by the same-lock reacquisition in the recovery call path.
+- Full immutable bundle identity during recovery: PARTIAL; journal stores bundle SHA and manifest, but retry does not recompute/check the whole bundle digest.
+- Panel uncertain outcome: state transition exists, but actual lock-safe recovery path is not accepted.
+- Ownership + WL integration: NOT INTEGRATED. Separate branch CI is not evidence of joint acceptance.
+
+This section is an exact read-only audit snapshot, not an implementation claim. No source code, shared test file, Ownership lifecycle file, PR base, branch history or production resource was modified.
