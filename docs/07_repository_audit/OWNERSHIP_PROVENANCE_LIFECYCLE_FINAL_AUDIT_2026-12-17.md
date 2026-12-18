@@ -1,10 +1,10 @@
 # Ownership / Provenance / Lifecycle — Adversarial Audit
 
-Date: 2026-12-17
+Date: 2026-12-17 (source audit); checkpoint refreshed: 2026-12-18
 Repository: `brusvv/server-deployment`
 Branch: `feature/ownership-provenance-lifecycle`
-Audited baseline: `307e478e92f8468ef0975511dc55303febeef0e4`
-Integration baseline: `0d428205b37b871e3d1f9123e79a1e9f105a2596`
+Audited implementation HEAD: `b9daa2200de627156c88521b6cf329cbd4706f60`
+Current integration branch HEAD: `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36` (common merge base: `0d428205b37b871e3d1f9123e79a1e9f105a2596`)
 PR: #35
 
 ## Scope
@@ -92,10 +92,73 @@ No production VPS, systemd daemon, Panel, firewall, Docker or live network state
 
 ### Activation compensation
 
-The activation path tracks the timer-enable attempt and successful enabled-config publication. A later failure invokes compensating systemd disable and disabled-config persistence. Compensation is not accepted from command exit status: independent checks require timer `ActiveState=inactive`, `UnitFileState=disabled`, the config verifier to confirm `enabled=false`, and a fresh full file/systemd read-back with unchanged service/timer fragment identities and stable evidence. Recovery observations are saved with `RECOVERY_REQUIRED`; the original activation error is retained, and any compensation error is appended. The creator and explicit ENABLE recovery supply disabled-config persistence and an independent config verifier. Explicit DISABLE recovery is the restart path for an interrupted activation; no resources are removed.
+The activation path sets `timer_enable_attempted = True` immediately before `systemctl enable --now` and tracks enabled-config publication separately. Any exception after the timer-enable attempt—including a failed/ambiguous command result or an exception at `after_enable` before `persist_enabled()` is attempted—enters compensating systemd disable and disabled-config persistence. Compensation is not accepted from command exit status: independent checks require timer `ActiveState=inactive`, `UnitFileState=disabled`, the config verifier to confirm `enabled=false`, and a fresh full file/systemd read-back with unchanged service/timer fragment identities and stable evidence. Recovery observations are saved with `RECOVERY_REQUIRED`; the original activation error is retained, and any compensation error is appended. The creator and explicit ENABLE recovery supply disabled-config persistence and an independent config verifier. Explicit DISABLE recovery is the restart path for an interrupted activation; no resources are removed.
 
 Fault injection covers post-publication failures, systemd read-back failure, ACTIVE-ledger commit failure, a successful disable exit code with the timer still enabled, secondary compensation failures, and process termination between publication, systemd disable, disabled-config persistence and independent read-back.
 
 ### ACTIVE menu schedule actions
 
 The ACTIVE Routing Sources menu displays the current daily/weekly cadence as read-only and exposes only status, disable, run-now, report, approve and rollback. Its old schedule-change entries and handlers are absent. OFF retains its existing enable choices; UNKNOWN remains status/report only. PTY regressions exercise the old ACTIVE choice numbers and verify they map only to safe actions or invalid input, never to schedule reconfiguration.
+
+
+## Checkpoint refresh — 2026-12-18
+
+### Exact-head evidence
+
+Implementation/source/test HEAD reviewed: `b9daa2200de627156c88521b6cf329cbd4706f60`.
+
+Push shell workflow:
+- Run `50185900661`
+- Fast/static job `154770873160`: SUCCESS
+- Integration/filesystem job `154770872387`: SUCCESS
+
+PR #35 shell workflow:
+- Run `50185911400`
+- Fast/static job `154770807756`: SUCCESS
+- Integration/filesystem job `154770807052`: SUCCESS
+
+All three PR #35 review threads are resolved:
+- `PRRT_kwDOVxCxgM7FV0E1` — resolved;
+- `PRRT_kwDOVxCxgM7FV0E9` — resolved;
+- `PRRT_kwDOVxCxgM7FXled` — resolved (outdated, but explicitly resolved after evidence reply).
+
+The Fast/static CI correction on this HEAD keeps the trusted fixture root at `root:root 0700` under `/var/lib`, elevates only `tests/source-provider.py`, creates its isolated mock systemd directory, and returns complete systemctl property read-back from the test adapter. The ordinary suite remains runner-owned. No security assertion was removed or relaxed.
+
+### Current integration comparison
+
+Current integration branch ref: `feature/mtproxyl-haproxy-nginx-inspector` at `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
+
+Ownership branch comparison:
+- common merge base: `0d428205b37b871e3d1f9123e79a1e9f105a2596`;
+- Ownership: 112 commits ahead and 4 commits behind the live integration branch;
+- the four integration-only commits are `88cfeb5715ee11b492db3ade0251b06ec45017bc`, `de386fd8536f4b2b0975f9f269bd52c0b4fb34ae`, `c62173c4e4ce70651a20fae749868cfa503e04c0` and `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`. They correct/index the test-manifest evidence-level mismatch and update its audit/roadmap documentation.
+- PR #35 base branch name remains unchanged. The PR metadata still reports base snapshot `762ad4eff77e848574586807f0e0071542355ddf`, while the live integration branch ref has advanced to `0ab33db...`. No PR base change, merge, rebase or branch synchronization was performed in this checkpoint.
+
+### Client Whitelist compatibility comparison
+
+WL HEAD reviewed: `219fd0831afbeaf77cd25fc7e03a406a8db0f567`, PR #36, still open.
+
+- WL is 211 commits ahead of, and 0 behind, current integration; its merge base is current integration HEAD `0ab33db...`.
+- Ownership and WL share historical merge base `0d428205...` and are divergent.
+- Blob comparison at the two exact heads:
+
+| Path | Ownership HEAD | WL HEAD |
+|---|---|---|
+| `lib/ownership/schema.py` | `688ae6646e7d4625da624444389e34013c261b45` | `5b91c34cfcc1ef3a00da77a92d9315a2df49c859` |
+| `lib/ownership/store.py` | `ff540cddd4d8799ff54772d4540a68283a303c59` | same blob |
+| `lib/ownership/systemd_lifecycle.py` | `1668b3d2281e27155ebc22dd7b4782ac8a2daa2f` | absent |
+| `tests/ownership-store.py` | `d61cab87f68c4b5239b48175c1bdc91033ea8970` | `72575dd709ee9930e0f65af479852e1d86aefe8c` |
+| `lib/routing/source_auto_update.py` | `8a73d069859f4dd256f4b723c39f09bcc1b5cb3e` | `93bda632c6fead7ca5971e81570e8d62e8d623de` |
+| `tests/source-provider.py` | `a1c8b863d51cde828cf24f3cb36406e95daa7da7` | `1d96793ad52bc0d94ef76127a988bfad06dd52b5` |
+
+The WL HEAD does not yet include `lib/ownership/systemd_lifecycle.py`. Its current `source_auto_update.py::configure()` directly publishes the service and timer with the generic `atomic()` writer and calls systemctl, rather than delegating to the Ownership lifecycle. Therefore branch-level CI success is not evidence that the current WL HEAD is compatible with Ownership. That implementation must be semantically reconciled after the Ownership integration baseline is available; neither full shared file is an acceptable merge winner.
+
+Required Client Whitelist invariants are recorded in the architecture contract and in the integration checklist below. In particular, do not overwrite or delete the owned systemd fragments from WL source promotion, retain the scheduled ownership admission gate before updater mutation, keep Ownership state distinct from Client Whitelist state, and preserve the WL candidate/Panel journal and deterministic resource-lock protocol.
+
+### Disposable-VM acceptance
+
+A dedicated procedure is now available at [OWNERSHIP_DISPOSABLE_VM_ACCEPTANCE_RUNBOOK.md](../05_quality/OWNERSHIP_DISPOSABLE_VM_ACCEPTANCE_RUNBOOK.md).
+
+Status: **PREPARED / NOT_RUN**. The existing `tests/ownership-store.py` suite already exercises the lifecycle's transaction/crash hooks using a controlled systemctl adapter. The runbook reuses those existing hook points with the real lifecycle factory and real systemd in an isolated VM; no duplicate repository test harness was added.
+
+Ownership remains **implementation- and CI-verified, but not fully accepted** until the disposable-VM evidence package passes and is reviewed. No production host was touched.

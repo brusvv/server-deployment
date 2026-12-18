@@ -1,6 +1,6 @@
 # Resource Ownership Contract
 
-Status: schema/store are implemented and the Routing Sources systemd service+timer pilot is implemented on branch `feature/ownership-provenance-lifecycle`; other creator paths and uninstall remain out of scope and fail-closed.
+Status: schema/store and the Routing Sources systemd service+timer pilot are implemented on branch `feature/ownership-provenance-lifecycle`; exact-head CI is green, but disposable-VM live-systemd acceptance remains NOT_RUN. Other creator paths and uninstall remain out of scope and fail-closed.
 
 This document defines when Server Deployment may mutate or delete a host resource. It is intentionally stricter than resource discovery. A resource being present, configured in `services.env`, named `mtproxyl*`, or located under a familiar directory is not proof of ownership.
 
@@ -197,8 +197,30 @@ Resource files are checked through no-follow directory/file descriptors, regular
 Unknown, drifted or ambiguous resources remain preserved. Compatibility discovery remains separate from ownership authorization.
 
 
-### Activation compensation after enabled-config publication
+### Activation compensation after timer-enable attempt
 
-Activation records whether timer enablement was attempted and whether the enabled scheduler configuration callback returned successfully. A failure after that point triggers a compensating timer disable and disabled-config persistence. Compensation is not accepted from command exit status: independent checks require timer `ActiveState=inactive`, `UnitFileState=disabled`, disabled-config read-back, and fresh service/timer fragment and systemd identity verification. The observed recovery evidence is saved with `RECOVERY_REQUIRED`; a failed activation remains incomplete and requires explicit recovery before retry. Any uncertain component remains `RECOVERY_REQUIRED`, and the error retains both the primary activation failure and any compensation failure. No unit file or other resource is removed.
+Activation sets `timer_enable_attempted = True` immediately before `systemctl enable --now`; enabled-config attempt/publication are tracked separately. Any exception after the timer-enable attempt—including a non-zero or ambiguous command result, or an exception at the `after_enable` boundary before `persist_enabled()` is called—enters compensation. Compensation requests timer disable, persists the disabled scheduler config, and independently verifies timer `ActiveState=inactive`, `UnitFileState=disabled`, disabled-config read-back, and fresh service/timer file plus systemd identity read-back. Command exit status alone is not accepted as proof. Observed recovery evidence is saved as `RECOVERY_REQUIRED`; even a confirmed compensation does not silently re-authorize a retry. The error preserves the primary activation failure and any compensation failure. No unit file or other resource is removed.
 
-A process crash in a compensation window leaves the durable ledger at `PLANNED` or `RECOVERY_REQUIRED`. Ordinary activation never silently retries it. The operator must use the separately typed DISABLE recovery to reconcile an interrupted activation to a known disabled state, or explicitly choose ENABLE recovery to resume activation.
+The regression `test_uncertain_enable_result_is_compensated_before_config_persist` injects failure at `after_enable` and proves that `persist_enabled()` was not called, disabled config was persisted and independently read back, the timer is inactive/disabled, exact unit fragments remain, and the ledger is `RECOVERY_REQUIRED`.
+
+A process crash in a compensation window can leave the durable ledger at `PLANNED` or `RECOVERY_REQUIRED`. Ordinary activation never silently retries it. The operator must use the separately typed DISABLE recovery to reconcile an interrupted activation to a known disabled state, or explicitly choose ENABLE recovery to resume activation.
+
+### Client Whitelist coexistence and integration guardrails
+
+Ownership and Client Whitelist are separate lifecycles. An Ownership record in `ACTIVE` means the exact systemd resource remains owned; it does not mean Client Whitelist is ACTIVE. Conversely, Client Whitelist being OFF does not remove Ownership records or authorize the updater to disable, overwrite or delete the timer.
+
+At WL HEAD `219fd0831afbeaf77cd25fc7e03a406a8db0f567`, `lib/ownership/systemd_lifecycle.py` is absent and the WL `source_auto_update.py::configure()` directly writes the service/timer files via `atomic()`. That branch state is not yet compatible with the Ownership pilot. The post-PR-#35 semantic integration must satisfy all of the following:
+
+1. The Ownership lifecycle remains the sole create/read-back/enable/disable/adopt/recovery authority for the two exact pilot units. WL source promotion, rollback, candidate apply and Panel synchronization must never write or remove those unit fragments.
+2. No generic `atomic()`, copy, rollback or restore path may overwrite the owned unit files. Existing, unknown or drifted units remain preserved; only explicit typed adoption can record an existing exact pair.
+3. Preserve root-owned no-follow path traversal, exact owner/mode/link/content checks, create-only publication, stable file identity, empty drop-ins, `NeedDaemonReload=no`, exact `ExecStart`, exact `OnCalendar` and timer-to-service binding.
+4. Preserve the ledger's root-only directory/file boundary, SHA-256 CAS, flock, PLANNED-before-side-effect ordering and RECOVERY_REQUIRED behavior. WL must not edit the ownership ledger directly or bypass the lifecycle operation lock.
+5. For scheduled source refresh, the exact Ownership `verify_active()` admission gate must run before updater resource mutation, candidate promotion or Panel mutation. Drift or missing ownership must stop the scheduled path before source/Panel changes. Manual run-now remains a separate operator action.
+6. Ownership verification is a point-in-time gate: disabling the timer does not cancel a service process already started by systemd and already past that gate. WL integration must not report timer disable as cancellation or roll back an already-started local transaction solely because a later disable occurred.
+7. Keep Ownership state distinct from Client Whitelist lifecycle state. If WL is OFF, source refresh must not enable it as a side effect. If WL is ACTIVE, retain the sealed candidate, artifact/provenance pair, Panel plan/delivery/state fingerprints, durable promotion journal and explicit PARTIAL versus RECOVERY_REQUIRED outcomes.
+8. Preserve WL's deterministic lexicographic resource-lock ordering, CAS, rollback and Panel recovery. The Ownership operation lock must not be held across long source or remote Panel operations; define and test one lock acquisition order so verification/recovery cannot deadlock with updater/candidate locks.
+9. An owned timer schedule change must remain rejected until a dedicated transactional systemd reconfiguration exists. WL menus and update paths must not bypass that guard by regenerating or atomically replacing the timer.
+10. ENABLE/DISABLE recovery and adoption remain separate, root-only, interactive operations with exact typed confirmations. Scheduled/manual WL actions must never auto-adopt or invoke recovery implicitly.
+11. Preserve all Ownership and WL tests, including both transaction/fault matrices in `tests/ownership-store.py` and the WL source bundle/Panel promotion regressions in `tests/source-provider.py`. Do not change the test manifest or suppress evidence levels to resolve the shared-file merge.
+
+Joint acceptance after integration must prove: active Ownership gates scheduled updates; drift blocks source and Panel writes; timer disable does not delete/cancel in-flight work; the combined lock graph is deterministic and deadlock-free; uncertain Panel outcomes remain recoverable; an OFF Client Whitelist remains OFF; and unmanaged systemd resources are unchanged.
