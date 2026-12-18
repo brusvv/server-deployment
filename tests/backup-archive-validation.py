@@ -357,6 +357,8 @@ def main() -> None:
             f"stdout: {executor_result.stdout}\\nstderr: {executor_result.stderr}"
         )
 
+        print(executor_result.stdout, end="")
+
         # A regular archive member cannot be an ancestor of another member.
         collision = folder / "file-directory-collision.tar.gz"
         make_archive(collision, [

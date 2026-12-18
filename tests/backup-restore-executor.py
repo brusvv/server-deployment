@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -307,9 +309,33 @@ def main() -> None:
             assert multi_state["phase"] == "APPLYING"
             close(multi)
             multi["archive"].unlink()
-            rolled = executor.rollback_restore_operation(
-                multi["state"], multi["operation_id"], confirmed=True
+            child_code = (
+                "import json,sys;"
+                "from backup_restore_executor import rollback_restore_operation;"
+                "result=rollback_restore_operation(sys.argv[1],sys.argv[2],confirmed=True);"
+                "print(json.dumps(result,sort_keys=True))"
             )
+            child_env = os.environ.copy()
+            child_env["PYTHONPATH"] = str(ROOT / "lib") + os.pathsep + child_env.get("PYTHONPATH", "")
+            child = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    child_code,
+                    str(multi["state"]),
+                    multi["operation_id"],
+                ],
+                cwd=ROOT,
+                env=child_env,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+            assert child.returncode == 0, (
+                f"restart recovery subprocess failed\\nstdout: {child.stdout}\\nstderr: {child.stderr}"
+            )
+            rolled = json.loads(child.stdout.strip())
             assert rolled["phase"] == "ROLLED_BACK", rolled
             assert_before_state(multi)
             after_state = journal_state(multi)
