@@ -17,8 +17,8 @@
 |---|---|---|
 | WL-01 — immutable candidate and exact byte fingerprint | Implemented; candidate and transaction regressions pass on candidate workflow runs | Candidate persistence is no-overwrite/private; exact artifact bytes and sidecar provenance are fingerprinted |
 | WL-02 — serialized publication, lock/CAS and compensation | Implemented; transaction and fault-injection regressions pass | Ordered resource lease, stale-input rejection, before/after hashes, exact read-back, recovery state |
-| WL-03 — Lifecycle-owned Panel application | Implemented; Lifecycle and Whitelist API regressions are under final CI verification | Public API apply delegates to the serialized Lifecycle; exact plan candidate is passed to the Panel phase |
-| WL-04 — action registry, dispatcher and CLI backend routing | Implemented in routing backend; all dedicated Client Whitelist suites pass on implementation verification HEAD | Registry covers enable/apply, disable and reconcile; public API, active Response Rules CLI, Extended+ install CLI and scheduled Panel sync use the same dispatcher and typed ActionPlan/ActionResult |
+| WL-03 — Lifecycle-owned Panel application | Implemented; Lifecycle and Whitelist API regressions pass on the current WL code/test baseline | Public API apply delegates to the serialized Lifecycle; exact plan candidate is passed to the Panel phase |
+| WL-04 — action registry, dispatcher and CLI backend routing | Implemented in routing backend; candidate and shell Push/PR workflows pass on the current WL code/test baseline | Registry covers enable/apply, disable and reconcile; public API, active Response Rules CLI, Extended+ install CLI and scheduled Panel sync use the same dispatcher and typed ActionPlan/ActionResult |
 | Auto-update bundle + Panel plan binding | Implemented; source-provider suite passes on recent candidate runs | Candidate manifest v2 binds source snapshots, generated artifact pair, clean DLC checkout and the read-only Panel plan |
 | Writer-path audit | Completed for active routing-owned writers; documented separately | Active provider and source-override direct writers fail closed; build-only paths remain non-publishing while Lifecycle is ACTIVE |
 
@@ -30,7 +30,7 @@ The branch initially merged the integration baseline `0d428205b37b871e3d1f9123e7
 
 Current PR refs (read-only audit, 2026-12-18):
 
-- PR #36 is OPEN / Draft / mergeable. Head: `219fd0831afbeaf77cd25fc7e03a406a8db0f567`; base: `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
+- PR #36 remains OPEN / Draft / mergeable and still targets base `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`. Its last source/test baseline is `219fd0831afbeaf77cd25fc7e03a406a8db0f567`; subsequent branch movement in this task is limited to this checkpoint document.
 - PR #35 is OPEN / Ready for review / mergeable, not merged. Head: `e1c76d3971e952237676d6980b893cc24f9267d9`; recorded base: `762ad4eff77e848574586807f0e0071542355ddf`.
 - PR #35 is not synchronized to current integration: compare reports 113 commits ahead / 4 behind, merge-base `0d428205b37b871e3d1f9123e79a1e9f105a2596`.
 - PR #35's shared-file blob SHAs are unchanged from the audited prior Ownership head `b9daa2200de627156c88521b6cf329cbd4706f60`: source updater `8a73d069859f4dd256f4b723c39f09bcc1b5cb3e`; provider tests `a1c8b863d51cde828cf24f3cb36406e95daa7da7`. The one-commit advance to `e1c76d3` changes three documentation files only.
@@ -220,7 +220,7 @@ The branch is not merged. PR #36 remains Draft and targets `feature/mtproxyl-hap
 
 | Item | Exact ref / blob SHA |
 |---|---|
-| WL PR #36 HEAD | `219fd0831afbeaf77cd25fc7e03a406a8db0f567` |
+| WL source/test baseline (unchanged by this audit) | `219fd0831afbeaf77cd25fc7e03a406a8db0f567` |
 | Ownership PR #35 HEAD | `e1c76d3971e952237676d6980b893cc24f9267d9` |
 | Current integration HEAD | `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36` |
 | WL `lib/routing/source_auto_update.py` | `93bda632c6fead7ca5971e81570e8d62e8d623de` |
