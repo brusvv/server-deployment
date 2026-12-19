@@ -133,7 +133,7 @@ def assert_fixture_provenance(root: Path, callback):
 
 
 def preview_client_whitelist(expanded_list_path, **kwargs):
-    root = Path(expanded_list_path).parent
+    root = Path(expanded_list_path).parent.parent
     return assert_fixture_provenance(
         root,
         lambda overrides, provider: _api_preview_client_whitelist(
@@ -146,7 +146,7 @@ def preview_client_whitelist(expanded_list_path, **kwargs):
 
 
 def apply_client_whitelist(expanded_list_path, **kwargs):
-    root = Path(expanded_list_path).parent
+    root = Path(expanded_list_path).parent.parent
     overrides, provider = source_fixture_paths(root)
     if kwargs.get("confirmed") is not True:
         # The API must reject before loading the artifact; still provide explicit
