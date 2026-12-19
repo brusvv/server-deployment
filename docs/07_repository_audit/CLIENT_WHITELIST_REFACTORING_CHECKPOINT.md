@@ -554,3 +554,20 @@ Previous documentation-only HEAD `bb903bc...`:
 - Shell Push `50440124509`: Fast/static `155634182347` SUCCESS; Integration/filesystem `155634182473` was still running at last query.
 
 The three code blockers remain NOT IMPLEMENTED and all nine joint tests remain BLOCKED / NOT RUN because PR #35 remains unmerged. Shared source/test/CI files and manifest were not changed.
+
+
+## 17. Final exact-head CI and ref status — 2026-12-19
+
+- Current PR #36 / WL HEAD: `1caee7fbc6d5961d6a9261deb1df07666c2d9aa8`.
+- Integration / merge-base: `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
+- WL compare: **219 ahead / 0 behind**. Relative to code/test baseline `219fd083...`, the changed path remains only this checkpoint.
+- PR #36 remains OPEN / Draft / unmerged; base unchanged. Reviews remain 0 inline threads / 0 submissions.
+- PR #35 remains OPEN/unmerged at `e1c76d3...`, 113 ahead / 4 behind Integration.
+
+Exact-head CI for `1caee7f...`:
+- Candidate Push run `50440299584`, job `155634706586`: SUCCESS.
+- Candidate PR run `50440306860`, job `155634728441`: SUCCESS.
+- Shell Push run `50440299576`: PENDING at last query; no job rows returned.
+- Shell PR run `50440306875`: PENDING at last query; no job rows returned.
+
+No code/test changes occurred. Three integration blockers remain NOT IMPLEMENTED; all nine joint acceptance tests remain BLOCKED / NOT RUN pending Ownership integration. This is not a joint acceptance result.
