@@ -77,14 +77,15 @@ class AdmissionLeaseTests(unittest.TestCase):
 
     def test_scheduled_wins_disable_waits_for_terminal_completion(self):
         marker = self.root / "updater"
-        with updater.state_lock():
-            first = self.child("hold", marker, 0.35)
-            time.sleep(0.15)
-            self.assertTrue(marker.exists(), "first process did not acquire the real flock")
-            second = self.child("hold", self.root / "disable", 0.0)
-            time.sleep(0.15)
-            self.assertIsNone(second.poll(), "disable did not wait for admitted updater")
-            self.assertFalse((self.root / "disable").exists())
+        first = self.child("hold", marker, 0.35)
+        deadline = time.monotonic() + 3
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(marker.exists(), "first process did not acquire the real flock")
+        second = self.child("hold", self.root / "disable", 0.0)
+        time.sleep(0.15)
+        self.assertIsNone(second.poll(), "disable did not wait for admitted updater")
+        self.assertFalse((self.root / "disable").exists())
         self.finish(first)
         self.finish(second)
         self.assertTrue((self.root / "disable").exists())
