@@ -3,7 +3,8 @@
 **Repository:** `brusvv/server-deployment`
 **Working branch:** `feature/client-whitelist-transaction-lifecycle`
 **Integration branch:** `feature/mtproxyl-haproxy-nginx-inspector`
-**Current WL code/test HEAD:** `219fd0831afbeaf77cd25fc7e03a406a8db0f567`
+**Current WL source/test baseline:** `219fd0831afbeaf77cd25fc7e03a406a8db0f567`
+**Current WL branch HEAD (documentation-only audit commits, verified 2026-12-19):** `e5330d65e59bb0915ee46bd4cd4043bb5a964777`
 **Current Ownership branch audit HEAD:** `e1c76d3971e952237676d6980b893cc24f9267d9`
 **Initial integration baseline:** `0d428205b37b871e3d1f9123e79a1e9f105a2596`
 **Live integration HEAD (not yet merged into this branch):** `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`
@@ -318,3 +319,67 @@ No one of these nine tests is currently proven as a combined suite on one HEAD. 
 - Ownership + WL integration: NOT INTEGRATED. Separate branch CI is not evidence of joint acceptance.
 
 This section is an exact read-only audit snapshot, not an implementation claim. No source code, shared test file, Ownership lifecycle file, PR base, branch history or production resource was modified.
+
+
+## 11. Live reference refresh — 2026-12-19
+
+This append-only refresh records a new live check of the branch tips, PR review state and existing exact-head CI evidence. It does not replace the 2026-12-18 semantic audit or erase its historical findings.
+
+### 11.1 Exact branch tips and source/test identity
+
+| Item | Verified value |
+|---|---|
+| WL branch tip before this refresh | `e5330d65e59bb0915ee46bd4cd4043bb5a964777` |
+| WL source/test baseline | `219fd0831afbeaf77cd25fc7e03a406a8db0f567` |
+| Ownership branch tip | `e1c76d3971e952237676d6980b893cc24f9267d9` |
+| User-supplied earlier Ownership ref (superseded) | `b9daa2200de627156c88521b6cf329cbd4706f60` |
+| Integration branch tip | `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36` |
+| Checkpoint blob before this refresh | `b9aa287cd13bb1f6bf756cd25e8f2e32f8ea18ed` |
+
+Live compare results:
+- WL branch versus the source/test baseline: 2 commits ahead, 0 behind. The only changed path is this checkpoint document. The two commits are documentation-only; the Client Whitelist source and test blobs remain unchanged.
+- Ownership branch versus the earlier supplied `b9daa220...` ref: 1 commit ahead, 0 behind. The only changed paths are three documentation files; `lib/routing/source_auto_update.py` and `tests/source-provider.py` remain byte-identical to their audited Ownership blobs.
+- Integration branch resolves exactly to `0ab33db0...`.
+
+The current shared-file identities remain those recorded in Section 10.1:
+- WL source updater: `93bda632c6fead7ca5971e81570e8d62e8d623de`; Ownership source updater: `8a73d069859f4dd256f4b723c39f09bcc1b5cb3e`; Integration source updater: `4b33937f864228690386a31afebf3da414661c1b`.
+- WL provider tests: `1d96793ad52bc0d94ef76127a988bfad06dd52b5`; Ownership provider tests: `a1c8b863d51cde828cf24f3cb36406e95daa7da7`; Integration provider tests: `f2295eddc245fd6996f894cbba425dbe197620e7`.
+
+### 11.2 PR and review state
+
+- PR #35 is OPEN and not a draft. It is not merged. Its current branch tip is `e1c76d3...`.
+- PR #36 is OPEN and remains Draft. It is not merged. Its current branch tip before this documentation refresh is `e5330d6...`.
+- PR #35 has 3 inline review threads: all 3 are RESOLVED, including 1 outdated thread; 0 unresolved. The 5 recorded review submissions are COMMENTED; no APPROVED review submission is present.
+- PR #36 has 0 inline review threads and 0 review submissions.
+- These review counts are a snapshot. Re-check them after the Ownership synchronization merge; a resolved thread set does not substitute for an approval of the synchronized HEAD.
+
+### 11.3 Branch divergence and merge sequence
+
+- Ownership versus current Integration: 113 commits ahead / 4 behind; merge-base `0d428205b37b871e3d1f9123e79a1e9f105a2596`.
+- WL versus current Integration: 213 commits ahead / 0 behind; merge-base `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
+
+The required order is unchanged:
+1. Merge current Integration into the Ownership branch using an ordinary merge (never rebase or force-push); resolve conflicts semantically.
+2. Run Fast/static and Integration/filesystem Push and PR CI on that exact synchronized Ownership HEAD; refresh review and obtain the required approval.
+3. Only then accept PR #35 into Integration.
+4. Merge the resulting Integration HEAD into the WL branch using an ordinary merge, without changing PR #36's base.
+5. Semantically reconcile the two shared files, implement and pass all nine joint tests in Section 10.4, and run Candidate Push/PR plus Fast/static and Integration/filesystem Push/PR on one exact merged HEAD.
+6. Keep PR #36 Draft and unmerged until joint acceptance is complete.
+
+### 11.4 Exact-head CI snapshot before this documentation refresh
+
+WL branch tip `e5330d65...` was green on all four workflow runs:
+- Candidate Push `50315498481`, job `155204393055`: SUCCESS.
+- Candidate PR `50315510956`, job `155204437461`: SUCCESS.
+- Shell Push `50315498442`: Fast/static job `155204393519` SUCCESS; Integration/filesystem job `155204394048` SUCCESS.
+- Shell PR `50315510998`: Fast/static job `155204438538` SUCCESS; Integration/filesystem job `155204437934` SUCCESS.
+
+Ownership branch tip `e1c76d3971e952237676d6980b893cc24f9267d9` was green on its standalone Push run `50310522751` (Fast/static `155187333205`; Integration/filesystem `155187332390`) and PR run `50310531789` (Fast/static `155187360475`; Integration/filesystem `155187361138`).
+
+These are separate-branch results, not joint acceptance evidence. The checkpoint-only commit created by this 2026-12-19 refresh must itself receive fresh Push and PR shell CI; the six WL results above apply to the immediately preceding WL branch tip, not to the new commit.
+
+### 11.5 Compatibility disposition
+
+No change to the Section 10 compatibility assessment: WL candidate/provenance/Panel binding and Ownership lifecycle are independently implemented, but they are NOT integrated. The scheduled-gate timing/lock lifetime, common lock graph, nested same-flock recovery, and full sealed-bundle revalidation findings remain open. No joint tests have been executed on a single merged HEAD.
+
+This refresh changed only this checkpoint document. It did not modify shared source or test files, Ownership lifecycle code, test manifests, PR bases, branch history, production Panel/VPS state or deployment state. No PR was merged, no rebase or force-push was performed.
