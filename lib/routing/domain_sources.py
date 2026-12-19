@@ -7,6 +7,7 @@ under /var/lib/server-deployment and are bound to generated-artifact provenance.
 from __future__ import annotations
 
 import copy
+from contextlib import nullcontext
 import hashlib
 import ipaddress
 import os
@@ -18,6 +19,7 @@ from typing import Any
 
 import yaml
 
+from routing.client_whitelist_candidate import ordered_lock_lease
 from routing.common.models import (
     DomainRule,
     NetworkRule,
@@ -292,8 +294,25 @@ def write_source_override(
     document: dict[str, Any],
     *,
     path: str | Path = DEFAULT_OVERRIDE_FILE,
+    lock_held: bool = False,
 ) -> str:
-    """Atomically persist validated operator source overrides as a private file."""
+    """Write only staged/custom overrides; active override needs a reviewed action plan."""
+    target = Path(path).expanduser().absolute()
+    if target == Path(DEFAULT_OVERRIDE_FILE).expanduser().absolute():
+        raise DomainSourceError(
+            "active Client Whitelist source override must be changed through "
+            "protection_manager.save_domain_source_overrides and its reviewed ActionPlan"
+        )
+    return _write_source_override_locked(document, path=target, lock_held=lock_held)
+
+
+def _write_source_override_locked(
+    document: dict[str, Any],
+    *,
+    path: str | Path = DEFAULT_OVERRIDE_FILE,
+    lock_held: bool = False,
+) -> str:
+    """Internal writer used only while save_domain_source_overrides holds the plan lock."""
     validated = validate_domain_source_document(document)
     target = Path(path).expanduser().absolute()
     for component in (target, *target.parents):
@@ -308,31 +327,34 @@ def write_source_override(
         sort_keys=False,
         default_flow_style=False,
     ).encode("utf-8")
-    descriptor, temporary = tempfile.mkstemp(prefix="." + target.name + ".", dir=str(parent))
-    try:
-        os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "wb") as stream:
-            stream.write(content)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, target)
-        os.chmod(target, 0o600)
-        directory_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    lock_path = parent / ".client-whitelist-overrides.lock"
+    lock_context = nullcontext() if lock_held else ordered_lock_lease((lock_path,))
+    with lock_context:
+        descriptor, temporary = tempfile.mkstemp(prefix="." + target.name + ".", dir=str(parent))
         try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
-        final_info = target.stat()
-        if (
-            target.read_bytes() != content
-            or not stat.S_ISREG(final_info.st_mode)
-            or stat.S_IMODE(final_info.st_mode) != 0o600
-        ):
-            raise DomainSourceError("domain source override failed final read-back or permission verification")
-    except Exception:
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
-        raise
+            os.fchmod(descriptor, 0o600)
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, target)
+            os.chmod(target, 0o600)
+            directory_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+            final_info = target.stat()
+            if (
+                target.read_bytes() != content
+                or not stat.S_ISREG(final_info.st_mode)
+                or stat.S_IMODE(final_info.st_mode) != 0o600
+            ):
+                raise DomainSourceError("domain source override failed final read-back or permission verification")
+        except Exception:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise
     return hashlib.sha256(content).hexdigest()

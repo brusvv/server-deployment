@@ -14,6 +14,8 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from routing.client_whitelist_candidate import ordered_lock_lease
+
 DEFAULT_STATE_DIR = Path(os.environ.get("STATE_DIR", "/var/lib/server-deployment"))
 DEFAULT_PROVIDER_FILE = DEFAULT_STATE_DIR / "routing" / "sources" / "domain-provider.yaml"
 V2FLY_REPOSITORY = "https://github.com/v2fly/domain-list-community.git"
@@ -226,37 +228,57 @@ def write_provider_config(
 ) -> str:
     validated = validate_provider_document(document)
     target = Path(path).expanduser().absolute()
+    if target == Path(DEFAULT_PROVIDER_FILE).expanduser().absolute():
+        raise SourceProviderError(
+            "active provider config must be changed through source_provider_transaction; "
+            "write_provider_config is reserved for staged candidate files"
+        )
     _private_path(target)
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(target.parent, 0o700)
     raw = yaml.safe_dump(validated, allow_unicode=True, sort_keys=False).encode("utf-8")
-    descriptor, temporary = tempfile.mkstemp(prefix="." + target.name + ".", dir=str(target.parent))
-    try:
-        os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "wb") as stream:
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, target)
-        os.chmod(target, 0o600)
-    except Exception:
+    lock_path = target.parent / ("." + target.name + ".lock")
+    with ordered_lock_lease((lock_path,)):
+        descriptor, temporary = tempfile.mkstemp(prefix="." + target.name + ".", dir=str(target.parent))
         try:
-            os.unlink(temporary)
-        except OSError:
-            pass
-        raise
+            os.fchmod(descriptor, 0o600)
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, target)
+            os.chmod(target, 0o600)
+        except Exception:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise
     return hashlib.sha256(raw).hexdigest()
 
 
 def clear_provider_config(path: str | Path = DEFAULT_PROVIDER_FILE) -> bool:
-    target = Path(path)
+    target = Path(path).expanduser().absolute()
+    if target == Path(DEFAULT_PROVIDER_FILE).expanduser().absolute():
+        raise SourceProviderError(
+            "active provider config must be reset through source_provider_transaction"
+        )
     _private_path(target)
-    if not target.exists():
-        return False
-    if not target.is_file() or stat.S_IMODE(target.stat().st_mode) != 0o600:
-        raise SourceProviderError("Refusing to remove a non-regular or non-private provider file")
-    target.unlink()
-    return True
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(target.parent, 0o700)
+    lock_path = target.parent / ("." + target.name + ".lock")
+    with ordered_lock_lease((lock_path,)):
+        if not target.exists():
+            return False
+        if not target.is_file() or stat.S_IMODE(target.stat().st_mode) != 0o600:
+            raise SourceProviderError("Refusing to remove a non-regular or non-private provider file")
+        target.unlink()
+        directory_fd = os.open(target.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+        return True
 
 
 def checkout_path(

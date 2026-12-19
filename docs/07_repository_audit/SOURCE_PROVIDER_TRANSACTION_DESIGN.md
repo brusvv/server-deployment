@@ -88,3 +88,30 @@ At code/test HEAD decc083954a9c2e89b384e7c51fddeb1bca0ccfa:
 - Migration/API fixtures: https://github.com/brusvv/server-deployment/actions/runs/49433597968.
 
 CI validates repository behavior only. No VPS, Panel, firewall or live traffic was changed.
+
+
+## 9. Client Whitelist source-update handoff and Ownership gate
+
+The source updater owns publication of the immutable source bundle; Client Whitelist Lifecycle owns the separate Panel template mutation. The WL source-update path must retain the candidate's exact artifact and provenance fingerprints, candidate bundle identity, template-plan SHA and Response Rules delivery binding through promotion and Panel synchronization. The local publication journal and read-back/CAS rollback do not make a local filesystem update and a remote Panel API update one atomic transaction.
+
+When Client Whitelist is OFF, a scheduled source refresh must not silently enable it. When it is ACTIVE, synchronization enters the registered `routing.clientwhitelist.enable` action using the immutable candidate and the confirmed plan binding. An uncertain remote result is not success: the durable update journal must remain `PANEL_RECOVERY_REQUIRED` until the same sealed bundle and same expected fingerprints can be reconciled. A new source bundle must not overwrite an unresolved transaction.
+
+### PR #35 dependency and shared-file merge contract
+
+PR #35 (`feature/ownership-provenance-lifecycle`) is still open and unmerged at head `918ad0cc0c8995576deb1b4308a0a8855171005c`. PR #36 is based on integration SHA `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`. The two PRs overlap in `lib/routing/source_auto_update.py` and `tests/source-provider.py`; those files have not been reconciled because the Ownership PR must land first.
+
+After PR #35 merges, merge the new integration baseline into the WL branch with an ordinary merge. Preserve both sides semantically:
+
+- Ownership's systemd unit creation/read-back, managed-resource identity, adoption and explicit recovery;
+- the scheduled-run verification that refuses to proceed when required Ownership is absent or drifted;
+- WL's immutable candidate sealing, provenance publication, Panel plan binding, journaled promotion, rollback/read-back and restart recovery.
+
+Do not replace either shared file wholesale. Do not rebase or force-push. Preserve both complete source-provider regression suites and add joint tests for ACTIVE ownership gating, drift rejection, timer disable while a transaction is already running, updater/Ownership verification and recovery race exclusion, deterministic lock acquisition, uncertain Panel response retention and retry of the same immutable bundle.
+
+### Concurrency and recovery acceptance
+
+The combined workflow must demonstrate that ownership verification and transaction execution observe one coherent ownership state. A timer disable may prevent a not-yet-started scheduled invocation, but it must not tear down locks or cancel a transaction already inside its serialized apply/recovery section. Lock paths must be globally sorted before acquisition, including the Ownership and source-update resources; no code path may acquire the same set in a different order.
+
+A `PANEL_RECOVERY_REQUIRED` journal remains authoritative after an uncertain API response. Recovery can retry only the same candidate bundle, artifact/provenance pair and Panel plan binding. If those observations no longer match, the update must stop for operator reconciliation rather than silently accepting a new candidate.
+
+These joint guarantees are pending PR #35 integration and joint CI. The current separate WL and Ownership branch successes do not constitute cross-system acceptance. No production Panel/VPS/firewall operation is part of this source-updater handoff.

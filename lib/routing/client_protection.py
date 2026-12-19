@@ -23,6 +23,7 @@ if str(_LIB) not in sys.path:
 import remnawave_api  # noqa: E402
 from routing import subscription_settings  # noqa: E402
 from routing import client_whitelist_lifecycle  # noqa: E402
+from routing import client_whitelist_actions as client_whitelist_actions_module  # noqa: E402
 from routing.whitelist import api as whitelist_api  # noqa: E402
 
 DEFAULT_EXPANDED_LIST = (
@@ -180,6 +181,9 @@ def preview_active_client_protection(
     sidecar_file: str | Path = DEFAULT_SIDECAR_FILE,
     subscription_api_call_fn: Callable | None = None,
     template_api_call_fn: Callable | None = None,
+    expected_candidate_artifact_sha256: str | None = None,
+    expected_candidate_sidecar_sha256: str | None = None,
+    enforce_current_sources: bool = True,
 ) -> dict[str, Any]:
     """Read-only combined view of Response Rules and selected client templates."""
     _settings_panel, settings = _load_settings_snapshot(
@@ -248,6 +252,9 @@ def preview_active_client_protection(
         selectors_file=selectors_file,
         sidecar_file=sidecar_file,
         api_call_fn=template_api_call_fn,
+        expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+        expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+        enforce_current_sources=enforce_current_sources,
     )
     plan_by_format = {
         item["format"]: item for item in plan.get("templates", [])
@@ -378,6 +385,12 @@ def sync_active_client_whitelist(
     expanded_list_path: str | Path = DEFAULT_EXPANDED_LIST,
     *,
     confirm_fn: Callable[[dict[str, Any]], bool] | None = None,
+    expected_plan_fingerprint: str | None = None,
+    expected_delivery_fingerprint: str | None = None,
+    expected_candidate_artifact_sha256: str | None = None,
+    expected_candidate_sidecar_sha256: str | None = None,
+    expected_lifecycle_state_sha256: str | None = None,
+    enforce_current_sources: bool = True,
     subscription_settings_state_file: str | Path = DEFAULT_SUBSCRIPTION_SETTINGS_STATE,
     client_whitelist_state_file: str | Path = DEFAULT_CLIENT_WHITELIST_STATE,
     host_inspector_state_file: str | Path = DEFAULT_HOST_INSPECTOR_STATE,
@@ -436,6 +449,9 @@ def sync_active_client_whitelist(
             selectors_file=selectors_file,
             sidecar_file=sidecar_file,
             api_call_fn=template_api_call_fn,
+            expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+            expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+            enforce_current_sources=enforce_current_sources,
         )
         if plan.get("total_templates") != len(formats):
             raise ClientProtectionError(
@@ -463,6 +479,9 @@ def sync_active_client_whitelist(
             sidecar_file=sidecar_file,
             subscription_api_call_fn=subscription_api_call_fn,
             template_api_call_fn=template_api_call_fn,
+            expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+            expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+            enforce_current_sources=enforce_current_sources,
         )
         if preview.get("status") != "READY":
             reasons = preview.get("protection_scope", {}).get("manual_review_reasons", [])
@@ -479,6 +498,22 @@ def sync_active_client_whitelist(
     changed_templates = plan.get("changed_templates")
     if type(changed_templates) is not int or changed_templates < 0:
         raise ClientProtectionError("active Client Whitelist preview returned an invalid change count")
+    if (
+        expected_plan_fingerprint is not None
+        and plan["plan_sha256"] != expected_plan_fingerprint
+    ):
+        raise ClientProtectionError(
+            "Panel template plan changed after the confirmed Client Whitelist candidate; "
+            "no template PATCH was attempted"
+        )
+    if (
+        expected_delivery_fingerprint is not None
+        and preview["delivery_fingerprint"] != expected_delivery_fingerprint
+    ):
+        raise ClientProtectionError(
+            "Subscription Settings delivery rules changed after the confirmed Client Whitelist candidate; "
+            "no template PATCH was attempted"
+        )
 
     if changed_templates and confirm_fn is not None and not confirm_fn(preview):
         return {
@@ -488,28 +523,64 @@ def sync_active_client_whitelist(
             "panel_changed": False,
         }
 
-    lifecycle_options = {
-        "confirmed": True,
-        "expected_plan_fingerprint": plan["plan_sha256"],
-        "subscription_settings_state_file": subscription_settings_state_file,
-        "client_whitelist_state_file": client_whitelist_state_file,
-        "host_inspector_state_file": host_inspector_state_file,
-        "selectors_file": selectors_file,
-        "sidecar_file": sidecar_file,
-        "backup_dir": backup_dir,
-        "state_file": lifecycle_state_file,
-        "subscription_api_call_fn": subscription_api_call_fn,
-        "template_api_call_fn": template_api_call_fn,
-    }
-    if explicit_all_formats:
-        lifecycle_options["formats_override"] = formats
-        lifecycle_options["scope_mode_override"] = scope_mode
-    else:
-        lifecycle_options["expected_delivery_fingerprint"] = preview["delivery_fingerprint"]
-    result = client_whitelist_lifecycle.enable_or_update(
-        expanded_list_path,
-        **lifecycle_options,
+    action_preview = client_whitelist_actions_module.dispatch(
+        "routing.clientwhitelist.enable",
+        "preview",
+        expanded_list_path=expanded_list_path,
+        formats=formats if explicit_all_formats else None,
+        scope_mode=scope_mode if explicit_all_formats else "EXPLICIT_API_FORMAT_SCOPE",
+        subscription_settings_state_file=subscription_settings_state_file,
+        client_whitelist_state_file=client_whitelist_state_file,
+        host_inspector_state_file=host_inspector_state_file,
+        selectors_file=selectors_file,
+        sidecar_file=sidecar_file,
+        lifecycle_state_file=lifecycle_state_file,
+        subscription_api_call_fn=subscription_api_call_fn,
+        template_api_call_fn=template_api_call_fn,
+        expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+        expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+        expected_plan_fingerprint=expected_plan_fingerprint,
+        expected_delivery_fingerprint=expected_delivery_fingerprint,
+        expected_lifecycle_state_sha256=expected_lifecycle_state_sha256,
+        enforce_current_sources=enforce_current_sources,
     )
+    if (
+        action_preview.get("status") != "READY"
+        or action_preview.get("template_plan_sha256") != plan["plan_sha256"]
+        or action_preview.get("delivery_fingerprint") != preview["delivery_fingerprint"]
+    ):
+        raise ClientProtectionError(
+            "Client Whitelist action registry preview no longer matches the verified candidate; no Panel PATCH was attempted"
+        )
+    result = client_whitelist_actions_module.dispatch(
+        "routing.clientwhitelist.enable",
+        "apply",
+        confirmed=True,
+        action_plan=action_preview["action_plan"],
+        expected_plan_sha256=action_preview["plan_sha256"],
+        expanded_list_path=expanded_list_path,
+        formats=formats if explicit_all_formats else None,
+        scope_mode=scope_mode if explicit_all_formats else "EXPLICIT_API_FORMAT_SCOPE",
+        subscription_settings_state_file=subscription_settings_state_file,
+        client_whitelist_state_file=client_whitelist_state_file,
+        host_inspector_state_file=host_inspector_state_file,
+        selectors_file=selectors_file,
+        sidecar_file=sidecar_file,
+        lifecycle_state_file=lifecycle_state_file,
+        backup_dir=backup_dir,
+        subscription_api_call_fn=subscription_api_call_fn,
+        template_api_call_fn=template_api_call_fn,
+        expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+        expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+        expected_plan_fingerprint=expected_plan_fingerprint,
+        expected_delivery_fingerprint=expected_delivery_fingerprint,
+        expected_lifecycle_state_sha256=expected_lifecycle_state_sha256,
+        enforce_current_sources=enforce_current_sources,
+    )
+    if result.get("action_result", {}).get("status") != "verified":
+        raise ClientProtectionError(
+            str(result.get("action_result", {}).get("message") or "Client Whitelist lifecycle did not verify synchronization")
+        )
     template_apply = result.get("template_apply", {})
     return {
         "mode": "SYNCHRONIZED",
@@ -575,13 +646,17 @@ def main(argv: list[str] | None = None) -> int:
             _print_json(result)
             return 0
         if args.action in {"install-preview", "install-enable"}:
-            install_preview = whitelist_api.preview_client_whitelist(
-                args.expanded_list,
+            install_preview = client_whitelist_actions_module.dispatch(
+                "routing.clientwhitelist.enable",
+                "preview",
+                expanded_list_path=args.expanded_list,
                 formats=list(whitelist_api.FORMATS),
-                state_file=args.client_whitelist_state,
-                host_state_file=args.host_inspector_state,
+                scope_mode="ALL_FIVE_FORMATS_INSTALL_PROFILE",
+                client_whitelist_state_file=args.client_whitelist_state,
+                host_inspector_state_file=args.host_inspector_state,
                 selectors_file=args.selectors_file,
                 sidecar_file=args.sidecar_file,
+                lifecycle_state_file=lifecycle_state,
             )
             _print_json({
                 "mode": "EXTENDED_PLUS_ALL_FORMATS_TEMPLATE_PREVIEW",
@@ -599,12 +674,17 @@ def main(argv: list[str] | None = None) -> int:
             if input(_operator_text("Type APPLY to enable Client Whitelist for all five formats: ", "Введи APPLY, чтобы включить Client Whitelist для всех пяти форматов: ")).strip() != "APPLY":
                 print(_operator_text("Cancelled; no Panel template was changed.", "Отменено; шаблоны Panel не изменены."))
                 return 10
-            result = lifecycle.enable_all_formats(
-                args.expanded_list,
+            result = client_whitelist_actions_module.dispatch(
+                "routing.clientwhitelist.enable",
+                "apply",
                 confirmed=True,
-                expected_plan_fingerprint=install_preview["plan_sha256"],
+                action_plan=install_preview["action_plan"],
+                expected_plan_sha256=install_preview["plan_sha256"],
+                expanded_list_path=args.expanded_list,
+                formats=list(whitelist_api.FORMATS),
+                scope_mode="ALL_FIVE_FORMATS_INSTALL_PROFILE",
                 backup_dir=args.backup_dir,
-                state_file=lifecycle_state,
+                lifecycle_state_file=lifecycle_state,
                 client_whitelist_state_file=args.client_whitelist_state,
                 host_inspector_state_file=args.host_inspector_state,
                 selectors_file=args.selectors_file,
@@ -616,14 +696,27 @@ def main(argv: list[str] | None = None) -> int:
             _print_json(lifecycle.status(lifecycle_state))
             return 0
         if args.action == "disable-preview":
-            _print_json(lifecycle.preview_disable(
+            _print_json(client_whitelist_actions_module.dispatch(
+                "routing.clientwhitelist.disable",
+                "preview",
                 client_whitelist_state_file=args.client_whitelist_state,
                 sidecar_file=args.sidecar_file,
                 state_file=lifecycle_state,
             ))
             return 0
         if args.action == "preview":
-            preview = preview_active_client_protection(args.expanded_list, **options)
+            preview = client_whitelist_actions_module.dispatch(
+                "routing.clientwhitelist.enable",
+                "preview",
+                expanded_list_path=args.expanded_list,
+                formats=None,
+                subscription_settings_state_file=args.subscription_settings_state,
+                client_whitelist_state_file=args.client_whitelist_state,
+                host_inspector_state_file=args.host_inspector_state,
+                selectors_file=args.selectors_file,
+                sidecar_file=args.sidecar_file,
+                lifecycle_state_file=lifecycle_state,
+            )
             preview["client_whitelist_lifecycle"] = lifecycle.status(lifecycle_state)
             _print_json(preview)
             return 0
@@ -632,7 +725,9 @@ def main(argv: list[str] | None = None) -> int:
             raise ClientProtectionError(_operator_text(f"{args.action} requires an interactive TTY.", f"{args.action} требует интерактивного терминала."))
 
         if args.action == "disable":
-            preview = lifecycle.preview_disable(
+            preview = client_whitelist_actions_module.dispatch(
+                "routing.clientwhitelist.disable",
+                "preview",
                 client_whitelist_state_file=args.client_whitelist_state,
                 sidecar_file=args.sidecar_file,
                 state_file=lifecycle_state,
@@ -648,9 +743,12 @@ def main(argv: list[str] | None = None) -> int:
             if input(_operator_text("Type DISABLE to continue: ", "Введи DISABLE, чтобы продолжить: ")).strip() != "DISABLE":
                 print(_operator_text("Cancelled; no Panel template was changed.", "Отменено; шаблоны Panel не изменены."))
                 return 10
-            result = lifecycle.disable(
+            result = client_whitelist_actions_module.dispatch(
+                "routing.clientwhitelist.disable",
+                "apply",
                 confirmed=True,
-                expected_state_sha256=preview["state_sha256"],
+                action_plan=preview["action_plan"],
+                expected_plan_sha256=preview["plan_sha256"],
                 client_whitelist_state_file=args.client_whitelist_state,
                 sidecar_file=args.sidecar_file,
                 backup_dir=args.backup_dir,
@@ -659,7 +757,18 @@ def main(argv: list[str] | None = None) -> int:
             _print_json(result)
             return 0
 
-        preview = preview_active_client_protection(args.expanded_list, **options)
+        preview = client_whitelist_actions_module.dispatch(
+            "routing.clientwhitelist.enable",
+            "preview",
+            expanded_list_path=args.expanded_list,
+            formats=None,
+            subscription_settings_state_file=args.subscription_settings_state,
+            client_whitelist_state_file=args.client_whitelist_state,
+            host_inspector_state_file=args.host_inspector_state,
+            selectors_file=args.selectors_file,
+            sidecar_file=args.sidecar_file,
+            lifecycle_state_file=lifecycle_state,
+        )
         _print_json(preview)
         formats = preview["protection_scope"]["formats_to_protect"]
         if not formats:
@@ -675,14 +784,21 @@ def main(argv: list[str] | None = None) -> int:
         if input(_operator_text("Type APPLY to enable/update Client Whitelist: ", "Введи APPLY, чтобы включить или обновить Client Whitelist: ")).strip() != "APPLY":
             print(_operator_text("Cancelled; no Panel template was changed.", "Отменено; шаблоны Panel не изменены."))
             return 10
-        result = lifecycle.enable_or_update(
-            args.expanded_list,
+        result = client_whitelist_actions_module.dispatch(
+            "routing.clientwhitelist.enable",
+            "apply",
             confirmed=True,
-            expected_delivery_fingerprint=preview["delivery_fingerprint"],
-            expected_plan_fingerprint=preview["client_whitelist_preview"]["plan_sha256"],
+            action_plan=preview["action_plan"],
+            expected_plan_sha256=preview["plan_sha256"],
+            expanded_list_path=args.expanded_list,
+            formats=None,
+            subscription_settings_state_file=args.subscription_settings_state,
+            client_whitelist_state_file=args.client_whitelist_state,
+            host_inspector_state_file=args.host_inspector_state,
+            selectors_file=args.selectors_file,
+            sidecar_file=args.sidecar_file,
+            lifecycle_state_file=lifecycle_state,
             backup_dir=args.backup_dir,
-            state_file=lifecycle_state,
-            **options,
         )
         _print_json(result)
         return 0
@@ -696,6 +812,7 @@ def main(argv: list[str] | None = None) -> int:
         whitelist_api.RendererError,
         remnawave_api.RemnawaveAPIError,
         lifecycle.ClientWhitelistLifecycleError,
+        client_whitelist_actions_module.ClientWhitelistDispatchError,
     ) as exc:
         print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
         return 1

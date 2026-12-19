@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,6 +28,29 @@ from routing.source_provider import (  # noqa: E402
     validate_provider_document,
     write_provider_config,
 )
+
+# Direct provider writers must never mutate the active config path.
+active_provider_doc = {
+    "schema_version": 1,
+    "provider_id": "v2fly",
+    "repository": "https://github.com/v2fly/domain-list-community.git",
+    "ref": "refs/heads/master",
+    "commit": "a" * 40,
+    "tags": ["youtube"],
+}
+try:
+    write_provider_config(active_provider_doc)
+except SourceProviderError as exc:
+    assert "source_provider_transaction" in str(exc)
+else:
+    raise AssertionError("direct active provider write was not blocked")
+try:
+    clear_provider_config()
+except SourceProviderError as exc:
+    assert "source_provider_transaction" in str(exc)
+else:
+    raise AssertionError("direct active provider removal was not blocked")
+
 
 assert normalize_github_repository("https://github.com/brusvv/routing-sources") == (
     "https://github.com/brusvv/routing-sources.git"
@@ -919,3 +944,601 @@ with tempfile.TemporaryDirectory() as temp:
     assert provider_path.stat().st_mode & 0o777 == 0o600
 
 print("Provider selection transaction, path/manifest binding, custom provider, rollback and interruption recovery tests passed.")
+
+
+# Scheduled source candidates are sealed as one exact bundle; any source,
+# generated artifact or provenance byte drift invalidates the whole snapshot.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    candidate = root / "pending" / "source-update"
+    checkout = candidate / "checkout"
+    checkout.mkdir(parents=True)
+    provider = {
+        "schema_version": 1,
+        "provider_id": "v2fly",
+        "repository": "https://github.com/v2fly/domain-list-community.git",
+        "ref": "refs/heads/master",
+        "commit": "a" * 40,
+        "tags": ["youtube", "google"],
+    }
+    (candidate / "provider.yaml").write_text(
+        yaml.safe_dump(provider, sort_keys=False), encoding="utf-8"
+    )
+    for name, raw in (
+        ("ru.zone", b"ipv4-zone-snapshot"),
+        ("ru6.zone", b"ipv6-zone-snapshot"),
+        ("client-whitelist.txt", b"domain:example.org\n"),
+        ("client-whitelist.txt.manifest.json", b'{"artifact_sha256":"test"}\\n'),
+    ):
+        (candidate / name).write_bytes(raw)
+
+    def fake_bundle_git(args, cwd=None, timeout=300):
+        if args == ["remote", "get-url", "origin"]:
+            return provider["repository"]
+        if args == ["rev-parse", "--verify", "HEAD"]:
+            return provider["commit"]
+        if args == ["status", "--porcelain", "--untracked-files=all"]:
+            return ""
+        raise AssertionError(args)
+
+    with patch.object(auto, "git", side_effect=fake_bundle_git):
+        sealed = auto._seal_candidate_bundle(
+            candidate,
+            checked_at="2026-12-17T01:00:00+00:00",
+            provider_id=provider["provider_id"],
+            repository=provider["repository"],
+            ref=provider["ref"],
+            commit=provider["commit"],
+        )
+        verified, payload = auto._read_candidate_bundle(candidate)
+        assert verified["bundle_sha256"] == sealed["bundle_sha256"]
+        assert payload["ru.zone"] == b"ipv4-zone-snapshot"
+        assert payload["ru6.zone"] == b"ipv6-zone-snapshot"
+        assert (candidate / auto.BUNDLE_MANIFEST_NAME).read_bytes().endswith(b"\n")
+
+        (candidate / "ru6.zone").write_bytes(b"tampered-ipv6-zone")
+        try:
+            auto._read_candidate_bundle(candidate, expected_bundle_sha256=sealed["bundle_sha256"])
+        except auto.UpdateError as exc:
+            assert "changed after it was sealed" in str(exc)
+        else:
+            raise AssertionError("tampered source snapshot passed bundle verification")
+
+
+# Source auto-update captures the active Panel plan before promotion and
+# includes the plan, delivery and lifecycle-state fingerprints in the bundle.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    candidate = root / "candidate"
+    candidate.mkdir()
+    (candidate / "client-whitelist.txt").write_bytes(b"domain:panel-candidate")
+    (candidate / "client-whitelist.txt.manifest.json").write_bytes(b'{"candidate":"panel"}')
+    lifecycle_state = root / "lifecycle.json"
+    lifecycle_state.write_text('{"status":"ACTIVE"}', encoding="utf-8")
+    lifecycle_fingerprint = hashlib.sha256(lifecycle_state.read_bytes()).hexdigest()
+    from routing import client_whitelist_lifecycle as panel_lifecycle
+    from routing import client_protection as panel_protection
+    old_lifecycle_path = panel_lifecycle.DEFAULT_STATE_FILE
+    panel_lifecycle.DEFAULT_STATE_FILE = lifecycle_state
+    try:
+        with (
+            patch.object(
+                panel_lifecycle,
+                "status",
+                return_value={
+                    "status": "ACTIVE",
+                    "scope_mode": "RESPONSE_RULES",
+                    "formats": ["singbox", "xray"],
+                },
+            ),
+            patch.object(
+                panel_protection,
+                "preview_active_client_protection",
+                return_value={
+                    "status": "READY",
+                    "delivery_fingerprint": "1" * 64,
+                    "client_whitelist_preview": {
+                        "plan_sha256": "2" * 64,
+                        "total_templates": 2,
+                    },
+                },
+            ) as panel_preview,
+        ):
+            binding = auto._preview_source_candidate_panel(candidate)
+            assert binding["lifecycle_status"] == "ACTIVE"
+            assert binding["lifecycle_state_sha256"] == lifecycle_fingerprint
+            assert binding["delivery_fingerprint"] == "1" * 64
+            assert binding["plan_sha256"] == "2" * 64
+            panel_preview.assert_called_once()
+            assert panel_preview.call_args.args[0] == candidate / "client-whitelist.txt"
+            assert panel_preview.call_args.kwargs["sidecar_file"] == candidate / "client-whitelist.txt.manifest.json"
+
+            bundle = {
+                "panel_binding": binding,
+            }
+            with patch.object(
+                panel_protection,
+                "preview_active_client_protection",
+                return_value={
+                    "status": "READY",
+                    "delivery_fingerprint": "3" * 64,
+                    "client_whitelist_preview": {
+                        "plan_sha256": "2" * 64,
+                        "total_templates": 2,
+                    },
+                },
+            ):
+                try:
+                    auto._verify_source_candidate_panel_binding(candidate, bundle)
+                except auto.UpdateError as exc:
+                    assert "Panel template plan changed" in str(exc)
+                else:
+                    raise AssertionError("changed Panel delivery fingerprint passed candidate revalidation")
+    finally:
+        panel_lifecycle.DEFAULT_STATE_FILE = old_lifecycle_path
+
+
+# Active Panel synchronization is bound to the exact promoted artifact+sidecar
+# fingerprints. A mismatch fails closed and cannot invoke the Panel writer.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    auto.GENERATED = root / "state" / "routing" / "generated" / "client-whitelist.txt"
+    auto.GENERATED.parent.mkdir(parents=True, mode=0o700)
+    auto.GENERATED.write_bytes(b"domain:example.org\\n")
+    sidecar_path = Path(str(auto.GENERATED) + ".manifest.json")
+    sidecar_path.write_bytes(b'{"source":"fixture"}\n')
+    artifact_sha = hashlib.sha256(auto.GENERATED.read_bytes()).hexdigest()
+    sidecar_sha = hashlib.sha256(sidecar_path.read_bytes()).hexdigest()
+
+    from routing import client_protection as client_protection_module
+    from routing import client_whitelist_lifecycle as client_lifecycle_module
+    with (
+        patch.object(
+            client_lifecycle_module,
+            "status",
+            return_value={"status": "ACTIVE"},
+        ),
+        patch.object(
+            client_protection_module,
+            "sync_active_client_whitelist",
+            return_value={"mode": "SYNCHRONIZED", "status": "ACTIVE", "panel_changed": True},
+        ) as panel_sync,
+    ):
+        panel_binding = {
+            "schema_version": 1,
+            "lifecycle_status": "ACTIVE",
+            "lifecycle_state_sha256": None,
+            "delivery_fingerprint": "1" * 64,
+            "plan_sha256": "2" * 64,
+            "formats": ["singbox"],
+        }
+        synced = auto.synchronize_active_client_templates(
+            expected_artifact_sha256=artifact_sha,
+            expected_sidecar_sha256=sidecar_sha,
+            panel_binding=panel_binding,
+        )
+        panel_sync.assert_called_once_with(
+            auto.GENERATED,
+            expected_plan_fingerprint="2" * 64,
+            expected_delivery_fingerprint="1" * 64,
+            expected_lifecycle_state_sha256=None,
+            expected_candidate_artifact_sha256=artifact_sha,
+            expected_candidate_sidecar_sha256=sidecar_sha,
+            enforce_current_sources=False,
+        )
+        assert synced["plan_sha256"] == "2" * 64
+        assert synced["delivery_fingerprint"] == "1" * 64
+        assert synced["candidate_artifact_sha256"] == artifact_sha
+        assert synced["candidate_sidecar_sha256"] == sidecar_sha
+
+    with (
+        patch.object(client_lifecycle_module, "status", return_value={"status": "ACTIVE"}),
+        patch.object(
+            client_protection_module,
+            "sync_active_client_whitelist",
+            side_effect=AssertionError("Panel writer must not run for a stale source pair"),
+        ),
+    ):
+        stale = auto.synchronize_active_client_templates(
+            expected_artifact_sha256="0" * 64,
+            expected_sidecar_sha256=sidecar_sha,
+        )
+        assert stale["mode"] == "FAILED"
+        assert stale["status"] == "ACTIVE"
+        assert stale["panel_changed"] is False
+        assert "matches" in stale["error"]
+
+
+
+# Injected failure between the generated artifact and sidecar replacements
+# exercises process-level promotion rollback from the durable journal.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    old_globals = {
+        "STATE": auto.STATE,
+        "DEFAULT_PROVIDER_FILE": auto.DEFAULT_PROVIDER_FILE,
+        "ZONE": auto.ZONE,
+        "IPV6_ZONE": auto.IPV6_ZONE,
+        "GENERATED": auto.GENERATED,
+        "BACKUPS": auto.BACKUPS,
+    }
+    state = root / "state"
+    routing = state / "routing"
+    generated_dir = routing / "generated"
+    source_dir = routing / "sources"
+    backups = routing / "backups" / "source-auto-update"
+    for path in (routing, generated_dir, source_dir, backups):
+        path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    auto.STATE = state
+    auto.DEFAULT_PROVIDER_FILE = routing / "provider.yaml"
+    auto.ZONE = routing / "ru.zone"
+    auto.IPV6_ZONE = routing / "ru6.zone"
+    auto.GENERATED = generated_dir / "client-whitelist.txt"
+    auto.BACKUPS = backups
+
+    repo_url = "https://github.com/v2fly/domain-list-community.git"
+    old_commit, new_commit = "1" * 40, "2" * 40
+    old_provider = {
+        "schema_version": 1, "provider_id": "v2fly", "repository": repo_url,
+        "ref": "refs/heads/master", "commit": old_commit, "tags": ["youtube"],
+    }
+    new_provider = dict(old_provider, commit=new_commit)
+    old_manifest = {"dlc": {"repository": repo_url, "commit": old_commit, "tags": ["youtube"]}}
+    new_manifest = {"dlc": {"repository": repo_url, "commit": new_commit, "tags": ["youtube"]}}
+
+    auto.DEFAULT_PROVIDER_FILE.write_text(yaml.safe_dump(old_provider), encoding="utf-8")
+    auto.ZONE.write_bytes(b"old-ipv4-zone")
+    auto.IPV6_ZONE.write_bytes(b"old-ipv6-zone")
+    auto.GENERATED.write_bytes(b"old-artifact")
+    Path(str(auto.GENERATED) + ".manifest.json").write_bytes(b"old-sidecar")
+
+    old_checkout = source_dir / f"v2fly-{old_commit[:12]}"
+    old_checkout.mkdir()
+    (old_checkout / ".git").mkdir()
+    candidate = routing / "pending" / "source-update"
+    candidate.mkdir(parents=True)
+    (candidate / "provider.yaml").write_text(yaml.safe_dump(new_provider), encoding="utf-8")
+    (candidate / "ru.zone").write_bytes(b"new-ipv4-zone")
+    (candidate / "ru6.zone").write_bytes(b"new-ipv6-zone")
+    (candidate / "client-whitelist.txt").write_bytes(b"new-artifact")
+    (candidate / "client-whitelist.txt.manifest.json").write_bytes(b"new-sidecar")
+    new_candidate_checkout = candidate / "checkout"
+    new_candidate_checkout.mkdir()
+    (new_candidate_checkout / ".git").mkdir()
+
+    def fake_checkout_path(provider_id, commit, *, state_dir):
+        return Path(state_dir) / "routing" / "sources" / f"{provider_id}-{commit[:12]}"
+
+    def fake_manifest(*, provider_config_path=None, provider_config_raw=None, **kwargs):
+        if provider_config_path is None:
+            try:
+                current = yaml.safe_load(auto.DEFAULT_PROVIDER_FILE.read_text(encoding="utf-8"))
+            except OSError:
+                current = None
+            return new_manifest if isinstance(current, dict) and current.get("commit") == new_commit else old_manifest
+        if Path(provider_config_path).name == "candidate-provider.yaml":
+            return new_manifest
+        return new_manifest if Path(provider_config_path) == candidate / "provider.yaml" else old_manifest
+
+    def fake_load_provider(path=None):
+        if path is None or Path(path) == auto.DEFAULT_PROVIDER_FILE:
+            try:
+                current = yaml.safe_load(auto.DEFAULT_PROVIDER_FILE.read_text(encoding="utf-8"))
+            except OSError:
+                current = None
+            return (new_provider if isinstance(current, dict) and current.get("commit") == new_commit else old_provider), None
+        if Path(path).name == "candidate-provider.yaml":
+            return new_provider, None
+        if Path(path).name == "provider.yaml":
+            return old_provider, None
+        return old_provider, None
+
+    def fake_auto_git(args, cwd=None, timeout=300):
+        if args == ["remote", "get-url", "origin"]:
+            return repo_url
+        if args == ["rev-parse", "--verify", "HEAD"]:
+            return new_commit
+        if args == ["status", "--porcelain", "--untracked-files=all"]:
+            return ""
+        raise AssertionError(args)
+
+    bundle = None
+    with (
+        patch.object(auto, "git", side_effect=fake_auto_git),
+        patch.object(auto, "checkout_path", side_effect=fake_checkout_path),
+        patch.object(auto, "load_source_manifest", side_effect=fake_manifest),
+        patch.object(auto, "load_provider_config", side_effect=fake_load_provider),
+        patch.object(auto, "verify_dlc_checkout"),
+        patch.object(auto, "load_ru_zone", return_value=object()),
+        patch.object(auto, "load_ru_ipv6_zone", return_value=object()),
+        patch.object(auto, "load_generated_expansion", return_value=object()),
+    ):
+        bundle = auto._seal_candidate_bundle(
+            candidate,
+            checked_at="2026-12-17T01:00:00+00:00",
+            provider_id="v2fly",
+            repository=repo_url,
+            ref="refs/heads/master",
+            commit=new_commit,
+        )
+        real_atomic = auto.atomic
+        failed_once = {"value": False}
+        sidecar_target = Path(str(auto.GENERATED) + ".manifest.json")
+
+        def fail_between_artifact_and_sidecar(path, data, mode=0o600):
+            if Path(path) == sidecar_target and not failed_once["value"]:
+                failed_once["value"] = True
+                raise OSError("injected crash between artifact and sidecar publication")
+            return real_atomic(path, data, mode)
+
+        with patch.object(auto, "atomic", side_effect=fail_between_artifact_and_sidecar):
+            try:
+                auto.promote(candidate)
+            except auto.UpdateError as exc:
+                assert "previous local state was restored" in str(exc)
+            else:
+                raise AssertionError("fault-injected source promotion unexpectedly succeeded")
+
+    assert auto.DEFAULT_PROVIDER_FILE.read_text(encoding="utf-8") == yaml.safe_dump(old_provider)
+    assert auto.ZONE.read_bytes() == b"old-ipv4-zone"
+    assert auto.IPV6_ZONE.read_bytes() == b"old-ipv6-zone"
+    assert auto.GENERATED.read_bytes() == b"old-artifact"
+    assert Path(str(auto.GENERATED) + ".manifest.json").read_bytes() == b"old-sidecar"
+    assert old_checkout.is_dir()
+    assert new_candidate_checkout.is_dir()
+    journals = list(backups.glob("*/backup-index.json"))
+    assert len(journals) == 1
+    journal = json.loads(journals[0].read_text(encoding="utf-8"))
+    assert journal["schema_version"] == 5
+    assert journal["phase"] == "ROLLED_BACK"
+    for name, value in old_globals.items():
+        setattr(auto, name, value)
+
+# A source-update journal is not considered committed until the Panel result
+# is durably attached to the same backup/candidate fingerprints.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    old_backups, old_backup_dir = auto.BACKUPS, root / "backups"
+    auto.BACKUPS = old_backup_dir
+    backup = old_backup_dir / "20261217T010000.000001Z"
+    backup.mkdir(parents=True)
+    index = {
+        "schema_version": 5,
+        "phase": "LOCAL_COMMITTED_PANEL_PENDING",
+        "created_at": "2026-12-17T01:00:00+00:00",
+        "files_existed": {},
+        "previous_sha256": {},
+        "previous_modes": {},
+        "previous_checkout": "/tmp/previous",
+        "new_checkout": "/tmp/new",
+        "previous_checkout_existed": False,
+        "new_checkout_existed_before": False,
+        "previous_checkout_moved": False,
+        "new_checkout_installed": True,
+        "previous_provider_id": "v2fly",
+        "previous_commit": "1" * 40,
+        "new_provider_id": "v2fly",
+        "new_commit": "2" * 40,
+        "promoted_sha256": {},
+        "candidate_bundle_sha256": "a" * 64,
+        "candidate_artifact_sha256": "b" * 64,
+        "candidate_sidecar_sha256": "c" * 64,
+        "candidate_directory": "/tmp/candidate",
+        "published_targets": [],
+    }
+    (backup / "backup-index.json").write_text(json.dumps(index), encoding="utf-8")
+    promoted = {
+        "backup": str(backup),
+        "candidate_bundle_sha256": "a" * 64,
+        "candidate_artifact_sha256": "b" * 64,
+        "candidate_sidecar_sha256": "c" * 64,
+    }
+    auto._mark_promotion_panel_result(
+        promoted,
+        {"mode": "SYNCHRONIZED", "status": "ACTIVE", "panel_changed": True},
+    )
+    saved_index = json.loads((backup / "backup-index.json").read_text(encoding="utf-8"))
+    assert saved_index["phase"] == "COMMITTED"
+    assert saved_index["panel_result"]["status"] == "ACTIVE"
+    auto.BACKUPS = old_backups
+
+
+print("Source auto-update bundle sealing and Panel binding regressions passed.")
+
+# The updater state lock serializes concurrent scheduled/manual executions.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    old_lock = auto.LOCK
+    auto.LOCK = root / "state" / "routing" / "source-auto-update.lock"
+    barrier = threading.Barrier(2)
+    guard = threading.Lock()
+    active = {"count": 0, "max": 0}
+
+    def locked_update_probe():
+        barrier.wait()
+        with auto.state_lock():
+            with guard:
+                active["count"] += 1
+                active["max"] = max(active["max"], active["count"])
+            time.sleep(0.04)
+            with guard:
+                active["count"] -= 1
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(locked_update_probe) for _ in range(2)]
+        for future in futures:
+            future.result()
+    assert active["max"] == 1
+    auto.LOCK = old_lock
+
+
+# Restart recovery reconciles durable local/Panel phases against one exact
+# candidate bundle. An uncertain Panel response is retained as recovery
+# required, and a later retry can commit only that same sealed candidate.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    old_backups = auto.BACKUPS
+    auto.BACKUPS = root / "state" / "routing" / "backups" / "source-auto-update"
+    auto.BACKUPS.mkdir(parents=True, mode=0o700)
+    panel_binding = {
+        "schema_version": 1,
+        "lifecycle_status": "ACTIVE",
+        "lifecycle_state_sha256": "d" * 64,
+        "delivery_fingerprint": "e" * 64,
+        "plan_sha256": "f" * 64,
+        "formats": ["singbox", "xray"],
+    }
+    candidate_hashes = {
+        "candidate_bundle_sha256": "a" * 64,
+        "candidate_artifact_sha256": "b" * 64,
+        "candidate_sidecar_sha256": "c" * 64,
+    }
+
+    def write_panel_pending_journal(name: str, phase: str) -> Path:
+        backup = auto.BACKUPS / name
+        backup.mkdir(mode=0o700)
+        index = {
+            "schema_version": 5,
+            "phase": phase,
+            "created_at": "2026-12-17T03:00:00+00:00",
+            "files_existed": {},
+            "previous_sha256": {},
+            "previous_modes": {},
+            "previous_checkout": str(root / "old-checkout"),
+            "new_checkout": str(root / "new-checkout"),
+            "previous_checkout_existed": False,
+            "new_checkout_existed_before": False,
+            "previous_checkout_moved": False,
+            "new_checkout_installed": True,
+            "previous_provider_id": "v2fly",
+            "previous_commit": "1" * 40,
+            "new_provider_id": "v2fly",
+            "new_commit": "2" * 40,
+            "promoted_sha256": {},
+            **candidate_hashes,
+            "panel_binding": panel_binding,
+            "candidate_directory": str(root / "candidate"),
+            "published_targets": [],
+        }
+        (backup / "backup-index.json").write_text(
+            json.dumps(index), encoding="utf-8"
+        )
+        return backup
+
+    from contextlib import nullcontext
+    old_promotion_lock_paths = auto._promotion_lock_paths
+    old_resource_paths = auto._managed_resource_lock_paths
+    old_ordered_lease = auto.ordered_lock_lease
+    auto._promotion_lock_paths = lambda _index: (root / "old-lock", root / "new-lock")
+    auto._managed_resource_lock_paths = lambda *_paths: ()
+    auto.ordered_lock_lease = lambda _paths: nullcontext()
+
+    try:
+        # Process restart while locally committed but Panel sync is pending:
+        # a definitive same-candidate Panel result advances to COMMITTED.
+        committed_backup = write_panel_pending_journal(
+            "20261217T030001Z", "LOCAL_COMMITTED_PANEL_PENDING"
+        )
+        success_sync = {
+            "mode": "SYNCHRONIZED",
+            "status": "ACTIVE",
+            "panel_changed": True,
+            "plan_sha256": panel_binding["plan_sha256"],
+            "delivery_fingerprint": panel_binding["delivery_fingerprint"],
+            "lifecycle_state_sha256": panel_binding["lifecycle_state_sha256"],
+        }
+        with patch.object(
+            auto,
+            "synchronize_active_client_templates",
+            return_value=success_sync,
+        ) as sync:
+            recovered = auto.recover_incomplete_promotions()
+            sync.assert_called_once_with(
+                expected_artifact_sha256=candidate_hashes["candidate_artifact_sha256"],
+                expected_sidecar_sha256=candidate_hashes["candidate_sidecar_sha256"],
+                panel_binding=panel_binding,
+            )
+        committed_index = json.loads(
+            (committed_backup / "backup-index.json").read_text(encoding="utf-8")
+        )
+        assert committed_index["phase"] == "COMMITTED"
+        assert recovered["recovered"] == [
+            {"backup": str(committed_backup), "phase": "COMMITTED"}
+        ]
+
+        # A lost/ambiguous remote response survives restart as
+        # PANEL_RECOVERY_REQUIRED and is not reported as a successful commit.
+        uncertain_backup = write_panel_pending_journal(
+            "20261217T030002Z", "LOCAL_COMMITTED_PANEL_PENDING"
+        )
+        uncertain_sync = {
+            "mode": "FAILED",
+            "status": "UNKNOWN",
+            "panel_changed": None,
+            "error": "simulated lost HTTP response after remote commit",
+        }
+        with patch.object(
+            auto,
+            "synchronize_active_client_templates",
+            return_value=uncertain_sync,
+        ):
+            try:
+                auto.recover_incomplete_promotions()
+            except auto.UpdateRecoveryRequired as exc:
+                assert "Panel outcome is uncertain" in str(exc)
+            else:
+                raise AssertionError("uncertain remote response was reported as committed")
+        uncertain_index = json.loads(
+            (uncertain_backup / "backup-index.json").read_text(encoding="utf-8")
+        )
+        assert uncertain_index["phase"] == "PANEL_RECOVERY_REQUIRED"
+
+        # A subsequent process restart retries only the same sealed artifact,
+        # sidecar and Panel binding and can commit when the outcome is verified.
+        with patch.object(
+            auto,
+            "synchronize_active_client_templates",
+            return_value=success_sync,
+        ) as retry_sync:
+            retry = auto.recover_incomplete_promotions()
+            retry_sync.assert_called_once_with(
+                expected_artifact_sha256=candidate_hashes["candidate_artifact_sha256"],
+                expected_sidecar_sha256=candidate_hashes["candidate_sidecar_sha256"],
+                panel_binding=panel_binding,
+            )
+        retried_index = json.loads(
+            (uncertain_backup / "backup-index.json").read_text(encoding="utf-8")
+        )
+        assert retried_index["phase"] == "COMMITTED"
+        assert {"backup": str(uncertain_backup), "phase": "COMMITTED"} in retry["recovered"]
+
+        # An interrupted local APPLYING journal is handed to local CAS restore
+        # before any new source update can proceed.
+        local_backup = write_panel_pending_journal(
+            "20261217T030003Z", "APPLYING"
+        )
+
+        def fake_local_restore(backup: Path, index: dict) -> None:
+            auto._write_index_phase(
+                backup,
+                index,
+                "ROLLED_BACK",
+                recovered_at="2026-12-17T03:01:00+00:00",
+            )
+
+        with patch.object(auto, "_restore_promotion_snapshot_under_locks", side_effect=fake_local_restore) as restore:
+            local_result = auto.recover_incomplete_promotions()
+            restore.assert_called_once()
+        local_index = json.loads(
+            (local_backup / "backup-index.json").read_text(encoding="utf-8")
+        )
+        assert local_index["phase"] == "ROLLED_BACK"
+        assert {"backup": str(local_backup), "phase": "ROLLED_BACK"} in local_result["recovered"]
+    finally:
+        auto._promotion_lock_paths = old_promotion_lock_paths
+        auto._managed_resource_lock_paths = old_resource_paths
+        auto.ordered_lock_lease = old_ordered_lease
+        auto.BACKUPS = old_backups
+
+
+print("Source auto-update concurrent lock and restart recovery regressions passed.")
