@@ -875,8 +875,14 @@ def check_systemd_vm() -> dict[str, Any]:
         raise AcceptanceError("PID 1 cgroup shows a container runtime")
     if Path("/.dockerenv").exists() or Path("/run/.containerenv").exists():
         raise AcceptanceError("container marker is present")
+    container_virt = run_fixed("systemd-detect-virt", ["--container"])
+    if container_virt.returncode == 0:
+        detected = container_virt.stdout.strip() or "unknown"
+        raise AcceptanceError(f"container virtualization was detected: {detected}")
+    if container_virt.returncode != 1:
+        raise AcceptanceError("container virtualization could not be independently excluded")
     virt = run_fixed("systemd-detect-virt", ["--vm"])
-    if virt.returncode != 0 or not virt.stdout.strip() or virt.stdout.strip() in {"none", "docker", "podman", "lxc"}:
+    if virt.returncode != 0 or not virt.stdout.strip() or virt.stdout.strip() == "none":
         raise AcceptanceError("full VM virtualization was not confirmed")
     status = run_fixed("systemctl", ["is-system-running"])
     if status.stdout.strip() not in {"running", "degraded"}:
