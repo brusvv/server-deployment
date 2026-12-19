@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
+import struct
 import sys
 import tempfile
 from pathlib import Path
@@ -34,6 +35,14 @@ def write_file(path: Path, payload: bytes, mode: int = 0o600) -> dict[str, int]:
         return publication._identity(os.fstat(fd))
     finally:
         os.close(fd)
+
+
+def acl_xattr(entries: list[tuple[int, int, int]]) -> bytes:
+    """Encode Linux POSIX ACL xattr v2 for an isolated fixture."""
+    return struct.pack("<I", 2) + b"".join(
+        struct.pack("<HHI", tag, permissions, qualifier)
+        for tag, permissions, qualifier in entries
+    )
 
 
 def read_at(parent_fd: int, name: str) -> bytes:
@@ -539,6 +548,99 @@ def main() -> None:
             assert read_at(unsafe_namespace["parent_fd"], unsafe_namespace["target_name"]) == unsafe_namespace["before_payload"]
         finally:
             close_fixture(unsafe_namespace)
+
+        # A named-user access ACL that effectively grants write is reflected
+        # through the POSIX ACL mask in the group-class mode bits and is refused.
+        acl_target = fixture(base, "d" * 32)
+        try:
+            target_path = acl_target["destination"] / acl_target["target_name"]
+            named_uid = (os.geteuid() + 12345) % 0xFFFFFFFE
+            os.setxattr(
+                target_path,
+                "system.posix_acl_access",
+                acl_xattr([
+                    (0x01, 0o6, 0xFFFFFFFF),  # ACL_USER_OBJ
+                    (0x02, 0o6, named_uid),   # ACL_USER: rw
+                    (0x04, 0o4, 0xFFFFFFFF),  # ACL_GROUP_OBJ
+                    (0x10, 0o6, 0xFFFFFFFF),  # ACL_MASK: rw
+                    (0x20, 0o0, 0xFFFFFFFF),  # ACL_OTHER
+                ]),
+                follow_symlinks=False,
+            )
+            acl_target["before_identity"] = publication._identity(
+                os.stat(target_path, follow_symlinks=False)
+            )
+            assert acl_target["before_identity"]["mode"] & 0o020
+            try:
+                prepare(acl_target)
+            except publication.RestorePublicationError as exc:
+                assert "group/world-writable" in str(exc)
+            else:
+                raise AssertionError("an access ACL's effective named-user write grant was accepted")
+            assert read_at(
+                acl_target["parent_fd"], acl_target["target_name"]
+            ) == acl_target["before_payload"]
+        finally:
+            close_fixture(acl_target)
+
+        # A default ACL on the destination parent is inherited by a new swap,
+        # but the create mode and final fchmod must keep its ACL mask read-only.
+        default_acl = fixture(base, "e" * 32)
+        try:
+            parent = default_acl["destination"]
+            named_uid = (os.geteuid() + 23456) % 0xFFFFFFFE
+            os.setxattr(
+                parent,
+                "system.posix_acl_default",
+                acl_xattr([
+                    (0x01, 0o7, 0xFFFFFFFF),  # ACL_USER_OBJ
+                    (0x02, 0o7, named_uid),   # ACL_USER: rwx
+                    (0x04, 0o5, 0xFFFFFFFF),  # ACL_GROUP_OBJ
+                    (0x10, 0o7, 0xFFFFFFFF),  # ACL_MASK: rwx
+                    (0x20, 0o0, 0xFFFFFFFF),  # ACL_OTHER
+                ]),
+                follow_symlinks=False,
+            )
+            assert stat.S_IMODE(os.stat(parent).st_mode) == 0o700
+            prepared = prepare(default_acl)
+            swap_path = parent / default_acl["temporary_name"]
+            swap_st = os.stat(swap_path, follow_symlinks=False)
+            assert stat.S_IMODE(swap_st.st_mode) == default_acl["before_identity"]["mode"]
+            acl = os.getxattr(swap_path, "system.posix_acl_access", follow_symlinks=False)
+            entries = [
+                struct.unpack_from("<HHI", acl, offset)
+                for offset in range(4, len(acl), 8)
+            ]
+            acl_mask = next(permissions for tag, permissions, _ in entries if tag == 0x10)
+            named_entry = next(
+                permissions for tag, permissions, qualifier in entries
+                if tag == 0x02 and qualifier == named_uid
+            )
+            assert named_entry & 0o2
+            assert not (acl_mask & 0o2), entries
+            assert not (stat.S_IMODE(swap_st.st_mode) & 0o020)
+            assert prepared["classification"] == "prepared"
+        finally:
+            close_fixture(default_acl)
+
+        # A group-writable ancestor above the pinned destination directory is
+        # rejected even when the immediate target parent is private. The
+        # root-owned sticky /tmp ancestor remains valid for test fixtures.
+        unsafe_ancestor = fixture(base, "f" * 32)
+        try:
+            os.chmod(base, 0o770)
+            try:
+                prepare(unsafe_ancestor)
+            except publication.RestorePublicationError as exc:
+                assert "ancestor" in str(exc) and "writable" in str(exc)
+            else:
+                raise AssertionError("a group-writable ancestor above filesystem_root was accepted")
+            assert read_at(
+                unsafe_ancestor["parent_fd"], unsafe_ancestor["target_name"]
+            ) == unsafe_ancestor["before_payload"]
+        finally:
+            os.chmod(base, 0o700)
+            close_fixture(unsafe_ancestor)
 
     print("Descriptor-relative Restore publication/rollback filesystem tests passed.")
 

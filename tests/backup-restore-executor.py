@@ -87,6 +87,45 @@ def assert_after_state(item: dict) -> None:
 
 
 def main() -> None:
+    # Privileged execution is rejected before touching the transaction state.
+    with mock.patch.object(executor.os, "geteuid", return_value=0):
+        for call in (
+            lambda: executor.run_restore_apply("/not-opened", "1" * 32, confirmed=True),
+            lambda: executor.recover_restore_operation("/not-opened", "1" * 32, confirmed=True),
+        ):
+            try:
+                call()
+            except executor.RestoreExecutionError as exc:
+                assert "root" in str(exc)
+            else:
+                raise AssertionError("Restore accepted a root effective UID")
+
+    # A non-root identity with any effective/permitted/ambient capability is
+    # also rejected. Capability-free unprivileged execution passes this guard.
+    clear_caps = (
+        "CapPrm:\t0000000000000000\n"
+        "CapEff:\t0000000000000000\n"
+        "CapAmb:\t0000000000000000\n"
+    )
+    with mock.patch.object(executor.os, "geteuid", return_value=1001):
+        with mock.patch.object(executor.Path, "read_text", return_value=clear_caps):
+            executor._require_unprivileged_restore_principal()
+    privileged_caps = clear_caps.replace(
+        "CapPrm:\t0000000000000000",
+        "CapPrm:\t0000000000000002",
+    ).replace(
+        "CapEff:\t0000000000000000",
+        "CapEff:\t0000000000000002",
+    )
+    with mock.patch.object(executor.os, "geteuid", return_value=1001):
+        with mock.patch.object(executor.Path, "read_text", return_value=privileged_caps):
+            try:
+                executor.run_restore_apply("/not-opened", "1" * 32, confirmed=True)
+            except executor.RestoreExecutionError as exc:
+                assert "capabilities" in str(exc)
+            else:
+                raise AssertionError("Restore accepted a process with CAP_DAC_OVERRIDE")
+
     with tempfile.TemporaryDirectory(prefix="sd-restore-executor-") as raw:
         base = Path(raw)
 

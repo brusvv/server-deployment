@@ -47,6 +47,39 @@ class RestoreExecutionError(RuntimeError):
     """Apply/recovery refused or stopped without claiming transaction success."""
 
 
+def _require_unprivileged_restore_principal() -> None:
+    """Fail closed for root or processes holding Linux capabilities.
+
+    UID exclusivity itself is a deployment invariant and cannot be proven from
+    inside a process: another process with the same UID remains in the threat
+    model. The service must therefore use a dedicated non-login UID.
+    """
+    if os.geteuid() == 0:
+        raise RestoreExecutionError("Restore Apply/Recovery is prohibited under the root effective UID")
+    try:
+        status = Path("/proc/self/status").read_text(encoding="ascii")
+    except OSError as exc:
+        raise RestoreExecutionError(
+            f"cannot verify Restore process capabilities from /proc/self/status: {exc}"
+        ) from exc
+    capability_values: dict[str, int] = {}
+    for line in status.splitlines():
+        name, separator, raw_value = line.partition(":")
+        if separator and name in ("CapEff", "CapPrm", "CapAmb"):
+            try:
+                capability_values[name] = int(raw_value.strip(), 16)
+            except ValueError as exc:
+                raise RestoreExecutionError(
+                    f"cannot parse Restore process capability field {name}"
+                ) from exc
+    if set(capability_values) != {"CapEff", "CapPrm", "CapAmb"}:
+        raise RestoreExecutionError("cannot verify all Restore process capability sets")
+    if any(capability_values.values()):
+        raise RestoreExecutionError(
+            "Restore Apply/Recovery refuses a process with effective, permitted or ambient Linux capabilities"
+        )
+
+
 def _identity(st: os.stat_result) -> dict[str, int]:
     return publication._identity(st)
 
@@ -628,6 +661,7 @@ def run_restore_apply(
     """
     if confirmed is not True:
         raise RestoreExecutionError("explicit Restore confirmation is required")
+    _require_unprivileged_restore_principal()
     lock_fd: int | None = None
     archive_fd: int | None = None
     staging_parent_fd: int | None = None
@@ -882,6 +916,7 @@ def recover_restore_operation(
     """
     if confirmed is not True:
         raise RestoreExecutionError("explicit Restore recovery confirmation is required")
+    _require_unprivileged_restore_principal()
     lock_fd: int | None = None
     archive_fd: int | None = None
     blockers: list[str] = []

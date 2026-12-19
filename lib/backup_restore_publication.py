@@ -149,6 +149,27 @@ def _hash_fd(fd: int, expected_size: int, label: str) -> str:
     return digest.hexdigest()
 
 
+def _require_trusted_path_directory(directory_st: os.stat_result, label: str) -> None:
+    """Reject ancestors another unprivileged UID can rename or replace.
+
+    The owner of each path component must be root or the Restore UID. A
+    group/other-writable ancestor is accepted only with the sticky bit, whose
+    rename/unlink restriction protects child entries owned by root/Restore.
+    This does not protect against root or another process with the same UID.
+    """
+    if not stat.S_ISDIR(directory_st.st_mode):
+        raise RestorePublicationError(f"{label} is not a real directory")
+    if directory_st.st_uid not in (0, os.geteuid()):
+        raise RestorePublicationError(
+            f"{label} is owned by an identity outside the trusted root/Restore principals"
+        )
+    mode = stat.S_IMODE(directory_st.st_mode)
+    if mode & 0o022 and not (directory_st.st_mode & stat.S_ISVTX):
+        raise RestorePublicationError(
+            f"{label} is group/world-writable without sticky-directory protection"
+        )
+
+
 def _open_absolute_parent(parent_path: str) -> int:
     if (
         not isinstance(parent_path, str)
@@ -162,10 +183,18 @@ def _open_absolute_parent(parent_path: str) -> int:
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     current_fd = os.open("/", flags)
     try:
+        _require_trusted_path_directory(os.fstat(current_fd), "destination path root")
         for component in parent_path.split("/")[1:]:
             if not component or component in (".", ".."):
                 raise RestorePublicationError("destination parent path contains an unsafe component")
             child_fd = os.open(component, flags, dir_fd=current_fd)
+            try:
+                _require_trusted_path_directory(
+                    os.fstat(child_fd), f"destination path ancestor {component!r}"
+                )
+            except Exception:
+                os.close(child_fd)
+                raise
             os.close(current_fd)
             current_fd = child_fd
         return current_fd
