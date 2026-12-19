@@ -1443,19 +1443,40 @@ class OwnershipAcceptanceRunner:
             before_files[spec["name"]] = _safe_file_observation(path)
         self.adapter("daemon-reload")
         before_manager = {spec["name"]: _read_systemctl_show(self.adapter, spec["name"]) for spec in specs}
-        configure_refused = False
+        configure_refusal = {"observed": False, "exception_type": None, "reason": None}
         try:
             with _patched_updater(self.auto, self.adapter):
                 self.auto.configure(True, "weekly")
-        except Exception:
-            configure_refused = True
+        except Exception as exc:
+            configure_refusal = {
+                "observed": (
+                    type(exc).__name__ == "SystemdLifecycleError"
+                    and "prevents automatic ledger initialization" in str(exc)
+                    and "explicitly adopt" in str(exc)
+                ),
+                "exception_type": type(exc).__name__,
+                "reason": str(exc),
+            }
         ownership_dir = STATE_DIR / "ownership"
         ledger_not_created = not ownership_dir.exists() and not ownership_dir.is_symlink()
         after_refusal_files = {name: _safe_file_observation(self.auto.SYSTEMD / name) for name in before_files}
         after_refusal_manager = {spec["name"]: _read_systemctl_show(self.adapter, spec["name"]) for spec in specs}
         with _patched_updater(self.auto, self.adapter):
-            self.auto.initialize_ownership_ledger()
-            self.auto.adopt_existing_units()
+            initialization = self.auto.initialize_ownership_ledger()
+        initialization_confirmed = (
+            initialization.get("mode") == "OWNERSHIP_LEDGER_INITIALIZED"
+            and initialization.get("ownership_changed") is True
+        )
+        if not initialization_confirmed:
+            raise RunnerError("explicit ownership-ledger initialization was declined or did not complete")
+        with _patched_updater(self.auto, self.adapter):
+            adoption = self.auto.adopt_existing_units()
+        adoption_confirmed = (
+            adoption.get("mode") == "ADOPTED"
+            and adoption.get("ownership_changed") is True
+        )
+        if not adoption_confirmed:
+            raise RunnerError("separate explicit unit-adoption confirmation was declined or did not complete")
         after_adoption_files = {name: _safe_file_observation(self.auto.SYSTEMD / name) for name in before_files}
         after_adoption_manager = {spec["name"]: _read_systemctl_show(self.adapter, spec["name"]) for spec in specs}
         records = _records_for_pilot(self.auto)
@@ -1473,10 +1494,10 @@ class OwnershipAcceptanceRunner:
             {"entrypoint": "routing.source_auto_update.adopt_existing_units"},
         ]
         evidence["assertions"] = [
-            _pass_assertion("preexisting_units_refused", "configure did not silently adopt", configure_refused, configure_refused),
-            _pass_assertion("ledger_not_auto_created", "no ownership dir after ordinary configure", ledger_not_created, ledger_not_created),
-            _pass_assertion("explicit_ledger_initialization", "explicit init created ledger", ownership_dir.is_dir(), ownership_dir.is_dir()),
-            _pass_assertion("explicit_adoption", "two ACTIVE ADOPTED records", exact_adopted, exact_adopted),
+            _pass_assertion("preexisting_units_refused", "configure refused specifically because existing pilot fragments require explicit adoption", configure_refusal, configure_refusal["observed"]),
+            _pass_assertion("ledger_not_auto_created", "no ownership dir after ordinary configure refusal", ledger_not_created, ledger_not_created),
+            _pass_assertion("explicit_ledger_initialization", "separate typed initialization returned OWNERSHIP_LEDGER_INITIALIZED", initialization, initialization_confirmed),
+            _pass_assertion("explicit_adoption", "separate typed adoption returned ADOPTED with ownership_changed=true", adoption, adoption_confirmed and exact_adopted),
             _pass_assertion("unit_bytes_unchanged", "same SHA after refusal and adoption", after_adoption_files,
                             all(after_adoption_files[name]["sha256"] == before_files[name]["sha256"] for name in before_files)),
             _pass_assertion("systemd_state_unchanged", "same loaded/active/unitfile state", after_adoption_manager,
