@@ -832,18 +832,21 @@ def get_git_identity(repo: Path) -> dict[str, Any]:
 
 def _validate_origin(origin: str, *, exact: bool) -> None:
     parsed = urlparse(origin)
-    if parsed.scheme != "https" or parsed.hostname != "github.com" or parsed.port is not None:
-        raise AcceptanceError("Git origin must use HTTPS on canonical github.com without a custom port")
-    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+    # Compare the complete authority, not only parsed.username/password:
+    # an empty user-info prefix (https://@github.com/...) otherwise parses
+    # with username="" and slips through a truthiness check.
+    if parsed.scheme != "https" or parsed.netloc.lower() != "github.com" or parsed.hostname != "github.com":
+        raise AcceptanceError("Git origin must use the exact HTTPS github.com authority without user-info or a port")
+    if parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment:
         raise AcceptanceError("Git origin must not contain credentials, query strings or fragments")
     expected = "/brusvv/server-deployment.git"
     expected_no_git = "/brusvv/server-deployment"
-    path = parsed.path.rstrip("/")
+    path = parsed.path
     if exact:
         if path != expected:
             raise AcceptanceError("acceptance origin must be the exact canonical .git repository URL")
-    elif path.removesuffix(".git") != expected_no_git:
-        raise AcceptanceError("harness origin is not the expected server-deployment repository")
+    elif path not in {expected, expected_no_git}:
+        raise AcceptanceError("harness origin is not the expected canonical server-deployment repository URL")
 
 
 def validate_acceptance_checkout(repo: Path) -> dict[str, Any]:
