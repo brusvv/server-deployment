@@ -146,7 +146,7 @@ class AdmissionLeaseTests(unittest.TestCase):
         self.assertNotIn("nullcontext", source)
         lifecycle = (ROOT / "lib/ownership/systemd_lifecycle.py").read_text()
         self.assertIn('name = ".routing-source-units.lock"', lifecycle)
-        self.assertIn('name = ".ownership.lock"', (ROOT / "lib/ownership/store.py").read_text())
+        self.assertIn('LOCK_FILENAME = ".ledger.lock"', (ROOT / "lib/ownership/store.py").read_text())
 
 
 if __name__ == "__main__":
