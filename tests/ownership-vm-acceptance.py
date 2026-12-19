@@ -35,7 +35,7 @@ from ownership_vm_acceptance_support import (
     EXPECTED_ACCEPTANCE_TREE, PILOT_UNITS, boot_changed, check_systemd_vm,
     current_boot_id, machine_identity_hash, require_pristine_systemd,
     run_fixed, safe_read_file, sanitize_value, utc_now, validate_preflight_record,
-    validate_acceptance_checkout, verify_assertions,
+    validate_acceptance_checkout, validate_scenario_evidence, verify_assertions,
 )
 
 RUNNER_VERSION = 1

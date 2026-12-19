@@ -632,7 +632,7 @@ class AdditionalAdversarialTests(unittest.TestCase):
             lib.symlink_to(root / "usr" / "lib", target_is_directory=True)
             alternate = lib / "systemd" / "system"
             output = f"{real}\n{alternate}\n"
-            with mock.patch.object(support, "run_fixed", return_value=fake_result(stdout=output)):
+            with mock.patch.object(support, "run_fixed", return_value=fake_result("systemd-analyze", stdout=output)):
                 paths = support.list_systemd_unit_paths()
             found = [p for p in paths if str(p).startswith(str(root))]
             self.assertEqual(found, [real])

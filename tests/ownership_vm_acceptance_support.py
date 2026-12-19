@@ -9,6 +9,7 @@ import re
 import resource
 import signal
 import stat
+import sys
 import subprocess
 import tempfile
 import time
@@ -131,10 +132,19 @@ def reject_unsanitized_secrets(value: Any, *, path: str = "$") -> None:
         # Sanitization is applied before verification. Remove only the exact
         # markers emitted by sanitize_text(), so "Authorization: [REDACTED]"
         # is accepted but original Bearer/CLI/URL credentials still match.
+        # Remove the complete sensitive key/value when its value is already
+        # marked. Replace with whitespace so the next CLI argument cannot be
+        # mistaken for the redacted field's value (e.g. Authorization: then --token).
+        inspect_value = re.sub(
+            r"(?i)\b(?:token|password|passwd|secret|authorization|api[_-]?key|client[_-]?secret)\b"
+            r"\s*[:=]\s*(?:Bearer\s+)?\[REDACTED(?: PRIVATE KEY| JWT| AWS KEY)?\]",
+            " ",
+            value,
+        )
         inspect_value = re.sub(
             r"\[REDACTED(?: PRIVATE KEY| JWT| AWS KEY)?\]",
-            "",
-            value,
+            " ",
+            inspect_value,
         )
         command_secret = re.compile(r"(?i)--(?:token|password|secret|api[-_]?key)(?:=|\s+)[^\s]+")
         extra_patterns = (
@@ -651,7 +661,7 @@ def validate_no_secret_environment(environment: dict[str, str] | None = None) ->
             production_markers.append(name)
     if production_markers:
         raise AcceptanceError(
-            "explicit production/live environment marker detected: "
+            "unsafe deployment environment marker detected: "
             + ", ".join(sorted(set(production_markers)))
         )
     return {
