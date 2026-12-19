@@ -64,7 +64,7 @@ The updater admission lease does not replace Ownership's lifecycle lock or the l
 |---:|---|---|---|
 | 1 | Admission | `$STATE_DIR/routing/auto-update.lock` | Serialize updater, enable/disable, recovery, adoption, initialization and source promotion |
 | 2 | Lifecycle | `$STATE_DIR/ownership/.routing-source-units.lock` | Serialize exact systemd unit-pair lifecycle operation |
-| 3 | Ledger | `$STATE_DIR/ownership/.ownership.lock` | Protect ledger read-modify-write/CAS publication |
+| 3 | Ledger | `$STATE_DIR/ownership/.ledger.lock` | Protect ledger read-modify-write/CAS publication |
 
 Acquire in ascending order and release in reverse order. The ledger lock is held only inside store operations; callers must not hold it while attempting lifecycle or admission locks.
 
