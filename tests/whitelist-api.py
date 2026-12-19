@@ -65,8 +65,38 @@ def private_file(path: Path, payload: dict) -> None:
     path.chmod(0o600)
 
 
+def source_fixture_paths(root: Path) -> tuple[Path, Path]:
+    """Return private, absent-by-default operator/provider config paths."""
+    fixture_dir = root / "source-config-fixtures"
+    fixture_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fixture_dir.chmod(0o700)
+    # Missing files intentionally mean no operator override/provider override.
+    return fixture_dir / "operator-overrides.json", fixture_dir / "provider-config.json"
+
+
+def load_test_manifest(root: Path) -> dict:
+    overrides_path, provider_config_path = source_fixture_paths(root)
+    return load_source_manifest(
+        overrides_path=overrides_path,
+        provider_config_path=provider_config_path,
+    )
+
+
+def load_test_expansion(path: Path, root: Path):
+    overrides_path, provider_config_path = source_fixture_paths(root)
+    return load_generated_expansion(
+        path,
+        overrides_path=overrides_path,
+        provider_config_path=provider_config_path,
+    )
+
+
 def build_artifact(root: Path) -> Path:
-    manifest = load_source_manifest()
+    overrides_path, provider_config_path = source_fixture_paths(root)
+    manifest = load_source_manifest(
+        overrides_path=overrides_path,
+        provider_config_path=provider_config_path,
+    )
 
     # Build a deterministic, disjoint RU-zone fixture. The test validates the
     # actual overlap logic before writing the trusted source sidecar.
@@ -126,10 +156,10 @@ def build_artifact(root: Path) -> Path:
         },
     )
     output = root / "state" / "client-whitelist.txt"
-    write_expansion(output, artifact)
+    write_expansion(output, artifact, overrides_path=overrides_path, expected_manifest=manifest)
     # The source inventory intentionally retains a full:host entry even when
     # it is already covered by a broader domain:suffix entry.
-    loaded = load_generated_expansion(output)
+    loaded = load_test_expansion(output, root)
     assert len(loaded.suffix_domains) == expected["combined_suffix_domains"]
     assert len(loaded.exact_domains) == expected["exact_domains"]
     assert "host.suffix-0000.domain.invalid" in loaded.exact_domains
@@ -575,7 +605,7 @@ with tempfile.TemporaryDirectory() as temp:
     rendered_payload, _ = _render_payload(
         target,
         fake.templates[xray_uuid],
-        load_generated_expansion(expanded),
+        load_test_expansion(expanded, root),
         {"schema_version": 1, "templates": {}},
     )
     rendered_xray = rendered_payload["templateJson"]
@@ -969,7 +999,7 @@ with tempfile.TemporaryDirectory() as temp:
     sidecar_path = Path(str(artifact_path) + ".manifest.json")
     original_artifact = artifact_path.read_bytes()
     original_sidecar = sidecar_path.read_bytes()
-    expanded = load_generated_expansion(artifact_path)
+    expanded = load_test_expansion(artifact_path, root)
     replacement = ExpandedClientList(
         suffix_domains=expanded.suffix_domains + ("transaction-test.invalid",),
         exact_domains=expanded.exact_domains,
@@ -993,7 +1023,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert failed["done"]
     assert artifact_path.read_bytes() == original_artifact
     assert sidecar_path.read_bytes() == original_sidecar
-    assert load_generated_expansion(artifact_path)
+    assert load_test_expansion(artifact_path, root)
     assert not dlc_module._tx_journal_path(artifact_path).exists()
 
 # A missing rollback backup is never treated as success: the recovery journal
