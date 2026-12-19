@@ -711,6 +711,61 @@ def main() -> None:
         finally:
             close(stage_corrupt_full)
 
+        # Staging is corrupted during an interrupted multi-resource rollback:
+        # the first reverse-order resource is already rolled back, then the
+        # process dies. A fresh Recovery must not reopen staging and must finish
+        # the remaining proven resource.
+        stage_corrupt_during_rollback = fixture_module.fixture(
+            base / "stage-corrupt-during-rollback", "c" * 32
+        )
+        try:
+            indexes = file_indexes(stage_corrupt_during_rollback["plan"])
+            applied_count = 0
+
+            def crash_after_second_result_during(point: str, index: int | None) -> None:
+                nonlocal applied_count
+                if point == "after_applied":
+                    applied_count += 1
+                    if applied_count == 2:
+                        raise InjectedCrash("leave both files applied before rollback")
+
+            expect_crash(lambda: executor.run_restore_apply(
+                stage_corrupt_during_rollback["state"],
+                stage_corrupt_during_rollback["operation_id"],
+                confirmed=True, fault_hook=crash_after_second_result_during,
+            ))
+            staged = (
+                stage_corrupt_during_rollback["staging_parent"]
+                / (".sd-restore-" + stage_corrupt_during_rollback["operation_id"])
+                / "opt" / "app" / "settings.yml"
+            )
+            damaged_stage = b"stage damaged during reverse rollback\n"
+
+            def damage_stage_after_first_rollback(point: str, index: int | None) -> None:
+                if point == "after_rolled_back":
+                    staged.write_bytes(damaged_stage)
+                    raise InjectedCrash("interrupt after first reverse-order rollback result")
+
+            expect_crash(lambda: executor.recover_restore_operation(
+                stage_corrupt_during_rollback["state"],
+                stage_corrupt_during_rollback["operation_id"],
+                confirmed=True,
+                fault_hook=damage_stage_after_first_rollback,
+            ))
+            intermediate = journal_state(stage_corrupt_during_rollback)
+            assert intermediate["resource_steps"][indexes[-1]] == "rolled_back"
+            assert intermediate["resource_steps"][indexes[0]] == "applied"
+            assert staged.read_bytes() == damaged_stage
+            recovered = executor.recover_restore_operation(
+                stage_corrupt_during_rollback["state"],
+                stage_corrupt_during_rollback["operation_id"], confirmed=True
+            )
+            assert recovered["phase"] == "ROLLED_BACK", recovered
+            assert_before_state(stage_corrupt_during_rollback)
+            assert staged.read_bytes() == damaged_stage
+        finally:
+            close(stage_corrupt_during_rollback)
+
         # A real subprocess exit after a deterministic partial chunk write
         # preserves the before target and unknown partial swap; Recovery fails closed.
         abrupt_copy = fixture_module.fixture(base / "abrupt-copy", "9" * 32)
