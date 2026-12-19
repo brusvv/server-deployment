@@ -1016,6 +1016,69 @@ def validate_preflight_record(store: EvidenceStore, *, source_repo: Path, harnes
     record = store.read("preflight.json")
     if record.get("schema_version") != 2 or record.get("result") != "PREFLIGHT_PASS_NOT_VM_ACCEPTANCE":
         raise EvidenceError("preflight evidence schema/result is not accepted")
+    if record.get("repository") != EXPECTED_REPOSITORY:
+        raise EvidenceError("preflight repository identity is missing or unexpected")
+    run_id = record.get("run_id")
+    try:
+        parsed_run_id = uuid.UUID(run_id)
+        if str(parsed_run_id) != run_id:
+            raise ValueError("non-canonical UUID")
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise EvidenceError("preflight run_id must be a canonical UUID") from exc
+    for field in ("vm_id", "snapshot_id"):
+        value = record.get(field)
+        if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{2,127}", value):
+            raise EvidenceError(f"preflight {field} is missing or malformed")
+    expected_attestations = {
+        "ubuntu_server_24_04_image", "network_isolated_from_production",
+        "no_production_credentials_disks_or_endpoints",
+        "powered_off_snapshot_or_recreate_available",
+        "operator_has_verified_hypervisor_vm_id",
+    }
+    attestations = record.get("operator_attestations")
+    if (
+        not isinstance(attestations, dict)
+        or set(attestations) != expected_attestations
+        or any(value is not True for value in attestations.values())
+    ):
+        raise EvidenceError("preflight operator attestations are missing, malformed or not all true")
+    expected_scenarios = {f"VM-{index:02d}": "NOT_RUN" for index in range(1, 9)}
+    if record.get("scenario_status") != expected_scenarios:
+        raise EvidenceError("preflight scenario manifest must initialize every VM case as NOT_RUN")
+    if record.get("acceptance_parents") != list(EXPECTED_ACCEPTANCE_PARENTS):
+        raise EvidenceError("preflight acceptance parent manifest mismatch")
+    pristine = record.get("pristine")
+    expected_units = [{"unit": unit, "load_state": "not-found"} for unit in PILOT_UNITS]
+    if (
+        not isinstance(pristine, dict)
+        or pristine.get("units") != expected_units
+        or pristine.get("references") != []
+        or pristine.get("ownership_ledger") != "absent"
+        or pristine.get("scheduler_config") != "absent"
+    ):
+        raise EvidenceError("preflight pristine-systemd manifest is incomplete or inconsistent")
+    environment = record.get("environment")
+    if not isinstance(environment, dict):
+        raise EvidenceError("preflight environment manifest is missing")
+    os_release = environment.get("os_release")
+    if not isinstance(os_release, dict) or os_release.get("id") != "ubuntu" or os_release.get("version_id") != "24.04":
+        raise EvidenceError("preflight OS manifest is not Ubuntu Server 24.04")
+    resources = environment.get("resources")
+    if (
+        not isinstance(resources, dict)
+        or type(resources.get("vcpus")) is not int or resources["vcpus"] < 2
+        or type(resources.get("memory_bytes")) is not int or resources["memory_bytes"] < 4 * 1024**3
+        or type(resources.get("filesystem_total_bytes")) is not int or resources["filesystem_total_bytes"] < 20 * 1024**3
+        or type(resources.get("filesystem_available_bytes")) is not int or resources["filesystem_available_bytes"] < 5 * 1024**3
+    ):
+        raise EvidenceError("preflight resource manifest is below the required VM floor")
+    boot_identity = environment.get("boot_and_machine")
+    if (
+        not isinstance(boot_identity, dict)
+        or record.get("boot_id") != boot_identity.get("boot_id")
+        or record.get("machine_id_sha256") != boot_identity.get("machine_id_sha256")
+    ):
+        raise EvidenceError("preflight boot/machine identity manifest is inconsistent")
     identity = validate_acceptance_checkout(source_repo)
     if record.get("acceptance_commit") != identity["commit"] or record.get("acceptance_tree") != identity["tree"]:
         raise EvidenceError("preflight evidence acceptance commit/tree mismatch")
