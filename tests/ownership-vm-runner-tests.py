@@ -132,11 +132,26 @@ class HostGateTests(unittest.TestCase):
             with self.assertRaisesRegex(support.AcceptanceError, "container runtime"):
                 support.check_systemd_vm()
 
+    def test_06b_nested_container_with_systemd_pid1_is_rejected(self):
+        def command(name, args=(), **_kwargs):
+            if name == "ps":
+                return fake_result("ps", stdout="systemd\n")
+            if name == "systemd-detect-virt" and list(args) == ["--container"]:
+                return fake_result(name, code=0, stdout="docker\n")
+            raise AssertionError((name, args))
+        with mock.patch.object(support, "safe_read_file", return_value=(b"0::/\n", None)), \
+             mock.patch.object(support.Path, "exists", return_value=False), \
+             mock.patch.object(support, "run_fixed", side_effect=command):
+            with self.assertRaisesRegex(support.AcceptanceError, "container virtualization"):
+                support.check_systemd_vm()
+
     def test_07_systemd_manager_absence_is_rejected(self):
         def command(name, args=(), **_kwargs):
             if name == "ps":
                 return fake_result("ps", stdout="systemd\n")
-            if name == "systemd-detect-virt":
+            if name == "systemd-detect-virt" and list(args) == ["--container"]:
+                return fake_result(name, code=1)
+            if name == "systemd-detect-virt" and list(args) == ["--vm"]:
                 return fake_result(name, stdout="kvm\n")
             if name == "systemctl" and list(args) == ["is-system-running"]:
                 return fake_result(name, code=1, stdout="offline\n")
@@ -151,7 +166,9 @@ class HostGateTests(unittest.TestCase):
         def command(name, args=(), **_kwargs):
             if name == "ps":
                 return fake_result("ps", stdout="systemd\n")
-            if name == "systemd-detect-virt":
+            if name == "systemd-detect-virt" and list(args) == ["--container"]:
+                return fake_result(name, code=1)
+            if name == "systemd-detect-virt" and list(args) == ["--vm"]:
                 return fake_result(name, stdout="none\n")
             raise AssertionError((name, args))
         with mock.patch.object(support, "safe_read_file", return_value=(b"0::/\n", None)), \
