@@ -159,6 +159,112 @@ not just its display name. Restore this snapshot before every scenario that
 requires a pristine baseline. Use a new snapshot/VM per scenario if the
 hypervisor cannot guarantee a complete restore.
 
+## 3A. Infrastructure options and manual provisioning
+
+No VM is provisioned automatically by this repository or by the acceptance
+collector. Select one of the following real-VM options. Do not incur cloud
+charges or change account/billing settings without the repository owner's
+explicit approval.
+
+### Preferred: local Linux/KVM
+
+Use a dedicated Linux host with hardware virtualization enabled and KVM
+available. Create a full Ubuntu Server 24.04 x86_64 guest with:
+
+- 2 vCPU minimum (4 recommended);
+- 4 GiB RAM minimum;
+- 20 GiB virtual disk minimum (25 GiB recommended);
+- UEFI boot and a supported Ubuntu Server image;
+- an isolated libvirt network or host-only bridge with no production routes;
+- no shared host directories, host `/etc`, `/var/lib`, `/run`, Docker socket,
+  production disk, credentials or endpoint access.
+
+Use the official Ubuntu Server 24.04 ISO or official Ubuntu cloud image. Verify
+the download using the checksum/signature metadata published by Ubuntu before
+creating the guest. Keep the guest disk separate from host data. Use the
+hypervisor console for administration; do not install production SSH keys.
+
+After installing system updates and the minimal prerequisites in section 3,
+create a powered-off snapshot named `ownership-pristine`. Export the snapshot
+ID and VM UUID to the evidence record. Verify that revert restores the guest
+disk and the systemd manager, not just an application-level container state.
+If the hypervisor cannot guarantee a complete snapshot restore, create a
+fresh VM from the pristine image for every independent case.
+
+### Windows host: Hyper-V
+
+A full Generation 2 Hyper-V guest is acceptable when it meets all requirements
+above. Use a private virtual switch or isolated NAT, a dedicated virtual disk,
+at least 2 vCPU / 4 GiB RAM / 20 GiB disk, and a powered-off checkpoint or
+recreate-from-image workflow. Do not enable host folder sharing or attach
+production disks. Confirm inside the guest that PID 1 is systemd and
+`systemd-detect-virt --vm` reports a VM. A WSL distribution is not an
+acceptable substitute for this full guest.
+
+### Other local hypervisors
+
+VMware, VirtualBox, UTM or another hypervisor is acceptable only if it creates
+a separate full Linux guest with its own virtual disk and systemd PID 1, and
+supports a reliable powered-off snapshot/recreate cycle. Do not weaken the
+requirements for convenience.
+
+### Separate cloud VM
+
+A separately provisioned cloud VM is also acceptable, using a supported
+Ubuntu Server 24.04 image and the same vCPU/RAM/disk minimums. Use an isolated
+private network/security group with no route to production endpoints, no
+production credentials, and a temporary access method. Snapshot the powered-
+off guest or create a fresh instance from a verified base image for each
+scenario. Download evidence before destroying both the instance and any
+temporary snapshots. Cloud resources can incur charges; do not provision
+them until the user/account owner explicitly approves the cost and provider.
+
+### GitHub Actions nested virtualization
+
+Do not treat a regular GitHub-hosted runner as a confirmed VM provider.
+GitHub documents nested virtualization as technically possible but
+unsupported/experimental, without stability, performance or compatibility
+guarantees. To qualify, a concrete validation must prove all of the following
+on the selected runner image:
+
+1. `/dev/kvm` exists and is usable by the runner job;
+2. a hardware-accelerated Ubuntu Server 24.04 guest boots under QEMU/KVM;
+3. the guest has systemd PID 1 and independent filesystems;
+4. powered-off snapshot/recreate works across each required scenario;
+5. evidence survives job teardown through an explicit artifact export;
+6. no host runner production resources or secrets are exposed.
+
+Until that proof exists, GitHub-hosted nested virtualization is not an
+accepted infrastructure route. Docker/systemd imitation and QEMU TCG
+emulation do not satisfy this runbook.
+
+### Manual provisioning checklist
+
+Before running the collector, the operator must record and attest:
+
+- hypervisor/provider and guest VM UUID/ID;
+- exact Ubuntu Server 24.04 image reference and verified image checksum;
+- guest vCPU, RAM and virtual disk size;
+- isolated network type and confirmation that production routes/endpoints
+  are unavailable;
+- confirmation that no production credentials, disks, keys or host sockets
+  are attached;
+- powered-off pristine snapshot ID or reproducible base-image identifier;
+- console/reboot access and an evidence export destination.
+
+The preflight collector requires these values and attestations. It does not
+create the VM or independently prove cloud-account/network isolation; those
+facts must be verified by the operator in the hypervisor/provider console.
+
+Infrastructure references: [GitHub-hosted runner virtualization limits]
+(https://docs.github.com/en/actions/concepts/runners/github-hosted-runners),
+[Ubuntu cloud image releases]
+(https://cloud-images.ubuntu.com/releases/server/24.04/release/),
+[Ubuntu on Hyper-V]
+(https://ubuntu.com/server/docs/how-to/virtualisation/ubuntu-on-hyper-v/),
+and [GitHub self-hosted runner requirements]
+(https://docs.github.com/en/actions/reference/runners/self-hosted-runners).
+
 ## 4. Checkout and pristine-state preflight
 
 The VM must checkout the exact immutable acceptance execution commit, not
