@@ -467,3 +467,28 @@ This confirms the current WL baseline and documentation state. It is not cross-s
 6. Run Candidate Push/PR and Fast/static + Integration/filesystem Push/PR on the same exact merged HEAD; inspect reviews and keep PR #36 Draft until all nine tests PASS.
 
 This section records a gated plan, not completed implementation. No shared source/test/CI file, test manifest, Ownership lifecycle file, Restore code, PR base, merge state, branch history or production state was changed in this task.
+
+
+## 13. Follow-up verification — PR metadata refresh, 2026-12-19
+
+This section supersedes the earlier snapshot where the branch was recorded as 214 commits ahead. The PR #36 description update did not change branch contents.
+
+- PR #36 exact HEAD: `d4d552cc072609a99888846c325627446662a98e`.
+- WL source/test baseline: `219fd0831afbeaf77cd25fc7e03a406a8db0f567`.
+- Current Integration: `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
+- Live compare: **215 ahead / 0 behind**, merge-base `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
+- Versus source/test baseline: 4 commits ahead / 0 behind; changed path remains only `docs/07_repository_audit/CLIENT_WHITELIST_REFACTORING_CHECKPOINT.md`.
+- Shared blobs are unchanged: WL source `93bda632c6fead7ca5971e81570e8d62e8d623de`, WL tests `1d96793ad52bc0d94ef76127a988bfad06dd52b5`; Ownership source `8a73d069859f4dd256f4b723c39f09bcc1b5cb3e`, Ownership tests `a1c8b863d51cde828cf24f3cb36406e95daa7da7`; Integration source `4b33937f864228690386a31afebf3da414661c1b`, Integration tests `f2295eddc245fd6996f894cbba425dbe197620e7`.
+
+PR #36 description has been refreshed to remove the obsolete `a3d00779` head and the historical test-manifest failure as current status. It now records current refs, baseline, 215/0 compare, exact six-job CI for the preceding code-equivalent HEAD, current validation caveat, all three open compatibility blockers and nine joint tests. PR #36 remains OPEN / Draft / unmerged, and its base remains `feature/mtproxyl-haproxy-nginx-inspector` at `0ab33db...`. There are still 0 inline review threads and 0 review submissions.
+
+### Exact-head CI for `d4d552cc...`
+
+- Candidate Push run `50439973454`, job `155633633160`: SUCCESS.
+- Candidate PR run `50439977249`, job `155633645244`: SUCCESS.
+- Shell Push run `50439973412`: Fast/static `155633633093` and Integration/filesystem `155633632889` were still in progress at the last status query.
+- Shell PR run `50439977259`: Integration/filesystem `155633645444` and Fast/static `155633645761` were still in progress at the last status query.
+
+The six-job full-green result on `2c18f0e...` remains recorded in Section 12.4. It is not a substitute for completion of the newer exact-head shell jobs. All three blocker fixes and all nine joint tests remain NOT IMPLEMENTED / BLOCKED because PR #35 has not been merged into Integration.
+
+No source, test, shared CI, manifest, Ownership lifecycle, Restore, production, branch-base or merge-state changes were made by this metadata refresh.
