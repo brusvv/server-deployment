@@ -584,82 +584,155 @@ In the common Execution Guide / roadmap (maintained by the integration agent, no
 - Preserve the instruction not to expose the Restore menu/action until every gate is accepted.
 - Record this checkpoint as the Backup / Restore workstream evidence; do not broaden the general roadmap or edit shared indexes in the agent branch.
 
-## 12. Final status
+## 12. Historical checkpoint status — 2026-12-18 (superseded)
 
-**Definition of Done is not met.** In addition to the earlier archive/manifest, staging, Observe/Plan/Revalidate, current-state snapshot, prepare journal and read-only inspector, the current branch now has durable archive/plan input persistence with restart rediscovery and a standalone descriptor-relative publication/rollback primitive. The journal also validates per-resource transaction records. These pieces are not yet composed into a journal-driven Apply / Recovery / Rollback executor: the preparation coordinator still stops at `PREPARED`, the resource journal is not emitted by an executor, and no process-restart recovery path classifies and safely resolves partial publication states. The full per-intent crash matrix and disposable-VM acceptance are still missing. `restore_backup()` remains fail-closed, and Restore is not wired into CLI, menus or action registry.
+The preceding checkpoint was written before the journal-driven executor landed. Its description of Apply / Recovery / Rollback as wholly missing is historical and is superseded by the adversarial audit below. Earlier architecture inventory, safety decisions and test evidence remain part of the project history.
 
-No production VPS, live configuration, service, firewall, Docker volume, database or real backup was accessed or changed. Restore was not enabled, and no existing branch or PR was merged.
+## 13. Adversarial audit checkpoint — 2026-12-19
 
+### Git state and provenance
 
-## 13. Current checkpoint — 2026-12-18 (supersedes earlier missing-component statements)
+- Repository: \`brusvv/server-deployment\`.
+- Work branch: \`feature/backup-restore-transaction-lifecycle\`.
+- Exact source/test HEAD: \`417aa37dbf10e03dd171be92cf7f2f1f1d11a89c\`.
+- Integration branch: \`feature/mtproxyl-haproxy-nginx-inspector\`.
+- Integration HEAD: \`0ab33db0ecfb5f1e93c5fa43580cdeb688760b36\`.
+- Merge base: \`0ab33db0ecfb5f1e93c5fa43580cdeb688760b36\`.
+- Work branch comparison: 128 commits ahead, 0 behind integration.
+- PR [#32](https://github.com/brusvv/server-deployment/pull/32): OPEN / DRAFT; not merged.
+- No force push, branch reset or history rewrite was used.
 
-### Git synchronization and provenance
+### Exact-head CI
 
-- Repository: `brusvv/server-deployment`.
-- Work branch: `feature/backup-restore-transaction-lifecycle`.
-- Exact source HEAD at inspection: `9d4946a747077efc40e371644a13fa62eda1cef2`.
-- Integration branch: `feature/mtproxyl-haproxy-nginx-inspector`.
-- Integration HEAD at inspection: `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
-- PR: [#32](https://github.com/brusvv/server-deployment/pull/32), open and draft.
-- The integration HEAD is the merge-base and an ancestor of the work HEAD. The work branch is 121 commits ahead and 0 behind integration at this inspection; an ordinary merge is not required because the integration baseline is already present.
-- The prior branch checkpoint `710d448c52109434c495b519e8b5f745907bfb32` and prior code/test checkpoint `55f6ff6f0b3372fe369733ebf9aa30641f870887` are both ancestors of the current HEAD. No force push or history rewrite was used.
-- Diff from integration to the work branch contains the Backup / Restore checkpoint and its archive, journal, restore, and fixture files. It does not contain `tests/test-manifest.json`, Client Whitelist or Ownership changes.
+Both workflows ran against exact HEAD \`417aa37dbf10e03dd171be92cf7f2f1f1d11a89c\`:
 
-### Implemented since the older read-only-inspector checkpoint
+| Workflow | Run | Fast/static job | Integration/filesystem job | Result |
+|---|---:|---:|---:|---|
+| Push | [50436297805](https://github.com/brusvv/server-deployment/actions/runs/50436297805) | \`155621728545\` | \`155621728767\` | SUCCESS / SUCCESS |
+| PR | [50436302012](https://github.com/brusvv/server-deployment/actions/runs/50436302012) | \`155621780609\` | \`155621780874\` | SUCCESS / SUCCESS |
 
-1. **Durable input bundle / restart rediscovery**
-   - `lib/backup_restore_inputs.py` persists an operation-scoped private copy of `plan.json` and `source.archive` beneath the journaled snapshot parent.
-   - The `restore_started` event stores the input directory identity, plan/archive hashes and sizes.
-   - `open_verified_restore_inputs()` reopens parent and child directories descriptor-relatively without following symlinks, verifies the directory identity, verifies plan/archive hashes and sizes, re-inspects the archive manifest, checks the plan/member mapping, and rechecks the input root and parent pathname before returning.
-   - `rediscover_restore_operation(state_dir, operation_id)` takes only durable state location and operation ID; it does not take the original archive FD or in-memory plan.
-   - `tests/backup-restore-recovery.py` closes the original descriptors, removes the original archive pathname and proves that a PREPARED operation can be rediscovered from the persisted input bundle. It also checks archive/plan tampering and input-root symlink substitution.
-   - Scope limitation: rediscovery verifies immutable inputs and prepared evidence; it does not execute or classify an APPLYING transaction.
+The Fast/static logs explicitly include:
+- \`Journal-driven Restore Apply / Recovery / Rollback fault tests passed.\`
+- \`Unified backup archive validation tests passed.\`
+- \`Fast/static suite passed.\`
 
-2. **Destination-local descriptor-relative publication primitive**
-   - `lib/backup_restore_publication.py` supports only existing regular single-link file targets.
-   - It opens staged members by descriptor-relative no-follow traversal; validates private stage ownership/mode/link count; copies bytes into a destination-local `O_EXCL|O_NOFOLLOW` swap; verifies digest/owner/group/mode/size and fsyncs file and parent.
-   - Publication and rollback use descriptor-relative `renameat2(RENAME_EXCHANGE)`, with before/after state classification and read-back.
-   - It preserves the pre-state as the swap counterpart after exchange. Repeated primitive apply/rollback is idempotently classified without deleting the counterpart.
-   - Absent and absent-parent targets are not created. Symlink and hardlink targets are refused. Archive metadata is not applied.
-   - Scope limitation: this is a primitive, not a transaction executor. It is not connected to the operation journal. The test deliberately injects an external actor at the final exchange boundary and observes `RECOVERY_REQUIRED`; this remains an unresolved end-to-end concurrency acceptance case, not proof of compare-and-swap semantics.
+The Integration/filesystem jobs also completed successfully. These are CI fixture/filesystem checks, not disposable-VM acceptance.
 
-3. **Per-resource journal contract**
-   - `lib/backup_operation_journal.py` defines `restore_resource` events and validates `apply_intent`, `apply_ready`, `applied`, `rollback_intent`, `rolled_back`, `recovery_required` and `recovery_observed`.
-   - Records bind resource index/path/type, before-state and identity, destination parent identity, before/after digest, snapshot blob, expected size, operation swap name, expected identity, observed identity, counterpart identity and classification.
-   - State reconstruction tracks last resource step, immutable resource identity, expected publication identity and recovery observations.
-   - Scope limitation: no Restore apply/recovery coordinator currently emits these records or reconciles them against the publication primitive. Schema/state-machine support is not equivalent to implemented per-resource transactional behavior.
+### Executor review
 
-### Current exact-head CI evidence
+The implementation is a journal-driven, rollback-to-before transaction executor. It does not blindly resume the forward Apply sequence after restart.
 
-For source HEAD `9d4946a747077efc40e371644a13fa62eda1cef2`:
+Relevant modules:
+- \`lib/backup_restore_executor.py\` — \`run_restore_apply()\`, \`recover_restore_operation()\`, \`rollback_restore_operation()\`.
+- \`lib/backup_operation_journal.py\` — Restore event validation, transitions and per-resource state projection.
+- \`lib/backup_restore_publication.py\` — destination-local no-follow staging swap, atomic exchange, read-back classification and inverse exchange.
+- \`lib/backup_restore_recovery.py\` — read-only snapshot/stage evidence verification and durable restart rediscovery.
+- \`lib/backup_restore_inputs.py\` — persistent operation-scoped archive/plan bundle.
 
-- [Push shell checks #50038977517](https://github.com/brusvv/server-deployment/actions/runs/50038977517) — Fast/static SUCCESS; Integration/filesystem SUCCESS.
-  - Fast/static job: `154255899748`.
-  - Integration/filesystem job: `154255900200`.
-- [PR shell checks #50038993033](https://github.com/brusvv/server-deployment/actions/runs/50038993033) — Fast/static SUCCESS; Integration/filesystem SUCCESS.
-  - Fast/static job: `154255955943`.
-  - Integration/filesystem job: `154255956308`.
+Apply requires explicit \`confirmed=True\`, acquires the shared Backup/Restore operation lock, reloads the durable archive and plan, verifies snapshot/staging, validates every target before the first destination mutation, appends \`APPLYING\`, and then emits per-resource \`apply_intent → apply_ready → applied\` records. A final independent pass verifies every resource before \`COMMITTED\`.
 
-The registered Fast/static suite invokes archive, staging, plan, snapshot, prepare, read-only rediscovery/recovery and publication filesystem fixtures. The Integration/filesystem job runs the integration/local regression suite. These green runs do not establish full Apply/Recovery/Rollback correctness and do not constitute disposable-VM acceptance.
+Recovery reloads the archive and immutable plan using only the durable state directory and operation ID, verifies the snapshot/staging evidence, binds every resource journal entry back to its exact planned index/path/type/before fingerprint/after digest/snapshot blob/swap name, and examines the actual destination/swap pair. It rolls back only states that match a known before/after exchange state, in reverse manifest order. It never resumes Apply automatically.
 
-### Remaining transaction and acceptance blockers
+### Audit fixes landed and regression coverage
 
-- No journal-driven Restore Apply coordinator.
-- No per-resource intent/result event emission around real destination mutations.
-- No complete crash classification for before intent, after intent/before mutation, during mutation, after mutation/before read-back, after read-back/before result, and after resource result/before transaction terminal record.
-- No restart executor that classifies every resource from journal + current destination + retained swap + snapshot blob, then safely resumes or rolls back.
-- No completed reverse-order rollback across multiple resources, including partial rollback followed by another process restart.
-- No end-to-end policy for absent targets; current publication primitive correctly refuses to create them. Unknown/external target state must remain preserved and require operator intervention.
-- No complete fault-injection matrix at every journal boundary and no multi-resource partially applied transaction acceptance.
-- No disposable-VM acceptance. No claim is made for reboot persistence, process-kill recovery against actual VM filesystem semantics, or VM-level integration.
-- No final exact-head CI exists for a future executor implementation; the CI evidence above is for the current primitive/fixture checkpoint.
+Two transaction/journal defects found during adversarial review were fixed and have dedicated regression coverage:
 
-### Safety state
+1. **Missing terminal result for a resource proven not to have been published.**
+   - A crash before intent or after intent but before swap creation could be safely classified as \`not_applied\`, but previously the per-resource projection could remain at \`apply_intent\` even though the transaction was rolled back.
+   - Added the explicit \`not_applied\` resource result, with independently read target identity and no inferred swap identity.
+   - Added \`before_state_verified\` for the different case where the original before-state inode/content/metadata is present and the operation swap is absent after an Apply had a known expected replacement identity.
+   - Recovery now emits these results before a \`ROLLED_BACK\` terminal transition. Unknown state is not converted into either result.
 
-- Restore remains DISABLED and fail-closed.
-- No CLI/menu/action-registry wiring was added.
-- No production restore was run; no production service, disk, filesystem, backup or configuration was touched.
-- No existing Backup files or evidence were deleted.
-- PR #32 remains open/draft and was not merged.
+2. **Terminal phase could be recorded without a complete per-resource result set.**
+   - Journal validation now requires the number of resource results to match the verified staged file count.
+   - \`COMMITTED\` requires every staged file resource to have \`applied\`.
+   - \`ROLLED_BACK\` requires every staged file resource to have \`rolled_back\`, \`not_applied\`, or \`before_state_verified\`.
+   - A test proves that a durable \`apply_intent\` alone cannot close a transaction as either \`COMMITTED\` or \`ROLLED_BACK\`.
 
-**Checkpoint decision: NOT ACCEPTED.** The new rediscovery and publication primitives are preserved, but Apply / Recovery / Rollback remain incomplete. Keep Restore disabled until every remaining gate, exact-head CI and disposable-VM acceptance has passed.
+3. **Journal entries must remain bound to the immutable plan.**
+   - Before Apply/Recovery proceeds, journal resource indices and all immutable resource fields are compared with the durable plan.
+   - A regression mutates otherwise valid JSONL resource paths and proves that Recovery refuses before destination mutation.
+
+The test suite also exposed a missing Recovery branch for \`before_state_verified\`; that branch was added and verified on the final exact HEAD. An intermediate Fast/static run failed on a non-hex test operation ID, which was corrected; a subsequent run exposed the missing branch, which was fixed. The final two exact-head runs above are green.
+
+### Crash and fault-injection matrix
+
+All listed cases below are local disposable-fixture tests, not VM power-loss tests.
+
+| Boundary / adversarial condition | Expected outcome | Evidence |
+|---|---|---|
+| Apply without explicit confirmation | Refuse before phase or target change | Executor test |
+| \`PREPARED → APPLYING\` and normal multi-file Apply | Intent, ready, applied per file; independent sweep; commit | Executor test |
+| Crash before \`apply_intent\` | No resource intent inferred; Recovery records \`not_applied\` | Executor test |
+| Crash after \`apply_intent\`, before swap creation | Classify actual target + missing swap; \`not_applied\` result | Executor test |
+| Crash after swap creation/read-back, before \`apply_ready\` | Reconstruct readiness only from exact digest/size/metadata; otherwise keep ambiguous | Executor test |
+| Truncated or damaged partial swap | \`RECOVERY_REQUIRED\`; preserve swap and target | Executor test |
+| Crash after \`apply_ready\`, before exchange | Classify as prepared; no blind re-apply; rollback remains idempotent | Executor test |
+| Crash after exchange syscall, before helper read-back | Rediscover target/swap pair as applied; rollback | Executor + publication tests |
+| Crash after publication helper read-back, before \`applied\` event | Rediscover from filesystem, not intent; rollback | Executor test |
+| Crash after multiple applied resources | Fresh Python process reopens durable bundle after original FDs close and original archive path is removed; reverse-order rollback | Executor test |
+| Crash after \`rollback_intent\`, before exchange | Retry Recovery without duplicate exchange | Executor test |
+| Crash after rollback exchange syscall | Re-read target/swap pair and complete rollback journal result | Executor test |
+| Crash after rollback read-back, before \`rolled_back\` record | Record result from actual before/after pair without exchanging a second time | Executor test |
+| Crash after \`rolled_back\`, before transaction terminal | Re-enter Recovery, skip already rolled-back resource, verify remaining state | Executor test |
+| Crash before rollback terminal record | Re-verify all resources before writing \`ROLLED_BACK\` | Executor test |
+| Second Recovery after terminal rollback | Return already-terminal result; no destination changes | Executor test |
+| External target byte/metadata change | Preserve external object; mark \`RECOVERY_REQUIRED\`; rollback only independently proven other resources | Executor test |
+| Target replaced by FIFO | Nonblocking no-follow inspection; preserve FIFO; \`RECOVERY_REQUIRED\` | Executor/publication tests |
+| Symlink/hardlink destination or staged input | Refuse without following or mutating linked object | Publication/plan tests |
+| Parent pathname replaced or symlinked | Refuse descriptor/path identity mismatch | Publication/recovery tests |
+| Operation swap name already owned by another object | Refuse; do not overwrite collision | Executor/publication tests |
+| Journal resource path rebound away from plan | Reject before destination mutation | Executor test |
+| Durable staging input tampered | Refuse recovery; preserve targets/evidence | Executor/recovery tests |
+| Durable archive/plan/snapshot tampered | Evidence verification fails closed | Recovery/input tests |
+| Missing target / absent parent | Apply remains blocked; no creation | Plan/executor/publication tests |
+| Target substitution at final exchange boundary | Post-read-back detects unexpected state; return \`RECOVERY_REQUIRED\`; preserve observed objects | Publication race fixture |
+
+The executor suite is invoked by \`tests/backup-archive-validation.py\`, which is already the registered Fast/static entry point. No duplicate test registration was added. Existing archive, staging, plan, snapshot, prepare, publication, recovery and Backup creation/fault-injection tests remain present. \`tests/test-manifest.json\` and common CI runners were not modified.
+
+### Transaction guarantees currently implemented
+
+- Restart rediscovery uses the durable operation ID, JSONL journal and operation-scoped archive/plan bundle; it does not depend on the original archive FD or in-memory plan.
+- Resource intent is durable before destination-local swap creation.
+- \`apply_ready\` is written only after the swap has been created and verified.
+- An \`applied\` result is written only after independent destination/swap read-back.
+- Rollback uses reverse manifest order and the destination-local counterpart created by the atomic exchange.
+- Recovery is retryable and idempotent for known exchange states. It retains snapshot, stage and swap evidence; no cleanup of unknown resources is performed.
+- Journal terminal state is guarded by resource result completeness and exact staged file count.
+- Existing directories are verified but not modified.
+- Existing regular, single-link file targets only. Their owner/group/mode are preserved; archive metadata is not applied.
+- Absent files, absent parents and directory creation remain unsupported and blocked.
+
+### Unresolved guarantees and residual risks
+
+1. **Final target substitution race is not eliminated.** Linux \`renameat2(RENAME_EXCHANGE)\` is descriptor-relative and atomic for the two names, but it does not provide a kernel compare-and-swap predicate for the expected target inode. A non-cooperating actor can replace the target after the final preflight and before the exchange syscall. Post-read-back detects the unexpected exchange pair and Recovery refuses to overwrite an unknown state; however, this is detection and evidence preservation, not a proof that external content can never be briefly displaced at that exact race boundary. The controlled publication fixture covers classification and preservation, not a kernel CAS guarantee. This remains a major production-acceptance blocker.
+
+2. **Torn JSONL append fails closed.** A truncated/incomplete trailing journal record is retained and causes inspection/recovery to refuse. There is deliberately no automatic truncation or repair because the record boundary and mutation result may be ambiguous. A documented, separately reviewed journal repair procedure is still required for this failure mode.
+
+3. **Recovery requires verified durable input, snapshot and staging evidence.** The current loader also verifies the staged tree before rollback. If staging evidence is damaged, recovery refuses even when a particular rollback may not need staged bytes. This is conservative and preserves safety, but it can require operator intervention where the before-state snapshot/swap pair otherwise exists.
+
+4. **No true power-loss test has been executed.** CI and subprocess fixtures do not prove filesystem persistence after guest hard reset or host power loss. They do not prove every filesystem/mount implementation honours the expected fsync/rename durability contract under power failure.
+
+5. **Mid-copy crash and low-level short-write/fsync crash windows are not exhaustive at transaction level.** Partial swap classification is tested by damaging the swap after its creation boundary; the current executor fault hook does not inject a hard process kill at every individual write/fsync inside the copy loop.
+
+6. **Directory and absent-target creation are intentionally out of scope.** No new directory/file, ownership or permission policy is enabled.
+
+### Disposable-VM acceptance
+
+**STATUS: NOT RUN.**
+
+The separate procedure is in:
+\`docs/07_repository_audit/BACKUP_RESTORE_DISPOSABLE_VM_ACCEPTANCE.md\`.
+
+It specifies an isolated disposable VM and dedicated throwaway virtual disk, fresh-process recovery after fault injection, a hard-reset/reboot pass, external-actor and substitution cases, evidence capture, and required acceptance outcomes. The runbook is a procedure, not evidence that acceptance was executed. VM acceptance must remain a separate required gate.
+
+### Safety state and decision
+
+- Restore remains **DISABLED** and fail-closed.
+- No CLI, Management Menu, action registry or production workflow wiring was added.
+- No production VPS, live service, production filesystem/disk, real backup, database, Docker volume, firewall or configuration was touched.
+- No existing backup, snapshot, staging or ambiguous transaction artifact was deleted.
+- Client Whitelist and Ownership files were not changed.
+- No PR merge was performed.
+
+**Decision: IMPLEMENTATION / FIXTURE AUDIT PASSED; RESTORE NOT ACCEPTED.** Exact-head Push and PR CI are green, but the final exchange TOCTOU, torn journal tail handling, staging dependency for Recovery and absence of disposable-VM power-loss acceptance remain blockers. Keep Restore disabled until these are resolved or explicitly accepted through the required review process and the VM gate passes.
