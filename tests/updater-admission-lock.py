@@ -21,18 +21,16 @@ import routing.source_auto_update as updater
 updater.LOCK = pathlib.Path(sys.argv[2])
 mode = sys.argv[3]
 with updater.state_lock():
-    if mode == "read-config":
-        print(pathlib.Path(sys.argv[4]).read_text(), flush=True)
-    elif mode == "hold":
+    if mode == "hold":
         pathlib.Path(sys.argv[4]).write_text("acquired")
         time.sleep(float(sys.argv[5]))
     elif mode == "append":
         path = pathlib.Path(sys.argv[4])
         with path.open("a") as stream:
-            stream.write("start\n")
+            stream.write("start\\n")
             stream.flush()
             time.sleep(float(sys.argv[5]))
-            stream.write("end\n")
+            stream.write("end\\n")
     elif mode == "scheduled":
         updater.STATE = pathlib.Path(sys.argv[4])
         updater.CONFIG = updater.STATE / "routing" / "auto-update.yaml"
@@ -83,19 +81,30 @@ class AdmissionLeaseTests(unittest.TestCase):
         self.assertEqual(process.returncode, 0, f"stdout={stdout!r}; stderr={stderr!r}")
         return stdout
 
-    def test_disable_wins_and_waiter_reads_fresh_disabled_config(self):
-        config = self.root / "auto-update.yaml"
-        state = self.root / "state"
+    def state_fixture(self, schedule="daily", enabled=False):
+        state = self.root / ("state-" + schedule)
         routing = state / "routing"
         routing.mkdir(parents=True, mode=0o700)
         config = routing / "auto-update.yaml"
-        config.write_text("schema_version: 1\nenabled: true\nschedule: daily\nupdated_at: null\n")
+        config.write_text(f"""schema_version: 1
+enabled: {str(enabled).lower()}
+schedule: {schedule}
+updated_at: null
+""")
         os.chmod(config, 0o600)
+        return state, config
+
+    def test_disable_wins_and_waiter_reads_fresh_disabled_config(self):
+        state, config = self.state_fixture(enabled=True)
         with updater.state_lock():
             waiter = self.child("scheduled", state)
             time.sleep(0.15)
             self.assertIsNone(waiter.poll(), "scheduled process bypassed the held admission lease")
-            config.write_text("schema_version: 1\nenabled: false\nschedule: daily\nupdated_at: null\n")
+            config.write_text("""schema_version: 1
+enabled: false
+schedule: daily
+updated_at: null
+""")
         self.assertEqual(self.finish(waiter).strip(), "SKIPPED_DISABLED")
 
     def test_scheduled_wins_disable_waits_for_terminal_completion(self):
@@ -114,32 +123,30 @@ class AdmissionLeaseTests(unittest.TestCase):
         self.assertTrue((self.root / "disable").exists())
 
     def test_ownership_recovery_reads_config_only_after_admission(self):
-        state = self.root / "state"
-        routing = state / "routing"
-        routing.mkdir(parents=True, mode=0o700)
-        config = routing / "auto-update.yaml"
-        config.write_text("schema_version: 1\nenabled: false\nschedule: daily\nupdated_at: null\n")
-        os.chmod(config, 0o600)
+        state, config = self.state_fixture(schedule="daily", enabled=False)
         with updater.state_lock():
             transition = self.child("recover", state)
             time.sleep(0.15)
             self.assertIsNone(transition.poll(), "Ownership recovery bypassed the shared admission lease")
-            config.write_text("schema_version: 1\nenabled: false\nschedule: weekly\nupdated_at: null\n")
+            config.write_text("""schema_version: 1
+enabled: false
+schedule: weekly
+updated_at: null
+""")
         output = self.finish(transition)
         self.assertIn("Mon *-*-* 04:23:00 UTC", output)
         self.assertIn("RECOVERED", output)
 
     def test_all_queued_stale_invocations_observe_disabled_state(self):
-        state = self.root / "state"
-        routing = state / "routing"
-        routing.mkdir(parents=True, mode=0o700)
-        config = routing / "auto-update.yaml"
-        config.write_text("schema_version: 1\\nenabled: true\\nschedule: daily\\nupdated_at: null\\n")
-        os.chmod(config, 0o600)
+        state, config = self.state_fixture(enabled=True)
         with updater.state_lock():
             waiters = [self.child("scheduled", state) for _ in range(4)]
             time.sleep(0.2)
-            config.write_text("schema_version: 1\\nenabled: false\\nschedule: daily\\nupdated_at: null\\n")
+            config.write_text("""schema_version: 1
+enabled: false
+schedule: daily
+updated_at: null
+""")
         for waiter in waiters:
             self.assertEqual(self.finish(waiter).strip(), "SKIPPED_DISABLED")
 
@@ -175,7 +182,7 @@ class AdmissionLeaseTests(unittest.TestCase):
         self.assertIn("def _configure_under_admission(", source)
         self.assertIn("def _recover_existing_units_under_admission(", source)
         self.assertIn("def _adopt_existing_units_under_admission(", source)
-        self.assertIn("with state_lock():\n        settings = read_config()", source)
+        self.assertIn("with state_lock():\\n        settings = read_config()", source)
         self.assertNotIn("nullcontext", source)
         lifecycle = (ROOT / "lib/ownership/systemd_lifecycle.py").read_text()
         self.assertIn('name = ".routing-source-units.lock"', lifecycle)
