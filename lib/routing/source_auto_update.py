@@ -433,6 +433,17 @@ def state_lock():
     lock. Callers must never reacquire this flock while already holding it.
     """
     LOCK.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    owner_uid = os.geteuid()
+    try:
+        parent_info = LOCK.parent.stat(follow_symlinks=False)
+    except OSError as exc:
+        raise UpdateError(f"cannot inspect updater admission directory: {exc}") from exc
+    if (
+        not stat.S_ISDIR(parent_info.st_mode)
+        or parent_info.st_uid != owner_uid
+        or stat.S_IMODE(parent_info.st_mode) & 0o077
+    ):
+        raise UpdateError("updater admission directory must be owned by the executing trusted user and deny group/other access")
     flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(LOCK, flags, 0o600)
@@ -440,11 +451,13 @@ def state_lock():
         raise UpdateError(f"cannot safely open updater admission lock: {exc}") from exc
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise UpdateError("updater admission lock must be a single-link regular file")
-        if info.st_uid != 0 or stat.S_IMODE(info.st_mode) & 0o077:
-            raise UpdateError("updater admission lock must be root-owned and private")
-        os.fchmod(fd, 0o600)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != owner_uid
+            or info.st_nlink != 1
+            or stat.S_IMODE(info.st_mode) != 0o600
+        ):
+            raise UpdateError("updater admission lock must be a single-link 0600 regular file owned by the executing trusted user")
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield
     finally:
