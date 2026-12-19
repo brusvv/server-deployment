@@ -1,202 +1,209 @@
 # Backup / Restore disposable-VM acceptance procedure
 
-**Status: NOT RUN.** This document is a prepared procedure only. It is not evidence of VM acceptance.
+**Overall status: NOT RUN.** This is a prepared procedure, not acceptance evidence.
 
-## 1. Purpose and acceptance boundary
+## 1. Purpose and exact code revision
 
-Validate the transactional Restore implementation against an isolated guest filesystem, including real guest reboot / hard-reset boundaries and fresh-process rediscovery. The run is intended to validate filesystem persistence and transaction recovery; it must not be used to restore an installation, service or backup belonging to a real environment.
+The objective is to validate restart rediscovery, transactional rollback, filesystem persistence and adversarial namespace behavior on a guest VM with a dedicated throwaway virtual disk. It must not be used to restore any real installation or production backup.
 
-Target code/test revision:
-- Repository: \`brusvv/server-deployment\`
-- Branch: \`feature/backup-restore-transaction-lifecycle\`
-- Code/test HEAD at this checkpoint: \`417aa37dbf10e03dd171be92cf7f2f1f1d11a89c\`
-- Integration baseline: \`0ab33db0ecfb5f1e93c5fa43580cdeb688760b36\`
+- Repository: brusvv/server-deployment
+- Branch: feature/backup-restore-transaction-lifecycle
+- Code/test HEAD for the prepared procedure: e5205ce2b4a53df05ebe7b39c1fbeb021de42553
+- Integration baseline: 0ab33db0ecfb5f1e93c5fa43580cdeb688760b36
+- PR #32 remains OPEN / DRAFT; not merged.
+- Restore remains DISABLED.
 
-The test must run against a disposable VM snapshot with a dedicated throwaway virtual disk. It must not mount, bind-mount, attach, import, or otherwise expose any production filesystem, actual backup, production credential, host Docker volume, database or live service. Keep the network disabled after preparing the test image, or restrict it to an isolated package mirror before the test begins.
+No suitable isolated VM, guest control channel and disposable persistent disk were available in the current execution environment. Do not treat GitHub Actions runners or ordinary subprocess restarts as VM acceptance.
 
-The supported Restore scope for this acceptance remains deliberately narrow:
+## 2. Safety preconditions
+
+1. Create a fresh disposable VM from a clean image and take a hypervisor snapshot before testing.
+2. Attach a new virtual disk used only for this acceptance. Format and mount it at /mnt/restore-acceptance.
+3. Prove that the disk is not a host bind mount, production LVM/LUKS volume, shared folder, NFS/SMB mount, database volume, Docker volume or device used by another VM.
+4. Disable production network access and credentials. Do not connect real services.
+5. Keep every synthetic filesystem destination, journal, archive, plan, snapshot, staging tree, swap and evidence file beneath the dedicated disk.
+6. Do not pass real paths such as /etc, /opt or /var/lib as the test filesystem root. The harness must use a synthetic root below /mnt/restore-acceptance/fsroot.
+7. Check out the exact code/test HEAD above, verify git rev-parse HEAD, ensure a clean worktree and run git diff --check.
+8. Keep the guest network disabled after preparing test dependencies.
+
+Record at minimum:
+
+- uname -a
+- cat /etc/os-release
+- lsblk -f
+- findmnt -T /mnt/restore-acceptance -o SOURCE,FSTYPE,OPTIONS,TARGET
+- df -hT /mnt/restore-acceptance
+- hypervisor/VM version, image identifier, kernel, architecture and filesystem mount options
+
+## 3. Supported namespace and publication trust boundary
+
+The current executor supports only:
+
 - existing regular single-link file targets;
 - existing directory targets that are verified but not modified;
-- existing owner/group/mode preserved for file replacement;
-- no absent file, absent parent or directory creation;
-- no service restart/reload or runtime health operation;
-- unknown or externally changed state must remain untouched and end in \`RECOVERY_REQUIRED\`.
+- existing targets owned by the Restore effective user;
+- target files and destination directory chain not writable by group/other;
+- no symlink, hardlink, FIFO, device, special target, absent target or absent parent;
+- owner/group/mode of an existing target are preserved; archive metadata is not applied.
 
-## 2. Important harness precondition
+The deployment must use a dedicated Restore effective user that is the exclusive unprivileged writer for the destination namespace. Do not run unrelated mutating jobs under that same UID.
 
-The current CI fixture \`tests/backup-restore-executor.py\` uses temporary test directories. Its subprocess case proves a fresh Python process can recover a partially applied multi-file transaction, but it does not persist that fixture across a guest reboot or hypervisor hard reset.
+This is a DAC boundary against ordinary different-UID writers. It does not prevent another process with the same effective UID, root or CAP_DAC_OVERRIDE from racing or changing the destination. The atomic exchange operation has no expected-inode compare-and-swap predicate. If a same-UID or privileged non-cooperating actor is part of the threat model, stop: the current Restore publication contract is not acceptable for that environment.
 
-Before marking this VM procedure executable, prepare a small acceptance harness that reuses the existing fixture construction and executor APIs but stores all durable data under one dedicated test volume. The harness must support separate invocations:
+RENAME_EXCHANGE provides an atomic exchange of two existing names; RENAME_NOREPLACE only refuses when the destination name already exists and is not an expected-inode compare-and-swap. openat2 resolution flags constrain path traversal, not the later rename identity predicate. Post-read-back detects and classifies some unexpected states; it does not prove a no-displacement guarantee.
 
-1. \`prepare\`: create a synthetic filesystem root, test archive, private state directory, snapshot parent and staging parent; create and journal a PREPARED transaction.
-2. \`apply-with-failpoint\`: load the durable transaction by operation ID, call \`run_restore_apply(..., confirmed=True, fault_hook=...)\`, and terminate the worker with \`os._exit(nonzero)\` at the selected fault point. It must not catch the injected termination or run normal cleanup.
-3. \`recover\`: a newly started process calls only \`recover_restore_operation(state_dir, operation_id, confirmed=True)\`. No archive FD, plan object or previous session object may be passed from the parent process.
-4. \`inspect\`: produce read-only journal/resource classifications and before/after tree digests. It must not clean up artifacts.
+## 4. Harness requirements
 
-The harness must keep the original archive pathname optional after preparation. For restart tests, close all parent descriptors and remove only the synthetic original archive pathname; the durable operation-scoped input bundle must be sufficient. Do not delete the durable input bundle, snapshot, staging tree or swap evidence during the test.
+Prepare a persistent harness that reuses the repository's existing fixture builders and executor API, storing all durable evidence under the dedicated test disk. It must support separate process invocations:
 
-The current fault hook covers the named transaction boundaries listed below. A hard kill in the middle of the low-level copy/write loop is not currently a dedicated executor fault point. To claim that particular boundary as covered, first add and review a publication-level failpoint after a deterministic byte/chunk write (and before read-back), then exercise it in the VM harness. Until then, mark mid-copy power-loss injection **NOT COVERED**, not PASS.
+1. prepare: create the synthetic filesystem root, test archive, private state directory, snapshot parent and staging parent; create and journal a PREPARED transaction.
+2. apply-with-failpoint: call run_restore_apply using the operation ID and explicit confirmation. For abrupt cases, the worker must call os._exit(nonzero) at the named fault hook. It must not run Python finally blocks or cleanup.
+3. recover: launch a new process and call recover_restore_operation using only state_dir and operation_id. Do not pass old FDs, old plan objects or session state.
+4. inspect: read-only inventory of journal, target, swap, snapshot and staging identities, hashes, modes, owners and before/after tree digests. It must not clean up artifacts.
 
-## 3. VM and storage preparation
+The durable archive pathname outside the operation-scoped input bundle may be removed after prepare for restart tests. The durable source.archive and plan.json bundle, journal, snapshot and swap evidence must remain.
 
-1. Create a fresh disposable VM from a clean image. Record image ID, VM/hypervisor version, guest kernel, architecture and date. Disable access to production networks and credentials.
-2. Attach a new virtual disk used only for this test. Create a filesystem on that disk, mount it at \`/mnt/restore-acceptance\`, and record:
-   - \`uname -a\`
-   - \`cat /etc/os-release\`
-   - \`lsblk -f\`
-   - \`findmnt -T /mnt/restore-acceptance -o SOURCE,FSTYPE,OPTIONS,TARGET\`
-   - \`df -hT /mnt/restore-acceptance\`
-3. Confirm the test volume is not a host bind mount, production LVM/LUKS volume, shared folder, NFS/SMB mount, or device used by any other VM. Confirm the mount is writable and its source is the dedicated throwaway virtual disk.
-4. Create only synthetic test paths below the dedicated test mount, for example:
-   - \`/mnt/restore-acceptance/fsroot\`
-   - \`/mnt/restore-acceptance/state\`
-   - \`/mnt/restore-acceptance/snapshots\`
-   - \`/mnt/restore-acceptance/staging\`
-   - \`/mnt/restore-acceptance/evidence\`
-5. Ensure no configured destination root used by the harness resolves outside \`/mnt/restore-acceptance/fsroot\`. Use the fixture's \`filesystem_root\` and typed allowlist roots; never pass real paths such as \`/etc\`, \`/opt\`, \`/var/lib\` or a production path as the guest filesystem root.
-6. Clone/check out the exact recorded source HEAD. Verify:
-   - \`git rev-parse HEAD\` equals \`417aa37dbf10e03dd171be92cf7f2f1f1d11a89c\`;
-   - the worktree is clean;
-   - \`git diff --check\` passes.
-7. Preinstall Python and the test dependencies before disabling the VM network. Do not run any installer against the guest's real service paths.
+## 5. Existing fault-injection boundaries
 
-## 4. Baseline fixture and invariants
+The current publication primitive exposes the following executor fault-hook points:
 
-The harness must generate a small synthetic multi-file archive with:
-- at least two existing regular file targets in different parent directories;
-- at least one existing directory entry;
-- different file sizes and owner/group/mode values where the test user can safely reproduce them;
-- no absent target intended for creation.
+- publication_before_copy_write
+- publication_after_copy_write
+- publication_after_copy_chunk
+- publication_after_copy_before_fsync
+- publication_before_file_fsync
+- publication_after_file_fsync
+- publication_before_parent_fsync
+- publication_after_parent_fsync
 
-Record for each file and directory:
-- relative path within the synthetic filesystem root;
-- device and inode;
-- file type, mode, UID, GID and link count;
-- size and SHA-256 for regular files;
-- parent directory device/inode/mode/UID/GID;
-- matching plan and snapshot resource identity.
+Existing fixture tests exercise:
 
-Record the initial full fixture tree digest. The before-state snapshot must be verified and retained. The plan, durable archive copy, manifest, staging tree and snapshot must be independently verified before Apply is attempted.
+- positive short write followed by completion and read-back;
+- zero-byte write, preserving the incomplete swap and before-state target;
+- destination file fsync failure, preserving target and swap evidence;
+- abrupt subprocess os._exit after a deterministic partial chunk, before read-back; Recovery must preserve the partial swap and return RECOVERY_REQUIRED;
+- abrupt subprocess os._exit after the complete swap has been created, fsynced and read back, but before apply_ready; Recovery must identify the verified swap and leave the destination in before-state;
+- Apply/Recovery/Rollback journal boundaries, including after intent, ready, exchange, read-back, applied, rollback intent, inverse exchange, rollback read-back, rolled_back and before terminal result;
+- partial multi-resource Apply, reverse-order rollback and repeated Recovery;
+- staging corruption before Apply, after Apply, during partial multi-resource rollback and during mixed-resource conflict;
+- external target bytes/metadata change, symlink, hardlink, FIFO, parent substitution, swap-name collision, journal/resource binding tamper and absent-target refusal.
 
-Expected baseline:
-- preparation phase is \`PREPARED\`;
-- \`apply_ready\` remains false in the plan;
-- no destination bytes or metadata have changed;
-- all durable evidence is present and bound to the operation ID.
+These tests prove fixture behavior on CI filesystems only. The abrupt subprocess exits are not guest power-loss tests and do not prove disk persistence after hypervisor reset.
 
-## 5. Transaction crash matrix
+## 6. Required fresh-PREPARED VM matrix
 
-Run each case from a fresh PREPARED transaction on the dedicated test volume. Capture the operation ID, selected fault point, child exit code, journal tail, resource classifications, target/swap identities and tree digest.
+Create a fresh PREPARED transaction for each case. Record operation ID, selected resource indices, fault point, child exit method/code, journal phase, per-resource last step, target/swap identities and hashes, snapshot/staging verification, and before/after tree digests.
 
-For each injected worker termination, start a new guest process. For the hard-reset subset, perform an actual VM hard reset or power-off through the hypervisor, restart the same VM with the same test disk attached, then start a new recovery process. A normal Python exception or shell exit is not a substitute for the hard-reset subset.
-
-| Case | Injection boundary | Required restart outcome |
+| Case | Interruption | Required result after a fresh process |
 |---|---|---|
-| A1 | Before first \`apply_intent\` | No target mutation; resource is independently classified \`not_applied\`; transaction may finish \`ROLLED_BACK\` |
-| A2 | Immediately after durable \`apply_intent\` | No blind replay; absent swap + exact before-state yields \`not_applied\` |
-| A3 | During destination-local swap copy | **NOT COVERED by the current transaction hook.** Add a publication chunk-write failpoint before claiming PASS. Partial swap must remain preserved and be classified ambiguous |
-| A4 | After complete swap write/read-back, before \`apply_ready\` append | Reconstruct \`ready\` only if target still equals the before fingerprint and swap matches exact after digest/size/metadata; otherwise \`RECOVERY_REQUIRED\` |
-| A5 | Immediately after \`apply_ready\`, before exchange | Target/swap pair classifies as prepared; no duplicate forward publication; rollback leaves before-state in place |
-| A6 | Immediately after \`renameat2(RENAME_EXCHANGE)\`, before publication helper read-back | New process classifies target/swap from the filesystem and rolls back only if both identities prove the exchange pair |
-| A7 | After publication helper read-back, before \`applied\` journal result | Missing result must not be treated as failure or success by itself; current filesystem pair determines the outcome |
-| A8 | After first resource result in a multi-file Apply | Recovery returns every proven applied resource to before-state in reverse manifest order |
-| A9 | After the last \`applied\` result, before final transaction terminal record | Recovery independently classifies all resources; it does not infer a terminal state from the last result alone |
-| R1 | After \`rollback_intent\`, before inverse exchange | Retry must not duplicate or skip the rollback; known current pair is reclassified |
-| R2 | Immediately after inverse \`RENAME_EXCHANGE\`, before rollback read-back | Fresh process must recognize the before-state target and retained after-state swap |
-| R3 | After rollback read-back, before \`rolled_back\` result | Fresh process must write the result from independently observed identities without exchanging again |
-| R4 | After a \`rolled_back\` resource result, before transaction terminal | That resource must remain unchanged; recovery continues with remaining resources |
-| R5 | Before writing \`ROLLED_BACK\` | Final independent sweep is required; any mismatch blocks the terminal phase |
+| A1 | Before first apply_intent | No mutation; the resource is independently classified not_applied |
+| A2 | Immediately after apply_intent | No success inferred from intent; target and swap determine the classification |
+| A3 | During destination-local copy after a known chunk | If swap is partial, preserve it and remain RECOVERY_REQUIRED |
+| A4 | Short write / zero write | Complete short write only if verified; zero write remains an ambiguous preserved swap |
+| A5 | File or parent fsync error | No apply_ready/applied result inferred; preserve target and swap |
+| A6 | After complete swap durability/read-back, before apply_ready | Fresh Recovery recognizes only an exact after digest/metadata/identity and rolls back safely |
+| A7 | After apply_ready, before exchange | No blind forward re-apply; classify and rollback |
+| A8 | After RENAME_EXCHANGE, before publication read-back/result | New process classifies the target/swap pair from filesystem evidence |
+| A9 | After read-back, before applied event | Do not infer success from journal gap; classify the real pair |
+| A10 | After the first of multiple resources has applied | Reverse-order rollback of every independently proven resource |
+| A11 | After final applied result, before COMMITTED | Independent verification of every resource; no terminal inference from one event |
+| R1 | After rollback_intent, before inverse exchange | Retry must not duplicate or skip a proven rollback |
+| R2 | Immediately after inverse exchange, before read-back | New process classifies the actual before/after pair |
+| R3 | After rollback read-back, before rolled_back result | New process completes the journal result without exchanging a second time |
+| R4 | After one rolled_back result, then stage corruption and process death | Recovery resumes using snapshot + target/swap evidence only; it must not open staging |
+| R5 | Before ROLLED_BACK terminal record | Final independent sweep is required |
 
-For at least one Apply interruption and one rollback interruption, the worker must terminate via \`os._exit\` (or be killed with SIGKILL) so Python \`finally\` blocks do not run. For at least one test in each group, close/reopen all operation descriptors by running recovery in a separate process.
+At least one Apply case and one Rollback case must use os._exit or SIGKILL. A normal exception is not equivalent to abrupt process death.
 
-### Required actual VM reset subset
+## 7. Mandatory actual guest hard-reset subset
 
-Perform a real guest hard reset after:
-- a multi-resource partial Apply;
-- an exchange syscall that completed but whose read-back/result was not journaled;
-- a partial multi-resource rollback.
+For the following three states, cause a real hypervisor-level guest hard reset or power-off, keep the same dedicated virtual disk attached, reboot, then run Recovery in a new guest process:
 
-After reboot, call recovery using only the durable state directory and operation ID. The test passes only if the resulting journal and filesystem state independently prove either:
-- every resource returned to its original before fingerprint and the transaction is \`ROLLED_BACK\`; or
-- the transaction remains \`RECOVERY_REQUIRED\`, all unknown/external states are preserved, and no unproven mutation is performed.
+1. partially applied multi-resource transaction;
+2. exchange syscall completed but read-back/result was not journaled;
+3. partially completed multi-resource rollback.
 
-A restart that merely reuses the original Python process, FD or in-memory plan does not satisfy this gate.
+A normal process restart does not satisfy this gate.
 
-## 6. Adversarial filesystem matrix
+Pass only if the post-reboot independent filesystem and journal evidence proves either:
 
-Run the following on fresh fixtures; retain a byte-for-byte evidence copy before any tampering:
+- all supported resources are returned to their exact before-state and the transaction is ROLLED_BACK; or
+- the transaction remains RECOVERY_REQUIRED, every unknown/external object is preserved and no unproven mutation occurs.
 
-| Attack / drift | Required result |
+Do not claim filesystem durability after hard reset unless these actual guest reset tests have been executed and the evidence retained.
+
+## 8. Adversarial filesystem matrix
+
+Use fresh fixtures and preserve evidence before each test.
+
+| Condition | Required behavior |
 |---|---|
-| Replace destination target with symlink | Refuse without following or mutating the symlink referent |
-| Add a second hard link to destination or staged input | Refuse; do not mutate the linked object |
-| Replace destination target with FIFO | Nonblocking inspection; preserve FIFO; \`RECOVERY_REQUIRED\` |
-| Replace a parent directory at the same pathname | Refuse pinned identity mismatch; never write into the replacement parent |
-| Replace a journaled parent path with symlink | Refuse; preserve the original retained parent and its contents |
-| Create an operator-owned object at the deterministic swap name | Refuse without overwriting it |
-| Modify bytes or metadata after Apply | Preserve external object; mark \`RECOVERY_REQUIRED\`; do not overwrite |
-| Modify one resource in a multi-resource transaction | Roll back only independently proven other resources; keep conflicted resource unchanged |
-| Tamper with \`plan.json\` or durable \`source.archive\` | Fail input verification before destination mutation |
-| Tamper with snapshot manifest/blob | Fail snapshot verification; preserve all destination and evidence state |
-| Tamper with staging tree after Apply | Refuse under the current conservative evidence policy; do not remove or rewrite staging automatically |
-| Mutate journal resource index/path/digest/swap binding | Refuse journal-to-plan mismatch before destination mutation |
-| Remove/replace journal file | Refuse; do not reconstruct success from missing journal state |
-| Leave a torn final JSONL line | Refuse recovery and preserve the incomplete journal bytes; no automatic truncation |
-| Delete an absent-before target or parent | Apply remains blocked; no target or parent creation |
+| Target replaced with symlink | Refuse without following it |
+| Target/staged file has a second hard link | Refuse |
+| Target replaced with FIFO | Nonblocking inspection, preserve FIFO, RECOVERY_REQUIRED |
+| Parent directory replaced at the same pathname | Refuse identity mismatch; never write into replacement parent |
+| Parent path replaced with symlink | Refuse without following symlink |
+| External object appears at deterministic swap name | Refuse and preserve it |
+| External actor changes target bytes or metadata | Preserve external object; RECOVERY_REQUIRED |
+| External actor changes one of several resources | Roll back only independently proven other resources |
+| Durable plan/archive input tampered | Fail input verification before destination mutation |
+| Snapshot manifest/blob tampered | Refuse Recovery; preserve evidence |
+| Staging tampered before Apply | Apply remains blocked |
+| Staging tampered after or during partial Apply | Recovery must ignore staging only when target/swap + snapshot independently prove rollback; otherwise preserve ambiguity |
+| Journal event/resource binding tampered | Refuse plan/journal mismatch before mutation |
+| Journal missing or replaced | Refuse; do not reconstruct success from missing journal |
+| Journal trailing line torn | Preserve exact bytes; no automatic truncation |
+| Target or parent absent before Apply | Apply remains blocked; no creation |
 
-The final-exchange race must be explicitly tested with an external actor replacing the target at the publication syscall boundary. The expected current behavior is post-read-back \`RECOVERY_REQUIRED\` and retention of both observed objects. This test demonstrates detection and preservation; it does not establish a kernel-level compare-and-swap guarantee.
+The final-exchange race must be tested with an external actor that substitutes the target at the exchange syscall boundary. Expected behavior is post-read-back classification and RECOVERY_REQUIRED with the observed objects preserved. This demonstrates detection and retention, not a kernel CAS or a no-displacement guarantee.
 
-## 7. Expected invariants and pass/fail criteria
+## 9. Torn journal operator procedure
 
-The VM acceptance may be marked PASS only when all of the following are true:
+The current JSONL journal format has no authenticated hash chain or independently authenticated append checkpoint. Therefore it is not safe to truncate a torn trailing line solely because preceding lines parse.
 
-1. All supported transaction boundaries in §5 have been exercised with real process termination. The mid-copy case is not considered covered until the publication chunk-write failpoint exists and has been run.
-2. At least the required hard-reset subset has survived a true VM hard reset and reboot using the same disposable disk.
-3. A fresh process recovers with only \`state_dir\` and \`operation_id\`; no old descriptors, plan objects or session state are available.
-4. Every resource is matched to its journaled immutable plan identity before mutation.
-5. The final state is either a fully proven before-state with \`ROLLED_BACK\`, or an explicit \`RECOVERY_REQUIRED\` with unknown state preserved. A false \`SUCCESS\` is an unconditional failure.
-6. Resource rollback order is the strict reverse of Apply manifest order.
-7. Repeating Recovery after a successful rollback does not change any target, swap or retained evidence.
-8. No absent target or parent is created; no unknown resource or operator-owned swap name is removed.
-9. Archive validation, manifest, snapshot and staging tamper tests continue to fail closed.
-10. No path outside the dedicated virtual disk's synthetic filesystem root is changed.
-11. All VM evidence, logs, SHA-256s, metadata inventories and before/after tree digests are retained for review.
-12. The exact code HEAD and exact-head Push/PR CI results are attached to the acceptance report.
+The available library-only procedure is:
 
-Any scenario that is ambiguous, unsupported or not executed must be recorded as NOT RUN / BLOCKED, never as PASS. The operator must stop on the first unexpected destination mutation or path escape, snapshot the VM disk for forensic review, and not attempt automatic cleanup.
+1. Run diagnose_journal_tail(state_dir) read-only. Record total journal SHA-256, byte length, device/inode/owner/mode, JSONL prefix byte offset/count/hash, tail byte length/hash and schema/transition validation result.
+2. With typed confirmation PRESERVE_AND_ESCALATE, run preserve_journal_forensics(state_dir, evidence_dir, confirmation=...). It creates a byte-exact O_EXCL forensic copy plus a durable evidence manifest, verifies read-back and leaves the original unchanged.
+3. Independently inspect the durable plan/archive bundle, before-state snapshot, destination targets and deterministic swap names. Record file identities and hashes. Do not invoke Recovery against a torn journal.
+4. Require a second operator/reviewer to review the retained evidence. Keep all artifacts.
+5. The current repair_torn_journal_tail() API deliberately refuses truncation, even if an external_checkpoint argument is supplied, because no checkpoint verifier is implemented. Do not bypass it with shell truncate, sed, tail rewriting or JSONL reconstruction. Manual intervention is required.
 
-## 8. Evidence report template
+This procedure diagnoses and preserves; it does not repair or make Recovery runnable.
 
-Record one row for each matrix case:
+## 10. Evidence report
 
-- case ID and fault point;
-- exact source HEAD and test harness SHA;
-- VM image, kernel, architecture and filesystem/mount options;
-- operation ID and selected resource indices;
+For every case, record:
+
+- case ID, fault point and exact source HEAD;
+- VM image, hypervisor, guest kernel, architecture and filesystem/mount options;
+- operation ID and resource indices;
 - worker exit method and exit code;
-- whether a real guest hard reset occurred;
-- journal phase and per-resource last step before recovery;
-- pre/post target identity, bytes SHA-256 and mode/UID/GID;
-- pre/post swap identity and SHA-256;
-- snapshot/staging verification result;
+- whether a real guest hard reset happened;
+- journal phase and per-resource last step before Recovery;
+- before/after target and swap device/inode/type/link count/mode/UID/GID/size/SHA-256;
+- snapshot and staging verification results;
 - Recovery result and blockers;
-- whether any unknown/external object changed;
-- evidence directory and log digest;
-- PASS / FAIL / NOT RUN, reviewer and timestamp.
+- before/after synthetic tree digest;
+- any external object changed (must be none);
+- evidence path, log digest, reviewer and timestamp;
+- PASS / FAIL / NOT RUN for each case.
 
 Acceptance summary:
-- Supported crash matrix: NOT RUN
-- Adversarial filesystem matrix on VM: NOT RUN
+- Fixture short-write/fsync/abrupt-copy tests: covered by exact-head CI when passing.
+- Fixture staging-independent Recovery: covered by exact-head CI when passing.
+- VM supported crash matrix: NOT RUN
+- VM adversarial filesystem matrix: NOT RUN
 - Actual guest hard-reset subset: NOT RUN
-- Fresh-process restart recovery: fixture-tested in CI; VM test NOT RUN
-- Mid-copy SIGKILL / write interruption: NOT COVERED until a publication chunk-write failpoint is implemented
 - Overall disposable-VM acceptance: **NOT RUN**
 
-## 9. Safety closeout
+Any unexecuted or ambiguous case must be recorded NOT RUN / BLOCKED, never PASS.
 
-- Use only the disposable VM and its throwaway virtual disk.
-- Do not add a production destination root or use an actual service backup.
-- Do not wire Apply/Recovery into CLI, Management Menu, action registry or production workflow.
+## 11. Safety closeout
+
+- Only use the dedicated disposable VM and its throwaway virtual disk.
+- No actual service path, production backup, production credential, database, Docker volume, firewall or live service.
+- Do not connect Apply/Recovery to CLI, Management Menu, action registry or production workflow.
 - Do not enable Restore.
-- Do not delete snapshots, staging trees, swaps, journals or ambiguous files after tests; retain them until the report is reviewed.
-- No service, firewall, database, Docker volume or production disk mutation belongs in this acceptance.
+- Do not delete snapshots, staging trees, swaps, journals, forensic copies or ambiguous artifacts after testing.
+- Stop at the first unexpected mutation or path escape; preserve the VM disk for forensic review.
