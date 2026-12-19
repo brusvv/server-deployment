@@ -64,19 +64,43 @@ class AdmissionLeaseTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def _cleanup_process(self, process):
+        if process.poll() is None:
+            process.kill()
+        try:
+            process.communicate(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate(timeout=3)
+        finally:
+            for pipe in (process.stdout, process.stderr):
+                if pipe is not None and not pipe.closed:
+                    pipe.close()
+
     def child(self, mode, *args):
-        return subprocess.Popen(
+        process = subprocess.Popen(
             [sys.executable, "-c", CHILD, str(ROOT / "lib"), str(self.lock), mode, *map(str, args)],
             cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
+        self.addCleanup(self._cleanup_process, process)
+        return process
 
     def finish(self, process, timeout=5):
         try:
             stdout, stderr = process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             process.kill()
-            stdout, stderr = process.communicate()
+            try:
+                stdout, stderr = process.communicate(timeout=3)
+            except subprocess.TimeoutExpired:
+                self._cleanup_process(process)
+                self.fail("admission subprocess did not terminate after kill")
             self.fail(f"admission subprocess timed out; stdout={stdout!r}; stderr={stderr!r}")
+        finally:
+            if process.poll() is not None:
+                for pipe in (process.stdout, process.stderr):
+                    if pipe is not None and not pipe.closed:
+                        pipe.close()
         self.assertEqual(process.returncode, 0, f"stdout={stdout!r}; stderr={stderr!r}")
         return stdout
 
@@ -173,7 +197,8 @@ updated_at: null
             time.sleep(0.02)
         self.assertTrue(marker.exists(), "crash holder never acquired admission lease")
         crashed.kill()
-        crashed.wait(timeout=3)
+        stdout, stderr = crashed.communicate(timeout=3)
+        self.assertNotEqual(crashed.returncode, 0, f"crash process unexpectedly succeeded: {stdout!r} {stderr!r}")
         contender = self.child("hold", self.root / "after-crash", 0)
         self.finish(contender, timeout=3)
         self.assertTrue((self.root / "after-crash").exists())
