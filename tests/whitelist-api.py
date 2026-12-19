@@ -147,12 +147,22 @@ def preview_client_whitelist(expanded_list_path, **kwargs):
 
 def apply_client_whitelist(expanded_list_path, **kwargs):
     root = Path(expanded_list_path).parent
-    return assert_fixture_provenance(
-        root,
-        lambda overrides, provider: _api_apply_client_whitelist(
+    overrides, provider = source_fixture_paths(root)
+    if kwargs.get("confirmed") is not True:
+        # The API must reject before loading the artifact; still provide explicit
+        # fixture paths so even this early path cannot fall back to production.
+        return _api_apply_client_whitelist(
             expanded_list_path,
             overrides_path=overrides,
             provider_config_path=provider,
+            **kwargs,
+        )
+    return assert_fixture_provenance(
+        root,
+        lambda fixture_overrides, fixture_provider: _api_apply_client_whitelist(
+            expanded_list_path,
+            overrides_path=fixture_overrides,
+            provider_config_path=fixture_provider,
             **kwargs,
         ),
     )
