@@ -1242,10 +1242,16 @@ def preview_client_whitelist(
     selectors_file: str | Path = DEFAULT_SELECTORS_FILE,
     sidecar_file: str | Path = DEFAULT_SIDECAR_FILE,
     api_call_fn: Callable | None = None,
+    overrides_path: str | Path = __import__("routing.whitelist.dlc", fromlist=["DEFAULT_OPERATOR_OVERRIDES_FILE"]).DEFAULT_OPERATOR_OVERRIDES_FILE,
+    provider_config_path: str | Path = __import__("routing.whitelist.dlc", fromlist=["DEFAULT_PROVIDER_FILE"]).DEFAULT_PROVIDER_FILE,
 ) -> dict[str, Any]:
     """Read-only discovery and local render for all or selected formats."""
     requested_formats = _normalize_formats(formats)
-    data = load_generated_expansion(expanded_list_path)
+    data = load_generated_expansion(
+        expanded_list_path,
+        overrides_path=overrides_path,
+        provider_config_path=provider_config_path,
+    )
     panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
     selectors = load_template_selectors(selectors_file)
     discovered = discover_templates(
@@ -1276,6 +1282,8 @@ def apply_client_whitelist(
     backup_dir: str | Path = DEFAULT_BACKUP_DIR,
     api_call_fn: Callable | None = None,
     before_apply_check: Callable[[], None] | None = None,
+    overrides_path: str | Path = __import__("routing.whitelist.dlc", fromlist=["DEFAULT_OPERATOR_OVERRIDES_FILE"]).DEFAULT_OPERATOR_OVERRIDES_FILE,
+    provider_config_path: str | Path = __import__("routing.whitelist.dlc", fromlist=["DEFAULT_PROVIDER_FILE"]).DEFAULT_PROVIDER_FILE,
 ) -> dict[str, Any]:
     """Backup, PATCH, read back and compensate every attempted template."""
     if confirmed is not True:
@@ -1283,7 +1291,11 @@ def apply_client_whitelist(
             "apply requires explicit operator confirmation; preview is read-only"
         )
     requested_formats = _normalize_formats(formats)
-    data = load_generated_expansion(expanded_list_path)
+    data = load_generated_expansion(
+        expanded_list_path,
+        overrides_path=overrides_path,
+        provider_config_path=provider_config_path,
+    )
     panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
     selectors = load_template_selectors(selectors_file)
     discovered = discover_templates(
