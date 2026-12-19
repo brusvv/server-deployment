@@ -14,7 +14,7 @@ import hashlib
 import os
 import re
 import stat
-from typing import Any
+from typing import Any, Callable
 
 from backup_archive import MAX_SINGLE_FILE_BYTES
 
@@ -193,6 +193,8 @@ def _require_safe_parent(
         raise RestorePublicationError("pinned destination parent is not a directory")
     if parent_st.st_dev != expected_parent_identity.get("device"):
         raise RestorePublicationError("destination parent device differs from the immutable plan")
+    if parent_st.st_uid != os.geteuid():
+        raise RestorePublicationError("destination parent is not owned by the Restore effective user")
     if stat.S_IMODE(parent_st.st_mode) & 0o022:
         raise RestorePublicationError("destination parent is group/world-writable")
     if not _same_parent(parent_st, expected_parent_identity):
@@ -330,6 +332,7 @@ def prepare_destination_file(
     before_sha256: str,
     after_sha256: str,
     expected_size: int,
+    fault_hook: Callable[[str, int, int], None] | None = None,
 ) -> dict[str, Any]:
     """Copy verified staged bytes into a destination-local private swap file.
 
@@ -396,11 +399,19 @@ def prepare_destination_file(
             digest.update(chunk)
             view = memoryview(chunk)
             while view:
+                if fault_hook is not None:
+                    fault_hook("before_copy_write", offset, expected_size)
                 written = os.write(destination_fd, view)
                 if written <= 0:
                     raise RestorePublicationError("short write while preparing destination-local swap file")
                 view = view[written:]
+                if fault_hook is not None:
+                    fault_hook("after_copy_write", offset + (len(chunk) - len(view)), expected_size)
             offset += len(chunk)
+            if fault_hook is not None:
+                fault_hook("after_copy_chunk", offset, expected_size)
+        if fault_hook is not None:
+            fault_hook("after_copy_before_fsync", expected_size, expected_size)
         if digest.hexdigest() != after_sha256:
             raise RestorePublicationError("destination-local copy digest differs from the archive plan")
 
@@ -414,7 +425,11 @@ def prepare_destination_file(
                 f"cannot preserve existing destination owner/group: {exc}"
             ) from exc
         os.fchmod(destination_fd, before_identity["mode"])
+        if fault_hook is not None:
+            fault_hook("before_file_fsync", expected_size, expected_size)
         os.fsync(destination_fd)
+        if fault_hook is not None:
+            fault_hook("after_file_fsync", expected_size, expected_size)
 
         copied_st = os.fstat(destination_fd)
         if (
@@ -427,7 +442,11 @@ def prepare_destination_file(
             or _hash_fd(destination_fd, expected_size, "destination-local swap") != after_sha256
         ):
             raise RestorePublicationError("destination-local swap failed owner/mode/size/read-back verification")
+        if fault_hook is not None:
+            fault_hook("before_parent_fsync", expected_size, expected_size)
         os.fsync(parent_fd)
+        if fault_hook is not None:
+            fault_hook("after_parent_fsync", expected_size, expected_size)
         prepared_identity = _identity(copied_st)
 
         # Recheck both the pinned parent name and the original target after the

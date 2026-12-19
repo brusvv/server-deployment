@@ -37,6 +37,7 @@ from backup_restore_recovery import (
     _open_absolute_private_directory,
     _open_artifact_directory,
     inspect_restore_operation,
+    inspect_restore_recovery_evidence,
 )
 
 FaultHook = Callable[[str, int | None], None]
@@ -220,15 +221,18 @@ def _load_operation(
             started,
             operation_id,
         )
-        inspection = inspect_restore_operation(
-            state_dir,
-            operation_id,
-            archive_fd,
-            plan.get("roots", []),
-            plan,
-            revalidate_targets=revalidate_targets,
-            archive_is_durable_copy=True,
-        )
+        if revalidate_targets:
+            inspection = inspect_restore_operation(
+                state_dir,
+                operation_id,
+                archive_fd,
+                plan.get("roots", []),
+                plan,
+                revalidate_targets=True,
+                archive_is_durable_copy=True,
+            )
+        else:
+            inspection = inspect_restore_recovery_evidence(state_dir, operation_id, plan)
     except (
         RestoreInputsError,
         RestoreRecoveryInspectionError,
@@ -245,9 +249,15 @@ def _load_operation(
             pass
         raise RestoreExecutionError(f"durable Restore evidence verification failed: {exc}") from exc
 
-    if inspection.get("snapshot_verified") is not True or inspection.get("stage_verified") is not True:
+    if inspection.get("snapshot_verified") is not True:
         os.close(archive_fd)
-        raise RestoreExecutionError("Restore snapshot/staging evidence is incomplete or unverified")
+        raise RestoreExecutionError("Restore before-state snapshot evidence is incomplete or unverified")
+    if revalidate_targets and inspection.get("stage_verified") is not True:
+        os.close(archive_fd)
+        raise RestoreExecutionError("Restore staging evidence is incomplete or unverified")
+    if not revalidate_targets and inspection.get("rollback_only") is not True:
+        os.close(archive_fd)
+        raise RestoreExecutionError("Restore rollback-only evidence contract was not satisfied")
     try:
         refreshed = inspect_restore_operations(state_dir)
         final_state = refreshed.get(operation_id)
@@ -279,6 +289,11 @@ def _open_chain(
             if not stat.S_ISDIR(child_st.st_mode):
                 os.close(child_fd)
                 raise RestoreExecutionError("destination parent component is not a real directory")
+            if child_st.st_uid != os.geteuid() or stat.S_IMODE(child_st.st_mode) & 0o022:
+                os.close(child_fd)
+                raise RestoreExecutionError(
+                    "destination namespace component is not exclusively controlled by the Restore effective user"
+                )
             if expected_chain is not None:
                 if index >= len(expected_chain) or not _stable_identity(
                     _identity(child_st), expected_chain[index]
@@ -318,8 +333,13 @@ def _open_resource_parent(
     fs_root_path = plan["filesystem_root"]
     fs_root_fd = _open_absolute_directory(fs_root_path)
     try:
-        if not _stable_identity(_identity(os.fstat(fs_root_fd)), plan["filesystem_root_identity"]):
+        fs_root_st = os.fstat(fs_root_fd)
+        if not _stable_identity(_identity(fs_root_st), plan["filesystem_root_identity"]):
             raise RestoreExecutionError("filesystem_root identity differs from the immutable plan")
+        if fs_root_st.st_uid != os.geteuid() or stat.S_IMODE(fs_root_st.st_mode) & 0o022:
+            raise RestoreExecutionError(
+                "filesystem_root is not exclusively controlled by the Restore effective user"
+            )
         root_parts = spec["path"].strip("/").split("/")
         root_relative = "/".join(root_parts)
         before = resource["before"]
@@ -578,6 +598,19 @@ def _classify_resource(
     )
 
 
+def _publication_fault_adapter(
+    fault_hook: FaultHook | None,
+    resource_index: int,
+) -> Callable[[str, int, int], None] | None:
+    if fault_hook is None:
+        return None
+
+    def forward(point: str, offset: int, total: int) -> None:
+        _fault(fault_hook, f"publication_{point}", resource_index)
+
+    return forward
+
+
 def run_restore_apply(
     state_dir: str | os.PathLike[str],
     operation_id: str,
@@ -696,6 +729,7 @@ def run_restore_apply(
                     before_sha256=resource["before"]["content_sha256"],
                     after_sha256=resource["expected_sha256"],
                     expected_size=resource["expected_size"],
+                    fault_hook=_publication_fault_adapter(fault_hook, index),
                 )
                 _fault(fault_hook, "after_swap_created_before_ready", index)
                 _append_resource(
@@ -1168,6 +1202,8 @@ def recover_restore_operation(
             "apply_ready": False,
             "snapshot_retained": True,
             "staging_retained": True,
+            "staging_verified": False,
+            "staging_used_for_rollback": False,
         }
     except Exception as exc:
         if started is not None:

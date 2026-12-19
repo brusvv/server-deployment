@@ -447,6 +447,79 @@ def main() -> None:
         finally:
             close_fixture(race)
 
+        # A short positive write is legal: the copy loop must finish the
+        # remaining bytes and verify the completed destination-local swap.
+        short_write = fixture(base, "d" * 32)
+        try:
+            real_write = os.write
+            write_calls = 0
+
+            def short_then_complete(fd: int, data) -> int:
+                nonlocal write_calls
+                write_calls += 1
+                if write_calls == 1:
+                    return real_write(fd, bytes(data[:max(1, len(data) // 2)]))
+                return real_write(fd, data)
+
+            with mock.patch.object(publication.os, "write", side_effect=short_then_complete):
+                short_prepared = prepare(short_write)
+            assert short_prepared["classification"] == "prepared"
+            assert read_at(short_write["parent_fd"], short_write["temporary_name"]) == short_write["after_payload"]
+        finally:
+            close_fixture(short_write)
+
+        # A zero write and a file-fsync failure leave both target and swap
+        # evidence intact; neither is treated as a prepared publication.
+        zero_write = fixture(base, "e" * 32)
+        try:
+            with mock.patch.object(publication.os, "write", return_value=0):
+                try:
+                    prepare(zero_write)
+                except publication.RestorePublicationError as exc:
+                    assert "short write" in str(exc)
+                else:
+                    raise AssertionError("zero-length destination write unexpectedly succeeded")
+            assert read_at(zero_write["parent_fd"], zero_write["target_name"]) == zero_write["before_payload"]
+            assert (zero_write["destination"] / zero_write["temporary_name"]).exists()
+        finally:
+            close_fixture(zero_write)
+
+        fsync_failure = fixture(base, "f" * 32)
+        try:
+            real_fsync = os.fsync
+
+            def fail_regular_file_fsync(fd: int) -> None:
+                if stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise OSError("injected destination swap fsync failure")
+                real_fsync(fd)
+
+            with mock.patch.object(publication.os, "fsync", side_effect=fail_regular_file_fsync):
+                try:
+                    prepare(fsync_failure)
+                except OSError as exc:
+                    assert "fsync" in str(exc)
+                else:
+                    raise AssertionError("destination file fsync failure was not observed")
+            assert read_at(fsync_failure["parent_fd"], fsync_failure["target_name"]) == fsync_failure["before_payload"]
+            assert read_at(fsync_failure["parent_fd"], fsync_failure["temporary_name"]) == fsync_failure["after_payload"]
+        finally:
+            close_fixture(fsync_failure)
+
+        # DAC guard narrows publication to the effective user's protected
+        # namespace; group/world-writable destination parents are refused.
+        unsafe_namespace = fixture(base, "a" * 32)
+        try:
+            os.chmod(unsafe_namespace["destination"], 0o770)
+            try:
+                prepare(unsafe_namespace)
+            except publication.RestorePublicationError as exc:
+                assert "group/world-writable" in str(exc) or "immutable identity" in str(exc)
+            else:
+                raise AssertionError("group-writable destination namespace was accepted")
+            assert read_at(unsafe_namespace["parent_fd"], unsafe_namespace["target_name"]) == unsafe_namespace["before_payload"]
+        finally:
+            close_fixture(unsafe_namespace)
+
     print("Descriptor-relative Restore publication/rollback filesystem tests passed.")
 
 

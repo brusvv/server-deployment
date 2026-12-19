@@ -675,6 +675,131 @@ def inspect_restore_operation(
                     pass
 
 
+def inspect_restore_recovery_evidence(
+    state_dir: str | os.PathLike[str],
+    operation_id: str,
+    plan: dict[str, Any],
+) -> dict[str, Any]:
+    """Verify durable archive/plan and before-state snapshot without staging.
+
+    This is a rollback-only evidence path. It never opens or trusts staged
+    replacement bytes. The executor must independently classify destination
+    and swap identities before every rollback mutation.
+    """
+    if not isinstance(operation_id, str) or not OPERATION_ID_RE.fullmatch(operation_id):
+        raise RestoreRecoveryInspectionError("invalid Restore operation_id")
+    if not isinstance(plan, dict) or plan.get("operation_id") != operation_id:
+        raise RestoreRecoveryInspectionError("rollback-only plan does not match operation_id")
+    try:
+        states = inspect_restore_operations(state_dir)
+    except (JournalError, OSError) as exc:
+        raise RestoreRecoveryInspectionError(f"cannot read Restore operation journal: {exc}") from exc
+    state = states.get(operation_id)
+    if state is None or state.get("terminal"):
+        raise RestoreRecoveryInspectionError("Restore operation is absent or already terminal")
+    events = state.get("events", [])
+    started = events[0] if events and events[0].get("event") == "restore_started" else None
+    if started is None:
+        raise RestoreRecoveryInspectionError("Restore operation has no restore_started record")
+    snapshot_event = next((e for e in events if e.get("event") == "restore_snapshot"), None)
+    if snapshot_event is None:
+        raise RestoreRecoveryInspectionError("verified before-state snapshot event is missing")
+
+    unsigned = {key: value for key, value in plan.items() if key != "plan_sha256"}
+    if (
+        plan.get("apply_ready") is not False
+        or not isinstance(plan.get("plan_sha256"), str)
+        or _sha256(_canonical_json(unsigned)) != plan.get("plan_sha256")
+        or plan.get("plan_sha256") != started.get("plan_digest")
+        or plan.get("archive", {}).get("sha256") != started.get("archive_sha256")
+        or plan.get("manifest_sha256") != started.get("member_manifest_sha256")
+        or started.get("root_identities_sha256")
+            != _sha256(_canonical_json(plan.get("root_identities")))
+    ):
+        raise RestoreRecoveryInspectionError("durable plan/archive identity differs from restore_started")
+
+    verified_archive_fd: int | None = None
+    snapshot_parent_fd: int | None = None
+    snapshot_fd: int | None = None
+    try:
+        verified_archive_fd, durable_plan = open_verified_restore_inputs(
+            started["snapshot_parent_path"],
+            started["snapshot_parent_identity"],
+            started,
+            operation_id,
+        )
+        if durable_plan != plan:
+            raise RestoreRecoveryInspectionError("caller plan differs from the verified durable plan")
+        if state.get("phase") not in ("APPLYING", "RECOVERY_REQUIRED"):
+            raise RestoreRecoveryInspectionError("rollback-only evidence requires APPLYING or RECOVERY_REQUIRED")
+        snapshot_parent_fd = _open_absolute_private_directory(
+            started["snapshot_parent_path"],
+            _validate_identity(started["snapshot_parent_identity"], "snapshot parent"),
+            "snapshot parent",
+        )
+        snapshot_identity = _validate_identity(
+            snapshot_event.get("snapshot_root_identity"), "snapshot operation root"
+        )
+        snapshot_fd = _open_artifact_directory(
+            snapshot_parent_fd,
+            started["snapshot_name"],
+            snapshot_identity,
+            "snapshot",
+        )
+        snapshot_result = _verify_snapshot(snapshot_fd, snapshot_event, plan)
+        final_fd = _open_artifact_directory(
+            snapshot_parent_fd,
+            started["snapshot_name"],
+            snapshot_identity,
+            "snapshot",
+        )
+        try:
+            final_snapshot = _verify_snapshot(final_fd, snapshot_event, plan)
+            if (
+                final_snapshot.get("snapshot_sha256") != snapshot_result.get("snapshot_sha256")
+                or final_snapshot.get("manifest_file_sha256") != snapshot_result.get("manifest_file_sha256")
+                or final_snapshot.get("total_file_bytes") != snapshot_result.get("total_file_bytes")
+            ):
+                raise RestoreRecoveryInspectionError("snapshot changed during rollback evidence verification")
+        finally:
+            os.close(final_fd)
+
+        _recheck_parent_path(
+            started["snapshot_parent_path"],
+            started["snapshot_parent_identity"],
+            snapshot_parent_fd,
+            "snapshot parent",
+        )
+        final_states = inspect_restore_operations(state_dir)
+        final_state = final_states.get(operation_id)
+        if final_state is None or final_state.get("events") != events:
+            raise RestoreRecoveryInspectionError("Restore journal changed during rollback evidence verification")
+        return {
+            "operation_id": operation_id,
+            "phase": state.get("phase"),
+            "snapshot": snapshot_result,
+            "snapshot_verified": True,
+            "stage_checked": False,
+            "stage_verified": None,
+            "staging_trusted": False,
+            "rollback_only": True,
+            "apply_ready": False,
+        }
+    except RestoreRecoveryInspectionError:
+        raise
+    except (OSError, KeyError, TypeError, ValueError, RestoreInputsError, JournalError) as exc:
+        raise RestoreRecoveryInspectionError(
+            f"rollback-only durable evidence verification failed: {exc}"
+        ) from exc
+    finally:
+        for fd in (snapshot_fd, snapshot_parent_fd, verified_archive_fd):
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+
+
 def rediscover_restore_operation(
     state_dir: str | os.PathLike[str],
     operation_id: str,

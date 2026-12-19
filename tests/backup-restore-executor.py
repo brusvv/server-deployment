@@ -16,6 +16,14 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 import backup_restore_executor as executor
 import backup_restore_publication as publication
+from backup_journal_repair import (
+    JournalTailRepairError,
+    PRESERVE_CONFIRMATION,
+    REPAIR_CONFIRMATION,
+    diagnose_journal_tail,
+    preserve_journal_forensics,
+    repair_torn_journal_tail,
+)
 from backup_operation_journal import inspect_restore_operations
 
 
@@ -584,8 +592,10 @@ def main() -> None:
         finally:
             close(mixed_conflict)
 
-        # A damaged staging input blocks restart recovery before any destination
-        # rollback. Restoring the verified staged bytes permits a later retry.
+        # Staging corruption after a partial Apply must not block rollback.
+        # Recovery uses only durable archive/plan + verified before snapshot +
+        # an independently classified destination/swap pair; it never opens
+        # or trusts the damaged staging file.
         stage_tamper = fixture_module.fixture(base / "stage-tamper", "7" * 32)
         try:
             first = file_indexes(stage_tamper["plan"])[0]
@@ -598,24 +608,177 @@ def main() -> None:
                 / "opt" / "app" / "settings.yml"
             )
             staged.write_bytes(b"tampered-stage\n")
-            target_after_apply = stage_tamper["settings"].read_bytes()
-            try:
-                executor.recover_restore_operation(
-                    stage_tamper["state"], stage_tamper["operation_id"], confirmed=True
-                )
-            except executor.RestoreExecutionError as exc:
-                assert "staging" in str(exc) or "evidence" in str(exc)
-            else:
-                raise AssertionError("Recovery accepted tampered staging evidence")
-            assert stage_tamper["settings"].read_bytes() == target_after_apply
-            staged.write_bytes(b"restored-application-settings\n")
             recovered = executor.recover_restore_operation(
                 stage_tamper["state"], stage_tamper["operation_id"], confirmed=True
             )
             assert recovered["phase"] == "ROLLED_BACK", recovered
+            assert recovered["staging_verified"] is False
+            assert recovered["staging_used_for_rollback"] is False
             assert_before_state(stage_tamper)
+            assert staged.read_bytes() == b"tampered-stage\n"
         finally:
             close(stage_tamper)
+
+        # Damaged staging before Apply still blocks the operation and leaves
+        # PREPARED plus every target unchanged.
+        stage_corrupt_before = fixture_module.fixture(base / "stage-corrupt-before", "6" * 32)
+        try:
+            staged = (
+                stage_corrupt_before["staging_parent"] / (".sd-restore-" + stage_corrupt_before["operation_id"])
+                / "opt" / "app" / "settings.yml"
+            )
+            staged.write_bytes(b"corrupted-before-apply\n")
+            try:
+                executor.run_restore_apply(
+                    stage_corrupt_before["state"],
+                    stage_corrupt_before["operation_id"], confirmed=True
+                )
+            except executor.RestoreExecutionError as exc:
+                assert "staging" in str(exc) or "evidence" in str(exc)
+            else:
+                raise AssertionError("Apply accepted corrupted staging")
+            assert journal_state(stage_corrupt_before)["phase"] == "PREPARED"
+            assert_before_state(stage_corrupt_before)
+        finally:
+            close(stage_corrupt_before)
+
+        # Multi-resource rollback with one externally changed resource and
+        # damaged staging: only the independently proven resource is reverted.
+        stage_corrupt_mixed = fixture_module.fixture(base / "stage-corrupt-mixed", "7" * 32)
+        try:
+            indexes = file_indexes(stage_corrupt_mixed["plan"])
+            applied_count = 0
+
+            def crash_after_second_result(point: str, index: int | None) -> None:
+                nonlocal applied_count
+                if point == "after_applied":
+                    applied_count += 1
+                    if applied_count == 2:
+                        raise InjectedCrash("leave multiple resources applied")
+
+            expect_crash(lambda: executor.run_restore_apply(
+                stage_corrupt_mixed["state"], stage_corrupt_mixed["operation_id"],
+                confirmed=True, fault_hook=crash_after_second_result,
+            ))
+            staged = (
+                stage_corrupt_mixed["staging_parent"] / (".sd-restore-" + stage_corrupt_mixed["operation_id"])
+                / "opt" / "app" / "settings.yml"
+            )
+            staged.write_bytes(b"corrupted multi-resource stage\n")
+            external_payload = b"operator-owned external change\n"
+            stage_corrupt_mixed["settings"].write_bytes(external_payload)
+            result = executor.recover_restore_operation(
+                stage_corrupt_mixed["state"], stage_corrupt_mixed["operation_id"], confirmed=True
+            )
+            assert result["phase"] == "RECOVERY_REQUIRED", result
+            assert stage_corrupt_mixed["settings"].read_bytes() == external_payload
+            assert stage_corrupt_mixed["proxy"].read_bytes() == b"frontend current\n"
+            assert staged.read_bytes() == b"corrupted multi-resource stage\n"
+            assert result["blockers"]
+        finally:
+            close(stage_corrupt_mixed)
+
+        # All files in a partially applied multi-resource transaction can be
+        # rolled back without touching a damaged stage when snapshot and each
+        # exchange pair remain independently provable.
+        stage_corrupt_full = fixture_module.fixture(base / "stage-corrupt-full", "8" * 32)
+        try:
+            indexes = file_indexes(stage_corrupt_full["plan"])
+            applied_count = 0
+
+            def crash_after_second_result_full(point: str, index: int | None) -> None:
+                nonlocal applied_count
+                if point == "after_applied":
+                    applied_count += 1
+                    if applied_count == 2:
+                        raise InjectedCrash("leave both resources applied")
+
+            expect_crash(lambda: executor.run_restore_apply(
+                stage_corrupt_full["state"], stage_corrupt_full["operation_id"],
+                confirmed=True, fault_hook=crash_after_second_result_full,
+            ))
+            staged = (
+                stage_corrupt_full["staging_parent"] / (".sd-restore-" + stage_corrupt_full["operation_id"])
+                / "opt" / "app" / "settings.yml"
+            )
+            staged.write_bytes(b"untrusted staged bytes\n")
+            result = executor.recover_restore_operation(
+                stage_corrupt_full["state"], stage_corrupt_full["operation_id"], confirmed=True
+            )
+            assert result["phase"] == "ROLLED_BACK", result
+            assert_before_state(stage_corrupt_full)
+            assert staged.read_bytes() == b"untrusted staged bytes\n"
+        finally:
+            close(stage_corrupt_full)
+
+        # A real subprocess exit after a deterministic partial chunk write
+        # preserves the before target and unknown partial swap; Recovery fails closed.
+        abrupt_copy = fixture_module.fixture(base / "abrupt-copy", "9" * 32)
+        try:
+            first = file_indexes(abrupt_copy["plan"])[0]
+            state_path = str(abrupt_copy["state"])
+            operation_id = abrupt_copy["operation_id"]
+            close(abrupt_copy)
+            code = (
+                "import os,sys; import backup_restore_publication as p; "
+                "import backup_restore_executor as e; p.CHUNK_SIZE=8; "
+                "def_hook = None\n"
+                "def hook(point,index):\n"
+                "    if point == 'publication_after_copy_chunk': os._exit(73)\n"
+                "e.run_restore_apply(sys.argv[1],sys.argv[2],confirmed=True,fault_hook=hook)"
+            )
+            env = os.environ.copy()
+            env["PYTHONPATH"] = str(ROOT / "lib") + os.pathsep + env.get("PYTHONPATH", "")
+            child = subprocess.run(
+                [sys.executable, "-c", code, state_path, operation_id],
+                cwd=ROOT, env=env, capture_output=True, text=True, check=False, timeout=60,
+            )
+            assert child.returncode == 73, (child.returncode, child.stdout, child.stderr)
+            swap = abrupt_copy["settings"].parent / publication.resource_temp_name(operation_id, first)
+            assert swap.exists() and swap.stat().st_size == 8
+            partial_bytes = swap.read_bytes()
+            assert abrupt_copy["settings"].read_bytes() == b"current-application-settings\n"
+            result = executor.recover_restore_operation(
+                abrupt_copy["state"], operation_id, confirmed=True
+            )
+            assert result["phase"] == "RECOVERY_REQUIRED", result
+            assert swap.read_bytes() == partial_bytes
+            assert abrupt_copy["settings"].read_bytes() == b"current-application-settings\n"
+        finally:
+            close(abrupt_copy)
+
+        # A real subprocess exit after complete swap durability but before
+        # apply_ready proves the intent->swap->ready crash window.
+        abrupt_ready = fixture_module.fixture(base / "abrupt-ready", "a" * 32)
+        try:
+            first = file_indexes(abrupt_ready["plan"])[0]
+            state_path = str(abrupt_ready["state"])
+            operation_id = abrupt_ready["operation_id"]
+            close(abrupt_ready)
+            code = (
+                "import os,sys; import backup_restore_executor as e\n"
+                "def hook(point,index):\n"
+                "    if point == 'after_swap_created_before_ready': os._exit(74)\n"
+                "e.run_restore_apply(sys.argv[1],sys.argv[2],confirmed=True,fault_hook=hook)"
+            )
+            env = os.environ.copy()
+            env["PYTHONPATH"] = str(ROOT / "lib") + os.pathsep + env.get("PYTHONPATH", "")
+            child = subprocess.run(
+                [sys.executable, "-c", code, state_path, operation_id],
+                cwd=ROOT, env=env, capture_output=True, text=True, check=False, timeout=60,
+            )
+            assert child.returncode == 74, (child.returncode, child.stdout, child.stderr)
+            swap = abrupt_ready["settings"].parent / publication.resource_temp_name(operation_id, first)
+            assert swap.exists()
+            assert swap.read_bytes() == b"restored-application-settings\n"
+            result = executor.recover_restore_operation(
+                abrupt_ready["state"], operation_id, confirmed=True
+            )
+            assert result["phase"] == "ROLLED_BACK", result
+            assert_before_state(abrupt_ready)
+            assert swap.exists(), "verified after-state swap evidence must remain retained"
+        finally:
+            close(abrupt_ready)
 
         # An operation-specific swap-name collision is never overwritten by
         # Apply, even when the file contains the exact marker bytes of an actor.
@@ -743,6 +906,63 @@ def main() -> None:
             assert not absent["settings"].exists()
         finally:
             close(absent)
+
+        # Torn JSONL diagnosis is read-only and records an exact valid-prefix
+        # boundary. Forensic preservation copies exact bytes without truncation.
+        journal_state_dir = base / "journal-tail-state"
+        evidence_dir = base / "journal-tail-evidence"
+        journal_state_dir.mkdir(mode=0o700)
+        evidence_dir.mkdir(mode=0o700)
+        os.chmod(journal_state_dir, 0o700)
+        os.chmod(evidence_dir, 0o700)
+        journal_path = journal_state_dir / "backup-operations.jsonl"
+        complete_prefix = (
+            json.dumps({"event": "backup_started", "operation_id": "f" * 32}, sort_keys=True) + "\n"
+        ).encode()
+        torn_tail = b'{"event":"restore_resource","step":"applied","resource_index":'
+        original_bytes = complete_prefix + torn_tail
+        fd = os.open(journal_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            os.write(fd, original_bytes)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        diagnosis = diagnose_journal_tail(journal_state_dir)
+        assert diagnosis["tail_status"] == "unterminated_trailing_record", diagnosis
+        assert diagnosis["valid_prefix_bytes"] == len(complete_prefix)
+        assert diagnosis["valid_prefix_sha256"] == __import__("hashlib").sha256(complete_prefix).hexdigest()
+        assert diagnosis["safe_to_truncate"] is False
+        assert journal_path.read_bytes() == original_bytes
+
+        try:
+            preserve_journal_forensics(
+                journal_state_dir, evidence_dir, confirmation="WRONG"
+            )
+        except JournalTailRepairError:
+            pass
+        else:
+            raise AssertionError("forensic copy proceeded without typed confirmation")
+        preserved = preserve_journal_forensics(
+            journal_state_dir, evidence_dir, confirmation=PRESERVE_CONFIRMATION
+        )
+        forensic_path = evidence_dir / preserved["forensic_name"]
+        assert forensic_path.read_bytes() == original_bytes
+        assert preserved["source_sha256"] == preserved["forensic_sha256"]
+        assert preserved["repair_performed"] is False
+        assert journal_path.read_bytes() == original_bytes
+
+        try:
+            repair_torn_journal_tail(
+                journal_state_dir,
+                confirmation=REPAIR_CONFIRMATION,
+                forensic_sha256=preserved["forensic_sha256"],
+            )
+        except JournalTailRepairError as exc:
+            assert "authenticated external append checkpoint" in str(exc)
+        else:
+            raise AssertionError("journal tail repair truncated bytes without an authenticated checkpoint")
+        assert journal_path.read_bytes() == original_bytes
+        assert forensic_path.read_bytes() == original_bytes
 
     print("Journal-driven Restore Apply / Recovery / Rollback fault tests passed.")
 
