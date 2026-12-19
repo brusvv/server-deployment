@@ -531,3 +531,26 @@ Exact-head workflow status at this query:
 - Shell PR `50440129558`: Fast/static `155634166229` and Integration/filesystem `155634166396` were still in progress.
 
 The PR description was updated to refer to `bb903bc...` and current live compare. PR #36 remains OPEN / Draft / unmerged; base unchanged. Live compare is `217 ahead / 0 behind`, merge-base `0ab33db...`. All three implementation blockers remain NOT IMPLEMENTED; all nine joint acceptance tests remain BLOCKED / NOT RUN because PR #35 is still not integrated. No code or test files changed.
+
+
+## 16. Live verification after PR description correction — 2026-12-19
+
+- Current PR #36 HEAD: `4b799a3486602be31f5363d5db7a7d31854a36c5`.
+- Integration HEAD / merge-base: `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
+- Live compare: **218 ahead / 0 behind**.
+- The PR description has been refreshed to remove the obsolete `a3d00779` reference and the stale manifest failure report. It now states the three open blockers, nine blocked joint tests, current branch refs, shared blobs and exact CI caveats.
+- PR #36 remains OPEN / Draft / unmerged, base unchanged. Review threads: 0; review submissions: 0.
+
+### Exact-head CI status `4b799a34...`
+- Candidate Push `50440198426`, job `155634373733`: SUCCESS.
+- Candidate PR `50440202219`, job `155634385804`: SUCCESS.
+- Shell Push `50440198419`: workflow pending; no job result returned at last query.
+- Shell PR `50440202238`: Fast/static `155634611255` queued; Integration/filesystem `155634611442` queued.
+
+Previous documentation-only HEAD `bb903bc...`:
+- Candidate Push `50440124478` / job `155634129547`: SUCCESS.
+- Candidate PR `50440129574` / job `155634147671`: SUCCESS.
+- Shell PR `50440129558`: Fast/static `155634166229` and Integration/filesystem `155634166396` SUCCESS.
+- Shell Push `50440124509`: Fast/static `155634182347` SUCCESS; Integration/filesystem `155634182473` was still running at last query.
+
+The three code blockers remain NOT IMPLEMENTED and all nine joint tests remain BLOCKED / NOT RUN because PR #35 remains unmerged. Shared source/test/CI files and manifest were not changed.
