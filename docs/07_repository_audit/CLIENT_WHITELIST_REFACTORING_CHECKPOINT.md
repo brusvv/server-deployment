@@ -337,7 +337,7 @@ This append-only refresh records a new live check of the branch tips, PR review 
 | Checkpoint blob before this refresh | `b9aa287cd13bb1f6bf756cd25e8f2e32f8ea18ed` |
 
 Live compare results:
-- WL branch versus the source/test baseline: 2 commits ahead, 0 behind. The only changed path is this checkpoint document. The two commits are documentation-only; the Client Whitelist source and test blobs remain unchanged.
+- WL branch versus the source/test baseline: 3 commits ahead, 0 behind (two prior documentation commits plus the 2026-12-19 live-reference refresh commit). The only changed path is this checkpoint document. The two commits are documentation-only; the Client Whitelist source and test blobs remain unchanged.
 - Ownership branch versus the earlier supplied `b9daa220...` ref: 1 commit ahead, 0 behind. The only changed paths are three documentation files; `lib/routing/source_auto_update.py` and `tests/source-provider.py` remain byte-identical to their audited Ownership blobs.
 - Integration branch resolves exactly to `0ab33db0...`.
 
@@ -348,7 +348,7 @@ The current shared-file identities remain those recorded in Section 10.1:
 ### 11.2 PR and review state
 
 - PR #35 is OPEN and not a draft. It is not merged. Its current branch tip is `e1c76d3...`.
-- PR #36 is OPEN and remains Draft. It is not merged. Its current branch tip before this documentation refresh is `e5330d6...`.
+- PR #36 is OPEN and remains Draft. It is not merged. Its current branch tip at the 2026-12-19 live check is `2c18f0e3afb7068fbff8aeaea0fdc3b54e6990d5`.
 - PR #35 has 3 inline review threads: all 3 are RESOLVED, including 1 outdated thread; 0 unresolved. The 5 recorded review submissions are COMMENTED; no APPROVED review submission is present.
 - PR #36 has 0 inline review threads and 0 review submissions.
 - These review counts are a snapshot. Re-check them after the Ownership synchronization merge; a resolved thread set does not substitute for an approval of the synchronized HEAD.
@@ -356,7 +356,7 @@ The current shared-file identities remain those recorded in Section 10.1:
 ### 11.3 Branch divergence and merge sequence
 
 - Ownership versus current Integration: 113 commits ahead / 4 behind; merge-base `0d428205b37b871e3d1f9123e79a1e9f105a2596`.
-- WL versus current Integration: 213 commits ahead / 0 behind; merge-base `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
+- WL versus current Integration: 214 commits ahead / 0 behind; merge-base `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
 
 The required order is unchanged:
 1. Merge current Integration into the Ownership branch using an ordinary merge (never rebase or force-push); resolve conflicts semantically.
@@ -376,10 +376,94 @@ WL branch tip `e5330d65...` was green on all four workflow runs:
 
 Ownership branch tip `e1c76d3971e952237676d6980b893cc24f9267d9` was green on its standalone Push run `50310522751` (Fast/static `155187333205`; Integration/filesystem `155187332390`) and PR run `50310531789` (Fast/static `155187360475`; Integration/filesystem `155187361138`).
 
-These are separate-branch results, not joint acceptance evidence. The checkpoint-only commit created by this 2026-12-19 refresh must itself receive fresh Push and PR shell CI; the six WL results above apply to the immediately preceding WL branch tip, not to the new commit.
+These are separate-branch results, not joint acceptance evidence. The checkpoint-only commit created by this 2026-12-19 refresh has exact-head CI evidence recorded in Section 12.4.
 
 ### 11.5 Compatibility disposition
 
 No change to the Section 10 compatibility assessment: WL candidate/provenance/Panel binding and Ownership lifecycle are independently implemented, but they are NOT integrated. The scheduled-gate timing/lock lifetime, common lock graph, nested same-flock recovery, and full sealed-bundle revalidation findings remain open. No joint tests have been executed on a single merged HEAD.
 
 This refresh changed only this checkpoint document. It did not modify shared source or test files, Ownership lifecycle code, test manifests, PR bases, branch history, production Panel/VPS state or deployment state. No PR was merged, no rebase or force-push was performed.
+
+
+## 12. Ownership integration blocker remediation gate — 2026-12-19
+
+### 12.1 Live refs, comparison and shared-file boundary
+
+| Ref | Exact value |
+|---|---|
+| WL branch HEAD at task start | `2c18f0e3afb7068fbff8aeaea0fdc3b54e6990d5` |
+| WL code/test baseline | `219fd0831afbeaf77cd25fc7e03a406a8db0f567` |
+| Ownership PR #35 HEAD | `e1c76d3971e952237676d6980b893cc24f9267d9` |
+| Integration HEAD | `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36` |
+| WL branch current merge-base with Integration | `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36` |
+| Ownership branch merge-base with Integration | `0d428205b37b871e3d1f9123e79a1e9f105a2596` |
+
+Live compare: WL is 214 commits ahead / 0 behind Integration. The prior 213-ahead value is superseded. Ownership is 113 ahead / 4 behind Integration. PR #35 remains OPEN/unmerged and PR #36 remains OPEN/Draft/unmerged. The WL branch is already synchronized to current Integration; the Ownership PR is not. Therefore the required post-Ownership Integration SHA does not yet exist.
+
+Shared blob SHAs (unchanged; no shared file edited in this task):
+- `lib/routing/source_auto_update.py`: WL `93bda632c6fead7ca5971e81570e8d62e8d623de`; Ownership `8a73d069859f4dd256f4b723c39f09bcc1b5cb3e`; Integration `4b33937f864228690386a31afebf3da414661c1b`.
+- `tests/source-provider.py`: WL `1d96793ad52bc0d94ef76127a988bfad06dd52b5`; Ownership `a1c8b863d51cde828cf24f3cb36406e95daa7da7`; Integration `f2295eddc245fd6996f894cbba425dbe197620e7`.
+
+The WL branch differs from code/test baseline `219fd083...` only in this checkpoint document (documentation-only commits). The Ownership ref `e1c76d3...` differs from the earlier `b9daa220...` only in documentation; its two shared-file blob identities are unchanged.
+
+### 12.2 Implementation status — blockers are not fixed
+
+The three compatibility blockers remain **BLOCKED / NOT IMPLEMENTED** because the required Ownership integration baseline is unavailable and the task explicitly prohibits editing shared implementation files before PR #35 is merged into Integration.
+
+A. Scheduled admission and lease lifetime — NOT IMPLEMENTED. Required future design: take one documented updater admission lease before reading enabled/config; after waiting, re-read config and verify Ownership; distinguish already-admitted work from queued invocations; ensure disable/recovery/adoption cannot mutate Ownership evidence during the admitted transaction. Gate before download, candidate generation/publication, promotion, Panel and any automatic recovery mutation. No source-level claim of correctness is made yet.
+
+B. Nested same-flock recovery — NOT IMPLEMENTED. The WL recovery path must not hold the Lifecycle flock and call a dispatcher which reacquires it. The future solution must provide explicit, auditable lock ownership (e.g. internal already-locked lifecycle execution reachable only with a validated lease token) or an explicit release/revalidate boundary. Keep Lifecycle serialization and all CAS checks. Never replace the real lock with `nullcontext()`. Bounded subprocess coverage is required.
+
+C. Sealed bundle retry validation — NOT IMPLEMENTED. Before another Panel call, recovery must re-read the original backup `candidate-manifest.json`, recompute canonical `bundle_sha256`, compare journal identity, validate every payload against `promoted_sha256` and active targets, and verify exact artifact, sidecar and original Panel plan binding. A different rebuilt candidate must not be passed off as the same retry.
+
+No competing implementation of either shared file was created. Common CI runners and `tests/test-manifest.json` were not changed.
+
+### 12.3 Nine joint tests — current PASS/FAIL status
+
+All nine are **NOT RUN / BLOCKED**, not PASS. They may only be implemented and executed after PR #35 has been accepted into Integration and the new Integration SHA has been merged into this WL branch.
+
+| # | Acceptance test | Status |
+|---|---|---|
+| 1 | Missing ledger/units, PLANNED, RECOVERY_REQUIRED, inactive timer and drift block scheduled work before source/Panel mutation | BLOCKED — NOT RUN |
+| 2 | Queued invocation cannot use stale `enabled=True` after timer Disable | BLOCKED — NOT RUN |
+| 3 | Disable and scheduled update serialize without an unverified state transition | BLOCKED — NOT RUN |
+| 4 | Ownership verification/recovery and scheduled update cannot observe/create a half-transition | BLOCKED — NOT RUN |
+| 5 | Combined lock order is deterministic; reverse-entry probes do not deadlock | BLOCKED — NOT RUN |
+| 6 | Real recovery call paths (`run_update`, `approve_pending`, `rollback_latest`) do not reacquire held flock; subprocess timeout | BLOCKED — NOT RUN |
+| 7 | Ambiguous/lost Panel response remains `PANEL_RECOVERY_REQUIRED`, never COMMITTED | BLOCKED — NOT RUN |
+| 8 | Retry validates and reuses the same sealed bundle, artifact, sidecar and Panel binding | BLOCKED — NOT RUN |
+| 9 | Scheduled recovery cannot bypass ACTIVE gate; manual TTY path remains separate | BLOCKED — NOT RUN |
+
+Standalone WL and Ownership suites do not count as joint tests. The nine-test acceptance gate remains closed.
+
+### 12.4 Exact-head CI — WL HEAD `2c18f0e3...`
+
+All six jobs have now completed SUCCESS on exact HEAD `2c18f0e3afb7068fbff8aeaea0fdc3b54e6990d5`:
+
+| Event/workflow | Run ID | Job ID | Result |
+|---|---:|---:|---|
+| Push shell / Fast-static | `50432340282` | `155608657892` | SUCCESS |
+| Push shell / Integration-filesystem | `50432340282` | `155608657463` | SUCCESS |
+| Push candidate | `50432340312` | `155608657418` | SUCCESS |
+| PR candidate | `50432346026` | `155608675433` | SUCCESS |
+| PR shell / Integration-filesystem | `50432346169` | `155608675851` | SUCCESS |
+| PR shell / Fast-static | `50432346169` | `155608676096` | SUCCESS |
+
+This confirms the current WL baseline and documentation state. It is not cross-subsystem acceptance evidence: no Ownership code has been merged into this HEAD and none of the nine joint tests ran.
+
+### 12.5 Review state and PR metadata
+
+- PR #36: OPEN, Draft, unmerged; head `2c18f0e3...`; base remains `feature/mtproxyl-haproxy-nginx-inspector` at `0ab33db...`. There are 0 inline threads and 0 review submissions.
+- PR #35: OPEN, Ready for review, unmerged; head `e1c76d3...`; base recorded as `feature/mtproxyl-haproxy-nginx-inspector` at `762ad4e...`. Its branch is still 4 commits behind current Integration.
+- The current PR #36 description is stale and must be replaced with current source/test baseline and exact-head CI evidence. Its update is a metadata-only operation and does not change the PR base or Draft state.
+
+### 12.6 Required next sequence
+
+1. Ownership owner synchronizes PR #35 with current Integration using an ordinary merge, resolves its shared-file semantics and runs all required checks/review on the new exact Ownership HEAD.
+2. PR #35 is accepted into Integration; record the resulting new Integration SHA.
+3. Merge that Integration SHA into the WL branch using an ordinary merge. Do not rebase or force-push.
+4. Only then semantically reconcile `source_auto_update.py` and `tests/source-provider.py`; preserve WL source transaction/Panel bundle logic and Ownership lifecycle/ACTIVE gate. Preserve both full test suites. Update common CI runners only with explicit joint review. No test-manifest change unless a verified manifest requirement demands it.
+5. Implement the three blocker fixes, the agreed global lock order and all nine tests using real lifecycle/lock paths.
+6. Run Candidate Push/PR and Fast/static + Integration/filesystem Push/PR on the same exact merged HEAD; inspect reviews and keep PR #36 Draft until all nine tests PASS.
+
+This section records a gated plan, not completed implementation. No shared source/test/CI file, test manifest, Ownership lifecycle file, Restore code, PR base, merge state, branch history or production state was changed in this task.
