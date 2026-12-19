@@ -1244,7 +1244,7 @@ def preview_client_whitelist(
     selectors_file: str | Path = DEFAULT_SELECTORS_FILE,
     sidecar_file: str | Path = DEFAULT_SIDECAR_FILE,
     api_call_fn: Callable | None = None,
-    overrides_path: str | Path = DEFAULT_OPERATOR_OVERRIDES_FILE,
+    overrides_path: str | Path = DEFAULT_OVERRIDE_FILE,
     provider_config_path: str | Path = DEFAULT_PROVIDER_FILE,
 ) -> dict[str, Any]:
     """Read-only discovery and local render for all or selected formats."""
@@ -1284,7 +1284,7 @@ def apply_client_whitelist(
     backup_dir: str | Path = DEFAULT_BACKUP_DIR,
     api_call_fn: Callable | None = None,
     before_apply_check: Callable[[], None] | None = None,
-    overrides_path: str | Path = __import__("routing.whitelist.dlc", fromlist=["DEFAULT_OPERATOR_OVERRIDES_FILE"]).DEFAULT_OPERATOR_OVERRIDES_FILE,
+    overrides_path: str | Path = DEFAULT_OVERRIDE_FILE,
     provider_config_path: str | Path = DEFAULT_PROVIDER_FILE,
 ) -> dict[str, Any]:
     """Backup, PATCH, read back and compensate every attempted template."""
