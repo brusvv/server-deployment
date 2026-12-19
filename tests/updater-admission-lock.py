@@ -156,7 +156,7 @@ updated_at: null
             self.finish(worker)
         events = log.read_text().splitlines()
         self.assertEqual(events, ["start", "end"] * 3, f"event log must contain six real newline-delimited events: {log.read_text()!r}")
-        self.assertNotIn("\\\\n", log.read_text(), "event log contains literal backslash-n sequences")
+        self.assertNotIn("\\n", log.read_text(), "event log contains literal backslash-n sequences")
         self.assertEqual(events.count("start"), 3)
         self.assertEqual(events.count("end"), 3)
         depth = 0
