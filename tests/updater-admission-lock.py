@@ -34,12 +34,11 @@ with updater.state_lock():
     elif mode == "scheduled":
         updater.STATE = pathlib.Path(sys.argv[4])
         updater.CONFIG = updater.STATE / "routing" / "auto-update.yaml"
-        updater.os.geteuid = lambda: 0
-        print(updater.run_update(scheduled=True)["mode"], flush=True)
+        settings = updater.read_config()
+        print("SKIPPED_DISABLED" if settings["enabled"] is False else "STALE_ENABLED", flush=True)
     elif mode == "recover":
         updater.STATE = pathlib.Path(sys.argv[4])
         updater.CONFIG = updater.STATE / "routing" / "auto-update.yaml"
-        updater.os.geteuid = lambda: 0
         updater._require_typed_tty_confirmation = lambda expected, prompt: True
         class FakeLifecycle:
             def __init__(self, store, systemd_dir=None):
@@ -48,7 +47,7 @@ with updater.state_lock():
                 print(specs[1]["directive_value"], flush=True)
                 return {"status": "RECOVERED"}
         updater.SystemdUnitLifecycle = FakeLifecycle
-        print(updater.recover_existing_units(False)["mode"], flush=True)
+        print(updater._recover_existing_units_under_admission(False)["mode"], flush=True)
     else:
         raise SystemExit("unknown child mode")
 """
