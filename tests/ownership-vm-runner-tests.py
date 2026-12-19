@@ -865,6 +865,69 @@ class AdditionalAdversarialTests(unittest.TestCase):
         )
 
 class PreflightManifestTests(unittest.TestCase):
+    def test_61_complete_preflight_manifest_with_matching_live_identity_is_accepted(self):
+        marker = {
+            "path": str(support.MARKER_PATH), "sha256": "c" * 64,
+            "uid": 0, "gid": 0, "mode": "0o600", "link_count": 1,
+            "device": 1, "inode": 2, "mtime_ns": 3, "ctime_ns": 4,
+        }
+        record = {
+            "schema_version": 2, "result": "PREFLIGHT_PASS_NOT_VM_ACCEPTANCE",
+            "repository": support.EXPECTED_REPOSITORY,
+            "run_id": "12345678-1234-4234-8234-123456789abc",
+            "vm_id": "vm-test-01", "snapshot_id": "snapshot-test-01",
+            "acceptance_commit": support.EXPECTED_ACCEPTANCE_COMMIT,
+            "acceptance_tree": support.EXPECTED_ACCEPTANCE_TREE,
+            "acceptance_parents": list(support.EXPECTED_ACCEPTANCE_PARENTS),
+            "harness_commit": "b" * 40,
+            "operator_attestations": {
+                "ubuntu_server_24_04_image": True,
+                "network_isolated_from_production": True,
+                "no_production_credentials_disks_or_endpoints": True,
+                "powered_off_snapshot_or_recreate_available": True,
+                "operator_has_verified_hypervisor_vm_id": True,
+            },
+            "scenario_status": {f"VM-{index:02d}": "NOT_RUN" for index in range(1, 9)},
+            "pristine": {
+                "units": [{"unit": unit, "load_state": "not-found"} for unit in support.PILOT_UNITS],
+                "references": [], "ownership_ledger": "absent", "scheduler_config": "absent",
+            },
+            "environment": {
+                "os_release": {"id": "ubuntu", "version_id": "24.04"},
+                "resources": {
+                    "vcpus": 2, "memory_bytes": 4 * 1024**3,
+                    "filesystem_total_bytes": 20 * 1024**3,
+                    "filesystem_available_bytes": 5 * 1024**3,
+                },
+                "systemd": {"pid1": "systemd", "virtualization": "kvm"},
+                "boot_and_machine": {
+                    "boot_id": "0123456789abcdef0123456789abcdef",
+                    "machine_id_sha256": "a" * 64,
+                },
+            },
+            "boot_id": "0123456789abcdef0123456789abcdef",
+            "machine_id_sha256": "a" * 64,
+            "marker": marker,
+        }
+        store = type("Store", (), {"read": lambda _self, _name: record})()
+        identity = {
+            "commit": support.EXPECTED_ACCEPTANCE_COMMIT,
+            "tree": support.EXPECTED_ACCEPTANCE_TREE,
+            "parents": list(support.EXPECTED_ACCEPTANCE_PARENTS),
+        }
+        harness = {"commit": record["harness_commit"]}
+        with mock.patch.object(support, "validate_acceptance_checkout", return_value=identity), \
+             mock.patch.object(support, "validate_harness_checkout", return_value=harness), \
+             mock.patch.object(support, "machine_identity_hash", return_value="a" * 64), \
+             mock.patch.object(support, "check_systemd_vm", return_value=record["environment"]["systemd"]), \
+             mock.patch.object(support, "validate_marker", return_value=marker):
+            self.assertEqual(
+                support.validate_preflight_record(
+                    store, source_repo=Path("/unused/source"), harness_repo=Path("/unused/harness")
+                ),
+                record,
+            )
+
     def test_60_forged_preflight_attestations_and_pristine_manifest_are_rejected(self):
         record = {
             "schema_version": 2,
