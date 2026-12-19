@@ -783,13 +783,17 @@ def _validate_expansion_provenance(
     cidr_count: int,
     overrides_path: str | Path = DEFAULT_OVERRIDE_FILE,
     expected_manifest: dict | None = None,
+    provider_config_path: str | Path = DEFAULT_PROVIDER_FILE,
     enforce_current_sources: bool = True,
 ) -> None:
     if not isinstance(source, dict):
         raise DLCExpansionError("generated whitelist source provenance is not an object")
     if source.get("dlc_checkout_verified") is not True:
         raise DLCExpansionError("generated whitelist was not expanded from a verified pinned DLC checkout")
-    current = expected_manifest or load_source_manifest(overrides_path=overrides_path)
+    current = expected_manifest or load_source_manifest(
+        overrides_path=overrides_path,
+        provider_config_path=provider_config_path,
+    )
     expected_fields = {
         "archive_sha256": current["source"]["archive_sha256"],
         "guide_sha256": current["guide"]["sha256"],
@@ -1036,6 +1040,7 @@ def load_generated_expansion(
     path: str | Path,
     *,
     overrides_path: str | Path = DEFAULT_OVERRIDE_FILE,
+    provider_config_path: str | Path = DEFAULT_PROVIDER_FILE,
 ) -> ExpandedClientList:
     """Load only a checksum-matched, provenance-bearing, RU-validated output."""
     output = Path(path).expanduser().absolute()
@@ -1139,6 +1144,7 @@ def load_generated_expansion(
         exact_count=len(exact),
         cidr_count=len(networks),
         overrides_path=overrides_path,
+        provider_config_path=provider_config_path,
     )
     if not suffix and not exact and not networks:
         raise DLCExpansionError("generated whitelist is empty")
