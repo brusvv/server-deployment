@@ -286,7 +286,7 @@ def main() -> None:
 
         # If the original before-state inode is restored and the swap
         # counterpart is absent, recovery records an explicit pre-state result.
-        before_inode_restored = fixture_module.fixture(base / "before-inode-restored", "g" * 32)
+        before_inode_restored = fixture_module.fixture(base / "before-inode-restored", "c" * 32)
         try:
             first = file_indexes(before_inode_restored["plan"])[0]
             expect_crash(lambda: executor.run_restore_apply(
@@ -683,7 +683,7 @@ def main() -> None:
 
         # Structurally valid journal edits that rebind a resource path away
         # from the durable plan must be rejected before destination mutation.
-        journal_tamper = fixture_module.fixture(base / "journal-tamper", "h" * 32)
+        journal_tamper = fixture_module.fixture(base / "journal-tamper", "d" * 32)
         try:
             first = file_indexes(journal_tamper["plan"])[0]
             expect_crash(lambda: executor.run_restore_apply(
