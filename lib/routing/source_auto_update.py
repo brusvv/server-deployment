@@ -203,16 +203,6 @@ def _require_typed_tty_confirmation(expected: str, prompt: str) -> bool:
         tty.close()
     return answer.rstrip(chr(13) + chr(10)) == expected
 
-def _initialize_ownership_ledger_under_admission() -> dict:
-    if not _require_typed_tty_confirmation(
-        "INITIALIZE SERVER DEPLOYMENT OWNERSHIP LEDGER",
-        "This creates an empty ownership ledger only; it does not adopt or modify any resource. Type exactly: INITIALIZE SERVER DEPLOYMENT OWNERSHIP LEDGER",
-    ):
-        return {"mode": "CANCELLED", "ownership_changed": False}
-    initialize_empty_ownership_store(STATE)
-    return {"mode": "OWNERSHIP_LEDGER_INITIALIZED", "ownership_changed": True}
-
-
 def initialize_ownership_ledger() -> dict:
     if os.geteuid() != 0:
         raise UpdateError("run as root")
