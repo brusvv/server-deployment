@@ -32,6 +32,7 @@ python3 -m py_compile \
   lib/ownership/__init__.py \
   lib/ownership/schema.py \
   lib/ownership/store.py \
+  lib/ownership/systemd_lifecycle.py \
   tests/configuration-contract.py \
   lib/backup_archive.py \
   lib/haproxy_config.py \
@@ -156,7 +157,15 @@ python3 tests/remnawave-api.py
 python3 tests/haproxy-xray-inbound.py
 python3 tests/domain-route-inspector.py
 python3 tests/routing-inspector-catalog.py
-python3 tests/source-provider.py
+# This test exercises the root-owned Ownership/systemd fixture prepared by CI.
+# Keep that fixture at root:root 0700 and elevate only this test; the rest of
+# the fast/static suite continues to run as the ordinary runner user.
+if [[ -n "${OWNERSHIP_TEST_ROOT:-}" && "$(id -u)" -ne 0 ]]; then
+  sudo env "OWNERSHIP_TEST_ROOT=$OWNERSHIP_TEST_ROOT" \
+    "$(command -v python3)" tests/source-provider.py
+else
+  python3 tests/source-provider.py
+fi
 python3 tests/geoip-provider.py
 python3 tests/source-auto-update-i18n.py
 python3 tests/routing-core.py

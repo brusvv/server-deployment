@@ -262,8 +262,12 @@ case "$auto_update_answer" in
     ;;
   *)
     if [[ -n "$auto_update_answer" && "$auto_update_answer" != "n" && "$auto_update_answer" != "N" && "$auto_update_answer" != "no" && "$auto_update_answer" != "NO" ]]; then
-      warn "$(_sd_msg "Unrecognized response; use y or n. Auto-update remains disabled." "Ответ не распознан. Используй y или n. Автообновление останется выключенным.")"
+      warn "$(_sd_msg "Unrecognized response; use y or n. Auto-update will be explicitly disabled." "Ответ не распознан. Используй y или n. Автообновление будет явно выключено.")"
     fi
-    info "$(_sd_msg "Routing source auto-update remains disabled. Enable it later from Manage → Routing." "Автоматическое обновление источников оставлено выключенным. Его можно включить позже через меню управления → Маршрутизация.")"
+    if STATE_DIR="$STATE_ROOT" SD_RU_ZONE_FILE="$ZONE_FILE" python3 "$SD_ROOT/lib/routing/source_auto_update.py" configure --disable; then
+      info "$(_sd_msg "Routing source auto-update is disabled. Enable it later from Manage → Routing." "Автоматическое обновление источников оставлено выключенным. Его можно включить позже через меню управления → Маршрутизация.")"
+    else
+      warn "$(_sd_msg "Could not verify scheduler disable. The updater config guard is disabled; existing units were preserved. Inspect ownership before retrying." "Не удалось подтвердить отключение таймера. Конфигурация обновления выключена; существующие units сохранены. Перед повтором проверь ownership.")"
+    fi
     ;;
 esac
