@@ -145,7 +145,7 @@ def _classify_tail(data: bytes) -> dict[str, Any]:
     malformed_line = False
     records: list[dict[str, Any]] = []
     for line_number, line in enumerate(data.splitlines(keepends=True), 1):
-        if not line.endswith(b"\\n"):
+        if not line.endswith(bytes((10,))):
             break
         payload = line[:-1]
         if len(payload) > 1024 * 1024:
