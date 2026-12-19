@@ -33,7 +33,7 @@ if str(_LIB) not in sys.path:
 
 import remnawave_api  # noqa: E402
 from routing.whitelist.dlc import (  # noqa: E402
-    DEFAULT_OPERATOR_OVERRIDES_FILE,
+    DEFAULT_OVERRIDE_FILE,
     DEFAULT_PROVIDER_FILE,
     DLCExpansionError,
     ExpandedClientList,
@@ -1285,7 +1285,7 @@ def apply_client_whitelist(
     api_call_fn: Callable | None = None,
     before_apply_check: Callable[[], None] | None = None,
     overrides_path: str | Path = __import__("routing.whitelist.dlc", fromlist=["DEFAULT_OPERATOR_OVERRIDES_FILE"]).DEFAULT_OPERATOR_OVERRIDES_FILE,
-    provider_config_path: str | Path = __import__("routing.whitelist.dlc", fromlist=["DEFAULT_PROVIDER_FILE"]).DEFAULT_PROVIDER_FILE,
+    provider_config_path: str | Path = DEFAULT_PROVIDER_FILE,
 ) -> dict[str, Any]:
     """Backup, PATCH, read back and compensate every attempted template."""
     if confirmed is not True:
