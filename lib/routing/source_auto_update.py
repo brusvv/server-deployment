@@ -214,17 +214,10 @@ def _initialize_ownership_ledger_under_admission() -> dict:
 
 
 def initialize_ownership_ledger() -> dict:
-    # Confirmation is obtained before blocking other work; the state mutation
-    # itself is serialized and the empty-store precondition is re-evaluated.
-    result = _require_typed_tty_confirmation(
-        "INITIALIZE SERVER DEPLOYMENT OWNERSHIP LEDGER",
-        "This creates an empty ownership ledger only; it does not adopt or modify any resource. Type exactly: INITIALIZE SERVER DEPLOYMENT OWNERSHIP LEDGER",
-    )
-    if not result:
-        return {"mode": "CANCELLED", "ownership_changed": False}
+    if os.geteuid() != 0:
+        raise UpdateError("run as root")
     with state_lock():
-        return _initialize_ownership_ledger_under_admission(confirmed=True)
-
+        return _initialize_ownership_ledger_under_admission()
 
 def _initialize_ownership_ledger_under_admission(*, confirmed: bool) -> dict:
     if confirmed is not True:
@@ -834,107 +827,107 @@ def run_update(scheduled: bool = False) -> dict:
             specs = _systemd_unit_specs(settings["schedule"])
             store = OwnershipLedgerStore(STATE / "ownership")
             SystemdUnitLifecycle(store, systemd_dir=SYSTEMD).verify_active(specs)
-    if PENDING.exists():
-        result = {"mode": "REVIEW_ALREADY_PENDING", "pending_candidate": str(PENDING),
-                  "panel_changed": False, "firewall_changed": False}
-        persist(result)
-        return result
-    checked = datetime.now(timezone.utc).isoformat()
-    provider, _ = load_provider_config()
-    base = load_source_manifest()
-    pin = provider or {
-        "provider_id": "v2fly", "repository": base["dlc"]["repository"],
-        "ref": "HEAD", "commit": base["dlc"]["commit"], "tags": base["dlc"]["tags"],
-    }
-    if pin["provider_id"] == "v2fly":
-        ref, commit = remote_head(pin["repository"])
-    else:
-        ref, commit = pin["ref"], resolve_remote_commit(pin["repository"], pin["ref"])
-
-    routing_dir = STATE / "routing"
-    routing_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with tempfile.TemporaryDirectory(prefix=".routing-refresh-", dir=routing_dir) as temp:
-        temp = Path(temp)
-        repo = temp / "checkout"
-        data = clone(pin["repository"], commit, repo)
-        zone = temp / "ru.zone"
-        zone_info = download_zone(zone, base["validation"]["minimum_ru_zone_records"])
-        ipv6_zone = temp / "ru6.zone"
-        ipv6_zone_info = download_ipv6_zone(ipv6_zone)
-        provider_doc = {
-            "schema_version": 1, "provider_id": pin["provider_id"],
-            "repository": pin["repository"], "ref": ref, "commit": commit,
-            "tags": list(pin["tags"]),
-        }
-        provider_file = temp / "provider.yaml"
-        write_provider_config(provider_doc, path=provider_file)
-        manifest = load_source_manifest(provider_config_path=provider_file)
-        expanded = expand_verified_source(manifest, repo, zone)
-        output = temp / "client-whitelist.txt"
-        digest = write_expansion(output, expanded, expected_manifest=manifest)
-        diff = compare(expanded)
-        previous_ru_sha = None
-        previous_ru6_sha = None
-        try:
-            previous_ru_sha = load_ru_zone(ZONE).sha256
-        except Exception:
-            pass
-        try:
-            previous_ru6_sha = load_ru_ipv6_zone(IPV6_ZONE).sha256
-        except Exception:
-            pass
-        if (diff["baseline_available"] and base["dlc"]["commit"] == commit
-                and previous_ru_sha == zone_info["sha256"]
-                and previous_ru6_sha == ipv6_zone_info["sha256"]):
-            result = {
-                "mode": "NO_CHANGE", "checked_at": checked, "commit": commit,
-                "generated_sha256": digest, "ru_zone": zone_info,
-                "ru6_zone": ipv6_zone_info,
-                "panel_changed": False, "firewall_changed": False,
-            }
-            result = attach_template_sync(result)
+        if PENDING.exists():
+            result = {"mode": "REVIEW_ALREADY_PENDING", "pending_candidate": str(PENDING),
+                      "panel_changed": False, "firewall_changed": False}
             persist(result)
             return result
-
-        candidate = temp / "candidate"
-        candidate.mkdir(mode=0o700)
-        for source, name in (
-            (provider_file, "provider.yaml"), (zone, "ru.zone"),
-            (ipv6_zone, "ru6.zone"),
-            (output, "client-whitelist.txt"),
-            (Path(str(output) + ".manifest.json"), "client-whitelist.txt.manifest.json"),
-        ):
-            copy_private(source, candidate / name)
-        shutil.copytree(repo, candidate / "checkout", symlinks=True)
-        result = {
-            "mode": "REVIEW_REQUIRED" if diff["review_required"] else "PREPARED",
-            "checked_at": checked, "provider_id": pin["provider_id"],
-            "repository": pin["repository"], "ref": ref,
-            "previous_commit": base["dlc"]["commit"], "candidate_commit": commit,
-            "previous_ru_zone_sha256": previous_ru_sha,
-            "candidate_ru_zone_sha256": zone_info["sha256"],
-            "previous_ru6_zone_sha256": previous_ru6_sha,
-            "candidate_ru6_zone_sha256": ipv6_zone_info["sha256"],
-            "generated_sha256": digest, "ru_zone": zone_info,
-            "ru6_zone": ipv6_zone_info, "diff": diff,
-            "panel_changed": False, "firewall_changed": False,
+        checked = datetime.now(timezone.utc).isoformat()
+        provider, _ = load_provider_config()
+        base = load_source_manifest()
+        pin = provider or {
+            "provider_id": "v2fly", "repository": base["dlc"]["repository"],
+            "ref": "HEAD", "commit": base["dlc"]["commit"], "tags": base["dlc"]["tags"],
         }
-        atomic(candidate / "report.json", (json.dumps(result, indent=2) + "\n").encode())
-        PENDING.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.replace(candidate, PENDING)
+        if pin["provider_id"] == "v2fly":
+            ref, commit = remote_head(pin["repository"])
+        else:
+            ref, commit = pin["ref"], resolve_remote_commit(pin["repository"], pin["ref"])
 
-    if result["mode"] == "REVIEW_REQUIRED":
-        result["pending_candidate"] = str(PENDING)
+        routing_dir = STATE / "routing"
+        routing_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with tempfile.TemporaryDirectory(prefix=".routing-refresh-", dir=routing_dir) as temp:
+            temp = Path(temp)
+            repo = temp / "checkout"
+            data = clone(pin["repository"], commit, repo)
+            zone = temp / "ru.zone"
+            zone_info = download_zone(zone, base["validation"]["minimum_ru_zone_records"])
+            ipv6_zone = temp / "ru6.zone"
+            ipv6_zone_info = download_ipv6_zone(ipv6_zone)
+            provider_doc = {
+                "schema_version": 1, "provider_id": pin["provider_id"],
+                "repository": pin["repository"], "ref": ref, "commit": commit,
+                "tags": list(pin["tags"]),
+            }
+            provider_file = temp / "provider.yaml"
+            write_provider_config(provider_doc, path=provider_file)
+            manifest = load_source_manifest(provider_config_path=provider_file)
+            expanded = expand_verified_source(manifest, repo, zone)
+            output = temp / "client-whitelist.txt"
+            digest = write_expansion(output, expanded, expected_manifest=manifest)
+            diff = compare(expanded)
+            previous_ru_sha = None
+            previous_ru6_sha = None
+            try:
+                previous_ru_sha = load_ru_zone(ZONE).sha256
+            except Exception:
+                pass
+            try:
+                previous_ru6_sha = load_ru_ipv6_zone(IPV6_ZONE).sha256
+            except Exception:
+                pass
+            if (diff["baseline_available"] and base["dlc"]["commit"] == commit
+                    and previous_ru_sha == zone_info["sha256"]
+                    and previous_ru6_sha == ipv6_zone_info["sha256"]):
+                result = {
+                    "mode": "NO_CHANGE", "checked_at": checked, "commit": commit,
+                    "generated_sha256": digest, "ru_zone": zone_info,
+                    "ru6_zone": ipv6_zone_info,
+                    "panel_changed": False, "firewall_changed": False,
+                }
+                result = attach_template_sync(result)
+                persist(result)
+                return result
+
+            candidate = temp / "candidate"
+            candidate.mkdir(mode=0o700)
+            for source, name in (
+                (provider_file, "provider.yaml"), (zone, "ru.zone"),
+                (ipv6_zone, "ru6.zone"),
+                (output, "client-whitelist.txt"),
+                (Path(str(output) + ".manifest.json"), "client-whitelist.txt.manifest.json"),
+            ):
+                copy_private(source, candidate / name)
+            shutil.copytree(repo, candidate / "checkout", symlinks=True)
+            result = {
+                "mode": "REVIEW_REQUIRED" if diff["review_required"] else "PREPARED",
+                "checked_at": checked, "provider_id": pin["provider_id"],
+                "repository": pin["repository"], "ref": ref,
+                "previous_commit": base["dlc"]["commit"], "candidate_commit": commit,
+                "previous_ru_zone_sha256": previous_ru_sha,
+                "candidate_ru_zone_sha256": zone_info["sha256"],
+                "previous_ru6_zone_sha256": previous_ru6_sha,
+                "candidate_ru6_zone_sha256": ipv6_zone_info["sha256"],
+                "generated_sha256": digest, "ru_zone": zone_info,
+                "ru6_zone": ipv6_zone_info, "diff": diff,
+                "panel_changed": False, "firewall_changed": False,
+            }
+            atomic(candidate / "report.json", (json.dumps(result, indent=2) + "\n").encode())
+            PENDING.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            os.replace(candidate, PENDING)
+
+        if result["mode"] == "REVIEW_REQUIRED":
+            result["pending_candidate"] = str(PENDING)
+            persist(result)
+            return result
+        promoted = promote(PENDING)
+        result["mode"] = "PREPARED"
+        result["promoted_at"] = datetime.now(timezone.utc).isoformat()
+        result["backup"] = promoted["backup"]
+        shutil.rmtree(PENDING)
+        result = attach_template_sync(result)
         persist(result)
         return result
-    promoted = promote(PENDING)
-    result["mode"] = "PREPARED"
-    result["promoted_at"] = datetime.now(timezone.utc).isoformat()
-    result["backup"] = promoted["backup"]
-    shutil.rmtree(PENDING)
-    result = attach_template_sync(result)
-    persist(result)
-    return result
 
 
 def _rollback_targets(include_ipv6: bool = True) -> dict[str, Path]:
