@@ -982,21 +982,39 @@ def recover_restore_operation(
                     continue
 
                 if classification == "not_applied":
-                    # Persist an explicit result when no publication was
-                    # performed (including a crash before apply_intent or
-                    # after intent but before swap creation). An observation
-                    # alone must not leave the resource stuck at INTENT when
-                    # the transaction reaches ROLLED_BACK.
                     current_step = progress.get("step") if progress is not None else None
                     if (
                         expected_identity is None
                         and current_step in (None, "apply_intent", "recovery_required")
                     ):
+                        # No publication was performed. Persist a concrete
+                        # before-state observation rather than leaving this
+                        # resource at INTENT when the transaction terminates.
                         _append_resource(
                             state_dir, started, plan, index, resource,
                             current_details["parent_identity"],
                             step="not_applied",
                             classification="not_applied",
+                            observed_identity=target_identity,
+                            counterpart_identity=None,
+                        )
+                    elif (
+                        expected_identity is not None
+                        and current_step in (
+                            "apply_ready", "applied", "rollback_intent",
+                            "recovery_required",
+                        )
+                    ):
+                        # The target inode/content/metadata match the original
+                        # before-state and the operation swap is absent. This
+                        # independently verifies rollback completion even when
+                        # an external actor removed the counterpart evidence.
+                        _append_resource(
+                            state_dir, started, plan, index, resource,
+                            current_details["parent_identity"],
+                            step="before_state_verified",
+                            classification="unchanged",
+                            expected_identity=expected_identity,
                             observed_identity=target_identity,
                             counterpart_identity=None,
                         )
