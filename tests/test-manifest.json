@@ -698,7 +698,7 @@
       "area": "lifecycle",
       "lifecycle": "active",
       "suite": "fast",
-      "evidence_level": "source_contract_and_static_plan",
+      "evidence_level": "static_and_source_contract",
       "requires": [
         "python3",
         "systemd_only_for_live_run"
@@ -711,7 +711,7 @@
       "area": "lifecycle",
       "lifecycle": "active",
       "suite": "fast",
-      "evidence_level": "imported_local_fixture_library",
+      "evidence_level": "local_fixture",
       "requires": [
         "python3"
       ],
@@ -723,7 +723,7 @@
       "area": "lifecycle",
       "lifecycle": "active",
       "suite": "fast",
-      "evidence_level": "source_contract_and_read_only_vm_preflight",
+      "evidence_level": "local_validation",
       "requires": [
         "python3",
         "root_only_on_isolated_vm"
@@ -736,7 +736,7 @@
       "area": "lifecycle",
       "lifecycle": "active",
       "suite": "fast",
-      "evidence_level": "local_fixtures_and_fake_command_adapters",
+      "evidence_level": "local_fixture_and_subprocess",
       "requires": [
         "python3",
         "symlink_support"

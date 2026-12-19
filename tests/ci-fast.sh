@@ -130,6 +130,12 @@ python3 tests/backup-archive-validation.py
 python3 tests/configuration-contract.py
 python3 tests/ownership-schema.py
 python3 tests/ownership-store.py
+# Compile all runner/collector/test entrypoints without executing live commands.
+python3 -m py_compile \
+  tests/ownership_vm_acceptance_support.py \
+  tests/ownership-vm-preflight.py \
+  tests/ownership-vm-acceptance.py \
+  tests/ownership-vm-runner-tests.py
 # Runner-only safety tests use fake command adapters and temporary filesystem fixtures.
 # They must not execute live systemd or disposable-VM acceptance.
 python3 tests/ownership-vm-runner-tests.py
