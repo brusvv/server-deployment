@@ -953,3 +953,45 @@ This is a VM image provisioning step only and must be completed before the
 preflight snapshot is taken. Do not install packages as part of a live
 scenario. The preflight checks that python3-yaml is installed.
 
+
+
+## 18. Runner development evidence and safety boundary
+
+The current development path uses the separate tests/ownership-vm-acceptance.py
+runner. Use the runner guide
+[OWNERSHIP_VM_ACCEPTANCE_RUNNER.md](OWNERSHIP_VM_ACCEPTANCE_RUNNER.md) for the
+CLI, per-case typed confirmation, subcase sequencing and post-reboot resume
+commands. The older case-by-case command recipes in sections 8–13 describe the
+underlying lifecycle expectations; do not execute them as an alternative to the
+runner during an automated acceptance session.
+
+Runner evidence deliberately stores a bounded journal summary (exit code,
+line/byte counts and SHA-256), not raw journal text. The exact systemd properties
+required for the assertions are collected separately and sanitized before
+publication. Evidence SHA-256 sidecars detect corruption/incomplete publication,
+but are not digital signatures.
+
+The runner-development phase remains separate from VM acceptance. The runner
+has not been executed on a disposable VM, VM-01…VM-08 remain NOT_RUN, and no
+Ownership acceptance or production-use approval is implied.
+
+
+## 19. Evidence output and process interruption guarantees
+
+The preflight collector and live runner persist bounded command metadata and
+SHA-256 digests, not raw systemctl or journalctl stdout/stderr. Commands run
+through the fixed executable allowlist and receive a pre-exec file-size limit;
+the parent reads at most the configured output bound. Each command runs in a
+dedicated process group; timeout or handled interruption sends TERM, waits a
+bounded grace period, then sends KILL to the full group and reaps the leader.
+Secret-bearing environment
+variables, interpreter injection variables and explicit production/live
+environment markers are rejected before live work.
+
+Before the first lifecycle entrypoint, each live invocation commits a separate
+root-owned start-marker JSON/SHA-256 pair. The final scenario evidence binds to
+that marker. SIGTERM is converted to a controlled BLOCKED outcome where possible.
+SIGKILL and power loss leave an orphan marker; the report marks that invocation
+BLOCKED, and the runner refuses further cases in that evidence directory. Keep
+the original evidence, restore the disposable VM snapshot, and start a fresh
+preflight run ID. Never retry a case by deleting its marker or evidence.

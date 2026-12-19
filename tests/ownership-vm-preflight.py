@@ -157,21 +157,39 @@ def collect_system_state() -> dict[str, Any]:
         ], timeout=15)
         unit_show[unit] = {
             "exit_code": result.returncode,
-            "stdout": result.stdout,
-            "stderr": result.stderr,
+            "stdout_line_count": len(result.stdout.splitlines()),
+            "stdout_bytes": len(result.stdout.encode("utf-8")),
+            "stdout_sha256": hashlib.sha256(result.stdout.encode("utf-8")).hexdigest(),
+            "stderr_present": bool(result.stderr),
+            "stderr_sha256": hashlib.sha256(result.stderr.encode("utf-8")).hexdigest(),
         }
     timers = run_fixed("systemctl", ["list-timers", "--all", "--no-pager", PILOT_UNITS[1]], timeout=15)
+    timers_data = {
+        "exit_code": timers.returncode,
+        "stdout_line_count": len(timers.stdout.splitlines()),
+        "stdout_bytes": len(timers.stdout.encode("utf-8")),
+        "stdout_sha256": hashlib.sha256(timers.stdout.encode("utf-8")).hexdigest(),
+        "stderr_present": bool(timers.stderr),
+        "stderr_sha256": hashlib.sha256(timers.stderr.encode("utf-8")).hexdigest(),
+    }
     try:
         journal = run_fixed("journalctl", [
             "--no-pager", "--output=short-iso", "--lines=100",
             "--unit", PILOT_UNITS[0], "--unit", PILOT_UNITS[1], "--boot",
         ], timeout=20, max_output=256 * 1024)
-        journal_data = {"exit_code": journal.returncode, "stdout": journal.stdout, "stderr": journal.stderr}
+        journal_data = {
+            "exit_code": journal.returncode,
+            "stdout_line_count": len(journal.stdout.splitlines()),
+            "stdout_bytes": len(journal.stdout.encode("utf-8")),
+            "stdout_sha256": hashlib.sha256(journal.stdout.encode("utf-8")).hexdigest(),
+            "stderr_present": bool(journal.stderr),
+            "stderr_sha256": hashlib.sha256(journal.stderr.encode("utf-8")).hexdigest(),
+        }
     except AcceptanceError as exc:
         journal_data = {"available": False, "error": type(exc).__name__}
     return {
         "systemctl_show": unit_show,
-        "systemctl_list_timers": {"exit_code": timers.returncode, "stdout": timers.stdout, "stderr": timers.stderr},
+        "systemctl_list_timers": timers_data,
         "journal": journal_data,
         "files": {
             unit: file_observation(Path("/etc/systemd/system") / unit)

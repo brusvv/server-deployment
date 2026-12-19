@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,29 @@ _runner_spec.loader.exec_module(runner)
 
 def fake_result(name: str, *, code: int = 0, stdout: str = "", stderr: str = ""):
     return support.CommandResult((name,), code, stdout, stderr)
+
+
+class FakeProcess:
+    def __init__(self, *, returncode: int = 0, wait_error: BaseException | None = None):
+        self.pid = 424242
+        self.returncode = returncode
+        self.wait_error = wait_error
+        self.terminated = False
+        self.killed = False
+
+    def wait(self, timeout=None):
+        if self.wait_error is not None:
+            raise self.wait_error
+        return self.returncode
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self):
+        self.terminated = True
+
+    def kill(self):
+        self.killed = True
 
 
 class GitBaselineTests(unittest.TestCase):
@@ -239,19 +263,24 @@ class EvidenceStoreTests(unittest.TestCase):
 
 class ProcessAndAdapterTests(unittest.TestCase):
     def test_15_nonzero_command_exit_is_preserved(self):
+        def fake_popen(argv, *, stdout, stderr, **_kwargs):
+            stdout.write(b"bad\\n")
+            stderr.write(b"failed\\n")
+            return FakeProcess(returncode=42)
         with mock.patch.object(support, "secure_executable", return_value="/usr/bin/true"), \
-             mock.patch.object(support.subprocess, "run",
-                               return_value=subprocess.CompletedProcess(["true"], 42, "bad\n", "failed\n")):
+             mock.patch.object(support.subprocess, "Popen", side_effect=fake_popen):
             result = support.run_fixed("git", ["status"])
         self.assertEqual(result.returncode, 42)
         self.assertIn("failed", result.stderr)
 
     def test_16_command_timeout_is_fail_closed(self):
+        process = FakeProcess(wait_error=subprocess.TimeoutExpired(["true"], 1))
         with mock.patch.object(support, "secure_executable", return_value="/usr/bin/true"), \
-             mock.patch.object(support.subprocess, "run",
-                               side_effect=subprocess.TimeoutExpired(["true"], 1)):
+             mock.patch.object(support.subprocess, "Popen", return_value=process), \
+             mock.patch.object(support, "_terminate_process_group") as terminate:
             with self.assertRaisesRegex(support.AcceptanceError, "timed out"):
                 support.run_fixed("git", ["status"], timeout=1)
+        terminate.assert_called_once_with(process)
 
     def test_21_mutating_systemctl_requires_explicit_adapter_authority(self):
         adapter = runner.SystemctlAdapter(allow_mutations=False)
@@ -384,8 +413,6 @@ class BoundaryPropertyTests(unittest.TestCase):
             support.EvidenceStore.validate_filename("../case.json")
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
 
 
 class AdditionalAdversarialTests(unittest.TestCase):
@@ -493,8 +520,334 @@ class AdditionalAdversarialTests(unittest.TestCase):
 
 
     def test_40_live_systemctl_subprocess_uses_parent_death_signal(self):
+        process = FakeProcess()
         with mock.patch.object(support, "secure_executable", return_value="/usr/bin/systemctl"), \
-             mock.patch.object(support.subprocess, "run",
-                               return_value=subprocess.CompletedProcess(["systemctl"], 0, "", "")) as call:
+             mock.patch.object(support.subprocess, "Popen", return_value=process) as call:
             support.run_fixed("systemctl", ["show", runner.TIMER], parent_death_signal=True)
-        self.assertIs(call.call_args.kwargs.get("preexec_fn"), support._install_parent_death_signal)
+        preexec = call.call_args.kwargs.get("preexec_fn")
+        self.assertTrue(callable(preexec))
+        with mock.patch.object(support, "_install_child_output_guard") as guard:
+            preexec()
+        guard.assert_called_once_with(parent_death_signal=True, max_output=1024 * 1024)
+
+
+    def test_41_redaction_markers_pass_but_raw_credentials_fail(self):
+        sanitized = support.sanitize_text(
+            "Authorization: Bearer abcdefghijklmnop --token very-secret"
+        )
+        self.assertIn("[REDACTED]", sanitized)
+        support.reject_unsanitized_secrets({"stdout": sanitized})
+        with self.assertRaises(support.EvidenceError):
+            support.reject_unsanitized_secrets({"stdout": "Authorization: Bearer abcdefghijklmnop"})
+        with self.assertRaises(support.EvidenceError):
+            support.reject_unsanitized_secrets({"stdout": "tool --token very-secret"})
+        github_token = "ghp_abcdefghijklmnopqrstuvwxyz123456"
+        aws_key = "AKIA1234567890ABCDEF"
+        sanitized_tokens = support.sanitize_text(github_token + " " + aws_key)
+        self.assertNotIn(github_token, sanitized_tokens)
+        self.assertNotIn(aws_key, sanitized_tokens)
+        support.reject_unsanitized_secrets({"stdout": sanitized_tokens})
+
+
+    def test_42_stale_manager_variant_keeps_base_fragment_identity(self):
+        source = (TESTS / "ownership-vm-acceptance.py").read_text(encoding="utf-8")
+        stale = source.split('elif variant == "stale":', 1)[1].split("\n            else:", 1)[0]
+        self.assertIn("91-ownership-runner-stale.conf", stale)
+        self.assertNotIn('self.adapter("daemon-reload")', stale)
+        self.assertNotIn("os.replace", stale)
+        self.assertIn("NeedDaemonReload", source)
+
+    def test_43_journal_evidence_contains_digest_not_raw_text(self):
+        runner_source = (TESTS / "ownership-vm-acceptance.py").read_text(encoding="utf-8")
+        preflight_source = (TESTS / "ownership-vm-preflight.py").read_text(encoding="utf-8")
+        self.assertNotIn('"stdout": journal_result.stdout', runner_source)
+        self.assertNotIn('"stderr": journal_result.stderr', runner_source)
+        self.assertNotIn('"stdout": journal.stdout', preflight_source)
+        self.assertNotIn('"stderr": journal.stderr', preflight_source)
+        self.assertNotIn('"stdout": result.stdout', preflight_source)
+        self.assertNotIn('"stderr": result.stderr', preflight_source)
+        self.assertNotIn('"stdout": timers.stdout', preflight_source)
+        self.assertNotIn('"stderr": timers.stderr', preflight_source)
+        self.assertIn("stdout_sha256", runner_source)
+        self.assertIn("stdout_sha256", preflight_source)
+
+    def test_44_sigterm_is_converted_to_controlled_runner_error(self):
+        current = {"handler": signal.SIG_DFL}
+        def fake_getsignal(signum):
+            return current["handler"]
+        def fake_signal(signum, handler):
+            previous = current["handler"]
+            current["handler"] = handler
+            return previous
+        with mock.patch.object(runner.signal, "getsignal", side_effect=fake_getsignal), \
+             mock.patch.object(runner.signal, "signal", side_effect=fake_signal):
+            with runner._sigterm_as_runner_error():
+                handler = current["handler"]
+                with self.assertRaisesRegex(runner.RunnerError, "signal"):
+                    handler(signal.SIGTERM, None)
+            self.assertIs(current["handler"], signal.SIG_DFL)
+
+    def test_45_declined_typed_confirmation_does_not_consume_case_evidence(self):
+        with tempfile.TemporaryDirectory(prefix="ownership-confirmation-decline-") as tmp:
+            root = Path(tmp) / "evidence"
+            root.mkdir(mode=0o700)
+            os.chmod(root, 0o700)
+            instance = runner.OwnershipAcceptanceRunner.__new__(runner.OwnershipAcceptanceRunner)
+            instance.store = support.EvidenceStore(root, owner_uid=os.geteuid(), mode=0o700)
+            instance.preflight = {"run_id": "run-1"}
+            instance.snapshot_id = "snapshot-1"
+            instance.adapter = runner.SystemctlAdapter(allow_mutations=False)
+            instance._revalidate_live_gates = lambda: None
+            def decline(_case, _subcase, *, needs_snapshot):
+                raise runner.RunnerError("typed confirmation declined")
+            instance._begin = decline
+            with self.assertRaisesRegex(runner.RunnerError, "declined"):
+                instance.run("VM-01")
+            self.assertFalse((root / "vm01.json").exists())
+            self.assertFalse((root / "vm01.json.sha256").exists())
+
+    def test_46_evidence_store_rejects_incomplete_digest_json_pair(self):
+        with tempfile.TemporaryDirectory(prefix="ownership-report-pair-") as tmp:
+            root = Path(tmp) / "evidence"
+            root.mkdir(mode=0o700)
+            os.chmod(root, 0o700)
+            store = support.EvidenceStore(root, owner_uid=os.geteuid(), mode=0o700)
+            digest_only = root / "vm01.json.sha256"
+            digest_only.write_text("0" * 64 + "  vm01.json\\n", encoding="ascii")
+            os.chmod(digest_only, 0o600)
+            with self.assertRaises(FileNotFoundError):
+                store.read("vm01.json")
+            json_only = root / "vm02.json"
+            json_only.write_text('{"result":"NOT_RUN"}\\n', encoding="utf-8")
+            os.chmod(json_only, 0o600)
+            with self.assertRaises(FileNotFoundError):
+                store.read("vm02.json")
+
+    def test_47_systemd_unit_path_aliases_are_canonicalized_and_deduplicated(self):
+        with tempfile.TemporaryDirectory(prefix="ownership-unit-paths-") as tmp:
+            root = Path(tmp)
+            real = root / "usr" / "lib" / "systemd" / "system"
+            real.mkdir(parents=True)
+            lib = root / "lib"
+            lib.symlink_to(root / "usr" / "lib", target_is_directory=True)
+            alternate = lib / "systemd" / "system"
+            output = f"{real}\n{alternate}\n"
+            with mock.patch.object(support, "run_fixed", return_value=fake_result(stdout=output)):
+                paths = support.list_systemd_unit_paths()
+            found = [p for p in paths if str(p).startswith(str(root))]
+            self.assertEqual(found, [real])
+
+
+    def test_48_run_fixed_rejects_output_over_the_hard_limit(self):
+        def fake_popen(_argv, *, stdout, stderr, **_kwargs):
+            stdout.write(b"x" * 1025)
+            return FakeProcess()
+        with mock.patch.object(support, "secure_executable", return_value="/usr/bin/fake"), \
+             mock.patch.object(support.subprocess, "Popen", side_effect=fake_popen):
+            with self.assertRaisesRegex(support.AcceptanceError, "output limit"):
+                support.run_fixed("systemctl", ["show", runner.TIMER], max_output=1024)
+
+    def test_49_child_output_limit_is_applied_before_exec(self):
+        with mock.patch.object(support, "_install_parent_death_signal") as parent_death, \
+             mock.patch.object(support.resource, "getrlimit",
+                               return_value=(support.resource.RLIM_INFINITY, support.resource.RLIM_INFINITY)), \
+             mock.patch.object(support.resource, "setrlimit") as set_limit:
+            support._install_child_output_guard(parent_death_signal=True, max_output=4096)
+        parent_death.assert_called_once()
+        set_limit.assert_called_once_with(support.resource.RLIMIT_FSIZE, (4097, 4097))
+
+
+    def test_50_start_marker_without_final_record_blocks_new_scenario(self):
+        with tempfile.TemporaryDirectory(prefix="ownership-orphan-start-marker-") as tmp:
+            root = Path(tmp) / "evidence"
+            root.mkdir(mode=0o700)
+            os.chmod(root, 0o700)
+            store = support.EvidenceStore(root, owner_uid=os.geteuid(), mode=0o700)
+            marker_name = "started-vm01.json"
+            store.write(marker_name, {
+                "schema_version": 1, "state": "STARTED",
+                "scenario_id": "VM-01", "subcase": None, "phase": "complete",
+                "run_id": "run-1", "started_at_utc": "2026-12-19T10:00:00Z",
+                "acceptance_commit": support.EXPECTED_ACCEPTANCE_COMMIT,
+                "acceptance_tree": support.EXPECTED_ACCEPTANCE_TREE,
+                "harness_commit": "harness-1", "vm_id": "vm-1",
+                "snapshot_id": "snapshot-1", "evidence_filename": "vm01.json",
+                "boot_id": "0123456789abcdef0123456789abcdef",
+            })
+            target = runner.OwnershipAcceptanceRunner.__new__(runner.OwnershipAcceptanceRunner)
+            target.store = store
+            target.preflight = {"run_id": "run-1", "harness_commit": "harness-1", "vm_id": "vm-1"}
+            target.snapshot_id = "snapshot-1"
+            with self.assertRaisesRegex(runner.RunnerError, "interrupted after its start marker"):
+                target._ensure_no_incomplete_invocations(
+                    current_marker="started-vm02.json", case="VM-02",
+                    subcase=None, phase="complete", resume=False,
+                )
+
+    def test_51_orphan_marker_digest_without_json_blocks(self):
+        with tempfile.TemporaryDirectory(prefix="ownership-orphan-marker-digest-") as tmp:
+            root = Path(tmp) / "evidence"
+            root.mkdir(mode=0o700)
+            os.chmod(root, 0o700)
+            store = support.EvidenceStore(root, owner_uid=os.geteuid(), mode=0o700)
+            digest = root / "started-vm01.json.sha256"
+            digest.write_text("0" * 64 + "  started-vm01.json\n", encoding="ascii")
+            os.chmod(digest, 0o600)
+            target = runner.OwnershipAcceptanceRunner.__new__(runner.OwnershipAcceptanceRunner)
+            target.store = store
+            target.preflight = {"run_id": "run-1"}
+            with self.assertRaisesRegex(runner.RunnerError, "orphaned/incomplete start marker"):
+                target._ensure_no_incomplete_invocations(
+                    current_marker="started-vm02.json", case="VM-02",
+                    subcase=None, phase="complete", resume=False,
+                )
+
+    def test_52_completed_marker_and_final_pass_do_not_block_next_scenario(self):
+        with tempfile.TemporaryDirectory(prefix="ownership-completed-marker-") as tmp:
+            root = Path(tmp) / "evidence"
+            root.mkdir(mode=0o700)
+            os.chmod(root, 0o700)
+            store = support.EvidenceStore(root, owner_uid=os.geteuid(), mode=0o700)
+            target = runner.OwnershipAcceptanceRunner.__new__(runner.OwnershipAcceptanceRunner)
+            target.store = store
+            target.preflight = {
+                "run_id": "run-1", "harness_commit": "harness-1",
+                "vm_id": "vm-1", "environment": {},
+            }
+            target.snapshot_id = "snapshot-1"
+            target.started_at = "2026-12-19T10:00:00Z"
+            target.active_marker = "started-vm01.json"
+            marker = {
+                "schema_version": 1, "state": "STARTED",
+                "scenario_id": "VM-01", "subcase": None, "phase": "complete",
+                "run_id": "run-1", "started_at_utc": target.started_at,
+                "acceptance_commit": support.EXPECTED_ACCEPTANCE_COMMIT,
+                "acceptance_tree": support.EXPECTED_ACCEPTANCE_TREE,
+                "harness_commit": "harness-1", "vm_id": "vm-1",
+                "snapshot_id": "snapshot-1", "evidence_filename": "vm01.json",
+                "boot_id": "0123456789abcdef0123456789abcdef",
+            }
+            store.write("started-vm01.json", marker)
+            evidence = target._base_evidence("VM-01", None, "complete")
+            evidence["completed_at_utc"] = "2026-12-19T10:01:00Z"
+            evidence["environment"] = {"systemd": {"pid1": "systemd"}}
+            evidence["observations_before"] = {"fixture": True}
+            evidence["observations_after"] = {"fixture": True}
+            evidence["operations"] = [{"entrypoint": "fixture"}]
+            evidence["exit_codes"] = [0]
+            evidence["result"] = "PASS"
+            evidence["assertions"] = [
+                {"id": item, "expected": True, "actual": True, "passed": True}
+                for item in runner.REQUIRED_ASSERTIONS["VM-01"]
+            ]
+            evidence["invocation_marker"] = "started-vm01.json"
+            evidence["evidence_files"] = [
+                "started-vm01.json", "started-vm01.json.sha256",
+                "vm01.json", "vm01.json.sha256",
+            ]
+            store.write("vm01.json", evidence)
+            target._ensure_no_incomplete_invocations(
+                current_marker="started-vm02.json", case="VM-02",
+                subcase=None, phase="complete", resume=False,
+            )
+
+
+    def test_53_report_marks_orphaned_start_marker_blocked(self):
+        with tempfile.TemporaryDirectory(prefix="ownership-report-orphan-marker-") as tmp:
+            root = Path(tmp) / "evidence"
+            root.mkdir(mode=0o700)
+            os.chmod(root, 0o700)
+            owner = os.geteuid()
+            store = support.EvidenceStore(root, owner_uid=owner, mode=0o700)
+            preflight = {
+                "run_id": "run-1",
+                "acceptance_commit": support.EXPECTED_ACCEPTANCE_COMMIT,
+                "acceptance_tree": support.EXPECTED_ACCEPTANCE_TREE,
+                "harness_commit": "harness-1",
+                "vm_id": "vm-1", "snapshot_id": "snapshot-1",
+            }
+            store.write("started-vm01.json", {
+                "schema_version": 1, "state": "STARTED",
+                "scenario_id": "VM-01", "subcase": None, "phase": "complete",
+                "run_id": "run-1", "started_at_utc": "2026-12-19T10:00:00Z",
+                "acceptance_commit": preflight["acceptance_commit"],
+                "acceptance_tree": preflight["acceptance_tree"],
+                "harness_commit": preflight["harness_commit"],
+                "vm_id": preflight["vm_id"], "snapshot_id": preflight["snapshot_id"],
+                "evidence_filename": "vm01.json",
+                "boot_id": "0123456789abcdef0123456789abcdef",
+            })
+            namespace = type("Args", (), {
+                "evidence_dir": root, "source_repo": Path("/unused/source"),
+                "harness_repo": Path("/unused/harness"),
+            })()
+            factory = lambda path, owner_uid=0, mode=0o700: support.EvidenceStore(
+                path, owner_uid=owner, mode=mode,
+            )
+            with mock.patch.object(runner, "EvidenceStore", side_effect=factory), \
+                 mock.patch.object(runner, "validate_preflight_record", return_value=preflight), \
+                 mock.patch("builtins.print") as printer:
+                self.assertEqual(runner._report(namespace), 0)
+            report = json.loads(printer.call_args.args[0])
+            self.assertEqual(report["scenario_status"]["VM-01"], "BLOCKED")
+            self.assertEqual(report["invalid_evidence"]["vm01.json"], "MissingFinalEvidenceAfterStart")
+
+
+    def test_54_live_gate_rejects_production_markers_without_leaking_values(self):
+        for key, value in (
+            ("APP_ENV", "production"),
+            ("NODE_ENV", "prod"),
+            ("IS_PRODUCTION", "true"),
+            ("LIVE", "1"),
+        ):
+            with self.subTest(key=key):
+                with self.assertRaisesRegex(support.AcceptanceError, key) as caught:
+                    support.validate_no_secret_environment({key: value})
+                self.assertNotIn(value, str(caught.exception))
+
+    def test_55_live_gate_rejects_secret_and_interpreter_environment(self):
+        with self.assertRaisesRegex(support.AcceptanceError, "API_TOKEN") as caught:
+            support.validate_no_secret_environment({"API_TOKEN": "do-not-print-this"})
+        self.assertNotIn("do-not-print-this", str(caught.exception))
+        with self.assertRaisesRegex(support.AcceptanceError, "PYTHONPATH"):
+            support.validate_no_secret_environment({"PYTHONPATH": "/untrusted"})
+        self.assertEqual(
+            support.validate_no_secret_environment({"LANG": "C.UTF-8"})["production_markers"],
+            "none_detected",
+        )
+
+    def test_56_pristine_scan_checks_references_inside_other_units_dropin_conf(self):
+        with tempfile.TemporaryDirectory(prefix="ownership-dropin-reference-") as tmp:
+            root = Path(tmp)
+            dropin_dir = root / "example.service.d"
+            dropin_dir.mkdir()
+            fragment = dropin_dir / "90-extra.conf"
+            fragment.write_text(
+                "[Unit]\\nWants=server-deployment-routing-sources.timer\\n",
+                encoding="utf-8",
+            )
+            found = support.find_pilot_references([root])
+            self.assertIn(str(fragment), found)
+
+
+    def test_57_signal_interruption_kills_child_process_group_before_propagating(self):
+        process = FakeProcess(wait_error=KeyboardInterrupt())
+        with mock.patch.object(support, "secure_executable", return_value="/usr/bin/fake"), \
+             mock.patch.object(support.subprocess, "Popen", return_value=process), \
+             mock.patch.object(support, "_terminate_process_group") as terminate:
+            with self.assertRaises(KeyboardInterrupt):
+                support.run_fixed("systemctl", ["show", runner.TIMER])
+        terminate.assert_called_once_with(process)
+
+    def test_58_termination_attempts_process_group_even_after_leader_exited(self):
+        process = FakeProcess(returncode=0)
+        with mock.patch.object(support.os, "killpg") as killpg, \
+             mock.patch.object(support.time, "monotonic", side_effect=[0.0, 0.0, 1.0]):
+            support._terminate_process_group(process, grace_seconds=0)
+        self.assertEqual(
+            [call.args for call in killpg.call_args_list],
+            [(process.pid, support.signal.SIGTERM), (process.pid, support.signal.SIGKILL)],
+        )
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

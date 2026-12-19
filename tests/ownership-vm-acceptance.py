@@ -209,8 +209,15 @@ class SystemctlAdapter:
             parent_death_signal=True,
         )
         record = {
-            "argv": list(argv), "exit_code": result.returncode,
-            "stdout": result.stdout, "stderr": result.stderr, "mutating": mutating,
+            "argv": list(argv),
+            "exit_code": result.returncode,
+            "stdout_line_count": len(result.stdout.splitlines()),
+            "stdout_bytes": len(result.stdout.encode("utf-8")),
+            "stdout_sha256": hashlib.sha256(result.stdout.encode("utf-8")).hexdigest(),
+            "stderr_present": bool(result.stderr),
+            "stderr_bytes": len(result.stderr.encode("utf-8")),
+            "stderr_sha256": hashlib.sha256(result.stderr.encode("utf-8")).hexdigest(),
+            "mutating": mutating,
         }
         self.commands.append(record)
         if self.log_path is not None:
@@ -282,12 +289,15 @@ def _get_snapshot(auto, adapter: SystemctlAdapter) -> dict[str, Any]:
             "journalctl",
             ["--no-pager", "--output=short-iso", "--lines=60",
              "--unit", SERVICE, "--unit", TIMER, "--boot"],
-            timeout=20, max_output=256 * 1024,
+            timeout=20, max_output=256 * 1024, parent_death_signal=True,
         )
         journal_state = {
             "exit_code": journal_result.returncode,
-            "stdout": journal_result.stdout,
-            "stderr": journal_result.stderr,
+            "stdout_line_count": len(journal_result.stdout.splitlines()),
+            "stdout_bytes": len(journal_result.stdout.encode("utf-8")),
+            "stdout_sha256": hashlib.sha256(journal_result.stdout.encode("utf-8")).hexdigest(),
+            "stderr_present": bool(journal_result.stderr),
+            "stderr_sha256": hashlib.sha256(journal_result.stderr.encode("utf-8")).hexdigest(),
         }
     except AcceptanceError as exc:
         journal_state = {"available": False, "error": type(exc).__name__}
@@ -457,6 +467,21 @@ def _append_shared_child_log(log_path: str | None, entry: dict[str, Any]) -> Non
         os.close(parent_fd)
 
 
+@contextlib.contextmanager
+def _sigterm_as_runner_error():
+    """Convert SIGTERM into a controlled runner exception so BLOCKED evidence can be written."""
+    previous = signal.getsignal(signal.SIGTERM)
+
+    def interrupted(signum, _frame):
+        raise RunnerError(f"runner received signal {signum}; live operation outcome is uncertain")
+
+    signal.signal(signal.SIGTERM, interrupted)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
 def _set_parent_death_signal() -> None:
     """Make a forked scenario worker exit if its supervising runner process dies."""
     parent_pid = os.getppid()
@@ -508,8 +533,19 @@ def _spawn_crash(source_repo: Path, stage: str, case: str, exit_code: int, log_p
         os.close(parent_fd)
     context = multiprocessing.get_context("fork")
     process = context.Process(target=_crash_child, args=(source_repo, stage, case, exit_code, str(log_path)))
-    process.start()
-    process.join(120)
+    try:
+        process.start()
+        process.join(120)
+    except BaseException:
+        # A SIGTERM/KeyboardInterrupt in the supervising runner must not leave
+        # a forked lifecycle worker running without its evidence collector.
+        if process.pid is not None and process.is_alive():
+            process.terminate()
+            process.join(5)
+            if process.is_alive():
+                process.kill()
+                process.join(5)
+        raise
     timed_out = process.is_alive()
     if timed_out:
         process.terminate()
@@ -565,6 +601,7 @@ class OwnershipAcceptanceRunner:
         require_server_profile()
         collect_resource_limits()
         self.adapter = SystemctlAdapter(allow_mutations=True)
+        self.active_marker: str | None = None
         self.auto = _load_updater(self.source_repo)
 
     @property
@@ -592,7 +629,11 @@ class OwnershipAcceptanceRunner:
             "observations_after": {},
             "assertions": [],
             "exit_codes": [],
-            "evidence_files": [],
+            "evidence_files": (
+                [self.active_marker, self.active_marker + ".sha256"]
+                if self.active_marker else []
+            ),
+            "invocation_marker": self.active_marker,
             "result": "NOT_RUN",
             "recovery_pending": False,
             "requires_snapshot_restore": False,
@@ -612,7 +653,12 @@ class OwnershipAcceptanceRunner:
             except EvidenceError:
                 evidence["result"] = "BLOCKED"
                 evidence["recovery_pending"] = True
-        evidence["evidence_files"] = [filename, filename + ".sha256"]
+        marker_files = (
+            [self.active_marker, self.active_marker + ".sha256"]
+            if self.active_marker else []
+        )
+        evidence["evidence_files"] = [*marker_files, filename, filename + ".sha256"]
+        evidence["invocation_marker"] = self.active_marker
         path = self.store.write(filename, evidence)
         return evidence
 
@@ -667,6 +713,116 @@ class OwnershipAcceptanceRunner:
                 raise RunnerError(
                     f"unresolved crash recovery blocks further scenarios: {path.name}; "
                     "complete the matching --resume after reboot or restore the documented snapshot"
+                )
+
+    def _ensure_no_incomplete_invocations(
+        self, *, current_marker: str, case: str, subcase: str | None,
+        phase: str, resume: bool,
+    ) -> None:
+        """Fail closed on an orphaned start marker or an unresolved prior case."""
+        marker_names = set()
+        for path in self.store.path.iterdir():
+            if path.name.startswith("started-") and path.name.endswith(".json"):
+                marker_names.add(path.name)
+            elif path.name.startswith("started-") and path.name.endswith(".json.sha256"):
+                marker_names.add(path.name.removesuffix(".sha256"))
+        for marker_name in sorted(marker_names):
+            if marker_name == current_marker:
+                raise RunnerError(f"start marker already exists; this invocation cannot be repeated: {marker_name}")
+            if not _has_complete_evidence_pair(self.store.path, marker_name):
+                raise RunnerError(
+                    f"orphaned/incomplete start marker blocks further scenarios: {marker_name}; "
+                    "preserve evidence, restore the disposable snapshot and create a new preflight run"
+                )
+            try:
+                marker = self.store.read(marker_name)
+            except (EvidenceError, OSError) as exc:
+                raise RunnerError(f"start marker failed integrity validation: {marker_name}") from exc
+            final_name = marker.get("evidence_filename")
+            if not isinstance(final_name, str):
+                raise RunnerError(f"start marker has no final evidence filename: {marker_name}")
+            try:
+                EvidenceStore.validate_filename(final_name)
+            except EvidenceError as exc:
+                raise RunnerError(f"start marker contains an unsafe evidence filename: {marker_name}") from exc
+            if marker_name != invocation_marker_filename(final_name):
+                raise RunnerError(f"start marker filename does not match its payload: {marker_name}")
+            identity = {
+                "scenario_id": case_filename_to_scenario(final_name),
+                "run_id": self.run_id,
+                "acceptance_commit": EXPECTED_ACCEPTANCE_COMMIT,
+                "acceptance_tree": EXPECTED_ACCEPTANCE_TREE,
+                "harness_commit": self.preflight["harness_commit"],
+                "vm_id": self.preflight["vm_id"],
+                "snapshot_id": self.snapshot_id,
+            }
+            if any(marker.get(key) != value for key, value in identity.items()):
+                raise RunnerError(f"start marker identity does not match the current run: {marker_name}")
+            if marker.get("state") != "STARTED":
+                raise RunnerError(f"start marker has an unknown state: {marker_name}")
+            if not _has_complete_evidence_pair(self.store.path, final_name):
+                raise RunnerError(
+                    f"scenario was interrupted after its start marker but before final evidence: {final_name}; "
+                    "no automatic retry is allowed"
+                )
+            try:
+                final = self.store.read(final_name)
+                validate_scenario_evidence(
+                    final, run_id=self.run_id, scenario_id=marker["scenario_id"],
+                    expected_harness_commit=self.preflight["harness_commit"],
+                    expected_vm_id=self.preflight["vm_id"],
+                    expected_snapshot_id=self.snapshot_id,
+                    evidence_filename=final_name,
+                    expected_phase=marker["phase"],
+                    expected_subcase=marker.get("subcase"),
+                    require_no_subcase=marker.get("subcase") is None,
+                    required_assertions=REQUIRED_ASSERTIONS[marker["scenario_id"]],
+                )
+            except (EvidenceError, OSError, KeyError) as exc:
+                raise RunnerError(f"final scenario evidence is corrupt or incomplete: {final_name}") from exc
+            if (
+                final.get("run_id") != self.run_id
+                or final.get("scenario_id") != marker.get("scenario_id")
+                or final.get("subcase") != marker.get("subcase")
+                or final.get("phase") != marker.get("phase")
+                or final.get("invocation_marker") != marker_name
+            ):
+                raise RunnerError(f"final evidence is not bound to its start marker: {final_name}")
+            if final.get("result") == "PASS" and final.get("recovery_pending") is False:
+                continue
+            if marker.get("phase") == "crash" and marker.get("scenario_id") in {"VM-04", "VM-05"}:
+                resume_name = case_filename(marker["scenario_id"], marker.get("subcase"), "resume")
+                if _has_complete_evidence_pair(self.store.path, resume_name):
+                    try:
+                        resumed = self.store.read(resume_name)
+                        validate_scenario_evidence(
+                            resumed, run_id=self.run_id, scenario_id=marker["scenario_id"],
+                            expected_harness_commit=self.preflight["harness_commit"],
+                            expected_vm_id=self.preflight["vm_id"],
+                            expected_snapshot_id=self.snapshot_id,
+                            evidence_filename=resume_name, expected_phase="resume",
+                            expected_subcase=marker.get("subcase"),
+                            required_assertions=REQUIRED_ASSERTIONS[marker["scenario_id"]],
+                        )
+                        if (
+                            resumed.get("result") == "PASS"
+                            and resumed.get("recovery_pending") is False
+                            and resumed.get("invocation_marker") == invocation_marker_filename(resume_name)
+                        ):
+                            continue
+                    except (EvidenceError, OSError, KeyError):
+                        pass
+            is_matching_resume = (
+                resume and marker.get("scenario_id") == case
+                and marker.get("subcase") == subcase
+                and marker.get("phase") == "crash" and phase == "resume"
+                and final.get("result") == "BLOCKED"
+                and final.get("recovery_pending") is True
+            )
+            if not is_matching_resume:
+                raise RunnerError(
+                    f"prior scenario remains BLOCKED or recovery-pending: {final_name}; "
+                    "complete its matching reboot/recovery path or restore the documented snapshot"
                 )
 
     def _revalidate_live_gates(self) -> None:
@@ -725,59 +881,89 @@ class OwnershipAcceptanceRunner:
             "crash" if case in {"VM-04", "VM-05"} else "complete"
         )
         evidence_name = case_filename(case, subcase, phase)
-        for name in (evidence_name, evidence_name + ".sha256"):
+        marker_name = invocation_marker_filename(evidence_name)
+        for name in (evidence_name, evidence_name + ".sha256", marker_name, marker_name + ".sha256"):
             if (self.store.path / name).exists() or (self.store.path / name).is_symlink():
                 raise RunnerError(f"evidence already exists for this invocation; repeated run is refused: {name}")
         self._ensure_no_unresolved_recovery(case, subcase, resume=resume)
+        self._ensure_no_incomplete_invocations(
+            current_marker=marker_name, case=case, subcase=subcase, phase=phase, resume=resume,
+        )
         needs_snapshot = case in {"VM-01", "VM-06", "VM-07", "VM-08"} or (case in {"VM-04", "VM-05"} and not resume)
         self._revalidate_live_gates()
-        try:
-            self._revalidate_live_gates()
-            self._begin(case, subcase, needs_snapshot=needs_snapshot)
-            if case == "VM-01":
-                return self.vm01()
-            if case == "VM-02":
-                return self.vm02()
-            if case == "VM-03":
-                return self.vm03()
-            if case == "VM-04":
-                return self.vm04(subcase or "", resume=resume)
-            if case == "VM-05":
-                return self.vm05(subcase or "", resume=resume)
-            if case == "VM-06":
-                return self.vm06(subcase or "")
-            if case == "VM-07":
-                return self.vm07()
-            if case == "VM-08":
-                return self.vm08()
-            raise RunnerError("scenario dispatch failed")
-        except Exception as exc:
-            # Preserve a durable BLOCKED record whenever execution failed before
-            # the scenario's own verifier could publish its evidence. Never
-            # infer PASS or clear recovery from a partial operation.
-            for name in (evidence_name, evidence_name + ".sha256"):
-                if (self.store.path / name).exists() or (self.store.path / name).is_symlink():
-                    raise
-            blocked = self._base_evidence(case, subcase, phase)
-            blocked["completed_at_utc"] = utc_now()
-            blocked["result"] = "BLOCKED"
-            blocked["recovery_pending"] = True
-            blocked["operations"] = [
-                *self.adapter.commands,
-                {"operation": "runner_aborted_before_verifier", "error_type": type(exc).__name__,
-                 "error": sanitize_value(str(exc))},
-            ]
-            if not blocked["observations_before"]:
-                blocked["observations_before"] = {"capture": "not_completed"}
-            if not blocked["observations_after"]:
-                blocked["observations_after"] = {"capture": "not_completed"}
-            blocked["exit_codes"] = [
-                item.get("exit_code") for item in self.adapter.commands
-                if isinstance(item.get("exit_code"), int)
-            ]
-            blocked["evidence_files"] = [evidence_name, evidence_name + ".sha256"]
-            self.store.write(evidence_name, blocked)
-            return blocked
+        self._begin(case, subcase, needs_snapshot=needs_snapshot)
+        with _sigterm_as_runner_error():
+            try:
+                self._revalidate_live_gates()
+                self.active_marker = marker_name
+                marker_payload = {
+                    "schema_version": 1,
+                    "state": "STARTED",
+                    "scenario_id": case,
+                    "subcase": subcase,
+                    "phase": phase,
+                    "run_id": self.run_id,
+                    "started_at_utc": utc_now(),
+                    "acceptance_commit": EXPECTED_ACCEPTANCE_COMMIT,
+                    "acceptance_tree": EXPECTED_ACCEPTANCE_TREE,
+                    "harness_commit": self.preflight["harness_commit"],
+                    "vm_id": self.preflight["vm_id"],
+                    "snapshot_id": self.snapshot_id,
+                    "evidence_filename": evidence_name,
+                    "boot_id": current_boot_id(),
+                }
+                # This immutable start marker commits before any lifecycle side
+                # effect. SIGKILL/power loss leaves marker-without-final-evidence,
+                # which the report and future runner invocations treat as BLOCKED.
+                self.store.write(marker_name, marker_payload)
+                if case == "VM-01":
+                    return self.vm01()
+                if case == "VM-02":
+                    return self.vm02()
+                if case == "VM-03":
+                    return self.vm03()
+                if case == "VM-04":
+                    return self.vm04(subcase or "", resume=resume)
+                if case == "VM-05":
+                    return self.vm05(subcase or "", resume=resume)
+                if case == "VM-06":
+                    return self.vm06(subcase or "")
+                if case == "VM-07":
+                    return self.vm07()
+                if case == "VM-08":
+                    return self.vm08()
+                raise RunnerError("scenario dispatch failed")
+            except Exception as exc:
+                # Preserve a durable BLOCKED record whenever execution failed
+                # after typed authorization but before the scenario verifier
+                # could publish evidence. A declined confirmation creates none.
+                for name in (evidence_name, evidence_name + ".sha256"):
+                    if (self.store.path / name).exists() or (self.store.path / name).is_symlink():
+                        raise
+                blocked = self._base_evidence(case, subcase, phase)
+                blocked["completed_at_utc"] = utc_now()
+                blocked["result"] = "BLOCKED"
+                blocked["recovery_pending"] = True
+                blocked["operations"] = [
+                    *self.adapter.commands,
+                    {"operation": "runner_aborted_before_verifier", "error_type": type(exc).__name__,
+                     "error": sanitize_value(str(exc))},
+                ]
+                if not blocked["observations_before"]:
+                    blocked["observations_before"] = {"capture": "not_completed"}
+                if not blocked["observations_after"]:
+                    blocked["observations_after"] = {"capture": "not_completed"}
+                blocked["exit_codes"] = [
+                    item.get("exit_code") for item in self.adapter.commands
+                    if isinstance(item.get("exit_code"), int)
+                ]
+                blocked["invocation_marker"] = marker_name
+                blocked["evidence_files"] = [
+                    marker_name, marker_name + ".sha256",
+                    evidence_name, evidence_name + ".sha256",
+                ]
+                self.store.write(evidence_name, blocked)
+                return blocked
 
     def vm01(self) -> dict[str, Any]:
         evidence = self._base_evidence("VM-01", None, "complete")
@@ -1117,7 +1303,15 @@ class OwnershipAcceptanceRunner:
         original_raw, original_info = safe_read_file(unit_path, max_bytes=256 * 1024, owner_uid=0)
         backup = unit_path.with_name(f".{unit_path.name}.runner-{uuid.uuid4().hex}.backup")
         self._apply_drift(unit_path, original_raw, original_info, variant, backup)
-        drift_before_verifier = _safe_file_observation(unit_path)
+        drift_artifact_path = (
+            unit_path.parent / f"{unit_path.name}.d" / (
+                "91-ownership-runner-stale.conf" if variant == "stale"
+                else "90-ownership-runner-drift.conf"
+            )
+        ) if variant in {"dropin", "stale"} else unit_path
+        drift_before_verifier = _safe_file_observation(drift_artifact_path)
+        manager_before_verifier = _read_systemctl_show(self.adapter, SERVICE)
+        manager_stale_observed = manager_before_verifier.get("NeedDaemonReload") == "yes"
         refused = False
         try:
             specs = self.auto._systemd_unit_specs("weekly")
@@ -1127,7 +1321,7 @@ class OwnershipAcceptanceRunner:
         after = _get_snapshot(self.auto, self.adapter)
         records = _records_for_pilot(self.auto)
         recovery = len(records) == 2 and {r.get("lifecycle") for r in records} == {"RECOVERY_REQUIRED"}
-        drift_after_verifier = _safe_file_observation(unit_path)
+        drift_after_verifier = _safe_file_observation(drift_artifact_path)
         sentinel_after = _safe_file_observation(SENTINEL_PATH)
         sentinel_systemd_after = _read_systemctl_show(self.adapter, SENTINEL_UNIT)
         sentinel_snapshot = before.get("unmanaged_sentinel") or {}
@@ -1136,12 +1330,23 @@ class OwnershipAcceptanceRunner:
         unchanged_drift = drift_before_verifier == drift_after_verifier
         sentinel_unchanged = sentinel_before == sentinel_after
         sentinel_manager_unchanged = sentinel_systemd_before == sentinel_systemd_after
-        evidence["observations_before"] = before
-        evidence["observations_after"] = after
+        evidence["observations_before"] = {
+            **before, "drift_artifact_before_verifier": drift_before_verifier,
+            "systemd_before_verifier": manager_before_verifier,
+        }
+        evidence["observations_after"] = {
+            **after, "drift_artifact_after_verifier": drift_after_verifier,
+        }
         evidence["operations"] = [{"operation": "adversarial_drift", "variant": variant,
+                                   "manager_stale_observed": manager_stale_observed,
                                    "preserved_backup": str(backup) if backup.exists() else None}]
         evidence["assertions"] = [
-            _pass_assertion("drift_was_rejected", "verify_active failed closed", refused, refused),
+            _pass_assertion(
+                "drift_was_rejected",
+                "verify_active failed closed; stale variant additionally observed NeedDaemonReload=yes",
+                {"rejected": refused, "need_daemon_reload": manager_stale_observed if variant == "stale" else None},
+                refused and (variant != "stale" or manager_stale_observed),
+            ),
             _pass_assertion("recovery_required_recorded", "two RECOVERY_REQUIRED records", recovery, recovery),
             _pass_assertion("drift_was_not_repaired", "drifted file/path remains unchanged through verifier", unchanged_drift, unchanged_drift),
             _pass_assertion("unmanaged_sentinel_unchanged", "sentinel metadata and hash unchanged", sentinel_unchanged, sentinel_unchanged),
@@ -1209,24 +1414,17 @@ class OwnershipAcceptanceRunner:
                 _create_exclusive_file(dropin, b"[Service]\nEnvironment=OWNERSHIP_VM_DRIFT=1\n", mode=0o644)
                 self.adapter("daemon-reload")
             elif variant == "stale":
-                _create_exclusive_file(backup, original + b"\n# manager stale-state drift\n", mode=stat.S_IMODE(info.st_mode))
-                os.replace(backup.name, path.name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
-                os.fsync(parent_fd)
-                self.adapter("daemon-reload")
-                fd = os.open(path.name, os.O_WRONLY | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
+                # Add a new drop-in without daemon-reload. The base fragment
+                # inode, bytes and metadata stay unchanged; the independent
+                # systemd NeedDaemonReload property is the target assertion.
+                dropin_name = f"{path.name}.d"
                 try:
-                    opened = os.fstat(fd)
-                    if not stat.S_ISREG(opened.st_mode) or opened.st_uid != 0 or opened.st_nlink != 1:
-                        raise RunnerError("pilot fragment was replaced before stale-manager restoration")
-                    view = memoryview(original)
-                    while view:
-                        written = os.write(fd, view)
-                        if written <= 0:
-                            raise RunnerError("short write while restoring the original stale-manager bytes")
-                        view = view[written:]
-                    os.fsync(fd)
-                finally:
-                    os.close(fd)
+                    os.mkdir(dropin_name, 0o755, dir_fd=parent_fd)
+                except FileExistsError as exc:
+                    raise RunnerError("pilot drop-in directory already exists; restore snapshot") from exc
+                dropin = path.parent / dropin_name / "91-ownership-runner-stale.conf"
+                _create_exclusive_file(dropin, b"[Service]\nEnvironment=OWNERSHIP_VM_STALE=1\n", mode=0o644)
+                os.fsync(parent_fd)
             else:
                 raise RunnerError(f"unsupported VM-06 drift variant: {variant}")
         finally:
@@ -1307,14 +1505,18 @@ class OwnershipAcceptanceRunner:
             self.auto.configure(False)
         sentinel_after_disable = _safe_file_observation(SENTINEL_PATH)
         sentinel_systemd_after_disable = _read_systemctl_show(self.adapter, SENTINEL_UNIT)
+        interruption = {"expected_fault_observed": False, "error_type": None}
         def fail_after_planned(stage):
             if stage == "after_planned":
                 raise RuntimeError("VM-08 controlled interruption after durable PLANNED")
         try:
             with _patched_updater(self.auto, self.adapter, fault_hook=fail_after_planned):
                 self.auto.configure(True, "weekly")
-        except Exception:
-            pass
+        except Exception as exc:
+            interruption["error_type"] = type(exc).__name__
+            interruption["expected_fault_observed"] = (
+                "controlled interruption after durable PLANNED" in str(exc)
+            )
         records = _records_for_pilot(self.auto)
         recovery_required = len(records) == 2 and {r.get("lifecycle") for r in records} == {"RECOVERY_REQUIRED"}
         with _patched_updater(self.auto, self.adapter):
@@ -1339,12 +1541,14 @@ class OwnershipAcceptanceRunner:
                 os.close(fd)
         finally:
             os.close(service_dir_fd)
+        pilot_drift_before_verifier = _safe_file_observation(service)
         try:
             specs = self.auto._systemd_unit_specs("weekly")
             _lifecycle_for_verification(self.auto, self.adapter).verify_active(specs)
             drift_rejected = False
         except Exception:
             drift_rejected = True
+        pilot_drift_after_verifier = _safe_file_observation(service)
         sentinel_after_drift = _safe_file_observation(SENTINEL_PATH)
         sentinel_systemd_after_drift = _read_systemctl_show(self.adapter, SENTINEL_UNIT)
         evidence["observations_before"] = {
@@ -1357,11 +1561,16 @@ class OwnershipAcceptanceRunner:
             "sentinel_systemd_after_recovery": sentinel_systemd_after_recovery,
             "sentinel_after_drift": sentinel_after_drift,
             "sentinel_systemd_after_drift": sentinel_systemd_after_drift,
+            "pilot_drift_before_verifier": pilot_drift_before_verifier,
+            "pilot_drift_after_verifier": pilot_drift_after_verifier,
+            "interruption": interruption,
             "ledger": _get_snapshot(self.auto, self.adapter)["ledger"],
         }
         evidence["operations"] = [
             {"entrypoint": "routing.source_auto_update.configure", "action": "disable"},
-            {"entrypoint": "routing.source_auto_update.configure", "fault_hook": "after_planned"},
+            {"entrypoint": "routing.source_auto_update.configure", "fault_hook": "after_planned",
+             "expected_fault_observed": interruption["expected_fault_observed"],
+             "error_type": interruption["error_type"]},
             {"entrypoint": "routing.source_auto_update.recover_existing_units", "action": "DISABLE"},
             {"entrypoint": "routing.source_auto_update.configure", "action": "enable"},
             {"entrypoint": "SystemdUnitLifecycle.verify_active", "action": "intentional drift check"},
@@ -1374,10 +1583,14 @@ class OwnershipAcceptanceRunner:
                             and sentinel_before.get("sha256") == hashlib.sha256(sentinel_bytes).hexdigest()),
             _pass_assertion("disable_preserved_sentinel", "sentinel identical after disable", sentinel_after_disable,
                             sentinel_after_disable == sentinel_before),
-            _pass_assertion("recovery_preserved_sentinel", "sentinel identical after recovery", sentinel_after_recovery,
-                            sentinel_after_recovery == sentinel_before and recovery_required),
-            _pass_assertion("drift_preserved_sentinel", "sentinel identical after drift rejection", sentinel_after_drift,
-                            sentinel_after_drift == sentinel_before and drift_rejected),
+            _pass_assertion("recovery_preserved_sentinel", "expected after_planned interruption, RECOVERY_REQUIRED and unchanged sentinel",
+                            {"sentinel": sentinel_after_recovery, "interruption": interruption},
+                            sentinel_after_recovery == sentinel_before and recovery_required
+                            and interruption["expected_fault_observed"]),
+            _pass_assertion("drift_preserved_sentinel", "drift rejected without repairing the pilot fragment or sentinel",
+                            {"sentinel": sentinel_after_drift, "pilot": pilot_drift_after_verifier},
+                            sentinel_after_drift == sentinel_before and drift_rejected
+                            and pilot_drift_after_verifier == pilot_drift_before_verifier),
             _pass_assertion("sentinel_systemd_unchanged", "loaded sentinel systemd state is identical across pilot operations",
                             sentinel_systemd_after_drift,
                             all(sentinel_systemd == sentinel_systemd_before
@@ -1392,6 +1605,28 @@ class OwnershipAcceptanceRunner:
         return self._record(evidence, "vm08.json")
 
 
+def invocation_marker_filename(evidence_filename: str) -> str:
+    EvidenceStore.validate_filename(evidence_filename)
+    return "started-" + evidence_filename
+
+
+def _path_present(path: Path) -> bool:
+    return path.exists() or path.is_symlink()
+
+
+def _has_complete_evidence_pair(directory: Path, filename: str) -> bool:
+    return _path_present(directory / filename) and _path_present(directory / (filename + ".sha256"))
+
+
+def case_filename_to_scenario(filename: str) -> str | None:
+    prefix = filename.split("-", 1)[0].split(".", 1)[0].lower()
+    return {
+        "vm01": "VM-01", "vm02": "VM-02", "vm03": "VM-03",
+        "vm04": "VM-04", "vm05": "VM-05", "vm06": "VM-06",
+        "vm07": "VM-07", "vm08": "VM-08",
+    }.get(prefix)
+
+
 def case_filename(case: str, subcase: str | None, phase: str) -> str:
     if case == "VM-04":
         return f"vm04-{subcase}-{phase}.json"
@@ -1404,6 +1639,8 @@ def case_filename(case: str, subcase: str | None, phase: str) -> str:
 
 
 def list_cases() -> None:
+    print("LIVE VM ACCEPTANCE STATUS: NOT_RUN — this runner has not been executed on a disposable VM.")
+    print("Local fixture tests and CI do not count as VM-01…VM-08 acceptance.")
     for case, data in CASES.items():
         print(f"{case} — {data['title']}")
         print("  Prerequisites: " + "; ".join(data["prerequisites"]))
@@ -1505,7 +1742,47 @@ def _report(args: argparse.Namespace) -> int:
         subcase: str | None = None, require_no_subcase: bool = False,
     ) -> dict[str, Any] | None:
         try:
+            json_path = store.path / filename
+            digest_path = store.path / (filename + ".sha256")
+            json_present = json_path.exists() or json_path.is_symlink()
+            digest_present = digest_path.exists() or digest_path.is_symlink()
+            marker_name = invocation_marker_filename(filename)
+            marker_json = store.path / marker_name
+            marker_digest = store.path / (marker_name + ".sha256")
+            marker_present = marker_json.exists() or marker_json.is_symlink()
+            marker_digest_present = marker_digest.exists() or marker_digest.is_symlink()
+            if not json_present and not digest_present and not marker_present and not marker_digest_present:
+                return None
+            if marker_present != marker_digest_present:
+                invalid[filename] = "IncompleteInvocationMarkerPair"
+                return None
+            if marker_present:
+                marker = store.read(marker_name)
+                expected_marker_fields = {
+                    "schema_version": 1, "state": "STARTED",
+                    "scenario_id": case, "subcase": subcase, "phase": phase,
+                    "run_id": run_id, "acceptance_commit": preflight["acceptance_commit"],
+                    "acceptance_tree": preflight["acceptance_tree"],
+                    "harness_commit": preflight["harness_commit"],
+                    "vm_id": preflight["vm_id"], "snapshot_id": preflight["snapshot_id"],
+                    "evidence_filename": filename,
+                }
+                if any(marker.get(key) != value for key, value in expected_marker_fields.items()):
+                    invalid[filename] = "InvocationMarkerIdentityMismatch"
+                    return None
+                file_map.setdefault(case, []).extend([marker_name, marker_name + ".sha256"])
+            if not json_present or not digest_present:
+                invalid[filename] = "IncompleteEvidencePair" if (json_present or digest_present) else (
+                    "MissingFinalEvidenceAfterStart" if marker_present else "IncompleteEvidencePair"
+                )
+                return None
+            if not marker_present:
+                invalid[filename] = "MissingInvocationMarker"
+                return None
             item = store.read(filename)
+            if item.get("invocation_marker") != marker_name:
+                invalid[filename] = "FinalEvidenceNotBoundToInvocationMarker"
+                return None
             validate_scenario_evidence(
                 item, run_id=run_id, scenario_id=case,
                 expected_harness_commit=preflight["harness_commit"],
@@ -1515,9 +1792,12 @@ def _report(args: argparse.Namespace) -> int:
                 expected_subcase=subcase, require_no_subcase=require_no_subcase,
                 required_assertions=REQUIRED_ASSERTIONS[case],
             )
-            file_map.setdefault(case, []).extend([filename, filename + ".sha256"])
+            file_map.setdefault(case, []).extend([
+                marker_name, marker_name + ".sha256", filename, filename + ".sha256",
+            ])
             return item
         except FileNotFoundError:
+            invalid[filename] = "EvidencePairChangedDuringRead"
             return None
         except (EvidenceError, OSError, UnicodeError, ValueError, KeyError) as exc:
             invalid[filename] = type(exc).__name__
@@ -1540,7 +1820,10 @@ def _report(args: argparse.Namespace) -> int:
             if crash_item is None:
                 if crash_filename in invalid:
                     stage_results[stage] = "BLOCKED"
-                elif (store.path / resume_filename).exists():
+                elif (
+                    (store.path / resume_filename).exists()
+                    or (store.path / (resume_filename + ".sha256")).exists()
+                ):
                     invalid[resume_filename] = "MissingCrashEvidence"
                     stage_results[stage] = "BLOCKED"
                 else:
@@ -1596,6 +1879,18 @@ def _report(args: argparse.Namespace) -> int:
         else "NOT_RUN"
     )
     details["VM-06"] = results06
+    for temp_path in store.path.iterdir():
+        if temp_path.name.startswith(".") and temp_path.name.endswith(".tmp"):
+            invalid[temp_path.name] = "UncommittedEvidenceTemporaryFile"
+        if temp_path.name.startswith("started-") and temp_path.name.endswith(".json"):
+            final_name = temp_path.name.removeprefix("started-")
+            if not _has_complete_evidence_pair(store.path, final_name):
+                invalid.setdefault(final_name, "UnfinishedInvocationMarker")
+        elif temp_path.name.startswith("started-") and temp_path.name.endswith(".json.sha256"):
+            marker_name = temp_path.name.removesuffix(".sha256")
+            if not _has_complete_evidence_pair(store.path, marker_name):
+                invalid.setdefault(marker_name, "IncompleteInvocationMarkerPair")
+
     report = {
         "schema_version": 1, "run_id": run_id, "created_at_utc": utc_now(),
         "acceptance_commit": preflight["acceptance_commit"],
@@ -1622,6 +1917,7 @@ def main() -> int:
                 print("\n".join(f"BLOCKED: {item}" for item in errors), file=sys.stderr)
                 return 2
             print("Runner/source contracts valid. No live systemd commands executed.")
+            print("LIVE VM ACCEPTANCE STATUS: NOT_RUN — no disposable VM scenario has been executed.")
             return 0
         if args.command == "plan":
             plan_case(args.case)

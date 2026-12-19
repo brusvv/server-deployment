@@ -6,8 +6,12 @@ import hashlib
 import json
 import os
 import re
+import resource
+import signal
 import stat
 import subprocess
+import tempfile
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -38,6 +42,8 @@ _SECRET_PATTERNS = (
     re.compile(r"(?i)(\b(?:token|password|secret|api[_-]?key)\b\s*\"\s*:\s*\")([^\"]+)"),
     re.compile(r"(?i)(://[^:/\s]+:)[^@/\s]+(@)"),
     re.compile(r"(?i)(--(?:token|password|secret|api[-_]?key)(?:=|\s+))([^\s]+)"),
+    re.compile(r"(?i)(\b(?:gh[pousr]_|github_pat_))([A-Za-z0-9_]{12,})"),
+    re.compile(r"(?i)(\bsk-)([A-Za-z0-9_-]{16,})"),
 )
 _ALLOWED_EXECUTABLES = {
     "git": ("/usr/bin/git", "/bin/git"),
@@ -122,6 +128,14 @@ def reject_unsanitized_secrets(value: Any, *, path: str = "$") -> None:
         for index, child in enumerate(value):
             reject_unsanitized_secrets(child, path=f"{path}[{index}]")
     elif isinstance(value, str):
+        # Sanitization is applied before verification. Remove only the exact
+        # markers emitted by sanitize_text(), so "Authorization: [REDACTED]"
+        # is accepted but original Bearer/CLI/URL credentials still match.
+        inspect_value = re.sub(
+            r"\[REDACTED(?: PRIVATE KEY| JWT| AWS KEY)?\]",
+            "",
+            value,
+        )
         command_secret = re.compile(r"(?i)--(?:token|password|secret|api[-_]?key)(?:=|\s+)[^\s]+")
         extra_patterns = (
             re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]+?-----END [A-Z0-9 ]*PRIVATE KEY-----", re.IGNORECASE),
@@ -129,7 +143,7 @@ def reject_unsanitized_secrets(value: Any, *, path: str = "$") -> None:
             re.compile(r"(?<![A-Z0-9])AKIA[0-9A-Z]{16}(?![A-Z0-9])"),
         )
         for pattern in (*_SECRET_PATTERNS, command_secret, *extra_patterns):
-            if pattern.search(value):
+            if pattern.search(inspect_value):
                 raise EvidenceError(f"secret-like value was not redacted at {path}")
 
 
@@ -261,11 +275,71 @@ def _install_parent_death_signal() -> None:
         os.kill(os.getpid(), signal.SIGTERM)
 
 
+def _install_child_output_guard(*, parent_death_signal: bool, max_output: int) -> None:
+    if parent_death_signal:
+        if not sys.platform.startswith("linux"):
+            os._exit(127)
+        _install_parent_death_signal()
+    limit = max_output + 1
+    _soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+    if hard != resource.RLIM_INFINITY and hard < limit:
+        os._exit(127)
+    try:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+    except (OSError, ValueError):
+        os._exit(127)
+
+
+def _terminate_process_group(process: subprocess.Popen[Any], *, grace_seconds: float = 3.0) -> None:
+    """Stop the complete command process group and always reap its leader."""
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    except OSError:
+        try:
+            process.terminate()
+        except OSError:
+            pass
+    try:
+        process.wait(timeout=grace_seconds)
+    except subprocess.TimeoutExpired:
+        pass
+
+    # The group may outlive its leader. Give descendants a bounded grace period,
+    # then kill the whole group even when process.poll() already reports exit.
+    deadline = time.monotonic() + grace_seconds
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(process.pid, 0)
+        except ProcessLookupError:
+            break
+        except PermissionError:
+            pass
+        time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except OSError:
+        try:
+            process.kill()
+        except OSError:
+            pass
+    if process.poll() is None:
+        try:
+            process.wait(timeout=grace_seconds)
+        except subprocess.TimeoutExpired as exc:
+            raise AcceptanceError("command process group could not be reaped after SIGKILL") from exc
+
+
 def run_fixed(name: str, args: Iterable[str] = (), *, timeout: int = 15,
               max_output: int = 1024 * 1024, env: dict[str, str] | None = None,
               parent_death_signal: bool = False) -> CommandResult:
     if type(timeout) not in (int, float) or timeout <= 0 or timeout > 120:
         raise AcceptanceError("subprocess timeout must be within 0..120 seconds")
+    if type(max_output) is not int or max_output < 1024 or max_output > 16 * 1024 * 1024:
+        raise AcceptanceError("subprocess output limit must be within 1 KiB..16 MiB per stream")
     argv = [secure_executable(name), *[str(arg) for arg in args]]
     if any("\x00" in item for item in argv):
         raise AcceptanceError("NUL in subprocess argument")
@@ -281,19 +355,47 @@ def run_fixed(name: str, args: Iterable[str] = (), *, timeout: int = 15,
     if parent_death_signal and not sys.platform.startswith("linux"):
         raise AcceptanceError("parent-death subprocess protection is Linux-only")
     try:
-        result = subprocess.run(
-            argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False,
-            env=safe_env, close_fds=True,
-            preexec_fn=_install_parent_death_signal if parent_death_signal else None,
-        )
+        with tempfile.TemporaryFile(mode="w+b") as stdout_file, tempfile.TemporaryFile(mode="w+b") as stderr_file:
+            try:
+                process = subprocess.Popen(
+                    argv, stdin=subprocess.DEVNULL, stdout=stdout_file, stderr=stderr_file,
+                    env=safe_env, close_fds=True, start_new_session=True,
+                    preexec_fn=lambda: _install_child_output_guard(
+                        parent_death_signal=parent_death_signal, max_output=max_output,
+                    ),
+                )
+            except OSError as exc:
+                raise AcceptanceError(f"{name} could not be executed safely: {type(exc).__name__}") from exc
+            try:
+                returncode = process.wait(timeout=timeout)
+            except subprocess.TimeoutExpired as exc:
+                _terminate_process_group(process)
+                raise AcceptanceError(f"{name} timed out after {timeout} seconds") from exc
+            except BaseException:
+                # A signal handler/KeyboardInterrupt can interrupt wait(). Kill
+                # every descendant before propagating so no systemctl/journalctl
+                # process is left running after the runner records BLOCKED.
+                _terminate_process_group(process)
+                raise
+            stdout_file.flush()
+            stderr_file.flush()
+            stdout_size = os.fstat(stdout_file.fileno()).st_size
+            stderr_size = os.fstat(stderr_file.fileno()).st_size
+            if stdout_size > max_output or stderr_size > max_output:
+                raise AcceptanceError(f"{name} exceeded its {max_output}-byte output limit")
+            stdout_file.seek(0)
+            stderr_file.seek(0)
+            stdout_raw = stdout_file.read(max_output + 1)
+            stderr_raw = stderr_file.read(max_output + 1)
     except subprocess.TimeoutExpired as exc:
         raise AcceptanceError(f"{name} timed out after {timeout} seconds") from exc
-    stdout, stderr = sanitize_text(result.stdout), sanitize_text(result.stderr)
-    if len(stdout.encode("utf-8")) > max_output or len(stderr.encode("utf-8")) > max_output:
-        raise AcceptanceError(f"{name} returned oversized output")
-    return CommandResult(tuple(argv), result.returncode, stdout, stderr)
-
+    except AcceptanceError:
+        raise
+    except OSError as exc:
+        raise AcceptanceError(f"{name} could not be executed safely: {type(exc).__name__}") from exc
+    stdout = sanitize_text(stdout_raw.decode("utf-8", errors="replace"))
+    stderr = sanitize_text(stderr_raw.decode("utf-8", errors="replace"))
+    return CommandResult(tuple(argv), returncode, stdout, stderr)
 
 @dataclass(frozen=True)
 class CommandResult:
@@ -502,6 +604,61 @@ def machine_identity_hash() -> str:
     if not re.fullmatch(r"[0-9a-f]{32}", value):
         raise AcceptanceError("machine-id has invalid format")
     return hashlib.sha256(value.encode("ascii")).hexdigest()
+
+
+def validate_no_secret_environment(environment: dict[str, str] | None = None) -> dict[str, Any]:
+    """Reject secret-bearing, interpreter-injection and explicit production environments.
+
+    Only variable names are ever included in errors/evidence; values are not copied.
+    """
+    values = dict(os.environ if environment is None else environment)
+    secret_tokens = (
+        "TOKEN", "PASSWORD", "PASSWD", "SECRET", "PRIVATE_KEY",
+        "CREDENTIAL", "API_KEY", "CLIENT_SECRET",
+    )
+    sensitive = sorted(
+        name for name in values
+        if any(token in name.upper() for token in secret_tokens)
+        and values.get(name) not in (None, "")
+    )
+    if sensitive:
+        raise AcceptanceError(
+            "secret-like environment variables are present; unset them: " + ", ".join(sensitive)
+        )
+
+    unsafe_runtime = sorted(
+        name for name in ("PYTHONPATH", "PYTHONHOME", "LD_PRELOAD", "LD_LIBRARY_PATH")
+        if values.get(name)
+    )
+    if unsafe_runtime:
+        raise AcceptanceError(
+            "interpreter/loader environment overrides are forbidden: " + ", ".join(unsafe_runtime)
+        )
+
+    production_keys = {
+        "ENV", "ENVIRONMENT", "APP_ENV", "APPLICATION_ENV", "NODE_ENV",
+        "DEPLOY_ENV", "DEPLOYMENT_ENV", "SERVER_DEPLOYMENT_ENV",
+        "SD_ENV", "SD_DEPLOYMENT_ENV", "RUNTIME_ENV", "APP_STAGE",
+    }
+    production_markers = []
+    for name in sorted(production_keys.intersection(values)):
+        value = str(values.get(name, "")).strip().lower()
+        if value in {"prod", "production", "live", "release"}:
+            production_markers.append(name)
+    for name in ("IS_PRODUCTION", "PRODUCTION", "PROD", "LIVE"):
+        value = str(values.get(name, "")).strip().lower()
+        if value in {"1", "true", "yes", "on"}:
+            production_markers.append(name)
+    if production_markers:
+        raise AcceptanceError(
+            "explicit production/live environment marker detected: "
+            + ", ".join(sorted(set(production_markers)))
+        )
+    return {
+        "secret_like_variables": "none_detected",
+        "interpreter_overrides": "none_detected",
+        "production_markers": "none_detected",
+    }
 
 
 def validate_marker(path: Path = MARKER_PATH, *, ack: str | None = None) -> dict[str, Any]:
@@ -756,7 +913,7 @@ def list_systemd_unit_paths() -> list[Path]:
     result = run_fixed("systemd-analyze", ["unit-paths"])
     if result.returncode != 0:
         raise AcceptanceError("systemd-analyze unit-paths failed; full unit paths are unknown")
-    paths = [Path(line.strip()) for line in result.stdout.splitlines()
+    paths = [Path(os.path.realpath(line.strip())) for line in result.stdout.splitlines()
              if line.strip().startswith("/") and Path(line.strip()).is_absolute()]
     extra = [
         Path("/etc/systemd/system"), Path("/run/systemd/system"),
@@ -768,8 +925,9 @@ def list_systemd_unit_paths() -> list[Path]:
     ]
     seen, merged = set(), []
     for path in [*paths, *extra]:
-        if str(path) not in seen:
-            seen.add(str(path)); merged.append(path)
+        canonical = Path(os.path.realpath(path))
+        if str(canonical) not in seen:
+            seen.add(str(canonical)); merged.append(canonical)
     return merged
 
 
@@ -799,7 +957,10 @@ def find_pilot_references(unit_paths: Iterable[Path] | None = None) -> list[str]
                         if any(unit in target for unit in PILOT_UNITS):
                             found.add(str(candidate))
                     continue
-                if candidate.is_file() and candidate.suffix in {".service", ".timer", ".target", ".socket", ".path", ".mount", ".automount"}:
+                if candidate.is_file() and candidate.suffix in {
+                    ".service", ".timer", ".target", ".socket", ".path",
+                    ".mount", ".automount", ".conf",
+                }:
                     raw, _ = safe_read_file(candidate, max_bytes=256 * 1024, allow_hardlinks=True)
                     text = raw.decode("utf-8", errors="replace")
                     if any(unit in text for unit in PILOT_UNITS):
@@ -983,7 +1144,8 @@ __all__ = [
     "parse_os_release", "read_os_release", "cpu_list_count", "cgroup_limits",
     "collect_resource_limits", "cgroup_hierarchy_values", "cgroup_constraints",
     "current_boot_id", "machine_identity_hash",
-    "validate_marker", "load_json_strict", "get_boot_and_machine_identity",
+    "validate_marker", "validate_no_secret_environment",
+    "load_json_strict", "get_boot_and_machine_identity",
     "get_git_identity", "validate_acceptance_checkout", "validate_harness_checkout",
     "check_systemd_vm", "require_server_profile", "list_systemd_unit_paths",
     "find_pilot_references", "require_pristine_systemd", "validate_preflight_record",
