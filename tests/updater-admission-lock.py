@@ -27,10 +27,10 @@ with updater.state_lock():
     elif mode == "append":
         path = pathlib.Path(sys.argv[4])
         with path.open("a") as stream:
-            stream.write("start\\n")
+            stream.write("start\n")
             stream.flush()
             time.sleep(float(sys.argv[5]))
-            stream.write("end\\n")
+            stream.write("end\n")
     elif mode == "scheduled":
         updater.STATE = pathlib.Path(sys.argv[4])
         updater.CONFIG = updater.STATE / "routing" / "auto-update.yaml"
@@ -155,6 +155,8 @@ updated_at: null
         for worker in workers:
             self.finish(worker)
         events = log.read_text().splitlines()
+        self.assertEqual(events, ["start", "end"] * 3, f"event log must contain six real newline-delimited events: {log.read_text()!r}")
+        self.assertNotIn("\\\\n", log.read_text(), "event log contains literal backslash-n sequences")
         self.assertEqual(events.count("start"), 3)
         self.assertEqual(events.count("end"), 3)
         depth = 0
@@ -181,7 +183,22 @@ updated_at: null
         self.assertIn("def _configure_under_admission(", source)
         self.assertIn("def _recover_existing_units_under_admission(", source)
         self.assertIn("def _adopt_existing_units_under_admission(", source)
-        self.assertIn("with state_lock():\\n        settings = read_config()", source)
+        import ast
+        module = ast.parse(source)
+        run_update = next(node for node in module.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "run_update")
+        admission = next((node for node in run_update.body if isinstance(node, ast.With) and any(
+            isinstance(item.context_expr, ast.Call)
+            and isinstance(item.context_expr.func, ast.Name)
+            and item.context_expr.func.id == "state_lock"
+            for item in node.items
+        )), None)
+        self.assertIsNotNone(admission, "run_update must acquire the canonical admission lease")
+        first = admission.body[0]
+        self.assertIsInstance(first, ast.Assign, "config must be read as the first operation under admission")
+        self.assertIsInstance(first.value, ast.Call)
+        self.assertIsInstance(first.value.func, ast.Name)
+        self.assertEqual(first.value.func.id, "read_config")
+        self.assertEqual([target.id for target in first.targets if isinstance(target, ast.Name)], ["settings"])
         self.assertNotIn("nullcontext", source)
         lifecycle = (ROOT / "lib/ownership/systemd_lifecycle.py").read_text()
         self.assertIn('name = ".routing-source-units.lock"', lifecycle)
