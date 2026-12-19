@@ -84,11 +84,27 @@ def load_test_manifest(root: Path) -> dict:
 
 def load_test_expansion(path: Path, root: Path):
     overrides_path, provider_config_path = source_fixture_paths(root)
-    return load_generated_expansion(
-        path,
-        overrides_path=overrides_path,
-        provider_config_path=provider_config_path,
+    calls = []
+    original_loader = dlc_module.load_source_manifest
+
+    def tracked_loader(*args, **kwargs):
+        calls.append((Path(kwargs["overrides_path"]), Path(kwargs["provider_config_path"])))
+        return original_loader(*args, **kwargs)
+
+    dlc_module.load_source_manifest = tracked_loader
+    try:
+        result = load_generated_expansion(
+            path,
+            overrides_path=overrides_path,
+            provider_config_path=provider_config_path,
+        )
+    finally:
+        dlc_module.load_source_manifest = original_loader
+    assert calls == [(overrides_path, provider_config_path)], (
+        "manifest loading and provenance verification must use the same test fixture paths"
     )
+    assert all("/var/lib/server-deployment" not in str(item) for item in calls[0])
+    return result
 
 
 def build_artifact(root: Path) -> Path:
@@ -1032,7 +1048,7 @@ with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     artifact_path = build_artifact(root)
     sidecar_path = Path(str(artifact_path) + ".manifest.json")
-    expanded = load_generated_expansion(artifact_path)
+    expanded = load_test_expansion(artifact_path, root)
     replacement = ExpandedClientList(
         suffix_domains=expanded.suffix_domains + ("recovery-test.invalid",),
         exact_domains=expanded.exact_domains,
@@ -1064,7 +1080,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert journal_doc["phase"] == "RECOVERY_REQUIRED"
     # Retry reconciliation with the original restore implementation.
     dlc_module.recover_expansion_transaction(artifact_path)
-    assert load_generated_expansion(artifact_path)
+    assert load_test_expansion(artifact_path, root)
     assert not journal.exists()
 
 # Repeated publication of identical expanded data is a semantic no-op for the
@@ -1072,10 +1088,10 @@ with tempfile.TemporaryDirectory() as temp:
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     artifact_path = build_artifact(root)
-    expanded = load_generated_expansion(artifact_path)
+    expanded = load_test_expansion(artifact_path, root)
     digest1 = write_expansion(artifact_path, expanded)
     digest2 = write_expansion(artifact_path, expanded)
     assert digest1 == digest2
-    assert load_generated_expansion(artifact_path)
+    assert load_test_expansion(artifact_path, root)
 
 print("Client Whitelist API discovery, preview, apply, rollback and lifecycle tests passed.")
