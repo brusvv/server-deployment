@@ -8,7 +8,7 @@ The objective is to validate restart rediscovery, transactional rollback, filesy
 
 - Repository: brusvv/server-deployment
 - Branch: feature/backup-restore-transaction-lifecycle
-- Code/test HEAD for the prepared procedure: 7ace5fd3f51e8c881da6db18cdfcb422e64aebb9
+- Code/test HEAD for the prepared procedure: b9c5768dd015c694d3b6bbf984bb0d87e9d8399b
 - Integration baseline: 0ab33db0ecfb5f1e93c5fa43580cdeb688760b36
 - PR #32 remains OPEN / DRAFT; not merged.
 - Restore remains DISABLED.
