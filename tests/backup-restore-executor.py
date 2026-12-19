@@ -434,6 +434,210 @@ def main() -> None:
         finally:
             close(rollback_readback_gap)
 
+        # Crash after rollback_intent but before the exchange syscall.
+        rollback_intent_gap = fixture_module.fixture(base / "rollback-intent-gap", "c" * 32)
+        try:
+            applied_count = 0
+
+            def crash_after_second_result(point: str, index: int | None) -> None:
+                nonlocal applied_count
+                if point == "after_applied":
+                    applied_count += 1
+                    if applied_count == 2:
+                        raise InjectedCrash("leave both files applied")
+
+            expect_crash(lambda: executor.run_restore_apply(
+                rollback_intent_gap["state"], rollback_intent_gap["operation_id"],
+                confirmed=True, fault_hook=crash_after_second_result,
+            ))
+            reverse_first = file_indexes(rollback_intent_gap["plan"])[-1]
+            expect_crash(lambda: executor.recover_restore_operation(
+                rollback_intent_gap["state"], rollback_intent_gap["operation_id"],
+                confirmed=True, fault_hook=crash_on("after_rollback_intent", reverse_first),
+            ))
+            state = journal_state(rollback_intent_gap)
+            assert state["phase"] == "RECOVERY_REQUIRED"
+            assert state["resource_steps"][reverse_first] == "rollback_intent"
+            assert rollback_intent_gap["proxy"].read_bytes() == b"frontend restored\n"
+            recovered = executor.recover_restore_operation(
+                rollback_intent_gap["state"], rollback_intent_gap["operation_id"], confirmed=True
+            )
+            assert recovered["phase"] == "ROLLED_BACK", recovered
+            assert_before_state(rollback_intent_gap)
+        finally:
+            close(rollback_intent_gap)
+
+        # Crash after a durable rolled_back result but before the transaction
+        # terminal record. Re-entry must skip that resource and finish others.
+        rolled_back_gap = fixture_module.fixture(base / "rolled-back-gap", "d" * 32)
+        try:
+            applied_count = 0
+
+            def crash_after_second_result(point: str, index: int | None) -> None:
+                nonlocal applied_count
+                if point == "after_applied":
+                    applied_count += 1
+                    if applied_count == 2:
+                        raise InjectedCrash("leave both files applied")
+
+            expect_crash(lambda: executor.run_restore_apply(
+                rolled_back_gap["state"], rolled_back_gap["operation_id"],
+                confirmed=True, fault_hook=crash_after_second_result,
+            ))
+            reverse_first = file_indexes(rolled_back_gap["plan"])[-1]
+            expect_crash(lambda: executor.recover_restore_operation(
+                rolled_back_gap["state"], rolled_back_gap["operation_id"],
+                confirmed=True, fault_hook=crash_on("after_rolled_back", reverse_first),
+            ))
+            state = journal_state(rolled_back_gap)
+            assert state["resource_steps"][reverse_first] == "rolled_back"
+            recovered = executor.recover_restore_operation(
+                rolled_back_gap["state"], rolled_back_gap["operation_id"], confirmed=True
+            )
+            assert recovered["phase"] == "ROLLED_BACK", recovered
+            assert_before_state(rolled_back_gap)
+        finally:
+            close(rolled_back_gap)
+
+        # Crash after all resource results but before the transaction terminal
+        # record. The next process re-verifies all targets before finalizing.
+        terminal_gap = fixture_module.fixture(base / "terminal-gap", "e" * 32)
+        try:
+            applied_count = 0
+
+            def crash_after_second_result(point: str, index: int | None) -> None:
+                nonlocal applied_count
+                if point == "after_applied":
+                    applied_count += 1
+                    if applied_count == 2:
+                        raise InjectedCrash("leave both files applied")
+
+            expect_crash(lambda: executor.run_restore_apply(
+                terminal_gap["state"], terminal_gap["operation_id"],
+                confirmed=True, fault_hook=crash_after_second_result,
+            ))
+            expect_crash(lambda: executor.recover_restore_operation(
+                terminal_gap["state"], terminal_gap["operation_id"],
+                confirmed=True, fault_hook=crash_on("before_rollback_terminal", None),
+            ))
+            assert journal_state(terminal_gap)["phase"] == "APPLYING"
+            recovered = executor.recover_restore_operation(
+                terminal_gap["state"], terminal_gap["operation_id"], confirmed=True
+            )
+            assert recovered["phase"] == "ROLLED_BACK", recovered
+            assert_before_state(terminal_gap)
+        finally:
+            close(terminal_gap)
+
+        # One externally changed resource must remain untouched while a later
+        # independent resource is safely rolled back in reverse order.
+        mixed_conflict = fixture_module.fixture(base / "mixed-conflict", "f" * 32)
+        try:
+            applied_count = 0
+
+            def crash_after_second_result(point: str, index: int | None) -> None:
+                nonlocal applied_count
+                if point == "after_applied":
+                    applied_count += 1
+                    if applied_count == 2:
+                        raise InjectedCrash("leave both files applied")
+
+            expect_crash(lambda: executor.run_restore_apply(
+                mixed_conflict["state"], mixed_conflict["operation_id"],
+                confirmed=True, fault_hook=crash_after_second_result,
+            ))
+            # Alter metadata of the first resource, leaving the other resource
+            # provably rollbackable.
+            os.chmod(mixed_conflict["settings"], 0o640)
+            settings_mode = mixed_conflict["settings"].stat().st_mode & 0o777
+            result = executor.recover_restore_operation(
+                mixed_conflict["state"], mixed_conflict["operation_id"], confirmed=True
+            )
+            assert result["phase"] == "RECOVERY_REQUIRED", result
+            assert mixed_conflict["settings"].read_bytes() == b"restored-application-settings\n"
+            assert (mixed_conflict["settings"].stat().st_mode & 0o777) == settings_mode == 0o640
+            assert mixed_conflict["proxy"].read_bytes() == b"frontend current\n"
+            assert result["blockers"]
+        finally:
+            close(mixed_conflict)
+
+        # A damaged staging input blocks restart recovery before any destination
+        # rollback. Restoring the verified staged bytes permits a later retry.
+        stage_tamper = fixture_module.fixture(base / "stage-tamper", "7" * 32)
+        try:
+            first = file_indexes(stage_tamper["plan"])[0]
+            expect_crash(lambda: executor.run_restore_apply(
+                stage_tamper["state"], stage_tamper["operation_id"],
+                confirmed=True, fault_hook=crash_on("after_applied", first),
+            ))
+            staged = (
+                stage_tamper["staging_parent"] / (".sd-restore-" + stage_tamper["operation_id"])
+                / "opt" / "app" / "settings.yml"
+            )
+            staged.write_bytes(b"tampered-stage\n")
+            target_after_apply = stage_tamper["settings"].read_bytes()
+            try:
+                executor.recover_restore_operation(
+                    stage_tamper["state"], stage_tamper["operation_id"], confirmed=True
+                )
+            except executor.RestoreExecutionError as exc:
+                assert "staging" in str(exc) or "evidence" in str(exc)
+            else:
+                raise AssertionError("Recovery accepted tampered staging evidence")
+            assert stage_tamper["settings"].read_bytes() == target_after_apply
+            staged.write_bytes(b"restored-application-settings\n")
+            recovered = executor.recover_restore_operation(
+                stage_tamper["state"], stage_tamper["operation_id"], confirmed=True
+            )
+            assert recovered["phase"] == "ROLLED_BACK", recovered
+            assert_before_state(stage_tamper)
+        finally:
+            close(stage_tamper)
+
+        # An operation-specific swap-name collision is never overwritten by
+        # Apply, even when the file contains the exact marker bytes of an actor.
+        swap_collision = fixture_module.fixture(base / "swap-collision", "8" * 32)
+        try:
+            first = file_indexes(swap_collision["plan"])[0]
+            swap = swap_collision["settings"].parent / publication.resource_temp_name(
+                swap_collision["operation_id"], first
+            )
+            marker = b"operator-owned swap collision\n"
+            swap.write_bytes(marker)
+            try:
+                executor.run_restore_apply(
+                    swap_collision["state"], swap_collision["operation_id"], confirmed=True
+                )
+            except executor.RestoreExecutionError:
+                pass
+            else:
+                raise AssertionError("Apply overwrote an operator-owned swap collision")
+            assert swap.read_bytes() == marker
+            assert_before_state(swap_collision)
+            assert journal_state(swap_collision)["phase"] == "PREPARED"
+        finally:
+            close(swap_collision)
+
+        # A FIFO substituted for an applied destination is an ambiguous
+        # external object. Recovery must not open it blocking or replace it.
+        fifo_target = fixture_module.fixture(base / "fifo-target", "9" * 32)
+        try:
+            first = file_indexes(fifo_target["plan"])[0]
+            expect_crash(lambda: executor.run_restore_apply(
+                fifo_target["state"], fifo_target["operation_id"],
+                confirmed=True, fault_hook=crash_on("after_applied", first),
+            ))
+            fifo_target["settings"].unlink()
+            os.mkfifo(fifo_target["settings"], 0o600)
+            result = executor.recover_restore_operation(
+                fifo_target["state"], fifo_target["operation_id"], confirmed=True
+            )
+            assert result["phase"] == "RECOVERY_REQUIRED", result
+            assert fifo_target["settings"].is_fifo()
+            assert result["blockers"]
+        finally:
+            close(fifo_target)
+
         # A destination changed by an external actor is a conflict, not a
         # rollback target. Recovery preserves the external bytes and evidence.
         external = fixture_module.fixture(base / "external-change", "a" * 32)

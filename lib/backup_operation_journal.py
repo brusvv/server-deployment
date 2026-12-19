@@ -19,7 +19,7 @@ EVENTS = {"started", "staging", "staged", "published", "verified", "failed", "in
 RESTORE_EVENTS = {"restore_started", "restore_snapshot", "restore_stage", "restore_phase", "restore_resource"}
 RESTORE_PHASES = {"PREPARED", "APPLYING", "COMMITTED", "ROLLED_BACK", "RECOVERY_REQUIRED"}
 RESTORE_RESOURCE_STEPS = {
-    "apply_intent", "apply_ready", "applied", "rollback_intent",
+    "apply_intent", "apply_ready", "applied", "not_applied", "rollback_intent",
     "rolled_back", "recovery_required", "recovery_observed",
 }
 RESTORE_RESOURCE_IDENTITY_FIELDS = (
@@ -375,6 +375,7 @@ def _validate_restore_record(item: dict[str, Any], number: int | str) -> None:
         action = item.get("action")
         expected_action = {
             "apply_intent": "apply", "apply_ready": "apply", "applied": "apply",
+            "not_applied": "recovery",
             "rollback_intent": "rollback", "rolled_back": "rollback",
             "recovery_required": "recovery", "recovery_observed": "recovery",
         }[step]
@@ -431,6 +432,16 @@ def _validate_restore_record(item: dict[str, Any], number: int | str) -> None:
                 or item.get("counterpart_identity") is None
             ):
                 raise JournalError(f"Restore applied record {number} lacks independent read-back identities")
+        elif step == "not_applied":
+            if (
+                classification != "not_applied"
+                or item.get("expected_identity") is not None
+                or item.get("observed_identity") is None
+                or item.get("counterpart_identity") is not None
+                or item.get("before_state") != "present"
+                or item.get("resource_type") != "file"
+            ):
+                raise JournalError(f"Restore not-applied result {number} lacks independent before-state evidence")
         elif step == "rollback_intent":
             if (
                 classification != "intent"
@@ -598,15 +609,16 @@ def _restore_operation_states(records: list[dict[str, Any]]) -> dict[str, dict[s
                     continue
 
                 allowed_steps = {
-                    None: {"apply_intent", "recovery_required"},
-                    "apply_intent": {"apply_ready", "recovery_required"},
+                    None: {"apply_intent", "not_applied", "recovery_required"},
+                    "apply_intent": {"apply_ready", "not_applied", "recovery_required"},
                     "apply_ready": {"applied", "rollback_intent", "recovery_required"},
                     "applied": {"rollback_intent", "recovery_required"},
+                    "not_applied": {"recovery_required"},
                     "rollback_intent": {"rolled_back", "recovery_required"},
                     "rolled_back": set(),
                     "recovery_required": {
-                        "apply_intent", "apply_ready", "applied", "rollback_intent",
-                        "rolled_back", "recovery_required",
+                        "apply_intent", "apply_ready", "applied", "not_applied",
+                        "rollback_intent", "rolled_back", "recovery_required",
                     },
                 }
                 if step not in allowed_steps.get(previous_step, set()):
