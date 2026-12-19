@@ -849,5 +849,21 @@ class AdditionalAdversarialTests(unittest.TestCase):
             [(process.pid, support.signal.SIGTERM), (process.pid, support.signal.SIGKILL)],
         )
 
+class Vm07AdoptionContractTests(unittest.TestCase):
+    def test_59_vm07_requires_specific_refusal_and_two_distinct_typed_successes(self):
+        source = (TESTS / "ownership-vm-acceptance.py").read_text(encoding="utf-8")
+        vm07 = source.split("    def vm07(", 1)[1].split("    def vm08(", 1)[0]
+        self.assertIn('"SystemdLifecycleError"', vm07)
+        self.assertIn('"prevents automatic ledger initialization"', vm07)
+        self.assertIn('"explicitly adopt"', vm07)
+        self.assertIn('initialization.get("mode") == "OWNERSHIP_LEDGER_INITIALIZED"', vm07)
+        self.assertIn('initialization.get("ownership_changed") is True', vm07)
+        self.assertIn('adoption.get("mode") == "ADOPTED"', vm07)
+        self.assertIn('adoption.get("ownership_changed") is True', vm07)
+        self.assertIn("explicit ownership-ledger initialization was declined", vm07)
+        self.assertIn("separate explicit unit-adoption confirmation was declined", vm07)
+        self.assertNotIn("except Exception:\\n            configure_refused = True", vm07)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
