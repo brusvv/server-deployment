@@ -492,3 +492,31 @@ PR #36 description has been refreshed to remove the obsolete `a3d00779` head and
 The six-job full-green result on `2c18f0e...` remains recorded in Section 12.4. It is not a substitute for completion of the newer exact-head shell jobs. All three blocker fixes and all nine joint tests remain NOT IMPLEMENTED / BLOCKED because PR #35 has not been merged into Integration.
 
 No source, test, shared CI, manifest, Ownership lifecycle, Restore, production, branch-base or merge-state changes were made by this metadata refresh.
+
+
+## 14. Live head refresh after PR body update — 2026-12-19
+
+This append-only note corrects Section 13's now superseded pre-update snapshot. Updating PR metadata does not change git contents, but the latest document commit is the current branch tip.
+
+- Exact WL / PR #36 HEAD: `1408bf415244caf7256a809e2f61edd27e0b25f0`.
+- WL code/test baseline: `219fd0831afbeaf77cd25fc7e03a406a8db0f567`.
+- Integration HEAD and WL merge-base: `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
+- Live compare: **216 ahead / 0 behind**, merge-base `0ab33db...`.
+- Compared with source/test baseline, 5 documentation-only commits ahead / 0 behind; the only changed path is this checkpoint file.
+- PR #36 is OPEN / Draft / unmerged; base unchanged at `feature/mtproxyl-haproxy-nginx-inspector`.
+- PR description was updated to remove the obsolete `a3d00779` reference and stale manifest-failure-as-current wording. It records `d4d552cc...` as the HEAD at description-update time. A subsequent checkpoint-only commit moved the branch tip to `1408bf...`; no source/test file changed.
+- PR #36 has 0 inline review threads and 0 review submissions.
+
+Shared blobs remain unchanged:
+- Source updater WL `93bda632c6fead7ca5971e81570e8d62e8d623de`, Ownership `8a73d069859f4dd256f4b723c39f09bcc1b5cb3e`, Integration `4b33937f864228690386a31afebf3da414661c1b`.
+- Provider tests WL `1d96793ad52bc0d94ef76127a988bfad06dd52b5`, Ownership `a1c8b863d51cde828cf24f3cb36406e95daa7da7`, Integration `f2295eddc245fd6996f894cbba425dbe197620e7`.
+
+Exact-head CI for `d4d552cc...` at the last query:
+- Candidate Push `50439973454` and Candidate PR `50439977249`: SUCCESS.
+- Shell Push `50439973412` and Shell PR `50439977259`: still in progress at last query.
+
+Fresh workflows have started for current `1408bf...`:
+- Push shell `50440080945`: pending; Push candidate `50440081004`: in progress.
+- PR shell `50440084624`: pending; PR candidate `50440084631`: queued.
+
+Ownership remains 113 ahead / 4 behind Integration at HEAD `e1c76d3...`; PR #35 is still unmerged. The three implementation blockers remain NOT IMPLEMENTED and all nine joint acceptance tests remain BLOCKED / NOT RUN. No source, test, shared CI, manifest, Ownership lifecycle, Restore, production, PR base or merge state was changed in this refresh.
