@@ -1,0 +1,500 @@
+#!/usr/bin/env python3
+"""Local adversarial tests for Ownership VM runner/support.
+
+All filesystem operations use TemporaryDirectory fixtures. External commands,
+systemd observations and process boundaries are fake adapters. This test suite
+is NOT live-systemd or disposable-VM acceptance.
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+TESTS = Path(__file__).resolve().parent
+REPO = TESTS.parent
+if str(TESTS) not in sys.path:
+    sys.path.insert(0, str(TESTS))
+
+import ownership_vm_acceptance_support as support
+
+_runner_spec = importlib.util.spec_from_file_location(
+    "ownership_vm_acceptance_runner", TESTS / "ownership-vm-acceptance.py"
+)
+runner = importlib.util.module_from_spec(_runner_spec)
+assert _runner_spec and _runner_spec.loader
+sys.modules[_runner_spec.name] = runner
+_runner_spec.loader.exec_module(runner)
+
+
+def fake_result(name: str, *, code: int = 0, stdout: str = "", stderr: str = ""):
+    return support.CommandResult((name,), code, stdout, stderr)
+
+
+class GitBaselineTests(unittest.TestCase):
+    def setUp(self):
+        self.identity = {
+            "root": "/tmp/source", "commit": support.EXPECTED_ACCEPTANCE_COMMIT,
+            "tree": support.EXPECTED_ACCEPTANCE_TREE,
+            "parents": list(support.EXPECTED_ACCEPTANCE_PARENTS),
+            "origin": "https://github.com/brusvv/server-deployment.git",
+            "clean": True,
+        }
+
+    def assert_rejected(self, **changes):
+        identity = dict(self.identity)
+        identity.update(changes)
+        with mock.patch.object(support, "get_git_identity", return_value=identity):
+            with self.assertRaises(support.AcceptanceError):
+                support.validate_acceptance_checkout(Path("/tmp/source"))
+
+    def test_01_invalid_acceptance_commit(self):
+        self.assert_rejected(commit="0" * 40)
+
+    def test_02_invalid_acceptance_tree(self):
+        self.assert_rejected(tree="1" * 40)
+
+    def test_03_wrong_merge_parents(self):
+        self.assert_rejected(parents=["2" * 40, "3" * 40])
+
+    def test_04_dirty_checkout_rejected_by_identity_reader(self):
+        with mock.patch.object(support, "run_fixed") as command:
+            command.side_effect = [
+                fake_result("git", stdout="/tmp/source\n"),
+                fake_result("git", stdout=support.EXPECTED_ACCEPTANCE_COMMIT + "\n"),
+                fake_result("git", stdout=support.EXPECTED_ACCEPTANCE_TREE + "\n"),
+                fake_result("git", stdout=" M tests/dirty.py\n"),
+                fake_result("git", stdout="https://github.com/brusvv/server-deployment.git\n"),
+                fake_result("git", stdout=" ".join(support.EXPECTED_ACCEPTANCE_PARENTS)),
+            ]
+            with self.assertRaises(support.AcceptanceError):
+                support.get_git_identity(Path("/tmp/source"))
+
+
+class HostGateTests(unittest.TestCase):
+    def test_05_fake_pid1_is_rejected(self):
+        with mock.patch.object(support, "run_fixed", return_value=fake_result("ps", stdout="python\n")):
+            with self.assertRaisesRegex(support.AcceptanceError, "PID 1"):
+                support.check_systemd_vm()
+
+    def test_06_container_cgroup_marker_is_rejected(self):
+        def read(path, **_kwargs):
+            if str(path) == "/proc/1/cgroup":
+                return b"0::/docker/12345\n", None
+            raise AssertionError(path)
+        with mock.patch.object(support, "safe_read_file", side_effect=read), \
+             mock.patch.object(support, "run_fixed", return_value=fake_result("ps", stdout="systemd\n")):
+            with self.assertRaisesRegex(support.AcceptanceError, "container runtime"):
+                support.check_systemd_vm()
+
+    def test_07_systemd_manager_absence_is_rejected(self):
+        def command(name, args=(), **_kwargs):
+            if name == "ps":
+                return fake_result("ps", stdout="systemd\n")
+            if name == "systemd-detect-virt":
+                return fake_result(name, stdout="kvm\n")
+            if name == "systemctl" and list(args) == ["is-system-running"]:
+                return fake_result(name, code=1, stdout="offline\n")
+            raise AssertionError((name, args))
+        with mock.patch.object(support, "safe_read_file", return_value=(b"0::/\n", None)), \
+             mock.patch.object(support.Path, "exists", return_value=False), \
+             mock.patch.object(support, "run_fixed", side_effect=command):
+            with self.assertRaisesRegex(support.AcceptanceError, "manager"):
+                support.check_systemd_vm()
+
+    def test_08_invalid_virtualization_result_is_rejected(self):
+        def command(name, args=(), **_kwargs):
+            if name == "ps":
+                return fake_result("ps", stdout="systemd\n")
+            if name == "systemd-detect-virt":
+                return fake_result(name, stdout="none\n")
+            raise AssertionError((name, args))
+        with mock.patch.object(support, "safe_read_file", return_value=(b"0::/\n", None)), \
+             mock.patch.object(support.Path, "exists", return_value=False), \
+             mock.patch.object(support, "run_fixed", side_effect=command):
+            with self.assertRaisesRegex(support.AcceptanceError, "full VM"):
+                support.check_systemd_vm()
+
+    def test_09_cgroup_cpu_and_memory_limits_are_effective(self):
+        low_cpu = support.cgroup_constraints(
+            cpu_max_values=["150000 100000"], cpuset_values=["0-7"],
+            memory_max_values=["8589934592"], proc_cpus=8,
+            proc_memory_bytes=16 * 1024**3,
+        )
+        self.assertEqual(low_cpu["vcpus"], 1)
+        low_memory = support.cgroup_constraints(
+            cpu_max_values=["max 100000"], cpuset_values=["0-3"],
+            memory_max_values=["3221225472"], proc_cpus=4,
+            proc_memory_bytes=16 * 1024**3,
+        )
+        self.assertEqual(low_memory["memory_bytes"], 3 * 1024**3)
+
+    def test_10_existing_pilot_unit_blocks_pristine_gate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / support.PILOT_UNITS[0]).write_text("[Service]\n", encoding="utf-8")
+            query = lambda _args: fake_result("systemctl", stdout="not-found\n")
+            with mock.patch.object(support, "list_systemd_unit_paths", return_value=[root]), \
+                 mock.patch.object(support, "find_pilot_references", return_value=[]), \
+                 self.assertRaisesRegex(support.AcceptanceError, "already exists"):
+                support.require_pristine_systemd(systemctl=query, state_root=root / "state")
+
+
+class EvidenceStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name) / "evidence"
+        self.root.mkdir(mode=0o700)
+        os.chmod(self.root, 0o700)
+        self.store = support.EvidenceStore(self.root, owner_uid=os.geteuid())
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_11_symlink_evidence_directory_is_rejected(self):
+        alias = self.root.parent / "alias"
+        alias.symlink_to(self.root, target_is_directory=True)
+        with self.assertRaises(support.EvidenceError):
+            support.EvidenceStore(alias, owner_uid=os.geteuid())
+
+    def test_12_evidence_cannot_be_overwritten(self):
+        self.store.write("case.json", {"result": "NOT_RUN"})
+        with self.assertRaises(support.EvidenceError):
+            self.store.write("case.json", {"result": "PASS"})
+
+    def test_13_corrupted_manifest_is_rejected(self):
+        self.store.write("case.json", {"result": "NOT_RUN"})
+        (self.root / "case.json").write_text('{"result":"PASS"}\n', encoding="utf-8")
+        with self.assertRaises(support.EvidenceError):
+            self.store.read("case.json")
+
+    def test_14_secret_values_are_redacted_before_persist(self):
+        self.store.write("safe.json", {
+            "stdout": "Authorization: Bearer abcdefghijklmnop --token very-secret",
+            "config": {"password": "dont-write-me"},
+        })
+        result = self.store.read("safe.json")
+        raw = (self.root / "safe.json").read_text(encoding="utf-8")
+        self.assertNotIn("abcdefghijklmnop", raw)
+        self.assertNotIn("very-secret", raw)
+        self.assertNotIn("dont-write-me", raw)
+        self.assertIn("[REDACTED]", raw)
+        self.assertEqual(result["config"]["password"], "[REDACTED]")
+
+    def test_17_interruption_between_digest_and_json_never_publishes_json(self):
+        original_link = os.link
+        calls = {"count": 0}
+        def interrupted(*args, **kwargs):
+            calls["count"] += 1
+            if calls["count"] == 2:
+                raise OSError("injected crash before JSON commit point")
+            return original_link(*args, **kwargs)
+        with mock.patch.object(support.os, "link", side_effect=interrupted):
+            with self.assertRaises(OSError):
+                self.store.write("interrupted.json", {"result": "NOT_RUN"})
+        self.assertFalse((self.root / "interrupted.json").exists())
+        self.assertTrue((self.root / "interrupted.json.sha256").exists())
+        with self.assertRaises((support.EvidenceError, FileNotFoundError)):
+            self.store.read("interrupted.json")
+
+    def test_18_partial_recovery_evidence_is_never_pass(self):
+        item = {
+            "schema_version": 1, "scenario_id": "VM-04", "subcase": "after_planned",
+            "phase": "resume", "run_id": "run-1",
+            "started_at_utc": "2026-12-19T10:00:00+00:00",
+            "completed_at_utc": "2026-12-19T10:01:00+00:00",
+            "acceptance_commit": support.EXPECTED_ACCEPTANCE_COMMIT,
+            "acceptance_tree": support.EXPECTED_ACCEPTANCE_TREE,
+            "harness_commit": "harness-sha", "vm_id": "vm-test", "snapshot_id": "snapshot-test",
+            "environment": {"systemd": {"pid1": "systemd"}},
+            "prerequisites": ["fixture"], "operations": [{"entrypoint": "fixture"}],
+            "observations_before": {"state": "before"}, "observations_after": {"state": "after"},
+            "assertions": [], "exit_codes": [0],
+            "evidence_files": ["vm04-after_planned-resume.json", "vm04-after_planned-resume.json.sha256"],
+            "result": "PASS", "recovery_pending": True,
+        }
+        with self.assertRaisesRegex(support.EvidenceError, "unresolved"):
+            support.validate_scenario_evidence(
+                item, run_id="run-1", scenario_id="VM-04",
+                required_assertions=runner.REQUIRED_ASSERTIONS["VM-04"],
+            )
+
+    def test_19_duplicate_json_keys_are_rejected(self):
+        with self.assertRaises(support.EvidenceError):
+            support.load_json_strict(b'{"result":"NOT_RUN","result":"PASS"}')
+
+    def test_20_symlink_evidence_file_is_rejected(self):
+        outside = self.root.parent / "outside.json"
+        outside.write_text('{"result":"PASS"}', encoding="utf-8")
+        (self.root / "linked.json").symlink_to(outside)
+        with self.assertRaises(support.AcceptanceError):
+            self.store.read("linked.json")
+
+
+class ProcessAndAdapterTests(unittest.TestCase):
+    def test_15_nonzero_command_exit_is_preserved(self):
+        with mock.patch.object(support, "secure_executable", return_value="/usr/bin/true"), \
+             mock.patch.object(support.subprocess, "run",
+                               return_value=subprocess.CompletedProcess(["true"], 42, "bad\n", "failed\n")):
+            result = support.run_fixed("git", ["status"])
+        self.assertEqual(result.returncode, 42)
+        self.assertIn("failed", result.stderr)
+
+    def test_16_command_timeout_is_fail_closed(self):
+        with mock.patch.object(support, "secure_executable", return_value="/usr/bin/true"), \
+             mock.patch.object(support.subprocess, "run",
+                               side_effect=subprocess.TimeoutExpired(["true"], 1)):
+            with self.assertRaisesRegex(support.AcceptanceError, "timed out"):
+                support.run_fixed("git", ["status"], timeout=1)
+
+    def test_21_mutating_systemctl_requires_explicit_adapter_authority(self):
+        adapter = runner.SystemctlAdapter(allow_mutations=False)
+        with mock.patch.object(runner, "run_fixed") as call:
+            with self.assertRaises(runner.RunnerError):
+                adapter("disable", "--now", runner.TIMER)
+            call.assert_not_called()
+
+    def test_22_systemctl_arguments_are_argv_not_shell(self):
+        adapter = runner.SystemctlAdapter(allow_mutations=False)
+        with mock.patch.object(runner, "run_fixed", return_value=fake_result(
+            "systemctl", stdout="Id=server-deployment-routing-sources.timer\n"
+        )) as call:
+            adapter("show", runner.TIMER, "--property=Id")
+            args = call.call_args.args
+            self.assertEqual(args[0], "systemctl")
+            self.assertNotIn("shell", call.call_args.kwargs)
+
+    def test_23_runner_validate_is_source_only_and_read_only(self):
+        errors = runner.validate_sources(REPO)
+        self.assertEqual(errors, [])
+        # Static validation must not call any external host command adapter.
+        with mock.patch.object(runner, "run_fixed", side_effect=AssertionError("external command")):
+            self.assertEqual(runner.validate_sources(REPO), [])
+
+    def test_24_live_run_without_double_opt_in_is_blocked_before_mutation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            evidence = Path(tmp) / "evidence"
+            evidence.mkdir(mode=0o700)
+            os.chmod(evidence, 0o700)
+            argv = [
+                "ownership-vm-acceptance.py", "run", "--case", "VM-01",
+                "--evidence-dir", str(evidence), "--snapshot-id", "snapshot-test-01",
+            ]
+            with mock.patch.object(sys, "argv", argv), \
+                 mock.patch.object(runner.os, "geteuid", return_value=0), \
+                 mock.patch.dict(os.environ, {}, clear=True), \
+                 mock.patch.object(runner, "SystemctlAdapter") as adapter:
+                self.assertEqual(runner.main(), 2)
+                adapter.assert_not_called()
+
+
+class RunnerInvariantTests(unittest.TestCase):
+    def test_25_missing_assertion_cannot_produce_pass(self):
+        evidence = {
+            "schema_version": 1, "scenario_id": "VM-01", "run_id": "run-1",
+            "acceptance_commit": support.EXPECTED_ACCEPTANCE_COMMIT,
+            "acceptance_tree": support.EXPECTED_ACCEPTANCE_TREE,
+            "result": "PASS", "recovery_pending": False, "assertions": [],
+        }
+        with self.assertRaises(support.EvidenceError):
+            support.validate_scenario_evidence(
+                evidence, run_id="run-1", scenario_id="VM-01",
+                required_assertions=runner.REQUIRED_ASSERTIONS["VM-01"],
+            )
+
+    def test_26_assertion_boolean_cannot_disagree_with_observation(self):
+        assertions = [
+            {"id": "a", "expected": True, "actual": False, "passed": True},
+        ]
+        with self.assertRaises(support.EvidenceError):
+            support.verify_assertions(assertions, {"a"})
+
+    def test_27_stale_run_evidence_is_rejected(self):
+        evidence = {
+            "schema_version": 1, "scenario_id": "VM-01", "run_id": "old-run",
+            "acceptance_commit": support.EXPECTED_ACCEPTANCE_COMMIT,
+            "acceptance_tree": support.EXPECTED_ACCEPTANCE_TREE,
+            "result": "NOT_RUN", "recovery_pending": False, "assertions": [],
+        }
+        with self.assertRaises(support.EvidenceError):
+            support.validate_scenario_evidence(evidence, run_id="new-run", scenario_id="VM-01")
+
+    def test_28_unresolved_crash_blocks_other_scenarios(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            os.chmod(path, 0o700)
+            store = support.EvidenceStore(path, owner_uid=os.geteuid())
+            store.write("vm04-after_planned-crash.json", {
+                "scenario_id": "VM-04", "subcase": "after_planned",
+                "recovery_pending": True, "run_id": "active-run",
+            })
+            instance = runner.OwnershipAcceptanceRunner.__new__(runner.OwnershipAcceptanceRunner)
+            instance.store = store
+            with self.assertRaisesRegex(runner.RunnerError, "unresolved crash recovery"):
+                instance._ensure_no_unresolved_recovery("VM-01", None, resume=False)
+
+    def test_29_duplicate_subcase_filename_is_stable_and_single_use(self):
+        self.assertEqual(
+            runner.case_filename("VM-04", "after_enable", "crash"),
+            "vm04-after_enable-crash.json",
+        )
+        self.assertEqual(
+            runner.case_filename("VM-05", "after_compensation_disable", "resume"),
+            "vm05-after_compensation_disable-resume.json",
+        )
+
+    def test_30_runner_dry_plan_does_not_invoke_host_command(self):
+        with mock.patch.object(runner, "run_fixed", side_effect=AssertionError("host command")):
+            runner.plan_case("VM-01")
+
+    def test_31_case_only_cli_accepts_matrix_scenarios_in_definition(self):
+        self.assertEqual(len(runner.VM04_STAGES), 9)
+        self.assertEqual(len(runner.VM05_STAGES), 5)
+        self.assertEqual(len(runner.VM06_VARIANTS), 7)
+        self.assertIn("VM-04", runner.CASES)
+        self.assertIn("VM-08", runner.CASES)
+
+
+class BoundaryPropertyTests(unittest.TestCase):
+    def test_cpu_list_count_boundary_and_ranges(self):
+        self.assertEqual(support.cpu_list_count("0"), 1)
+        self.assertEqual(support.cpu_list_count("0-1"), 2)
+        self.assertEqual(support.cpu_list_count("0-3,8,10-11"), 7)
+        with self.assertRaises(ValueError):
+            support.cpu_list_count("3-1")
+
+    def test_cpu_quota_boundary_floor(self):
+        self.assertEqual(support.cgroup_constraints(
+            cpu_max_values=["199999 100000"], cpuset_values=["0-7"],
+            memory_max_values=[], proc_cpus=8, proc_memory_bytes=8 * 1024**3,
+        )["vcpus"], 1)
+        self.assertEqual(support.cgroup_constraints(
+            cpu_max_values=["200000 100000"], cpuset_values=["0-7"],
+            memory_max_values=[], proc_cpus=8, proc_memory_bytes=8 * 1024**3,
+        )["vcpus"], 2)
+
+    def test_evidence_filename_rejects_path_traversal(self):
+        with self.assertRaises(support.EvidenceError):
+            support.EvidenceStore.validate_filename("../case.json")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
+
+
+class AdditionalAdversarialTests(unittest.TestCase):
+    def test_32_symlink_substitution_between_lstat_and_open_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "victim"
+            backup = root / "original"
+            target.write_bytes(b"safe-before-race")
+            real_open = os.open
+            changed = {"done": False}
+            def racing_open(file, flags, *args, **kwargs):
+                if file == "victim" and kwargs.get("dir_fd") is not None and not changed["done"]:
+                    changed["done"] = True
+                    os.rename(target, backup)
+                    os.symlink(backup.name, target)
+                return real_open(file, flags, *args, **kwargs)
+            with mock.patch.object(support.os, "open", side_effect=racing_open):
+                with self.assertRaises(OSError):
+                    support.safe_read_file(target)
+            self.assertTrue(changed["done"])
+
+    def test_33_cli_secret_arguments_are_redacted(self):
+        rendered = support.sanitize_text("ExecStart=/bin/app --token abc123 --password hidden")
+        self.assertNotIn("abc123", rendered)
+        self.assertNotIn("hidden", rendered)
+        self.assertIn("[REDACTED]", rendered)
+
+    def test_34_runner_never_deletes_unmanaged_sentinel_or_runs_global_uninstall(self):
+        source = (TESTS / "ownership-vm-acceptance.py").read_text(encoding="utf-8")
+        self.assertNotIn("SENTINEL_PATH.unlink", source)
+        self.assertNotIn("shutil.rmtree", source)
+        self.assertNotIn("systemctl", " ".join(line for line in source.splitlines() if "shell=True" in line))
+
+    def test_35_sensitive_environment_is_rejected_without_disclosing_values(self):
+        with self.assertRaisesRegex(support.AcceptanceError, "API_TOKEN"):
+            support.validate_no_secret_environment({"API_TOKEN": "do-not-print-this"})
+        with self.assertRaisesRegex(support.AcceptanceError, "PYTHONPATH"):
+            support.validate_no_secret_environment({"PYTHONPATH": "/untrusted"})
+
+
+    def test_36_private_key_jwt_and_cloud_key_shaped_secrets_are_redacted(self):
+        private_key = "-----BEGIN PRIVATE KEY-----\\nPRIVATE_MATERIAL\\n-----END PRIVATE KEY-----"
+        jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature-long-value"
+        aws_key = "AKIA1234567890ABCDEF"
+        rendered = support.sanitize_text(private_key + " " + jwt + " " + aws_key)
+        self.assertNotIn("PRIVATE_MATERIAL", rendered)
+        self.assertNotIn(jwt, rendered)
+        self.assertNotIn(aws_key, rendered)
+        with self.assertRaises(support.EvidenceError):
+            support.reject_unsanitized_secrets({"journal": jwt})
+
+    @unittest.skipIf(os.geteuid() == 0, "non-root directory-owner fixture only")
+    def test_37_root_runner_rejects_foreign_owned_path_component(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(support.os, "geteuid", return_value=0):
+                with self.assertRaisesRegex(support.AcceptanceError, "untrusted owner"):
+                    support.open_directory_nofollow(Path(tmp), expected_uid=0)
+
+
+    def test_38_wrong_phase_or_subcase_is_rejected(self):
+        item = {
+            "schema_version": 1, "scenario_id": "VM-04", "subcase": "after_enable",
+            "phase": "crash", "run_id": "run-1",
+            "started_at_utc": "2026-12-19T10:00:00+00:00",
+            "completed_at_utc": "2026-12-19T10:01:00+00:00",
+            "acceptance_commit": support.EXPECTED_ACCEPTANCE_COMMIT,
+            "acceptance_tree": support.EXPECTED_ACCEPTANCE_TREE,
+            "harness_commit": "harness-sha", "vm_id": "vm-test", "snapshot_id": "snapshot-test",
+            "environment": {"systemd": {"pid1": "systemd"}},
+            "prerequisites": ["fixture"], "operations": [{"entrypoint": "fixture"}],
+            "observations_before": {"state": "before"}, "observations_after": {"state": "after"},
+            "assertions": [], "exit_codes": [80],
+            "evidence_files": ["vm04-after_enable-resume.json", "vm04-after_enable-resume.json.sha256"],
+            "result": "BLOCKED", "recovery_pending": True,
+        }
+        with self.assertRaisesRegex(support.EvidenceError, "phase"):
+            support.validate_scenario_evidence(
+                item, run_id="run-1", scenario_id="VM-04",
+                expected_phase="resume", expected_subcase="after_enable",
+                required_assertions=runner.REQUIRED_ASSERTIONS["VM-04"],
+            )
+
+    def test_39_non_utc_timestamp_is_rejected(self):
+        item = {
+            "schema_version": 1, "scenario_id": "VM-01", "subcase": None,
+            "phase": "complete", "run_id": "run-1",
+            "started_at_utc": "2026-12-19T10:00:00+02:00",
+            "completed_at_utc": "2026-12-19T10:01:00+02:00",
+            "acceptance_commit": support.EXPECTED_ACCEPTANCE_COMMIT,
+            "acceptance_tree": support.EXPECTED_ACCEPTANCE_TREE,
+            "harness_commit": "harness-sha", "vm_id": "vm-test", "snapshot_id": "snapshot-test",
+            "environment": {"systemd": {"pid1": "systemd"}},
+            "prerequisites": ["fixture"], "operations": [{"entrypoint": "fixture"}],
+            "observations_before": {"state": "before"}, "observations_after": {"state": "after"},
+            "assertions": [], "exit_codes": [0],
+            "evidence_files": ["vm01.json", "vm01.json.sha256"],
+            "result": "BLOCKED", "recovery_pending": True,
+        }
+        with self.assertRaisesRegex(support.EvidenceError, "UTC"):
+            support.validate_scenario_evidence(
+                item, run_id="run-1", scenario_id="VM-01",
+                expected_phase="complete", require_no_subcase=True,
+            )
+
+
+    def test_40_live_systemctl_subprocess_uses_parent_death_signal(self):
+        with mock.patch.object(support, "secure_executable", return_value="/usr/bin/systemctl"), \
+             mock.patch.object(support.subprocess, "run",
+                               return_value=subprocess.CompletedProcess(["systemctl"], 0, "", "")) as call:
+            support.run_fixed("systemctl", ["show", runner.TIMER], parent_death_signal=True)
+        self.assertIs(call.call_args.kwargs.get("preexec_fn"), support._install_parent_death_signal)

@@ -1,0 +1,196 @@
+# Ownership VM Acceptance Test Runner
+
+**Development status: implemented for local/CI validation; not executed on a disposable VM.**  
+This document is operational guidance for a test tool. It does not accept Ownership lifecycle and does not authorize live execution.
+
+## 1. Responsibility boundaries
+
+| Component | File | Responsibility |
+|---|---|---|
+| Preflight and observer | tests/ownership-vm-preflight.py | Read-only disposable-VM gates, exact checkouts, preflight record and before/after observations. |
+| Runner | tests/ownership-vm-acceptance.py | Per-case gates, real Ownership entrypoints, assertions and scenario evidence. |
+| Shared support | tests/ownership_vm_acceptance_support.py | No-follow filesystem access, command allowlist, environment/VM checks, resource limits, evidence store and verifier. |
+| Adversarial tests | tests/ownership-vm-runner-tests.py | Temporary filesystem fixtures and fake command adapters only. |
+| Source under test | lib/ownership/systemd_lifecycle.py and lib/routing/source_auto_update.py | Existing Ownership lifecycle and existing fault_hook boundaries. |
+
+The runner does not implement a second lifecycle. It imports the updater from the pinned acceptance checkout and injects faults only through the existing SystemdUnitLifecycle.fault_hook. It does not replace systemctl with a fake binary.
+
+Live systemctl mutations are restricted to daemon-reload, enable --now for the exact pilot timer and disable --now for that timer. Read-only systemctl show is restricted to the two pilot units and the runner's unmanaged sentinel.
+
+## 2. Read-only development commands
+
+~~~bash
+python3 tests/ownership-vm-acceptance.py list
+python3 tests/ownership-vm-acceptance.py validate --source-repo .
+python3 tests/ownership-vm-acceptance.py plan --case VM-01
+python3 tests/ownership-vm-acceptance.py plan --case VM-04
+python3 tests/ownership-vm-runner-tests.py
+~~~
+
+list, validate and plan do not call systemctl or mutate the filesystem. The local test suite uses fake adapters and temporary directories. It is not live-systemd acceptance.
+
+The report command is read-only for lifecycle/filesystem state but does inspect the guest, preflight, evidence and systemd state:
+
+~~~bash
+sudo python3 tests/ownership-vm-acceptance.py report \
+  --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
+  --source-repo /opt/server-deployment \
+  --harness-repo /opt/server-deployment-harness
+~~~
+
+## 3. VM prerequisites
+
+Use a separate full Ubuntu Server 24.04 x86_64 VM. Install the pinned updater's Python dependency in the image during provisioning (for Ubuntu, package python3-yaml); the preflight blocks if it is absent. Preflight requires:
+
+- systemd as PID 1 and a full VM virtualization result; container markers/cgroups are rejected;
+- Ubuntu Server or Ubuntu Server Minimal package profile and multi-user.target;
+- at least 2 effective vCPU after affinity/cgroup CPU quotas, 4 GiB effective memory after cgroup limits;
+- at least 20 GiB root filesystem and 5 GiB free space;
+- a working systemd manager and complete manager unit search path list;
+- no pilot unit files, drop-ins, aliases, wants/requires references, ledger or scheduler config for pristine scenarios.
+
+Hypervisor VM ID, image provenance, network isolation, no production material and powered-off snapshot/recreate capability are operator attestations. The guest cannot independently prove these facts.
+
+Provision a separate evidence root, root-owned mode 0700:
+
+~~~bash
+sudo install -d -o root -g root -m 0700 \
+  /var/lib/server-deployment/ownership-acceptance
+~~~
+
+Create the opt-in marker only inside the disposable VM:
+
+~~~bash
+printf '%s\n' 'DISPOSABLE OWNERSHIP ACCEPTANCE VM — DO NOT USE ON PRODUCTION' \
+  | sudo install -o root -g root -m 0600 /dev/stdin \
+    /etc/server-deployment-ownership-disposable-vm
+~~~
+
+The marker must be a root-owned, mode-0600, single-link regular file. Its hash, device, inode and timestamps are bound to preflight and rechecked for each live case. Each live command requires the environment acknowledgement:
+
+OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM
+
+## 4. Source checkout and harness checkout
+
+Use two separate clean checkouts.
+
+**Source under test:** detached at acceptance commit 992a9514e4a8bf771670d9f1e06cb8b8891bcc19, tree e3ab4e63a759bf0f20603b39c2224752c70f7013, and parents:
+
+1. e1c76d3971e952237676d6980b893cc24f9267d9
+2. 0ab33db0ecfb5f1e93c5fa43580cdeb688760b36
+
+The source origin must be exactly the credential-free URL https://github.com/brusvv/server-deployment.git.
+
+**Harness checkout:** a separate clean checkout containing runner, support, collector, tests and docs. Its actual HEAD is captured as harness_commit. It is not the source commit under test. Both checkouts are revalidated before every live case.
+
+## 5. Example preflight
+
+The VM ID and powered-off snapshot ID are operator-supplied. The attestation flags do not independently verify the hypervisor.
+
+~~~bash
+sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
+  python3 tests/ownership-vm-preflight.py preflight \
+  --acceptance-repo /opt/server-deployment \
+  --harness-repo /opt/server-deployment-harness \
+  --evidence-root /var/lib/server-deployment/ownership-acceptance \
+  --vm-id hypervisor-vm-ownership-01 \
+  --snapshot-id clean-powered-off-snapshot-01 \
+  --server-image-attested \
+  --network-isolation-attested \
+  --no-production-material-attested \
+  --snapshot-restore-attested \
+  --vm-identity-attested
+~~~
+
+A successful preflight writes preflight.json and its SHA-256 sidecar under a new UUID run directory. It records source commit/tree/parents, harness commit, marker identity, machine-id hash, boot ID, effective resources, systemd identity and pristine-state observations. It does not execute any scenario.
+
+## 6. Dry run and live invocation
+
+Dry run is read-only:
+
+~~~bash
+python3 tests/ownership-vm-acceptance.py run \
+  --case VM-01 \
+  --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
+  --snapshot-id clean-powered-off-snapshot-01 \
+  --dry-run
+~~~
+
+A live run requires root, a clean pinned source and harness, exact preflight identity, current marker/environment acknowledgement, full VM/systemd gates, a controlling TTY, a separate per-case typed confirmation and any required snapshot restoration.
+
+One live invocation, shown only as documentation (do not execute until separately authorized by the user):
+
+~~~bash
+sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
+  python3 tests/ownership-vm-acceptance.py run \
+  --case VM-01 \
+  --source-repo /opt/server-deployment \
+  --harness-repo /opt/server-deployment-harness \
+  --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
+  --snapshot-id clean-powered-off-snapshot-01 \
+  --confirm-disposable-vm I_CONFIRM_DISPOSABLE_VM
+~~~
+
+The runner requires the literal typed confirmation RUN OWNERSHIP ACCEPTANCE LIVE TEST, then snapshot and side-effect confirmation for the specific case. It fails closed in a non-interactive shell. Do not pipe confirmations into it.
+
+## 7. Scenario interface and sequencing
+
+VM-01…VM-08 are invoked individually. VM-04/05/06 use subcases; without --subcase the runner selects the next incomplete boundary/variant.
+
+VM-04/05 use a separate child process for each existing lifecycle fault_hook. The crash run records the child exit code and durable state, then returns BLOCKED while recovery is outstanding. Reboot the guest using the hypervisor/console, then resume the exact subcase:
+
+~~~bash
+sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
+  python3 tests/ownership-vm-acceptance.py run --case VM-04 \
+  --subcase after_planned --resume \
+  --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
+  --snapshot-id clean-powered-off-snapshot-01 \
+  --confirm-disposable-vm I_CONFIRM_DISPOSABLE_VM
+~~~
+
+Resume requires a changed kernel boot ID and matching machine-id, VM, snapshot, source and harness identities. A boot ID change proves a guest reboot, not a particular hypervisor snapshot restore. Restore the documented clean snapshot before starting each new crash-boundary subcase.
+
+VM-04 tests nine activation boundaries: after_planned, after_unit_create_0, after_unit_create_1, after_daemon_reload, after_pre_enable_readback, after_enable, after_config_persisted, after_readback and after_active_commit.
+
+VM-05 tests five compensation boundaries: after_compensation_disable, after_compensation_config_persisted, after_compensation_config_readback, after_compensation_readback and after_compensation_recovery_commit.
+
+VM-06 tests seven variants: content, inode, symlink, hardlink, owner_mode, dropin and stale. Restore the exact ACTIVE snapshot before every variant. Drift is left in place for evidence; the runner never repairs it automatically.
+
+VM-07 tests refusal of automatic adoption, explicit ledger initialization and explicit adoption using separate existing typed confirmations. VM-08 creates an unmanaged sentinel and checks its bytes/hash/metadata/systemd state across disable, recovery and drift. The sentinel and deliberate drift are preserved; restore/destroy the disposable VM rather than deleting them manually.
+
+## 8. Scenario contracts
+
+| Case | Real lifecycle entrypoint/operation | Required independent proof |
+|---|---|---|
+| VM-01 | source_auto_update.configure(True, "weekly") | PLANNED observed; create-only fragments; exact Id/FragmentPath/NeedDaemonReload/DropInPaths; ExecStart, calendar and timer binding; root:root 0644 single-link files; shared operation ID; ACTIVE ledger and enabled config. |
+| VM-02 | source_auto_update.configure(False) | Timer inactive and disabled; config enabled=false; pilot file hashes unchanged; ownership records remain ACTIVE. |
+| VM-03 | configure(True) with one-call post-success lost-reply wrapper | Timer starts inactive/disabled; real enable succeeds; independent systemd show confirms active/enabled before injected error; compensation persists disabled config and proves inactive/disabled; RECOVERY_REQUIRED then explicit typed DISABLE recovery. |
+| VM-04 | Separate process for every existing activation fault_hook | Exact child exit code; expected PLANNED/ACTIVE boundary state; actual guest reboot; explicit ENABLE recovery or ACTIVE verification. |
+| VM-05 | Separate process for every existing compensation fault_hook | Expected ACTIVE/RECOVERY_REQUIRED boundary state; actual guest reboot; RECOVERY_REQUIRED verification/reconciliation and explicit typed DISABLE recovery. |
+| VM-06 | Real SystemdUnitLifecycle.verify_active gate | Drift rejected, RECOVERY_REQUIRED persisted, no automatic repair, unmanaged sentinel file and manager state preserved. |
+| VM-07 | configure, initialize_ownership_ledger, adopt_existing_units | No automatic adoption or ledger creation; separate typed confirmations; ADOPTED records; unit bytes and systemd state unchanged. |
+| VM-08 | Real disable/recovery/verify paths | Sentinel exact bytes/hash/owner/mode/link count/inode and manager state unchanged. |
+
+## 9. Evidence report and failed-run handling
+
+After scenarios/subcases:
+
+~~~bash
+sudo python3 tests/ownership-vm-acceptance.py report \
+  --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
+  --source-repo /opt/server-deployment \
+  --harness-repo /opt/server-deployment-harness
+~~~
+
+The report prints JSON to stdout and does not rewrite evidence. It requires valid SHA-256 sidecars, exact run/source/harness/VM/snapshot identities, correct phase/subcase, UTC timestamps, complete schema, all assertions and resolved recovery before PASS.
+
+If a scenario raises unexpectedly, the runner attempts to write a BLOCKED evidence record with the last known operations and error type. It never infers PASS, retries destructive operations or cleans up resources. An interrupted or irrecoverable case may require restoring the disposable snapshot and starting a new preflight run ID; preserve the old evidence directory for review. A failed crash child that did not reach its expected fault boundary is not resumable as a successful test.
+
+## 10. Safety and review limitations
+
+- The source under test is pinned to commit/tree/parents; the harness is separately pinned by its captured commit. Changes to either checkout invalidate the run.
+- systemctl subprocesses use the fixed executable allowlist, fixed environment, argv-only invocation, bounded output and timeout. The live systemctl subprocess and forked crash worker use parent-death signals. SIGKILL or an already accepted systemd job can still leave uncertainty; that is BLOCKED and requires recovery/snapshot, never automatic retry.
+- All observations are bounded and pass through secret redaction. Evidence stores only a sanitized ledger summary, not raw ledger contents or environment values.
+- SHA-256 sidecars detect corruption and incomplete publication; they are not digital signatures. Root can recompute a checksum after rewriting evidence. Independent review of the command trail and operator attestations remains required.
+- Local fixture tests, Python compilation and GitHub CI never count as VM-01…VM-08 acceptance.
+- The runner has **not** been run on a disposable VM. All eight live scenarios remain NOT_RUN until separate user authorization and actual VM execution.

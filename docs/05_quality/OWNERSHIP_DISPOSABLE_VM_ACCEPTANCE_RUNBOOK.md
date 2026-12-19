@@ -22,10 +22,11 @@ This is a two-parent merge commit:
 2. Second parent (Integration):
    `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`
 
-The Integration HEAD is also the merge-base. At baseline verification,
-Ownership was 114 commits ahead and 0 behind Integration. The PR remained
-OPEN and unmerged. Verify these facts again before execution; do not silently
-continue if refs move.
+The Integration HEAD is also the merge-base. At the last explicit branch-ref
+verification before VM runner development, Ownership HEAD
+298b544a611c673e47de21c443137f0c3ee90c09 was 116 commits ahead and 0 behind
+Integration. PR #35 remained OPEN and unmerged. Recheck all refs immediately
+before execution; do not silently continue if refs move.
 
 The historical implementation checkpoint `b9daa2200de627156c88521b6cf329cbd4706f60`
 is retained in history for provenance only. It is superseded as the current
@@ -39,8 +40,9 @@ Keep three identities distinct in all records:
   `992a9514e4a8bf771670d9f1e06cb8b8891bcc19`.
 - **Acceptance source tree:** Git tree SHA:
   `e3ab4e63a759bf0f20603b39c2224752c70f7013`.
-- **Harness/evidence commit:** the later documentation/harness commit containing
-  this runbook and preflight collector. It is not the source under test and
+- **Harness/evidence commit:** the later Ownership-branch commit containing
+  the preflight collector, VM Acceptance Runner, support primitives, local
+  adversarial tests and documentation. It is not the source under test and
   must not replace the detached acceptance checkout.
 
 The merge commit's first-parent source tree and the final merge tree are
@@ -865,4 +867,89 @@ implementation SHA `b9daa2200de627156c88521b6cf329cbd4706f60` is superseded
 by the exact acceptance execution commit documented in section 0. No VM
 acceptance is claimed until the harness preflight and all VM-01…VM-08
 scenarios have been executed and independently reviewed.
+
+
+
+## 16. Automated VM Acceptance Test Runner
+
+The automated runner and usage contract are documented in
+OWNERSHIP_VM_ACCEPTANCE_RUNNER.md. The machine-readable scenario evidence
+contract is documented in OWNERSHIP_VM_ACCEPTANCE_EVIDENCE_SCHEMA.md.
+
+Keep these phases separate:
+
+1. **Runner development:** modify and statically validate collector, runner,
+   shared support and docs on the Ownership branch. Do not execute live cases.
+2. **Local fixture tests:** run tests/ownership-vm-runner-tests.py. It uses
+   temporary directories and fake adapters only; it is not live systemd proof.
+3. **VM preflight:** only after a separately approved disposable VM exists,
+   execute the collector preflight command and preserve preflight.json.
+4. **Live VM acceptance:** only after separate user authorization, use the
+   runner run command for VM-01…VM-08. Every scenario run has its own typed
+   confirmation; VM-04/05 require actual guest reboot and resume.
+5. **Reviewer verification:** validate source/harness/VM/snapshot identities,
+   evidence hashes, all assertion sets, recovery records and operator
+   attestations independently. CI success and runner development do not
+   constitute Ownership acceptance.
+
+The safe development commands are:
+
+~~~bash
+python3 tests/ownership-vm-acceptance.py list
+python3 tests/ownership-vm-acceptance.py validate --source-repo .
+python3 tests/ownership-vm-acceptance.py plan --case VM-01
+python3 tests/ownership-vm-runner-tests.py
+~~~
+
+The three first commands are read-only planning/static checks. The final
+command is a local fixture suite and does not invoke real systemctl.
+
+The live execution interface is shown for documentation only:
+
+~~~bash
+sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
+  python3 tests/ownership-vm-acceptance.py run --case VM-01 \
+  --source-repo /opt/server-deployment \
+  --harness-repo /opt/server-deployment-harness \
+  --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
+  --snapshot-id clean-powered-off-snapshot-01 \
+  --confirm-disposable-vm I_CONFIRM_DISPOSABLE_VM
+~~~
+
+Do not execute that example until the user separately authorizes live
+disposable-VM acceptance. The runner requires root, the current root-owned
+marker and its exact recorded identity, environment and CLI acknowledgements,
+interactive TTY confirmation, matching preflight/source/harness identities
+and the exact per-case starting state.
+
+VM-04/05 are not one command that silently runs all crash transitions. Each
+fault boundary is a separate process and evidence record. The guest must be
+rebooted between crash and recovery phases; snapshot restoration remains an
+operator-controlled hypervisor action. A boot ID change proves a guest reboot,
+not a particular hypervisor snapshot restore.
+
+The current state of this runbook and runner development is:
+
+- Runner developed and registered in Fast/static CI.
+- Local tests use fixtures/fake adapters only.
+- No live run command has been executed.
+- VM-01…VM-08 remain NOT_RUN.
+- No disposable VM has been created or used by this development task.
+- This work does not accept Ownership, merge PR #35 or authorize production use.
+
+
+
+## 17. Runtime dependency for the automated runner
+
+The pinned source updater imports PyYAML. The disposable Ubuntu Server image
+must therefore include the python3-yaml package before preflight:
+
+~~~bash
+sudo apt-get update
+sudo apt-get install --yes python3-yaml
+~~~
+
+This is a VM image provisioning step only and must be completed before the
+preflight snapshot is taken. Do not install packages as part of a live
+scenario. The preflight checks that python3-yaml is installed.
 

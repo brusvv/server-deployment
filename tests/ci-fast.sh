@@ -130,6 +130,12 @@ python3 tests/backup-archive-validation.py
 python3 tests/configuration-contract.py
 python3 tests/ownership-schema.py
 python3 tests/ownership-store.py
+# Runner-only safety tests use fake command adapters and temporary filesystem fixtures.
+# They must not execute live systemd or disposable-VM acceptance.
+python3 tests/ownership-vm-runner-tests.py
+python3 tests/ownership-vm-acceptance.py list >/dev/null
+python3 tests/ownership-vm-acceptance.py validate --source-repo "$ROOT"
+python3 tests/ownership-vm-acceptance.py plan --case VM-01 >/dev/null
 bash tests/port-discovery.sh
 bash tests/ports-validation.sh
 bash tests/domain-validation.sh
