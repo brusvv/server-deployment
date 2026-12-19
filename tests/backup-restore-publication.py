@@ -507,7 +507,7 @@ def main() -> None:
 
         # DAC guard narrows publication to the effective user's protected
         # namespace; group/world-writable destination parents are refused.
-        unsafe_namespace = fixture(base, "a" * 32)
+        unsafe_namespace = fixture(base, "c" * 32)
         try:
             os.chmod(unsafe_namespace["destination"], 0o770)
             try:
