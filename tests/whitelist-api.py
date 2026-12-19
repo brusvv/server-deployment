@@ -905,7 +905,7 @@ with tempfile.TemporaryDirectory() as temp:
         sidecar_file=sidecar,
         api_call_fn=fake,
     )
-    updated = lifecycle.enable_all_formats(
+    updated = enable_test_lifecycle(root,
         expanded,
         confirmed=True,
         expected_plan_fingerprint=update_preview["plan_sha256"],
@@ -963,7 +963,7 @@ with tempfile.TemporaryDirectory() as temp:
     fake.templates[xray_uuid]["templateJson"]["log"] = {"loglevel": "debug"}
     patches_before = len([call for call in fake.calls if call[0] == "PATCH"])
     try:
-        lifecycle.enable_all_formats(
+        enable_test_lifecycle(root,
             expanded,
             confirmed=True,
             expected_plan_fingerprint=stale_preview["plan_sha256"],
@@ -995,7 +995,7 @@ with tempfile.TemporaryDirectory() as temp:
         sidecar_file=sidecar,
         api_call_fn=fake,
     )
-    lifecycle.enable_all_formats(
+    enable_test_lifecycle(root,
         expanded,
         confirmed=True,
         expected_plan_fingerprint=manual_edit_preview["plan_sha256"],
