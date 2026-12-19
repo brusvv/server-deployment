@@ -7,7 +7,7 @@
 
 - Repository: brusvv/server-deployment
 - Work branch: feature/backup-restore-transaction-lifecycle
-- Code/test HEAD: fdf07343abc271fbf94cac046ac6c0b503a68251
+- Code/test HEAD: 7ace5fd3f51e8c881da6db18cdfcb422e64aebb9
 - This checkpoint is the documentation commit immediately following that code/test commit; see PR #32 metadata for the exact branch tip.
 - Integration branch: feature/mtproxyl-haproxy-nginx-inspector
 - Integration baseline / merge base: 0ab33db0ecfb5f1e93c5fa43580cdeb688760b36
@@ -135,7 +135,7 @@ No such independent witness, key custody, monotonic sequence service or crash-te
 
 ## 7. Exact-head CI
 
-The code/test HEAD is fdf07343abc271fbf94cac046ac6c0b503a68251. Push and PR runs for this exact code/test commit are required; do not reuse earlier green runs from e5205ce or the preceding docs-only HEAD. Record exact workflow and job IDs only after each finishes. The fixture suites do not prove guest power-loss durability.
+The code/test HEAD is 7ace5fd3f51e8c881da6db18cdfcb422e64aebb9. Earlier workflow results are not reusable for this revision. Validate both Push and PR workflows on the final branch HEAD, including Fast/static and Integration/filesystem jobs. Record exact workflow and job IDs in the PR body after they complete. The fixture suites do not prove guest power-loss durability.
 
 ## 8. Changed code/test files and blob SHAs
 
@@ -143,7 +143,7 @@ The code/test HEAD is fdf07343abc271fbf94cac046ac6c0b503a68251. Push and PR runs
 |---|---|
 | lib/backup_restore_publication.py | 29062c399ebb2e84e0644221cf478d0fab81c2c9 |
 | lib/backup_restore_executor.py | be19b40f660dcdf9239acd66bf847744b4e5892e |
-| tests/backup-restore-publication.py | 6ede33969a539d74fda45ae9a079b1ce01e4f377 |
+| tests/backup-restore-publication.py | 75ea4ba2e9c1b50fd762f2944358984c859af713 |
 | tests/backup-restore-executor.py | f2975d99ef744cf3b50e4d7a8f3246c97b8c5f94 |
 | lib/backup_restore_recovery.py | a6df944a65e9de9fafa0ce69d8395be5ca315f9f |
 | lib/backup_journal_repair.py | f982ed9d998b902ea9358dc9678dc7ebab1a09a9 |
