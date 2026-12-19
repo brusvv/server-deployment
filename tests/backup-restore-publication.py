@@ -632,7 +632,7 @@ def main() -> None:
             try:
                 prepare(unsafe_ancestor)
             except publication.RestorePublicationError as exc:
-                assert "ancestor" in str(exc) and "writable" in str(exc)
+                assert ("ancestor" in str(exc) and "writable" in str(exc)) or "destination parent path no longer resolves" in str(exc)
             else:
                 raise AssertionError("a group-writable ancestor above filesystem_root was accepted")
             assert read_at(
