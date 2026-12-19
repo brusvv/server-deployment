@@ -864,6 +864,64 @@ class AdditionalAdversarialTests(unittest.TestCase):
             [(process.pid, support.signal.SIGTERM), (process.pid, support.signal.SIGKILL)],
         )
 
+class PreflightManifestTests(unittest.TestCase):
+    def test_60_forged_preflight_attestations_and_pristine_manifest_are_rejected(self):
+        record = {
+            "schema_version": 2,
+            "result": "PREFLIGHT_PASS_NOT_VM_ACCEPTANCE",
+            "repository": support.EXPECTED_REPOSITORY,
+            "run_id": "12345678-1234-4234-8234-123456789abc",
+            "vm_id": "vm-test-01",
+            "snapshot_id": "snapshot-test-01",
+            "operator_attestations": {
+                "ubuntu_server_24_04_image": True,
+                "network_isolated_from_production": True,
+                "no_production_credentials_disks_or_endpoints": True,
+                "powered_off_snapshot_or_recreate_available": True,
+                "operator_has_verified_hypervisor_vm_id": True,
+            },
+            "scenario_status": {f"VM-{index:02d}": "NOT_RUN" for index in range(1, 9)},
+            "acceptance_parents": list(support.EXPECTED_ACCEPTANCE_PARENTS),
+            "pristine": {
+                "units": [{"unit": unit, "load_state": "not-found"} for unit in support.PILOT_UNITS],
+                "references": [], "ownership_ledger": "absent", "scheduler_config": "absent",
+            },
+            "environment": {
+                "os_release": {"id": "ubuntu", "version_id": "24.04"},
+                "resources": {
+                    "vcpus": 2, "memory_bytes": 4 * 1024**3,
+                    "filesystem_total_bytes": 20 * 1024**3,
+                    "filesystem_available_bytes": 5 * 1024**3,
+                },
+                "boot_and_machine": {
+                    "boot_id": "0123456789abcdef0123456789abcdef",
+                    "machine_id_sha256": "a" * 64,
+                },
+            },
+            "boot_id": "0123456789abcdef0123456789abcdef",
+            "machine_id_sha256": "a" * 64,
+        }
+        cases = (
+            ("operator_attestations", {**record["operator_attestations"], "network_isolated_from_production": False}, "attestations"),
+            ("scenario_status", {**record["scenario_status"], "VM-01": "PASS"}, "NOT_RUN"),
+            ("acceptance_parents", ["0" * 40, "1" * 40], "parent manifest"),
+            ("pristine", {**record["pristine"], "references": [support.PILOT_UNITS[0]]}, "pristine-systemd"),
+            ("environment", {
+                **record["environment"],
+                "resources": {**record["environment"]["resources"], "memory_bytes": 3 * 1024**3},
+            }, "resource manifest"),
+        )
+        for field, invalid_value, message in cases:
+            with self.subTest(field=field):
+                forged = dict(record)
+                forged[field] = invalid_value
+                store = type("Store", (), {"read": lambda _self, _name, value=forged: value})()
+                with self.assertRaisesRegex(support.EvidenceError, message):
+                    support.validate_preflight_record(
+                        store, source_repo=Path("/unused/source"), harness_repo=Path("/unused/harness")
+                    )
+
+
 class Vm07AdoptionContractTests(unittest.TestCase):
     def test_59_vm07_requires_specific_refusal_and_two_distinct_typed_successes(self):
         source = (TESTS / "ownership-vm-acceptance.py").read_text(encoding="utf-8")
