@@ -2,7 +2,9 @@
 """Unified regression suite for privileged backup archive validation."""
 from __future__ import annotations
 
+import hashlib
 import io
+import json
 import os
 import pathlib
 import subprocess
@@ -15,11 +17,11 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 VALIDATOR = ROOT / "lib" / "backup_archive.py"
 ALLOWED = ("/opt/remnawave", "/opt/mtproxyl", "/opt/server-deployment/config")
 sys.path.insert(0, str(ROOT / "lib"))
-from backup_archive import ArchiveValidationError, validate_archive
+from backup_archive import ArchiveValidationError, inspect_archive_fd, validate_archive
 
 
 def make_archive(path: pathlib.Path, entries: list[tuple[str, bytes, str]]) -> None:
-    with tarfile.open(path, "w:gz") as archive:
+    with tarfile.open(path, "w:gz", format=tarfile.PAX_FORMAT) as archive:
         for name, payload, kind in entries:
             info = tarfile.TarInfo(name)
             if kind == "dir":
@@ -36,6 +38,22 @@ def make_archive(path: pathlib.Path, entries: list[tuple[str, bytes, str]]) -> N
             elif kind == "fifo":
                 info.type = tarfile.FIFOTYPE
                 archive.addfile(info)
+            elif kind == "char":
+                info.type = tarfile.CHRTYPE
+                info.devmajor = 1
+                info.devminor = 3
+                archive.addfile(info)
+            elif kind == "unknown":
+                info.type = b"X"
+                archive.addfile(info)
+            elif kind == "pax_sparse":
+                info.pax_headers = {
+                    "GNU.sparse.map": "0,1",
+                    "GNU.sparse.size": str(len(payload)),
+                    "GNU.sparse.realsize": str(len(payload)),
+                }
+                info.size = len(payload)
+                archive.addfile(info, io.BytesIO(payload))
             else:
                 if kind == "suid_file":
                     info.mode = 0o4755
@@ -53,6 +71,7 @@ def check_cli(path: pathlib.Path, expected: bool, language: str | None = None) -
         text=True,
         check=False,
         env=env,
+        timeout=5,
     )
     assert (result.returncode == 0) is expected, (
         f"{path.name}: expected valid={expected}, got {result.returncode}\n"
@@ -101,6 +120,14 @@ def test_resource_limits(folder: pathlib.Path) -> None:
     with mock.patch.object(backup_archive, "MAX_MEMBER_PATH_BYTES", 8):
         expect_rejected(long_path, ["/opt/remnawave"])
 
+    deep_path = folder / "resource-depth.tar.gz"
+    deep_name = "opt/remnawave/" + "/".join(["nested"] * 12) + "/payload"
+    make_archive(deep_path, [(deep_name, b"x", "file")])
+    with mock.patch.object(backup_archive, "MAX_MEMBER_DEPTH", 8):
+        expect_rejected(deep_path, ["/opt/remnawave"])
+    with mock.patch.object(backup_archive, "MAX_TOTAL_PATH_COMPONENTS", 2):
+        expect_rejected(small, ["/opt/remnawave"])
+
 
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="backup-archive-test-") as tmp:
@@ -117,13 +144,51 @@ def main() -> None:
         check_cli(valid, True, language="en")
         check_cli(valid, True, language="ru")
 
+        # Manifest is computed from the exact already-open archive object.
+        archive_fd = os.open(valid, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        try:
+            os.lseek(archive_fd, 7, os.SEEK_SET)
+            manifest = inspect_archive_fd(archive_fd, list(ALLOWED))
+            assert os.lseek(archive_fd, 0, os.SEEK_CUR) == 7, "descriptor inspection changed the caller's file offset"
+            assert manifest["schema"] == 1
+            assert manifest["archive"]["sha256"] == hashlib.sha256(valid.read_bytes()).hexdigest()
+            unsigned_manifest = {key: value for key, value in manifest.items() if key != "manifest_sha256"}
+            canonical_manifest = json.dumps(unsigned_manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+            assert manifest["manifest_sha256"] == hashlib.sha256(canonical_manifest).hexdigest()
+            files = {item["path"]: item for item in manifest["members"] if item["type"] == "file"}
+            assert files["opt/remnawave/docker-compose.yml"]["content_sha256"] == hashlib.sha256(b"services: {}").hexdigest()
+            assert files["opt/server-deployment/config/ports.env"]["size"] == len(b"PORT=443")
+
+            # Replacing the pathname must not change which object the retained FD describes.
+            replacement_archive = folder / "replacement.tar.gz"
+            make_archive(replacement_archive, [("opt/remnawave/docker-compose.yml", b"replacement", "file")])
+            os.replace(replacement_archive, valid)
+            pinned_manifest = inspect_archive_fd(archive_fd, list(ALLOWED))
+            assert pinned_manifest["archive"]["sha256"] == manifest["archive"]["sha256"]
+            path_manifest = validate_archive(str(valid), list(ALLOWED))
+            assert path_manifest["archive"]["sha256"] != manifest["archive"]["sha256"]
+        finally:
+            os.close(archive_fd)
+
+        # Truncation inside the gzip stream must be detected while hashing member payloads.
+        truncated = folder / "truncated.tar.gz"
+        truncated.write_bytes(valid.read_bytes()[:-8])
+        check_cli(truncated, False)
+
         malicious = [
             ("../etc/cron.d/pwned", b"x", "file"),
             ("/etc/cron.d/pwned", b"x", "file"),
             ("etc/cron.d/pwned", b"x", "file"),
+            ("opt/remnawave//double-separator", b"x", "file"),
+            ("opt/remnawave/./dot-component", b"x", "file"),
+            ("opt/remnawave/a/../parent-component", b"x", "file"),
+            ("opt/remnawave/back\\slash", b"x", "file"),
             ("opt/remnawave/link", b"../../etc", "symlink"),
             ("opt/remnawave/hardlink", b"opt/remnawave/docker-compose.yml", "hardlink"),
             ("opt/remnawave/fifo", b"", "fifo"),
+            ("opt/remnawave/device", b"", "char"),
+            ("opt/remnawave/unknown", b"", "unknown"),
+            ("opt/remnawave/sparse", b"x", "pax_sparse"),
         ]
         for index, entry in enumerate(malicious):
             archive = folder / f"bad-{index}.tar.gz"
@@ -176,6 +241,11 @@ def main() -> None:
         archive_link.symlink_to(valid)
         check_cli(archive_link, False)
 
+        # Opening a special archive path must fail promptly rather than block on a FIFO.
+        archive_fifo = folder / "archive-fifo.tar.gz"
+        os.mkfifo(archive_fifo)
+        check_cli(archive_fifo, False)
+
         suid = folder / "suid.tar.gz"
         make_archive(suid, [("opt/remnawave/unsafe-binary", b"payload", "suid_file")])
         check_cli(suid, False)
@@ -206,6 +276,88 @@ def main() -> None:
             expect_rejected(archive, ["/opt/remnawave"])
 
         test_resource_limits(folder)
+
+        # Keep Restore staging regressions in the already-registered fast archive suite.
+        staging_result = subprocess.run(
+            [sys.executable, str(ROOT / "tests" / "backup-restore-staging.py")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert staging_result.returncode == 0, (
+            "Restore staging suite failed\\n"
+            f"stdout: {staging_result.stdout}\\nstderr: {staging_result.stderr}"
+        )
+
+        plan_result = subprocess.run(
+            [sys.executable, str(ROOT / "tests" / "backup-restore-plan.py")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert plan_result.returncode == 0, (
+            "Restore plan suite failed\\n"
+            f"stdout: {plan_result.stdout}\\nstderr: {plan_result.stderr}"
+        )
+
+        snapshot_result = subprocess.run(
+            [sys.executable, str(ROOT / "tests" / "backup-restore-snapshot.py")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert snapshot_result.returncode == 0, (
+            "Restore snapshot suite failed\\n"
+            f"stdout: {snapshot_result.stdout}\\nstderr: {snapshot_result.stderr}"
+        )
+
+        prepare_result = subprocess.run(
+            [sys.executable, str(ROOT / "tests" / "backup-restore-prepare.py")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert prepare_result.returncode == 0, (
+            "Journaled Restore preparation suite failed\\n"
+            f"stdout: {prepare_result.stdout}\\nstderr: {prepare_result.stderr}"
+        )
+
+        recovery_result = subprocess.run(
+            [sys.executable, str(ROOT / "tests" / "backup-restore-recovery.py")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert recovery_result.returncode == 0, (
+            "Read-only Restore recovery inspection suite failed\\n"
+            f"stdout: {recovery_result.stdout}\\nstderr: {recovery_result.stderr}"
+        )
+
+        publication_result = subprocess.run(
+            [sys.executable, str(ROOT / "tests" / "backup-restore-publication.py")],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        assert publication_result.returncode == 0, (
+            "Descriptor-relative Restore publication suite failed\\n"
+            f"stdout: {publication_result.stdout}\\nstderr: {publication_result.stderr}"
+        )
+
+        executor_result = subprocess.run(
+            [sys.executable, str(ROOT / "tests" / "backup-restore-executor.py")],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=90,
+        )
+        assert executor_result.returncode == 0, (
+            "Journal-driven Restore Apply/Recovery/Rollback suite failed\\n"
+            f"stdout: {executor_result.stdout}\\nstderr: {executor_result.stderr}"
+        )
+
+        print(executor_result.stdout, end="")
 
         # A regular archive member cannot be an ancestor of another member.
         collision = folder / "file-directory-collision.tar.gz"
