@@ -876,10 +876,11 @@ def check_systemd_vm() -> dict[str, Any]:
     if Path("/.dockerenv").exists() or Path("/run/.containerenv").exists():
         raise AcceptanceError("container marker is present")
     container_virt = run_fixed("systemd-detect-virt", ["--container"])
+    container_name = container_virt.stdout.strip().lower()
     if container_virt.returncode == 0:
-        detected = container_virt.stdout.strip() or "unknown"
+        detected = container_name or "unknown"
         raise AcceptanceError(f"container virtualization was detected: {detected}")
-    if container_virt.returncode != 1:
+    if container_virt.returncode != 1 or container_name not in {"", "none"}:
         raise AcceptanceError("container virtualization could not be independently excluded")
     virt = run_fixed("systemd-detect-virt", ["--vm"])
     if virt.returncode != 0 or not virt.stdout.strip() or virt.stdout.strip() == "none":
@@ -891,6 +892,7 @@ def check_systemd_vm() -> dict[str, Any]:
     analyze = run_fixed("systemd-analyze", ["unit-paths"])
     paths = [line.strip() for line in analyze.stdout.splitlines() if line.strip().startswith("/")]
     return {"pid1": pid.stdout.strip(), "virtualization": virt.stdout.strip(),
+            "container_virtualization": "none",
             "manager_state": status.stdout.strip(),
             "systemctl_version": version.stdout.splitlines()[0] if version.stdout else "unknown",
             "unit_paths": paths}
@@ -1095,8 +1097,13 @@ def validate_preflight_record(store: EvidenceStore, *, source_repo: Path, harnes
         raise EvidenceError("VM machine identity differs from preflight evidence")
     current_vm = check_systemd_vm()
     previous_vm = record.get("environment", {}).get("systemd", {})
-    if current_vm.get("pid1") != previous_vm.get("pid1") or current_vm.get("virtualization") != previous_vm.get("virtualization"):
-        raise EvidenceError("VM/systemd identity changed since preflight")
+    if (
+        current_vm.get("pid1") != previous_vm.get("pid1")
+        or current_vm.get("virtualization") != previous_vm.get("virtualization")
+        or current_vm.get("container_virtualization") != "none"
+        or previous_vm.get("container_virtualization") != "none"
+    ):
+        raise EvidenceError("VM/systemd/container identity changed since preflight")
     if expected_vm_id is not None and expected_vm_id != record.get("vm_id"):
         raise EvidenceError("VM ID differs from recorded preflight")
     if expected_snapshot_id is not None and expected_snapshot_id != record.get("snapshot_id"):
