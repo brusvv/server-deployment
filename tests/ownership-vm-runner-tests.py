@@ -916,7 +916,7 @@ class PreflightManifestTests(unittest.TestCase):
                     "filesystem_total_bytes": 20 * 1024**3,
                     "filesystem_available_bytes": 5 * 1024**3,
                 },
-                "systemd": {"pid1": "systemd", "virtualization": "kvm"},
+                "systemd": {"pid1": "systemd", "virtualization": "kvm", "container_virtualization": "none"},
                 "boot_and_machine": {
                     "boot_id": "0123456789abcdef0123456789abcdef",
                     "machine_id_sha256": "a" * 64,
