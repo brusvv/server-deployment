@@ -520,3 +520,14 @@ Fresh workflows have started for current `1408bf...`:
 - PR shell `50440084624`: pending; PR candidate `50440084631`: queued.
 
 Ownership remains 113 ahead / 4 behind Integration at HEAD `e1c76d3...`; PR #35 is still unmerged. The three implementation blockers remain NOT IMPLEMENTED and all nine joint acceptance tests remain BLOCKED / NOT RUN. No source, test, shared CI, manifest, Ownership lifecycle, Restore, production, PR base or merge state was changed in this refresh.
+
+
+## 15. CI status refresh — current branch `bb903bc714d1a85215845ebd6a5fa6bb7a14012c`
+
+Exact-head workflow status at this query:
+- Candidate Push `50440124478`, job `155634129547`: SUCCESS.
+- Candidate PR `50440129574`, job `155634147671`: SUCCESS.
+- Shell Push `50440124509`: Fast/static `155634182347` and Integration/filesystem `155634182473` were still in progress.
+- Shell PR `50440129558`: Fast/static `155634166229` and Integration/filesystem `155634166396` were still in progress.
+
+The PR description was updated to refer to `bb903bc...` and current live compare. PR #36 remains OPEN / Draft / unmerged; base unchanged. Live compare is `217 ahead / 0 behind`, merge-base `0ab33db...`. All three implementation blockers remain NOT IMPLEMENTED; all nine joint acceptance tests remain BLOCKED / NOT RUN because PR #35 is still not integrated. No code or test files changed.
