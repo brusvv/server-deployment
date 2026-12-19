@@ -999,7 +999,12 @@ def main() -> None:
         os.chmod(evidence_dir, 0o700)
         journal_path = journal_state_dir / "backup-operations.jsonl"
         complete_prefix = (
-            json.dumps({"event": "backup_started", "operation_id": "f" * 32}, sort_keys=True) + "\n"
+            json.dumps({
+                "schema": 1,
+                "operation_id": "f" * 32,
+                "event": "started",
+                "plan_digest": "0" * 64,
+            }, sort_keys=True) + "\\n"
         ).encode()
         torn_tail = b'{"event":"restore_resource","step":"applied","resource_index":'
         original_bytes = complete_prefix + torn_tail
