@@ -435,6 +435,7 @@ def _verify_file_before(
     before = resource["before"]
     if before.get("state") != "present" or before.get("type") != "file":
         raise RestoreExecutionError(f"absent or non-file destination remains blocked: {resource['path']}")
+    publication._require_exclusive_file_writer(before["metadata"])
     observed = publication._read_regular_at(parent_fd, basename)
     if (
         observed.get("state") != "regular"

@@ -106,6 +106,19 @@ def _signature(st: os.stat_result) -> tuple[int, ...]:
     )
 
 
+def _require_exclusive_file_writer(identity: dict[str, int]) -> None:
+    """Require DAC to exclude other unprivileged UIDs from in-place writes."""
+    _validate_identity_record(identity, "destination before_identity")
+    if identity["uid"] != os.geteuid():
+        raise RestorePublicationError(
+            "destination file is not owned by the Restore effective user"
+        )
+    if identity["mode"] & 0o022:
+        raise RestorePublicationError(
+            "destination file is group/world-writable and outside the exclusive Restore namespace"
+        )
+
+
 def _validate_identity_record(value: Any, label: str) -> None:
     if not isinstance(value, dict) or set(value) != set(RESOURCE_IDENTITY_FIELDS):
         raise RestorePublicationError(f"{label} must contain the complete resource identity")
@@ -344,6 +357,7 @@ def prepare_destination_file(
     target_name = _basename(target_name, "target name")
     temporary_name = resource_temp_name(operation_id, resource_index)
     _validate_identity_record(before_identity, "before_identity")
+    _require_exclusive_file_writer(before_identity)
     if not re.fullmatch(r"[0-9a-f]{64}", before_sha256):
         raise RestorePublicationError("before-state SHA-256 is malformed")
     if not re.fullmatch(r"[0-9a-f]{64}", after_sha256):

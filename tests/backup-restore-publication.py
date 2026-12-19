@@ -505,6 +505,26 @@ def main() -> None:
         finally:
             close_fixture(fsync_failure)
 
+        # A regular file that grants group write is outside the exclusive
+        # target namespace even when its containing directory is private.
+        unsafe_target = fixture(base, "0" * 32)
+        try:
+            target_path = unsafe_target["destination"] / unsafe_target["target_name"]
+            os.chmod(target_path, 0o660)
+            unsafe_target["before_identity"] = publication._identity(
+                os.stat(target_path, follow_symlinks=False)
+            )
+            try:
+                prepare(unsafe_target)
+            except publication.RestorePublicationError as exc:
+                assert "group/world-writable" in str(exc)
+            else:
+                raise AssertionError("group-writable target file was accepted")
+            assert read_at(unsafe_target["parent_fd"], unsafe_target["target_name"]) == unsafe_target["before_payload"]
+            assert not (unsafe_target["destination"] / unsafe_target["temporary_name"]).exists()
+        finally:
+            close_fixture(unsafe_target)
+
         # DAC guard narrows publication to the effective user's protected
         # namespace; group/world-writable destination parents are refused.
         unsafe_namespace = fixture(base, "c" * 32)
