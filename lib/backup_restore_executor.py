@@ -146,6 +146,57 @@ def _append_resource(
     )
 
 
+def _verify_journal_resource_bindings(
+    state: dict[str, Any],
+    plan: dict[str, Any],
+) -> None:
+    """Require every journal resource to bind to the immutable planned member."""
+    planned_files = {
+        index: resource
+        for index, resource in enumerate(plan.get("resources", []))
+        if isinstance(resource, dict) and resource.get("type") == "file"
+    }
+    progress_map = state.get("resource_progress", {})
+    steps = state.get("resource_steps", {})
+    if not isinstance(progress_map, dict) or not isinstance(steps, dict):
+        raise RestoreExecutionError("Restore journal resource projection is malformed")
+    if set(steps) - set(progress_map):
+        raise RestoreExecutionError("Restore journal has resource steps without resource evidence")
+
+    for raw_index, progress in progress_map.items():
+        if (
+            not isinstance(raw_index, int)
+            or isinstance(raw_index, bool)
+            or raw_index not in planned_files
+            or not isinstance(progress, dict)
+        ):
+            raise RestoreExecutionError(
+                f"Restore journal resource index {raw_index!r} is not a planned file member"
+            )
+        planned = planned_files[raw_index]
+        before = planned.get("before", {})
+        expected_fields = {
+            "resource_path": planned.get("path"),
+            "resource_type": "file",
+            "before_state": "present",
+            "before_identity": before.get("metadata"),
+            "before_sha256": before.get("content_sha256"),
+            "after_sha256": planned.get("expected_sha256"),
+            "expected_size": planned.get("expected_size"),
+            "snapshot_blob": f"resource-{raw_index + 1:06d}.blob",
+            "temporary_name": publication.resource_temp_name(plan["operation_id"], raw_index),
+        }
+        mismatched = [
+            field for field, expected in expected_fields.items()
+            if progress.get(field) != expected
+        ]
+        if mismatched:
+            raise RestoreExecutionError(
+                f"Restore journal resource {raw_index} differs from its immutable plan at: "
+                f"{', '.join(mismatched)}"
+            )
+
+
 def _load_operation(
     state_dir: str | os.PathLike[str],
     operation_id: str,
@@ -202,6 +253,10 @@ def _load_operation(
         final_state = refreshed.get(operation_id)
         if final_state is None or final_state.get("events") != state.get("events"):
             raise RestoreExecutionError("Restore journal changed while loading the transaction")
+        _verify_journal_resource_bindings(final_state, plan)
+    except RestoreExecutionError:
+        os.close(archive_fd)
+        raise
     except (JournalError, OSError) as exc:
         os.close(archive_fd)
         raise RestoreExecutionError(f"cannot confirm stable Restore journal: {exc}") from exc

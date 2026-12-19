@@ -585,14 +585,14 @@ def main() -> None:
             state, terminal_op, "restore_snapshot",
             snapshot_sha256="2" * 64,
             snapshot_manifest_file_sha256="3" * 64,
-            resource_count=1,
-            total_file_bytes=32,
+            resource_count=0,
+            total_file_bytes=0,
         )
         append_restore(
             state, terminal_op, "restore_stage",
             staged_manifest_sha256="c" * 64,
-            file_count=1,
-            total_file_bytes=24,
+            file_count=0,
+            total_file_bytes=0,
         )
         append_restore(state, terminal_op, "restore_phase", phase="PREPARED")
         append_restore(state, terminal_op, "restore_phase", phase="APPLYING")
@@ -646,10 +646,32 @@ def main() -> None:
             else:
                 raise AssertionError(f"Restore journal accepted resource event without {field}")
         assert inspect_restore_operations(state)[schema_op]["resource_steps"] == {}
-        # No publication intent was appended; close this schema-only fixture
-        # as a no-op rollback without changing any destination fixture object.
+        # A terminal record cannot bypass a resource result. A durable intent
+        # is not proof of success or rollback completion.
+        append_restore(state, schema_op, "restore_resource", **valid_schema_intent)
+        for terminal_phase in ("COMMITTED", "ROLLED_BACK"):
+            try:
+                append_restore(state, schema_op, "restore_phase", phase=terminal_phase)
+            except JournalError:
+                pass
+            else:
+                raise AssertionError(
+                    f"Restore journal accepted {terminal_phase} with unresolved apply_intent"
+                )
+        append_restore(
+            state, schema_op, "restore_resource",
+            **resource_event_details(
+                schema_fixture,
+                step="not_applied",
+                action="recovery",
+                classification="not_applied",
+                observed_identity=schema_fixture["before_identity"],
+            ),
+        )
         append_restore(state, schema_op, "restore_phase", phase="ROLLED_BACK")
-        assert inspect_restore_operations(state)[schema_op]["terminal"] is True
+        schema_state = inspect_restore_operations(state)[schema_op]
+        assert schema_state["terminal"] is True
+        assert schema_state["resource_steps"][0] == "not_applied"
 
         # RECOVERY_REQUIRED cannot bypass verified snapshot/staging prerequisites.
         # This is a fully valid apply_intent schema, constructed from actual

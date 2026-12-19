@@ -284,6 +284,29 @@ def main() -> None:
         finally:
             close(readback_gap)
 
+        # If the original before-state inode is restored and the swap
+        # counterpart is absent, recovery records an explicit pre-state result.
+        before_inode_restored = fixture_module.fixture(base / "before-inode-restored", "g" * 32)
+        try:
+            first = file_indexes(before_inode_restored["plan"])[0]
+            expect_crash(lambda: executor.run_restore_apply(
+                before_inode_restored["state"], before_inode_restored["operation_id"],
+                confirmed=True, fault_hook=crash_on("after_applied", first),
+            ))
+            swap = before_inode_restored["settings"].parent / publication.resource_temp_name(
+                before_inode_restored["operation_id"], first
+            )
+            os.replace(swap, before_inode_restored["settings"])
+            assert not swap.exists()
+            recovered = executor.recover_restore_operation(
+                before_inode_restored["state"], before_inode_restored["operation_id"], confirmed=True
+            )
+            assert recovered["phase"] == "ROLLED_BACK", recovered
+            assert_before_state(before_inode_restored)
+            assert journal_state(before_inode_restored)["resource_steps"][first] == "before_state_verified"
+        finally:
+            close(before_inode_restored)
+
         # Multi-resource partial Apply followed by a process restart. Both
         # files are published; the original archive FD is closed and pathname
         # removed. Recovery rediscovers the durable bundle and rolls back in
@@ -657,6 +680,52 @@ def main() -> None:
             assert result["blockers"]
         finally:
             close(external)
+
+        # Structurally valid journal edits that rebind a resource path away
+        # from the durable plan must be rejected before destination mutation.
+        journal_tamper = fixture_module.fixture(base / "journal-tamper", "h" * 32)
+        try:
+            first = file_indexes(journal_tamper["plan"])[0]
+            expect_crash(lambda: executor.run_restore_apply(
+                journal_tamper["state"], journal_tamper["operation_id"],
+                confirmed=True, fault_hook=crash_on("after_applied", first),
+            ))
+            journal_path = journal_tamper["state"] / "backup-operations.jsonl"
+            original_journal = journal_path.read_bytes()
+            records = [json.loads(line) for line in original_journal.splitlines()]
+            changed_records = 0
+            for record in records:
+                if (
+                    record.get("event") == "restore_resource"
+                    and record.get("resource_index") == first
+                ):
+                    record["resource_path"] = "opt/app/attacker-selected.yml"
+                    changed_records += 1
+            assert changed_records >= 3
+            journal_path.write_bytes(b"".join(
+                json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8") + b"\n"
+                for record in records
+            ))
+            os.chmod(journal_path, 0o600)
+            target_after_apply = journal_tamper["settings"].read_bytes()
+            try:
+                executor.recover_restore_operation(
+                    journal_tamper["state"], journal_tamper["operation_id"], confirmed=True
+                )
+            except executor.RestoreExecutionError as exc:
+                assert "immutable plan" in str(exc) or "resource" in str(exc)
+            else:
+                raise AssertionError("Recovery accepted journal resource binding tampering")
+            assert journal_tamper["settings"].read_bytes() == target_after_apply
+            journal_path.write_bytes(original_journal)
+            os.chmod(journal_path, 0o600)
+            recovered = executor.recover_restore_operation(
+                journal_tamper["state"], journal_tamper["operation_id"], confirmed=True
+            )
+            assert recovered["phase"] == "ROLLED_BACK", recovered
+            assert_before_state(journal_tamper)
+        finally:
+            close(journal_tamper)
 
         # An absent-before/now-missing target is still blocked before APPLYING.
         absent = fixture_module.fixture(base / "absent-target", "b" * 32)

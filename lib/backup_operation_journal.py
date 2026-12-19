@@ -19,8 +19,9 @@ EVENTS = {"started", "staging", "staged", "published", "verified", "failed", "in
 RESTORE_EVENTS = {"restore_started", "restore_snapshot", "restore_stage", "restore_phase", "restore_resource"}
 RESTORE_PHASES = {"PREPARED", "APPLYING", "COMMITTED", "ROLLED_BACK", "RECOVERY_REQUIRED"}
 RESTORE_RESOURCE_STEPS = {
-    "apply_intent", "apply_ready", "applied", "not_applied", "rollback_intent",
-    "rolled_back", "recovery_required", "recovery_observed",
+    "apply_intent", "apply_ready", "applied", "not_applied",
+    "before_state_verified", "rollback_intent", "rolled_back",
+    "recovery_required", "recovery_observed",
 }
 RESTORE_RESOURCE_IDENTITY_FIELDS = (
     "device", "inode", "mode", "uid", "gid", "nlink", "size",
@@ -375,7 +376,7 @@ def _validate_restore_record(item: dict[str, Any], number: int | str) -> None:
         action = item.get("action")
         expected_action = {
             "apply_intent": "apply", "apply_ready": "apply", "applied": "apply",
-            "not_applied": "recovery",
+            "not_applied": "recovery", "before_state_verified": "recovery",
             "rollback_intent": "rollback", "rolled_back": "rollback",
             "recovery_required": "recovery", "recovery_observed": "recovery",
         }[step]
@@ -432,6 +433,16 @@ def _validate_restore_record(item: dict[str, Any], number: int | str) -> None:
                 or item.get("counterpart_identity") is None
             ):
                 raise JournalError(f"Restore applied record {number} lacks independent read-back identities")
+        elif step == "before_state_verified":
+            if (
+                classification != "unchanged"
+                or item.get("expected_identity") is None
+                or item.get("observed_identity") is None
+                or item.get("counterpart_identity") is not None
+                or item.get("before_state") != "present"
+                or item.get("resource_type") != "file"
+            ):
+                raise JournalError(f"Restore before-state result {number} lacks independent identity evidence")
         elif step == "not_applied":
             if (
                 classification != "not_applied"
@@ -497,6 +508,7 @@ def _restore_operation_states(records: list[dict[str, Any]]) -> dict[str, dict[s
         identity = {key: events[0].get(key) for key in identity_keys}
         snapshot_seen = False
         stage_seen = False
+        staging_file_count: int | None = None
         snapshot_root_identity: dict[str, Any] | None = None
         staging_root_identity: dict[str, Any] | None = None
         phase: str | None = None
@@ -533,6 +545,7 @@ def _restore_operation_states(records: list[dict[str, Any]]) -> dict[str, dict[s
                 if item["staged_manifest_sha256"] != identity["member_manifest_sha256"]:
                     raise JournalError(f"Restore operation {operation_id} staged manifest differs from the approved archive manifest")
                 stage_seen = True
+                staging_file_count = item["file_count"]
                 staging_root_identity = item["staging_root_identity"]
                 continue
             if event == "restore_phase":
@@ -559,6 +572,29 @@ def _restore_operation_states(records: list[dict[str, Any]]) -> dict[str, dict[s
                         raise JournalError(
                             f"Restore operation {operation_id} cannot enter a terminal phase before verified snapshot and staging"
                         )
+                    if len(resource_steps) != staging_file_count:
+                        raise JournalError(
+                            f"Restore operation {operation_id} terminal phase has "
+                            f"{len(resource_steps)} resource results for {staging_file_count} staged files"
+                        )
+                    if next_phase == "COMMITTED":
+                        unresolved = [
+                            resource_index for resource_index, step in resource_steps.items()
+                            if step != "applied"
+                        ]
+                        if unresolved:
+                            raise JournalError(
+                                f"Restore operation {operation_id} cannot COMMIT with non-applied resources: {unresolved}"
+                            )
+                    else:
+                        unresolved = [
+                            resource_index for resource_index, step in resource_steps.items()
+                            if step not in ("rolled_back", "not_applied", "before_state_verified")
+                        ]
+                        if unresolved:
+                            raise JournalError(
+                                f"Restore operation {operation_id} cannot finish rollback with unresolved resources: {unresolved}"
+                            )
                     terminal = True
                 phase = next_phase
                 continue
@@ -611,14 +647,16 @@ def _restore_operation_states(records: list[dict[str, Any]]) -> dict[str, dict[s
                 allowed_steps = {
                     None: {"apply_intent", "not_applied", "recovery_required"},
                     "apply_intent": {"apply_ready", "not_applied", "recovery_required"},
-                    "apply_ready": {"applied", "rollback_intent", "recovery_required"},
-                    "applied": {"rollback_intent", "recovery_required"},
+                    "apply_ready": {"applied", "before_state_verified", "rollback_intent", "recovery_required"},
+                    "applied": {"before_state_verified", "rollback_intent", "recovery_required"},
                     "not_applied": {"recovery_required"},
-                    "rollback_intent": {"rolled_back", "recovery_required"},
+                    "before_state_verified": {"recovery_required"},
+                    "rollback_intent": {"before_state_verified", "rolled_back", "recovery_required"},
                     "rolled_back": set(),
                     "recovery_required": {
                         "apply_intent", "apply_ready", "applied", "not_applied",
-                        "rollback_intent", "rolled_back", "recovery_required",
+                        "before_state_verified", "rollback_intent", "rolled_back",
+                        "recovery_required",
                     },
                 }
                 if step not in allowed_steps.get(previous_step, set()):
