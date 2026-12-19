@@ -8,7 +8,7 @@
 - Repository: brusvv/server-deployment
 - Work branch: feature/backup-restore-transaction-lifecycle
 - Code/test HEAD: e5205ce2b4a53df05ebe7b39c1fbeb021de42553
-- Branch HEAD at this checkpoint: e5205ce2b4a53df05ebe7b39c1fbeb021de42553
+- This checkpoint is a documentation-only layer over the code/test HEAD above; the branch HEAD is tracked by PR #32 and is updated by this documentation commit.
 - Integration branch: feature/mtproxyl-haproxy-nginx-inspector
 - Integration baseline / merge base: 0ab33db0ecfb5f1e93c5fa43580cdeb688760b36
 - PR: [#32](https://github.com/brusvv/server-deployment/pull/32), OPEN / DRAFT, not merged.
