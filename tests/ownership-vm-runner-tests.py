@@ -78,6 +78,21 @@ class GitBaselineTests(unittest.TestCase):
             with self.assertRaises(support.AcceptanceError):
                 support.validate_acceptance_checkout(Path("/tmp/source"))
 
+    def test_05_noncanonical_git_origin_authorities_and_paths_are_rejected(self):
+        for origin in (
+            "https://@github.com/brusvv/server-deployment.git",
+            "https://github.com:443/brusvv/server-deployment.git",
+            "https://github.com/brusvv/server-deployment.git/",
+            "https://github.com/brusvv/server-deployment.git?token=redacted",
+        ):
+            with self.subTest(origin=origin):
+                with self.assertRaises(support.AcceptanceError):
+                    support._validate_origin(origin, exact=True)
+        support._validate_origin(
+            "https://github.com/brusvv/server-deployment",
+            exact=False,
+        )
+
     def test_01_invalid_acceptance_commit(self):
         self.assert_rejected(commit="0" * 40)
 
