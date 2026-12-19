@@ -950,6 +950,13 @@ def main() -> None:
         assert preserved["source_sha256"] == preserved["forensic_sha256"]
         assert preserved["repair_performed"] is False
         assert journal_path.read_bytes() == original_bytes
+        evidence_manifest_path = evidence_dir / preserved["evidence_manifest_name"]
+        evidence_manifest = json.loads(evidence_manifest_path.read_text(encoding="utf-8"))
+        assert evidence_manifest["source_journal_sha256"] == preserved["source_sha256"]
+        assert evidence_manifest["valid_prefix_bytes"] == len(complete_prefix)
+        assert evidence_manifest["valid_prefix_sha256"] == diagnosis["valid_prefix_sha256"]
+        assert evidence_manifest["tail_sha256"] == diagnosis["tail_sha256"]
+        assert evidence_manifest["repair_performed"] is False
 
         try:
             repair_torn_journal_tail(

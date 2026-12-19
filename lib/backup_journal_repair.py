@@ -255,6 +255,59 @@ def preserve_journal_forensics(
                 raise JournalTailRepairError("forensic copy failed byte-for-byte read-back")
         finally:
             os.close(output_fd)
+        evidence_manifest = {
+            "schema": 1,
+            "source_journal_name": JOURNAL_NAME,
+            "source_journal_identity": source_identity,
+            "source_journal_sha256": source_sha,
+            "source_journal_bytes": source_bytes,
+            "tail_status": diagnosis["tail_status"],
+            "valid_prefix_bytes": diagnosis["valid_prefix_bytes"],
+            "valid_prefix_records": diagnosis["valid_prefix_records"],
+            "valid_prefix_sha256": diagnosis["valid_prefix_sha256"],
+            "tail_bytes": diagnosis["tail_bytes"],
+            "tail_sha256": diagnosis["tail_sha256"],
+            "forensic_name": name,
+            "forensic_sha256": source_sha,
+            "typed_confirmation": confirmation,
+            "repair_performed": False,
+            "safe_to_truncate": False,
+            "operator_resource_classification_required": True,
+        }
+        manifest_name = name + ".evidence.json"
+        manifest_bytes = (
+            json.dumps(evidence_manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n"
+        ).encode("utf-8")
+        try:
+            manifest_fd = os.open(
+                manifest_name,
+                os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                0o600,
+                dir_fd=evidence_fd,
+            )
+        except OSError as exc:
+            raise JournalTailRepairError(f"cannot create non-overwriting forensic evidence manifest: {exc}") from exc
+        try:
+            view = memoryview(manifest_bytes)
+            while view:
+                written = os.write(manifest_fd, view)
+                if written <= 0:
+                    raise JournalTailRepairError("short write while persisting forensic evidence manifest")
+                view = view[written:]
+            os.fsync(manifest_fd)
+            manifest_readback = os.pread(manifest_fd, len(manifest_bytes), 0)
+            manifest_st = os.fstat(manifest_fd)
+            if (
+                not stat.S_ISREG(manifest_st.st_mode)
+                or manifest_readback != manifest_bytes
+                or manifest_st.st_size != len(manifest_bytes)
+                or manifest_st.st_uid != os.geteuid()
+                or manifest_st.st_nlink != 1
+                or stat.S_IMODE(manifest_st.st_mode) != 0o600
+            ):
+                raise JournalTailRepairError("forensic evidence manifest failed durable read-back")
+        finally:
+            os.close(manifest_fd)
         os.fsync(evidence_fd)
         source_after = os.fstat(source_fd)
         source_visible = os.stat(JOURNAL_NAME, dir_fd=source_dir_fd, follow_symlinks=False)
@@ -278,6 +331,8 @@ def preserve_journal_forensics(
             "original_preserved": True,
             "repair_performed": False,
             "tail_status": diagnosis["tail_status"],
+            "evidence_manifest_name": manifest_name,
+            "evidence_manifest_sha256": _sha(manifest_bytes),
             "safe_to_truncate": False,
         }
     finally:
