@@ -551,7 +551,7 @@ def main() -> None:
 
         # A named-user access ACL that effectively grants write is reflected
         # through the POSIX ACL mask in the group-class mode bits and is refused.
-        acl_target = fixture(base, "d" * 32)
+        acl_target = fixture(base, "10101010101010101010101010101010")
         try:
             target_path = acl_target["destination"] / acl_target["target_name"]
             named_uid = (os.geteuid() + 12345) % 0xFFFFFFFE
@@ -585,7 +585,7 @@ def main() -> None:
 
         # A default ACL on the destination parent is inherited by a new swap,
         # but the create mode and final fchmod must keep its ACL mask read-only.
-        default_acl = fixture(base, "e" * 32)
+        default_acl = fixture(base, "20202020202020202020202020202020")
         try:
             parent = default_acl["destination"]
             named_uid = (os.geteuid() + 23456) % 0xFFFFFFFE
@@ -626,7 +626,7 @@ def main() -> None:
         # A group-writable ancestor above the pinned destination directory is
         # rejected even when the immediate target parent is private. The
         # root-owned sticky /tmp ancestor remains valid for test fixtures.
-        unsafe_ancestor = fixture(base, "f" * 32)
+        unsafe_ancestor = fixture(base, "30303030303030303030303030303030")
         try:
             os.chmod(base, 0o770)
             try:
