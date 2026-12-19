@@ -974,7 +974,7 @@ def main() -> None:
                 "operation_id": "f" * 32,
                 "event": "not-a-supported-event",
                 "plan_digest": "0" * 64,
-            }, sort_keys=True) + "\\n"
+            }, sort_keys=True) + "\n"
         ).encode()
         fd = os.open(semantic_journal, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
@@ -1004,7 +1004,7 @@ def main() -> None:
                 "operation_id": "f" * 32,
                 "event": "started",
                 "plan_digest": "0" * 64,
-            }, sort_keys=True) + "\\n"
+            }, sort_keys=True) + "\n"
         ).encode()
         torn_tail = b'{"event":"restore_resource","step":"applied","resource_index":'
         original_bytes = complete_prefix + torn_tail
