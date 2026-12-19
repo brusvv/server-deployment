@@ -7,13 +7,13 @@
 
 - Repository: brusvv/server-deployment
 - Work branch: feature/backup-restore-transaction-lifecycle
-- Code/test HEAD: e5205ce2b4a53df05ebe7b39c1fbeb021de42553
-- This checkpoint is a documentation-only layer over the code/test HEAD above; the branch HEAD is tracked by PR #32 and is updated by this documentation commit.
+- Code/test HEAD: fdf07343abc271fbf94cac046ac6c0b503a68251
+- This checkpoint is the documentation commit immediately following that code/test commit; see PR #32 metadata for the exact branch tip.
 - Integration branch: feature/mtproxyl-haproxy-nginx-inspector
 - Integration baseline / merge base: 0ab33db0ecfb5f1e93c5fa43580cdeb688760b36
 - PR: [#32](https://github.com/brusvv/server-deployment/pull/32), OPEN / DRAFT, not merged.
 - No force push, branch reset, rebase or history rewrite was used.
-- Current comparison before this documentation commit: 138 commits ahead / 0 behind integration (the merge base remains the exact integration baseline above).
+- The code/test commit is a fast-forward descendant of the prior branch tip. The final branch comparison is recorded in PR #32 after the documentation commit.
 
 ## 2. Implemented executor and recovery behavior
 
@@ -80,23 +80,40 @@ These are real subprocess-exit tests where stated, not ordinary exceptions stand
 
 The executor tests remain invoked through tests/backup-archive-validation.py. No duplicate test registration was added. tests/test-manifest.json, shared CI runners and generic test manifests were not changed.
 
-## 5. Destination namespace trust boundary and CAS conclusion
+## 5. Destination namespace, ACL and privilege trust boundary
 
-The previous audit's TOCTOU warning remains material. The new code narrows the supported namespace with DAC checks:
+The publication contract has been narrowed further after the ancestor-path audit.
 
-- every destination path component and publication parent must be owned by the Restore effective user and not group/world writable;
-- the existing target file must be owned by the Restore effective user, must not be group/world writable, and must be a regular single-link file;
-- the Restore effective user must be the exclusive writer for that namespace under the deployment's DAC policy.
+- Every directory component from `/` through the target parent is opened descriptor-relative with `O_NOFOLLOW` and checked.
+- Each absolute-path ancestor must be owned by root or the Restore effective UID. A group/other-writable ancestor is allowed only when the sticky bit is set (for example, root-owned `/tmp`); this protects child entries owned by root/Restore from ordinary different-UID rename/unlink.
+- The configured `filesystem_root`, each destination directory below it, and the final publication parent must additionally be owned by the Restore effective UID and not group/world writable.
+- Existing target files must be owned by the Restore effective UID, regular, single-link and not group/world writable.
+- Apply and Recovery now refuse EUID 0 and refuse any non-zero CapEff, CapPrm or CapAmb capability set. The capability gate fails closed if `/proc/self/status` cannot be read or parsed.
+- Deployment must use a dedicated non-login Restore principal with no Linux capabilities and no unrelated writers sharing that UID. The process cannot prove that no second process shares the same UID; this is an operational isolation requirement, not an in-process guarantee.
 
-This is an enforceable boundary against ordinary different-UID writers when filesystem ownership, mode bits and ACL masks match the policy. It is **not** protection against another process running as the same effective UID, root, or a process with CAP_DAC_OVERRIDE/equivalent privilege. A dedicated Restore principal must not be shared with unrelated writers. If a same-UID or privileged non-cooperating actor is in scope, the current publication contract is insufficient and Restore must remain blocked.
+### POSIX ACL interpretation
 
-Linux primitive review:
+On Linux POSIX ACL filesystems, the ACL mask constrains named-user and group-class effective permissions and is reflected in the traditional group mode bits. Consequently an effective named-user/group write grant on an access ACL sets group-write in the mode, which the existing target/parent check rejects. Default ACL inheritance is covered by a fixture test: the temporary swap is created with restrictive permissions and then fchmod'd to the intended target mode; the inherited named-user write entry must remain masked off. These checks rely on the filesystem's Linux POSIX ACL implementation and mode-bit semantics; they are not a claim about arbitrary network, FUSE or non-POSIX ACL filesystems.
 
-- renameat2(RENAME_EXCHANGE) atomically exchanges two existing directory entries; it does not accept an expected target inode/device/content predicate.
-- RENAME_NOREPLACE only refuses when the new name already exists and cannot be combined with RENAME_EXCHANGE; it does not provide compare-and-swap on an existing target.
-- openat2() resolution flags such as RESOLVE_BENEATH and RESOLVE_NO_SYMLINKS constrain path traversal, not the identity condition of a later rename.
+Dedicated publication tests now cover an effective named-user write access ACL, a default ACL on the destination parent, and a group-writable ancestor above the pinned destination root. Ancestor validation allows root-owned sticky ancestors but rejects a non-sticky group/world-writable ancestor.
 
-Therefore preflight + RENAME_EXCHANGE + post-read-back is **detection and classification**, not a kernel CAS and not a no-displacement guarantee against an arbitrary writer. The code does not claim otherwise. A stronger publication architecture or an explicit acceptance of the same-UID/root trust boundary is still required before production acceptance.
+### Filesystem support boundary
+
+No filesystem type has passed disposable-VM durability acceptance. The implementation currently relies on Linux `renameat2(RENAME_EXCHANGE)`, descriptor-relative operations and file/parent `fsync`; support must not be inferred merely because these calls work in a CI fixture. Overlay/union, tmpfs, NFS/SMB, FUSE, 9p, virtiofs, other network/shared filesystems and unknown filesystems are unsupported pending explicit evidence. Local persistent ext4/XFS/Btrfs may be considered candidate test targets only; none is accepted before the hard-reset matrix passes. The VM runbook requires recording filesystem type, mount options and backing virtual disk evidence. There is no runtime mount-type allowlist or proof of power-loss durability yet.
+
+### CAS / arbitrary-writer conclusion
+
+The previous audit's TOCTOU warning remains material.
+
+- `renameat2(RENAME_EXCHANGE)` atomically exchanges two existing directory entries; it does not accept an expected target inode/device/content predicate.
+- `RENAME_NOREPLACE` only refuses when the new name already exists and cannot be combined with `RENAME_EXCHANGE`; it does not provide compare-and-swap on an existing target.
+- `openat2()` resolution flags constrain path traversal, not the identity condition of a later rename.
+
+The injected final-syscall-boundary race test substitutes an external target just before the real exchange, then verifies post-read-back classification as `RECOVERY_REQUIRED` and retention of the observed actor object and original before-state evidence. This demonstrates detection and retention in that deterministic fixture, not a simultaneous-kernel no-displacement guarantee. Preflight + `RENAME_EXCHANGE` + post-read-back is **not kernel CAS**.
+
+Ordinary different-UID writers are constrained by ancestor ownership/sticky rules and private destination mode/ACL checks. Same-UID writers can still mutate/rename entries, and root or a process with equivalent privilege can bypass DAC and race the name exchange. The runtime gate excludes root and current process capability sets, but cannot exclude another same-UID process or a privileged actor operating outside the Restore process.
+
+**Disposition:** production Restore remains blocked for a threat model that includes same-UID or privileged non-cooperating writers. The dedicated Restore UID must be genuinely exclusive, and the VM adversarial race tests must pass; even then the kernel exchange still does not become expected-inode CAS.
 
 ## 6. Journal tail diagnosis and repair disposition
 
@@ -106,31 +123,30 @@ lib/backup_journal_repair.py provides a separate operator-authorized, fail-close
 - preserve_journal_forensics(..., confirmation="PRESERVE_AND_ESCALATE") creates a non-overwriting byte-exact forensic copy, fsyncs and reads it back, and writes a durable .evidence.json sidecar with source identity, hashes, prefix offset/count, tail hash, typed confirmation and repair_performed=false.
 - repair_torn_journal_tail(..., confirmation="TRUNCATE_VERIFIED_JSONL_PREFIX", forensic_sha256=...) deliberately refuses to truncate. The current JSONL format has no authenticated hash chain or independently authenticated append checkpoint. A parseable prefix therefore cannot prove that the torn record was not a post-mutation result or transaction phase/result event.
 
-**Disposition: no automatic or manual truncation is currently implemented.** The operator workflow is read-only diagnosis, byte-exact forensic preservation, independent inspection of destination/swap/snapshot evidence, then manual intervention. The module refuses repair even when an external_checkpoint argument is supplied because there is no verifier for such a checkpoint in this journal version. Recovery against a torn journal remains blocked; do not infer success or repair the tail by line truncation.
+**Disposition: no automatic or manual truncation is currently implemented.** The operator workflow is read-only diagnosis, byte-exact forensic preservation, independent inspection of destination/swap/snapshot evidence, then out-of-band escalation/manual intervention. The module refuses repair even when an external_checkpoint argument is supplied because there is no verifier for such a checkpoint in this journal version. Recovery against a torn journal remains blocked: the journal parser cannot safely append a RECOVERY_REQUIRED event to a malformed stream, and a parseable prefix cannot authorize Recovery.
+
+### Journal v2 design assessment — no implementation selected
+
+A version number, per-record sequence number and SHA-256 hash chain would detect accidental corruption and reordering, but would not independently authenticate the last committed record if the journal and chain are writable by the same UID. A local sidecar checkpoint in the same trust domain is subject to the same replacement/rollback and persistence ambiguity.
+
+A potentially defensible future protocol would require an independently protected monotonic anchor (for example, a remote append-only witness or hardware-backed monotonic service with a separately protected signing key), not merely another local file. Every filesystem mutation would have to be preceded by an authenticated durable intent in that anchor; then the destination-local object and containing directory would be fsync'd; only after independent read-back would the corresponding result be anchored. A crash between any of these steps must leave the witness state sufficient to prove whether a mutation was permitted and whether it could have occurred. The anchor must also detect rollback/replay of old journal bytes and remain available for independent recovery.
+
+No such independent witness, key custody, monotonic sequence service or crash-tested ordering implementation exists in this repository/deployment. Implementing a local-only "v2" would create false assurance. Therefore schema 1 remains in place, truncation remains disabled, the original journal must be preserved byte-for-byte with its forensic sidecar, and Recovery against a torn/unauthenticated journal remains blocked.
 
 ## 7. Exact-head CI
 
-The code/test HEAD is e5205ce2b4a53df05ebe7b39c1fbeb021de42553.
-
-- Push workflow: [50448164588](https://github.com/brusvv/server-deployment/actions/runs/50448164588)
-  - Fast/static: 155659958572
-  - Integration/filesystem: 155659958228
-- PR workflow: [50448169104](https://github.com/brusvv/server-deployment/actions/runs/50448169104)
-  - Fast/static: 155659973466
-  - Integration/filesystem: 155659973185
-
-Record the final conclusion of each job only after it has completed. These workflows exercise the repository's static and disposable fixture/filesystem suites; they do not prove guest power-loss durability.
+The code/test HEAD is fdf07343abc271fbf94cac046ac6c0b503a68251. Push and PR runs for this exact code/test commit are required; do not reuse earlier green runs from e5205ce or the preceding docs-only HEAD. Record exact workflow and job IDs only after each finishes. The fixture suites do not prove guest power-loss durability.
 
 ## 8. Changed code/test files and blob SHAs
 
 | File | Blob SHA |
 |---|---|
-| lib/backup_restore_publication.py | ca303c4969eab2aef504173c2e40d30692d80110 |
-| lib/backup_restore_executor.py | 567f46cd8cf6689c9b20b6e2d3d838fc3552d4bd |
+| lib/backup_restore_publication.py | 29062c399ebb2e84e0644221cf478d0fab81c2c9 |
+| lib/backup_restore_executor.py | be19b40f660dcdf9239acd66bf847744b4e5892e |
+| tests/backup-restore-publication.py | 6ede33969a539d74fda45ae9a079b1ce01e4f377 |
+| tests/backup-restore-executor.py | f2975d99ef744cf3b50e4d7a8f3246c97b8c5f94 |
 | lib/backup_restore_recovery.py | a6df944a65e9de9fafa0ce69d8395be5ca315f9f |
 | lib/backup_journal_repair.py | f982ed9d998b902ea9358dc9678dc7ebab1a09a9 |
-| tests/backup-restore-publication.py | fb3b15b93a6290e2656c3d9eb76edcc9c91c361e |
-| tests/backup-restore-executor.py | 74b2a6ffc85d52c5e987d512be72cd60803d84cb |
 
 The repository's pre-existing Backup/Restore source, archive validation and test entrypoint remain intact. This hardening did not modify Ownership, Client Whitelist, CLI, Management Menu, action registry, shared runners or tests/test-manifest.json.
 
@@ -148,4 +164,4 @@ No isolated disposable VM with a dedicated throwaway virtual disk and controllab
 - No backups, snapshots, stages, swaps, journals or ambiguous artifacts were deleted.
 - No PR merge or base change was performed.
 
-**Decision: code-level hardening and fixture CI are not equivalent to acceptance. Restore is NOT ACCEPTED.** The remaining blockers are the lack of kernel-level inode CAS/no-displacement against a same-UID or privileged writer, absence of an authenticated journal tail checkpoint/repair mechanism, and unrun disposable-VM hard-reset acceptance. Keep Restore disabled until these are resolved or explicitly accepted and the VM gate passes.
+**Decision: code-level hardening and fixture CI are not equivalent to acceptance. Restore is NOT ACCEPTED.** Remaining blockers: same-UID/root/privileged name-exchange races (no expected-inode CAS), no independent authenticated journal witness so torn-tail Recovery remains blocked, no accepted filesystem/mount-type support contract backed by power-loss evidence, and unrun disposable-VM adversarial/hard-reset acceptance. The process now refuses root and non-zero Linux capabilities, but exclusive same-UID service identity remains an external deployment requirement. Keep Restore disabled until every mandatory safety and VM gate passes.

@@ -8,7 +8,7 @@ The objective is to validate restart rediscovery, transactional rollback, filesy
 
 - Repository: brusvv/server-deployment
 - Branch: feature/backup-restore-transaction-lifecycle
-- Code/test HEAD for the prepared procedure: e5205ce2b4a53df05ebe7b39c1fbeb021de42553
+- Code/test HEAD for the prepared procedure: fdf07343abc271fbf94cac046ac6c0b503a68251
 - Integration baseline: 0ab33db0ecfb5f1e93c5fa43580cdeb688760b36
 - PR #32 remains OPEN / DRAFT; not merged.
 - Restore remains DISABLED.
@@ -46,11 +46,13 @@ The current executor supports only:
 - no symlink, hardlink, FIFO, device, special target, absent target or absent parent;
 - owner/group/mode of an existing target are preserved; archive metadata is not applied.
 
-The deployment must use a dedicated Restore effective user that is the exclusive unprivileged writer for the destination namespace. Do not run unrelated mutating jobs under that same UID.
+The deployment must use a dedicated, non-login Restore effective user that is the exclusive unprivileged writer for the destination namespace. The UID must not be shared with unrelated service processes, scheduled jobs or operators. The Restore process must run with EUID other than 0 and CapEff, CapPrm and CapAmb all zero; the executor now checks and refuses root/capability-bearing processes. A failed/unavailable capability check is fail-closed. The application cannot prove that another process does not share the same UID, so this must be established by the host service manager, account inventory and operational controls.
 
-This is a DAC boundary against ordinary different-UID writers. It does not prevent another process with the same effective UID, root or CAP_DAC_OVERRIDE from racing or changing the destination. The atomic exchange operation has no expected-inode compare-and-swap predicate. If a same-UID or privileged non-cooperating actor is part of the threat model, stop: the current Restore publication contract is not acceptable for that environment.
+The configured filesystem root, directories below it and immediate target parent must be owned by the Restore UID and not group/world writable. Every absolute path ancestor above that root must be owned by root or the Restore UID; a group/world-writable ancestor is permitted only with sticky-bit protection (e.g. root-owned /tmp). POSIX ACL write grants are constrained by the ACL mask, which maps to group mode bits on Linux POSIX ACL filesystems; an effective named-user/group write grant must be rejected. Default ACL inheritance must be checked on the swap after creation/fchmod. These assumptions are not generalized to NFS/SMB, FUSE, 9p, virtiofs or non-POSIX ACL implementations.
 
-RENAME_EXCHANGE provides an atomic exchange of two existing names; RENAME_NOREPLACE only refuses when the destination name already exists and is not an expected-inode compare-and-swap. openat2 resolution flags constrain path traversal, not the later rename identity predicate. Post-read-back detects and classifies some unexpected states; it does not prove a no-displacement guarantee.
+The current code relies on Linux renameat2(RENAME_EXCHANGE), descriptor-relative path access and fsync. No filesystem type is accepted yet. Overlay/union filesystems, tmpfs, network/shared, FUSE, 9p, virtiofs and unknown filesystems are unsupported pending explicit evidence. Local persistent ext4/XFS/Btrfs are candidate test targets only, not pre-approved support. The runtime does not currently enforce a mount-type allowlist. Record findmnt output and use the exact dedicated virtual disk in acceptance.
+
+The atomic exchange operation has no expected-inode compare-and-swap predicate. RENAME_NOREPLACE only refuses when the destination name already exists; it is not CAS on an existing target. openat2 resolution flags constrain path traversal, not the later rename identity predicate. Post-read-back detects and classifies some unexpected states; it does not prove a no-displacement guarantee. Different-UID namespace replacement is reduced by the new absolute-ancestor owner/mode/sticky checks; same-UID, root and privileged external actors remain out of scope and block production acceptance.
 
 ## 4. Harness requirements
 
@@ -142,6 +144,11 @@ Use fresh fixtures and preserve evidence before each test.
 | Target/staged file has a second hard link | Refuse |
 | Target replaced with FIFO | Nonblocking inspection, preserve FIFO, RECOVERY_REQUIRED |
 | Parent directory replaced at the same pathname | Refuse identity mismatch; never write into replacement parent |
+| Absolute ancestor above filesystem_root is group/world writable without sticky bit | Refuse before publication; preserve target and swap evidence |
+| Ancestor is root-owned sticky writable directory (e.g. /tmp) | Accept only if the child chain remains root/Restore-owned and all lower directories satisfy the private namespace policy |
+| Access ACL grants named UID/group effective write on target or parent | Effective group-class mode bit reveals write; refuse |
+| Default ACL inherits named-user write onto a new swap | Creation mode/fchmod must leave the effective ACL mask without write; inspect ACL and mode |
+| Apply/Recovery invoked with EUID 0 or non-zero CapEff/CapPrm/CapAmb | Refuse before transaction state or destination mutation |
 | Parent path replaced with symlink | Refuse without following symlink |
 | External object appears at deterministic swap name | Refuse and preserve it |
 | External actor changes target bytes or metadata | Preserve external object; RECOVERY_REQUIRED |
@@ -155,7 +162,7 @@ Use fresh fixtures and preserve evidence before each test.
 | Journal trailing line torn | Preserve exact bytes; no automatic truncation |
 | Target or parent absent before Apply | Apply remains blocked; no creation |
 
-The final-exchange race must be tested with an external actor that substitutes the target at the exchange syscall boundary. Expected behavior is post-read-back classification and RECOVERY_REQUIRED with the observed objects preserved. This demonstrates detection and retention, not a kernel CAS or a no-displacement guarantee.
+The final-exchange race must be tested with an external actor that substitutes the target at the exchange syscall boundary. Expected behavior is post-read-back classification and RECOVERY_REQUIRED with the observed objects preserved. This demonstrates detection and retention, not a kernel CAS or a no-displacement guarantee. Run the existing deterministic fixture race and, in the VM, attempt an independently scheduled different-UID actor; keep a same-UID/root actor as a documented negative trust-boundary case (it is not expected to be blocked by DAC).
 
 ## 9. Torn journal operator procedure
 
