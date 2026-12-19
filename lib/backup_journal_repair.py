@@ -15,6 +15,16 @@ import stat
 from pathlib import Path
 from typing import Any
 
+from backup_operation_journal import (
+    EVENTS,
+    OP_RE,
+    RESTORE_EVENTS,
+    SHA_RE,
+    JournalError,
+    _restore_operation_states,
+    _validate_restore_record,
+)
+
 JOURNAL_NAME = "backup-operations.jsonl"
 MAX_JOURNAL_BYTES = 64 * 1024 * 1024
 PRESERVE_CONFIRMATION = "PRESERVE_AND_ESCALATE"
@@ -130,35 +140,84 @@ def _read_source(state_dir: str | os.PathLike[str]) -> tuple[int, int, bytes, di
 
 
 def _classify_tail(data: bytes) -> dict[str, Any]:
-    valid_bytes = 0
-    valid_records = 0
+    json_prefix_bytes = 0
+    json_prefix_records = 0
     malformed_line = False
-    for line in data.splitlines(keepends=True):
-        if not line.endswith(b"\n"):
+    records: list[dict[str, Any]] = []
+    for line_number, line in enumerate(data.splitlines(keepends=True), 1):
+        if not line.endswith(b"\\n"):
             break
         payload = line[:-1]
+        if len(payload) > 1024 * 1024:
+            malformed_line = True
+            break
         try:
             value = json.loads(payload.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             malformed_line = True
             break
-        if not isinstance(value, dict):
+        if (
+            not isinstance(value, dict)
+            or value.get("schema") != 1
+            or not isinstance(value.get("operation_id"), str)
+            or not OP_RE.fullmatch(value["operation_id"])
+        ):
             malformed_line = True
             break
-        valid_bytes += len(line)
-        valid_records += 1
-    if valid_bytes == len(data):
-        status = "complete"
-    elif malformed_line:
-        status = "malformed_complete_record"
+        event = value.get("event")
+        try:
+            if event in RESTORE_EVENTS:
+                _validate_restore_record(value, line_number)
+            elif event in EVENTS:
+                if value.get("operation_type") == "restore":
+                    raise JournalError("backup event carries Restore operation_type")
+                if not isinstance(value.get("plan_digest"), str) or not SHA_RE.fullmatch(value["plan_digest"]):
+                    raise JournalError("backup event has invalid plan_digest")
+            else:
+                raise JournalError("journal event name is unknown")
+        except JournalError:
+            malformed_line = True
+            break
+        records.append(value)
+        json_prefix_bytes += len(line)
+        json_prefix_records += 1
+
+    semantic_error: str | None = None
+    if records:
+        try:
+            _restore_operation_states(records)
+        except (JournalError, KeyError, TypeError, ValueError) as exc:
+            semantic_error = str(exc)
+
+    if semantic_error is not None:
+        status = "semantically_invalid_prefix"
+        valid_bytes = 0
+        valid_records = 0
+        prefix = b""
+        tail = data
     else:
-        status = "unterminated_trailing_record"
-    prefix = data[:valid_bytes]
-    tail = data[valid_bytes:]
+        valid_bytes = json_prefix_bytes
+        valid_records = json_prefix_records
+        prefix = data[:valid_bytes]
+        tail = data[valid_bytes:]
+        if valid_bytes == len(data):
+            status = "complete"
+        elif malformed_line:
+            status = "malformed_complete_record"
+        else:
+            status = "unterminated_trailing_record"
+
     return {
         "tail_status": status,
         "valid_prefix_bytes": valid_bytes,
         "valid_prefix_records": valid_records,
+        "json_complete_prefix_bytes": json_prefix_bytes,
+        "json_complete_prefix_records": json_prefix_records,
+        "semantic_validation_passed": semantic_error is None,
+        "journal_semantically_valid": (
+            not malformed_line and semantic_error is None and status == "complete"
+        ),
+        "semantic_validation_error": semantic_error,
         "tail_bytes": len(tail),
         "valid_prefix_sha256": _sha(prefix),
         "tail_sha256": _sha(tail),
@@ -169,7 +228,7 @@ def _classify_tail(data: bytes) -> dict[str, Any]:
         "reason": (
             "journal schema has no authenticated hash chain or independent append checkpoint; "
             "a torn record may be a post-mutation result or phase event"
-        ) if status != "complete" else "journal framing is complete; no repair is needed",
+        ) if status != "complete" else "journal framing and transitions are complete; no repair is needed",
     }
 
 

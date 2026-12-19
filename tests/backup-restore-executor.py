@@ -962,6 +962,33 @@ def main() -> None:
         finally:
             close(absent)
 
+        # Complete but semantically invalid JSON cannot be certified as a
+        # valid journal prefix.
+        semantic_state_dir = base / "journal-semantic-state"
+        semantic_state_dir.mkdir(mode=0o700)
+        os.chmod(semantic_state_dir, 0o700)
+        semantic_journal = semantic_state_dir / "backup-operations.jsonl"
+        semantically_bad = (
+            json.dumps({
+                "schema": 1,
+                "operation_id": "f" * 32,
+                "event": "not-a-supported-event",
+                "plan_digest": "0" * 64,
+            }, sort_keys=True) + "\\n"
+        ).encode()
+        fd = os.open(semantic_journal, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            os.write(fd, semantically_bad)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        semantic_diagnosis = diagnose_journal_tail(semantic_state_dir)
+        assert semantic_diagnosis["tail_status"] == "malformed_complete_record"
+        assert semantic_diagnosis["valid_prefix_bytes"] == 0
+        assert semantic_diagnosis["semantic_validation_passed"] is True
+        assert semantic_diagnosis["journal_semantically_valid"] is False
+        assert semantic_diagnosis["json_complete_prefix_bytes"] == 0
+
         # Torn JSONL diagnosis is read-only and records an exact valid-prefix
         # boundary. Forensic preservation copies exact bytes without truncation.
         journal_state_dir = base / "journal-tail-state"
