@@ -219,9 +219,13 @@ def initialize_ownership_ledger() -> dict:
     with state_lock():
         return _initialize_ownership_ledger_under_admission()
 
-def _initialize_ownership_ledger_under_admission(*, confirmed: bool) -> dict:
-    if confirmed is not True:
-        raise UpdateError("explicit ownership-ledger initialization confirmation is required")
+
+def _initialize_ownership_ledger_under_admission() -> dict:
+    if not _require_typed_tty_confirmation(
+        "INITIALIZE SERVER DEPLOYMENT OWNERSHIP LEDGER",
+        "This creates an empty ownership ledger only; it does not adopt or modify any resource. Type exactly: INITIALIZE SERVER DEPLOYMENT OWNERSHIP LEDGER",
+    ):
+        return {"mode": "CANCELLED", "ownership_changed": False}
     initialize_empty_ownership_store(STATE)
     return {"mode": "OWNERSHIP_LEDGER_INITIALIZED", "ownership_changed": True}
 
