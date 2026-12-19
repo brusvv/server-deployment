@@ -29,7 +29,7 @@ from routing.whitelist.api import (  # noqa: E402
     TEMPLATE_LIST_PATH,
     WhitelistAPIError,
     _render_payload,
-    apply_client_whitelist,
+    apply_client_whitelist as _api_apply_client_whitelist,
     configure_template_selectors_interactive,
     discover_templates,
     list_template_candidates,
@@ -37,7 +37,7 @@ from routing.whitelist.api import (  # noqa: E402
     inspect_xray_template_host_binding,
     load_template_selectors,
     load_xray_proxy_tag,
-    preview_client_whitelist,
+    preview_client_whitelist as _api_preview_client_whitelist,
     _operator_text,
 )
 from routing.whitelist.dlc import (  # noqa: E402
@@ -105,6 +105,78 @@ def load_test_expansion(path: Path, root: Path):
     )
     assert all("/var/lib/server-deployment" not in str(item) for item in calls[0])
     return result
+
+
+def assert_fixture_provenance(root: Path, callback):
+    """Fail closed unless manifest and provenance use this test's exact fixtures."""
+    overrides_path, provider_config_path = source_fixture_paths(root)
+    calls = []
+    original_loader = dlc_module.load_source_manifest
+
+    def tracked_loader(*args, **kwargs):
+        calls.append((Path(kwargs["overrides_path"]), Path(kwargs["provider_config_path"])))
+        return original_loader(*args, **kwargs)
+
+    dlc_module.load_source_manifest = tracked_loader
+    try:
+        result = callback(overrides_path, provider_config_path)
+    finally:
+        dlc_module.load_source_manifest = original_loader
+    assert calls == [(overrides_path, provider_config_path)], (
+        "API manifest loading and provenance verification must use the exact test fixture paths; "
+        f"observed {calls!r}"
+    )
+    assert all("/var/lib/server-deployment" not in str(item) for item in calls[0]), (
+        "test API unexpectedly used production source configuration"
+    )
+    return result
+
+
+def preview_client_whitelist(expanded_list_path, **kwargs):
+    root = Path(expanded_list_path).parent
+    return assert_fixture_provenance(
+        root,
+        lambda overrides, provider: _api_preview_client_whitelist(
+            expanded_list_path,
+            overrides_path=overrides,
+            provider_config_path=provider,
+            **kwargs,
+        ),
+    )
+
+
+def apply_client_whitelist(expanded_list_path, **kwargs):
+    root = Path(expanded_list_path).parent
+    return assert_fixture_provenance(
+        root,
+        lambda overrides, provider: _api_apply_client_whitelist(
+            expanded_list_path,
+            overrides_path=overrides,
+            provider_config_path=provider,
+            **kwargs,
+        ),
+    )
+
+
+def enable_test_lifecycle(root: Path, expanded_list_path, **kwargs):
+    overrides, provider = source_fixture_paths(root)
+    original_loader = lifecycle.whitelist_api.load_generated_expansion
+
+    def fixture_loader(path):
+        return original_loader(
+            path,
+            overrides_path=overrides,
+            provider_config_path=provider,
+        )
+
+    def run(_overrides, _provider):
+        lifecycle.whitelist_api.load_generated_expansion = fixture_loader
+        try:
+            return lifecycle.enable_all_formats(expanded_list_path, **kwargs)
+        finally:
+            lifecycle.whitelist_api.load_generated_expansion = original_loader
+
+    return assert_fixture_provenance(root, run)
 
 
 def build_artifact(root: Path) -> Path:
@@ -802,7 +874,7 @@ with tempfile.TemporaryDirectory() as temp:
         api_call_fn=fake,
     )
 
-    enabled = lifecycle.enable_all_formats(
+    enabled = enable_test_lifecycle(root,
         expanded,
         confirmed=True,
         expected_plan_fingerprint=initial_preview["plan_sha256"],
