@@ -862,7 +862,7 @@ class Vm07AdoptionContractTests(unittest.TestCase):
         self.assertIn('adoption.get("ownership_changed") is True', vm07)
         self.assertIn("explicit ownership-ledger initialization was declined", vm07)
         self.assertIn("separate explicit unit-adoption confirmation was declined", vm07)
-        self.assertNotIn("except Exception:\\n            configure_refused = True", vm07)
+        self.assertNotIn("configure_refused = True", vm07)
 
 
 if __name__ == "__main__":
