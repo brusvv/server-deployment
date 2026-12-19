@@ -1143,3 +1143,17 @@ The estimate increases from 51% because the GeoIP parent-directory TOCTOU gap wa
 8. Run disposable-VM, live Panel/API, full ingress and two-node/client-traffic acceptance as separate gates.
 
 No production VPS, Panel, node, service, firewall, Xray/HAProxy runtime or production configuration was accessed or changed. PR #18 was not merged.
+
+
+## CI follow-up — manifest metadata correction (2026-12-17)
+
+The report-only HEAD `0d428205b37b871e3d1f9123e79a1e9f105a2596` exposed one Fast/static failure after the GeoIP manifest evidence label was changed. The validator rejected the unsupported value `local_filesystem_and_fault_injection`; Integration/filesystem and Remnawave Migration/API passed. This was a metadata schema mismatch, not a GeoIP implementation or test failure.
+
+Corrected `tests/test-manifest.json` in commit `88cfeb5715ee11b492db3ade0251b06ec45017bc` to use the validator's supported `local_fixture_and_fault_injection` evidence level. The detailed notes still describe the descriptor-relative local filesystem and fault-injection coverage. The validator was not weakened and no tests were removed.
+
+Exact corrected HEAD workflows are running:
+- Push shell checks: [49966563800](https://github.com/brusvv/server-deployment/actions/runs/49966563800).
+- PR shell checks: [49966569682](https://github.com/brusvv/server-deployment/actions/runs/49966569682).
+- Remnawave migration/API fixtures: [49966569554](https://github.com/brusvv/server-deployment/actions/runs/49966569554).
+
+Do not treat the corrected manifest as CI-accepted until all three workflows complete successfully on the final documentation HEAD. The implementation baseline `762ad4eff77e848574586807f0e0071542355ddf` remains fully green (runs 49945099104, 49935150529 and 49935150484).
