@@ -377,7 +377,9 @@ def test_self_removal() -> None:
         owns_canonical_path = not os.path.lexists(CANONICAL_PROJECT)
 
         if owns_canonical_path:
-            privileged(["/bin/ln", "-s", str(project), str(CANONICAL_PROJECT)])
+            privileged(["/bin/mkdir", "-p", str(CANONICAL_PROJECT)])
+            privileged(["/bin/cp", "-a", str(project) + "/.", str(CANONICAL_PROJECT)])
+            project = CANONICAL_PROJECT
             test_root = CANONICAL_PROJECT
         else:
             # Never touch an existing installation. Exercise the fail-closed
@@ -427,8 +429,8 @@ def test_self_removal() -> None:
                     assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
                     assert project.exists() and state.exists(), rendered
         finally:
-            if owns_canonical_path and os.path.islink(CANONICAL_PROJECT):
-                privileged(["/bin/rm", "-f", str(CANONICAL_PROJECT)])
+            if owns_canonical_path and os.path.isdir(CANONICAL_PROJECT) and not os.path.islink(CANONICAL_PROJECT):
+                privileged(["/bin/rm", "-rf", str(CANONICAL_PROJECT)])
 
 
 def test_component_removal_fails_closed_without_ownership() -> None:
