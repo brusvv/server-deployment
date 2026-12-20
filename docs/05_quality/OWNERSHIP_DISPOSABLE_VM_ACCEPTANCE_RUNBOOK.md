@@ -476,436 +476,202 @@ they do not prove actual systemd state transitions.
 The tests are already included in the repository's fast/integration CI
 membership. Do not change the test manifest or skip tests if one fails.
 
-## 6. VM-01 — create, independent read-back and ACTIVE
 
-On a pristine snapshot, configure the exact pilot:
+## 6. VM-01…VM-08 — trusted automated execution only
 
-~~~bash
-cd /opt/server-deployment
-sudo env STATE_DIR=/var/lib/server-deployment python3 lib/routing/source_auto_update.py configure --enable --schedule weekly
-~~~
+**All state-changing scenarios MUST run through the Ownership VM Acceptance Runner.**
+Do not execute the historical manual commands from older audit notes, including
+direct python3 lib/routing/source_auto_update.py invocations or Python heredocs
+that import routing/ownership from the acceptance checkout. Those paths bypass
+the runner's pinned-source importer and are not an accepted procedure.
 
-Expected result: AUTO_UPDATE_ENABLED, ownership lifecycle ACTIVE, scheduler
-state ENABLED, and exactly the service/timer pair listed as resources.
+The runner's _load_updater() installs a custom importer that removes preloaded
+routing/ownership modules, validates each source file against the exact
+source-under-test Git object, compiles those bytes directly and does not load
+.pyc. The separately installed launcher authenticates the runner entrypoint
+and support source before execution. The only approved mutation entrypoint
+for VM-01…VM-08 is therefore run through that launcher.
 
-Collect independent systemd observations. Do not infer success from the CLI
-result alone:
-
-~~~bash
-sudo systemctl show server-deployment-routing-sources.service --no-pager \
-  --property=Id --property=LoadState --property=FragmentPath --property=NeedDaemonReload \
-  --property=ActiveState --property=UnitFileState --property=ExecStart --property=DropInPaths
-
-sudo systemctl show server-deployment-routing-sources.timer --no-pager \
-  --property=Id --property=LoadState --property=FragmentPath --property=NeedDaemonReload \
-  --property=ActiveState --property=UnitFileState --property=TimersCalendar --property=Unit --property=DropInPaths
-
-sudo systemctl list-timers --all server-deployment-routing-sources.timer
-~~~
-
-Expected properties:
-
-| Resource | Required read-back |
-|---|---|
-| Service | Exact Id; LoadState=loaded; FragmentPath=/etc/systemd/system/server-deployment-routing-sources.service; NeedDaemonReload=no; expected ExecStart; empty DropInPaths |
-| Timer | Exact Id; LoadState=loaded; FragmentPath=/etc/systemd/system/server-deployment-routing-sources.timer; NeedDaemonReload=no; ActiveState=active; UnitFileState=enabled; exactly the expected OnCalendar expression; Unit=server-deployment-routing-sources.service; empty DropInPaths |
-
-Verify files independently:
+Set the same identities that were recorded by preflight. Replace the evidence
+run ID and VM snapshot ID with the actual values created by the operator:
 
 ~~~bash
-sudo stat -c '%U:%G %a %h %F %n' \
-  /etc/systemd/system/server-deployment-routing-sources.service \
-  /etc/systemd/system/server-deployment-routing-sources.timer
+HARNESS=/opt/server-deployment-harness
+HARNESS_COMMIT=10c28d3dda79dbf309ac93e0094ebf31d17253a9
+HARNESS_TREE=22f66fdf384df8079dd1e68a1e9a80ef8376a836
+SOURCE_REPO=/opt/server-deployment
+EVIDENCE_DIR=/var/lib/server-deployment/ownership-acceptance/RUN_UUID
+SNAPSHOT_ID=clean-powered-off-snapshot-01
+LAUNCHER=/usr/local/libexec/server-deployment/ownership-vm-launcher.py
 
-sudo sha256sum \
-  /etc/systemd/system/server-deployment-routing-sources.service \
-  /etc/systemd/system/server-deployment-routing-sources.timer
-~~~
-
-Both fragments must be root:root, mode 0644, single-link regular files.
-Compare bytes against the exact generated specs from
-`_systemd_unit_specs("weekly")`; compare service ExecStart, timer OnCalendar
-and timer Unit binding. Confirm ledger directory root:root 0700,
-`ledger.json` root:root 0600, both resource records share one operation ID,
-and both lifecycle values are ACTIVE.
-
-A valid ACTIVE result requires both file and systemd observations. A
-successful daemon-reload or enable command alone is insufficient.
-
-## 7. VM-02 — disable without deleting owned resources
-
-Capture SHA-256 values of the two unit fragments, then disable scheduling:
-
-~~~bash
-sudo env STATE_DIR=/var/lib/server-deployment python3 lib/routing/source_auto_update.py configure --disable
-~~~
-
-Expected output: AUTO_UPDATE_DISABLED, ownership lifecycle ACTIVE, scheduler
-state DISABLED.
-
-Verify:
-
-~~~bash
-sudo systemctl show server-deployment-routing-sources.timer \
-  --property=ActiveState --property=UnitFileState
-sudo systemctl is-active server-deployment-routing-sources.timer || true
-sudo systemctl is-enabled server-deployment-routing-sources.timer || true
-sudo test -f /etc/systemd/system/server-deployment-routing-sources.service
-sudo test -f /etc/systemd/system/server-deployment-routing-sources.timer
-sudo sha256sum /etc/systemd/system/server-deployment-routing-sources.service /etc/systemd/system/server-deployment-routing-sources.timer
-~~~
-
-Required: ActiveState=inactive and UnitFileState=disabled; both unit
-fragments remain present with identical hashes; the ownership records remain
-ACTIVE because the resources are still owned even though the scheduler is
-disabled; scheduler config reads enabled=false. The unrelated sentinel hash
-must also remain unchanged.
-
-## 8. VM-03 — uncertain enable result and compensation
-
-Restore ownership-pristine. This scenario uses a temporary systemctl wrapper
-that executes the real systemctl enable --now against the real daemon, then
-deliberately returns an error to the caller. It simulates a lost/ambiguous
-command response after systemd has applied the enable operation. The wrapper
-is confined to this disposable VM.
-
-~~~bash
-sudo install -d -o root -g root -m 0755 /run/ownership-vm-bin
-sudo tee /run/ownership-vm-bin/systemctl >/dev/null <<'SH'
-#!/bin/sh
-REAL=/usr/bin/systemctl
-MARKER=/run/ownership-vm-enable-failure-consumed
-if [ "$1" = "enable" ] && [ "$2" = "--now" ] \
-   && [ "$3" = "server-deployment-routing-sources.timer" ] && [ ! -e "$MARKER" ]; then
-  : > "$MARKER"
-  "$REAL" "$@"
-  result=$?
-  if [ "$result" -eq 0 ]; then
-    exit 75
-  fi
-  exit "$result"
-fi
-exec "$REAL" "$@"
-SH
-sudo chmod 0755 /run/ownership-vm-bin/systemctl
-~~~
-
-Run activation with wrapper first in PATH:
-
-~~~bash
-set +e
-sudo env PATH="/run/ownership-vm-bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-  STATE_DIR=/var/lib/server-deployment \
-  python3 /opt/server-deployment/lib/routing/source_auto_update.py configure --enable --schedule weekly
-rc=$?
-set -e
-test "$rc" -ne 0
-~~~
-
-Required assertions after expected failure:
-
-- systemd was actually enabled by the real binary before wrapper returned 75;
-- lifecycle entered compensation because timer_enable_attempted was set before enable --now;
-- config is independently readable as enabled=false;
-- timer reads back inactive and disabled;
-- both exact fragment files remain present and unchanged;
-- ledger resources are RECOVERY_REQUIRED;
-- error reports original enable failure and whether compensation was confirmed;
-- no unmanaged resource was changed.
-
-Then run explicit DISABLE recovery in an interactive terminal:
-
-~~~bash
-sudo env STATE_DIR=/var/lib/server-deployment python3 lib/routing/source_auto_update.py recover-existing-units --disable
-~~~
-
-Type exactly: `RECOVER server-deployment-routing-sources.timer DISABLE`.
-
-Expected: recovery proves inactive + disabled, config remains false,
-records return to ACTIVE ownership, and both unit files remain.
-
-## 9. VM-04 — real-daemon process interruption at transaction boundaries
-
-The lifecycle exposes fault_hook boundaries and the local suite exercises
-them with a fake systemctl adapter. Do not create a second lifecycle
-implementation. The following temporary harness instantiates the same
-`_systemd_lifecycle` factory used by source_auto_update, so all systemctl
-calls go to the real daemon. It changes only in-memory fault_hook for this
-test process and exits without Python cleanup at the selected boundary.
-
-Restore ownership-pristine before each stage. Capture a unique harness
-snapshot pair with `--scenario VM-04 --case <stage> --phase before/after`
-for each matrix row. Run the existing helper from the repository root,
-setting OWNERSHIP_VM_CRASH_AT to that stage. The helper is an operator
-procedure, not a simulator:
-
-~~~bash
-cd /opt/server-deployment
-sudo env STATE_DIR=/var/lib/server-deployment OWNERSHIP_VM_CRASH_AT=after_enable python3 - <<'PY'
-import os
-import sys
-from datetime import datetime, timezone
-from pathlib import Path
-
-sys.path.insert(0, str(Path.cwd() / "lib"))
-from routing import source_auto_update as auto
-
-target = os.environ["OWNERSHIP_VM_CRASH_AT"]
-schedule = "weekly"
-disabled = {
-    "schema_version": 1,
-    "enabled": False,
-    "schedule": schedule,
-    "updated_at": datetime.now(timezone.utc).isoformat(),
+run_case() {
+  local case_id="$1"
+  shift
+  sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
+    /usr/bin/python3 -I -S -B "$LAUNCHER" \
+      --entrypoint ownership-vm-acceptance.py \
+      --harness-repo "$HARNESS" \
+      --expected-harness-commit "$HARNESS_COMMIT" \
+      --expected-harness-tree "$HARNESS_TREE" \
+      -- \
+      run --case "$case_id" \
+        --source-repo "$SOURCE_REPO" \
+        --evidence-dir "$EVIDENCE_DIR" \
+        --snapshot-id "$SNAPSHOT_ID" \
+        --confirm-disposable-vm I_CONFIRM_DISPOSABLE_VM \
+        "$@"
 }
-enabled = {**disabled, "enabled": True}
-specs = auto._systemd_unit_specs(schedule)
-auto.atomic(auto.CONFIG, auto.yaml.safe_dump(disabled, sort_keys=False).encode())
-lifecycle = auto._systemd_lifecycle(specs)
-
-def crash(stage):
-    if stage == target:
-        os._exit(86)
-
-lifecycle.fault_hook = crash
-lifecycle.activate(
-    specs,
-    persist_enabled=lambda: auto.atomic(
-        auto.CONFIG, auto.yaml.safe_dump(enabled, sort_keys=False).encode()
-    ),
-    persist_disabled=lambda: auto.atomic(
-        auto.CONFIG, auto.yaml.safe_dump(disabled, sort_keys=False).encode()
-    ),
-    verify_disabled=lambda: (
-        auto.read_config()["enabled"] is False
-        and auto.read_config()["schedule"] == schedule
-    ),
-)
-raise SystemExit("fault hook was not reached")
-PY
 ~~~
 
-Expected process exit code is 86. Exit code 0 means the selected hook was
-not reached and the case is NOT a pass.
+run_case is a shell convenience wrapper around the exact trusted launcher.
+It does not bypass the launcher's pin checks, the preflight record, host/VM
+gates, interactive TTY requirement, per-case typed confirmation or snapshot
+attestation. The runner requires the literal global confirmation
+RUN OWNERSHIP ACCEPTANCE LIVE TEST, then asks for the case-specific
+snapshot/side-effect confirmation. Never pipe confirmations into it.
 
-Run each stage from a clean snapshot:
+### VM-01 — create and verify ACTIVE ownership
 
-| Stage | Transaction boundary |
-|---|---|
-| after_planned | Durable PLANNED ledger written before unit side effects |
-| after_unit_create_0 | First unit fragment published |
-| after_unit_create_1 | Second unit fragment published |
-| after_daemon_reload | Real manager reload returned |
-| after_pre_enable_readback | Both file/systemd observations persisted while PLANNED |
-| after_enable | Real timer enable --now returned, before enabled config publication |
-| after_config_persisted | enabled config callback completed |
-| after_readback | Post-enable file/systemd read-back completed |
-| after_active_commit | ACTIVE ledger commit completed |
-
-After each crash, reboot the VM before recovery. Record ledger, config and
-systemd state after restart. For every stage except after_active_commit, use
-explicit ENABLE recovery:
+Prerequisites: pristine preflight, both pilot units absent, ownership ledger
+absent, and a powered-off snapshot ID recorded in preflight.
 
 ~~~bash
-sudo env STATE_DIR=/var/lib/server-deployment python3 /opt/server-deployment/lib/routing/source_auto_update.py recover-existing-units --enable
+run_case VM-01
 ~~~
 
-Type exactly: `RECOVER server-deployment-routing-sources.timer ENABLE`.
+The runner uses the actual pinned source_auto_update.configure(True, "weekly")
+path through the pinned-source importer. It records PLANNED, creates the two
+pilot unit fragments, reloads systemd, enables the timer, persists configuration
+and ledger state, and independently reads systemd properties and file identity
+back. It requires ACTIVE ledger records and enabled scheduler configuration.
 
-For after_active_commit, the ledger has already reached ACTIVE; run the
-normal idempotent configure --enable --schedule weekly operation instead of
-explicit recovery.
+### VM-02 — disable without deleting resources
 
-Every case must end with two exact ACTIVE records, enabled=true, timer
-ActiveState=active and UnitFileState=enabled, fresh exact fragment/systemd
-read-back, and unchanged unmanaged sentinel. No case may silently retry
-through ordinary activation while ledger is PLANNED or RECOVERY_REQUIRED.
-
-## 10. VM-05 — interruption inside compensation and DISABLE recovery
-
-The local suite also covers process death during compensation. Exercise those
-same hooks against the real daemon using a second temporary harness. Restore
-ownership-pristine for each stage.
-
-The helper deliberately raises at after_config_persisted to enter normal
-compensation path, then exits at the selected compensation boundary:
+Prerequisites: VM-01 PASS or the exact ACTIVE owned state, with both pilot
+records ACTIVE.
 
 ~~~bash
-cd /opt/server-deployment
-sudo env STATE_DIR=/var/lib/server-deployment OWNERSHIP_VM_COMPENSATION_CRASH_AT=after_compensation_disable python3 - <<'PY'
-import os
-import sys
-from datetime import datetime, timezone
-from pathlib import Path
-
-sys.path.insert(0, str(Path.cwd() / "lib"))
-from routing import source_auto_update as auto
-
-target = os.environ["OWNERSHIP_VM_COMPENSATION_CRASH_AT"]
-schedule = "weekly"
-disabled = {
-    "schema_version": 1,
-    "enabled": False,
-    "schedule": schedule,
-    "updated_at": datetime.now(timezone.utc).isoformat(),
-}
-enabled = {**disabled, "enabled": True}
-specs = auto._systemd_unit_specs(schedule)
-auto.atomic(auto.CONFIG, auto.yaml.safe_dump(disabled, sort_keys=False).encode())
-lifecycle = auto._systemd_lifecycle(specs)
-
-def crash(stage):
-    if stage == "after_config_persisted":
-        raise RuntimeError("VM acceptance: force compensation")
-    if stage == target:
-        os._exit(87)
-
-lifecycle.fault_hook = crash
-lifecycle.activate(
-    specs,
-    persist_enabled=lambda: auto.atomic(
-        auto.CONFIG, auto.yaml.safe_dump(enabled, sort_keys=False).encode()
-    ),
-    persist_disabled=lambda: auto.atomic(
-        auto.CONFIG, auto.yaml.safe_dump(disabled, sort_keys=False).encode()
-    ),
-    verify_disabled=lambda: (
-        auto.read_config()["enabled"] is False
-        and auto.read_config()["schedule"] == schedule
-    ),
-)
-raise SystemExit("compensation fault hook was not reached")
-PY
+run_case VM-02
 ~~~
 
-Expected process exit code: 87. Exercise every stage:
+The runner must prove the timer is inactive and disabled, scheduler
+configuration is disabled, both unit files and their hashes are preserved,
+and ownership records remain ACTIVE. It must not delete either unit file.
 
-- after_compensation_disable
-- after_compensation_config_persisted
-- after_compensation_config_readback
-- after_compensation_readback
-- after_compensation_recovery_commit
+### VM-03 — uncertain enable result and compensation
 
-Reboot after each crash. For early compensation boundaries the ledger may
-remain PLANNED; invoke configure --disable once to persist enabled=false and
-have the ordinary lifecycle path mark interrupted operation RECOVERY_REQUIRED.
-Its non-zero result is expected and must be recorded. If ledger already is
-RECOVERY_REQUIRED, do not repeat conversion.
-
-Then invoke explicit DISABLE recovery and type exactly:
-`RECOVER server-deployment-routing-sources.timer DISABLE`.
-
-Expected final state: enabled=false, timer inactive and disabled, exact files
-preserved, durable RECOVERY_REQUIRED evidence reconciled, ownership still
-recorded as ACTIVE, and sentinel unchanged. A compensation crash must never
-be treated as proof of successful disable.
-
-## 11. VM-06 — drift rejection
-
-Restore a snapshot with pilot successfully ACTIVE. Save original unit hashes,
-then introduce deliberate content drift in one pilot fragment:
+Prerequisites: complete ACTIVE ownership records and a clean independent unit
+identity read-back. Restore the exact ACTIVE baseline snapshot before running.
 
 ~~~bash
-printf '\n# intentional disposable-VM drift\n' | sudo tee -a /etc/systemd/system/server-deployment-routing-sources.service >/dev/null
+run_case VM-03
 ~~~
 
-Call the live ownership admission gate directly, without invoking updater or
-Panel:
+The runner intercepts one real systemctl enable --now result after the real
+enable has succeeded, injects the lost-reply failure, then verifies that the
+compensation path persists disabled configuration and independently proves
+the timer inactive/disabled. It then executes the explicit DISABLE recovery
+path and verifies the final state. A mocked command result is not accepted as
+proof that the real systemd change occurred.
+
+### VM-04 — activation crash boundaries
+
+Restore the pristine powered-off snapshot before starting each new boundary.
+The runner automatically chooses the next incomplete activation boundary
+when --subcase is omitted.
 
 ~~~bash
-cd /opt/server-deployment
-sudo env STATE_DIR=/var/lib/server-deployment python3 - <<'PY'
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path.cwd() / "lib"))
-from routing import source_auto_update as auto
-specs = auto._systemd_unit_specs("weekly")
-auto._systemd_lifecycle(specs).verify_active(specs)
-PY
+run_case VM-04
 ~~~
 
-The call must fail closed, persist RECOVERY_REQUIRED and leave drifted
-fragment present. It must not rewrite the unit, reload over the change,
-remove file, delete ledger record, run a source promotion, or call Panel.
-Record before/after SHA-256, ledger state and complete exception. Do not
-attempt automatic repair or reactivation in this drift case; discard the VM
-after collecting evidence.
-
-## 12. VM-07 — refusal of automatic adoption and explicit adoption
-
-Restore ownership-pristine. Create exact expected service/timer fragment pair
-as pre-existing unmanaged files, using current source spec generator. This is
-a disposable-VM setup fixture, not permission to overwrite an existing
-resource. Check absence and create with exclusive creation; if anything
-exists, stop and restore snapshot.
+A crash-phase invocation intentionally returns BLOCKED after recording the
+child exit code and durable state. Reboot the guest from the hypervisor or VM
+console, then resume the same run:
 
 ~~~bash
-cd /opt/server-deployment
-sudo env STATE_DIR=/var/lib/server-deployment python3 - <<'PY'
-import os
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path.cwd() / "lib"))
-from routing import source_auto_update as auto
-for spec in auto._systemd_unit_specs("weekly"):
-    path = auto.SYSTEMD / spec["name"]
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-    try:
-        os.fchown(fd, 0, 0)
-        os.fchmod(fd, 0o644)
-        with os.fdopen(fd, "w", encoding="utf-8", closefd=False) as handle:
-            handle.write(spec["content"])
-            handle.flush()
-            os.fsync(handle.fileno())
-    finally:
-        os.close(fd)
-PY
-sudo systemctl daemon-reload
-sudo systemctl enable --now server-deployment-routing-sources.timer
+run_case VM-04 --resume
 ~~~
 
-Record both hashes and systemd state. Attempt ordinary configuration:
+Repeat until the runner reports every boundary. The nine boundaries are:
+after_planned, after_unit_create_0, after_unit_create_1, after_daemon_reload,
+after_pre_enable_readback, after_enable, after_config_persisted,
+after_readback and after_active_commit. A resume without a changed guest boot
+ID is rejected. Do not manually call configure, recover_existing_units or
+systemctl mutation commands.
+
+### VM-05 — compensation crash boundaries
+
+Restore the exact ACTIVE baseline snapshot before the first boundary. The
+runner automatically selects the next incomplete compensation boundary.
 
 ~~~bash
-sudo env STATE_DIR=/var/lib/server-deployment python3 lib/routing/source_auto_update.py configure --enable --schedule weekly
+run_case VM-05
 ~~~
 
-Expected: non-zero result stating pre-existing units require explicit
-initialization/adoption. The ownership ledger directory must not be
-auto-created; both files and systemd state must remain unchanged.
-
-Only after recording refusal, execute two separate typed operator operations:
+After the expected crash, reboot the guest and resume:
 
 ~~~bash
-sudo env STATE_DIR=/var/lib/server-deployment python3 lib/routing/source_auto_update.py initialize-ownership-ledger
+run_case VM-05 --resume
 ~~~
 
-Type exactly: `INITIALIZE SERVER DEPLOYMENT OWNERSHIP LEDGER`.
+Repeat through all five boundaries:
+after_compensation_disable, after_compensation_config_persisted,
+after_compensation_config_readback, after_compensation_readback and
+after_compensation_recovery_commit. The runner independently verifies
+RECOVERY_REQUIRED, explicit DISABLE recovery and the final disabled state.
+Do not manually execute the recovery path.
+
+### VM-06 — adversarial drift rejection
+
+Restore the exact ACTIVE baseline snapshot before each variant. The runner
+automatically selects the next incomplete drift variant.
 
 ~~~bash
-sudo env STATE_DIR=/var/lib/server-deployment python3 lib/routing/source_auto_update.py adopt-existing-units
+run_case VM-06
 ~~~
 
-Type exactly: `ADOPT server-deployment-routing-sources.timer`.
+The seven variants are content, inode, symlink, hardlink, owner_mode,
+dropin and stale. The runner creates each controlled drift, runs the real
+SystemdUnitLifecycle.verify_active gate and proves rejection,
+RECOVERY_REQUIRED persistence, no automatic repair and preservation of the
+unmanaged sentinel. Drift is intentionally preserved for evidence; do not
+repair or delete it manually between observations. Restore the snapshot before
+the next variant.
 
-Expected: records use ownership method ADOPTED and canonical attestation
-UUID; existing files are byte-identical; systemd active/enabled state is
-unchanged from pre-adoption observation. Adoption records ownership only;
-it must not create, replace, enable, disable, stop or delete unit files.
+### VM-07 — refuse automatic adoption; require explicit adoption
 
-## 13. VM-08 — unmanaged-resource preservation
-
-At end of each non-drift scenario, verify unrelated sentinel unit:
+Prerequisites: pristine baseline, no pilot unit files and no ownership ledger.
 
 ~~~bash
-sudo sha256sum -c /root/ownership-vm-sentinel.before.sha256
-sudo test -f /etc/systemd/system/ownership-vm-unmanaged-sentinel.service
-sudo stat -c '%U:%G %a %h %F %n' /etc/systemd/system/ownership-vm-unmanaged-sentinel.service
+run_case VM-07
 ~~~
 
-Also verify pilot unit files remain after disable and recovery. No test should
-invoke uninstall or remove a unit fragment. The pilot has no resource
-deletion path; the VM is discarded or reverted at the end.
+The runner creates only the two exact test unit files, proves ordinary
+configuration refuses automatic ledger initialization/adoption, then performs
+the separately confirmed explicit ledger initialization and adoption. It
+proves unit bytes and systemd state remain unchanged.
+
+### VM-08 — unmanaged sentinel preservation
+
+Prerequisites: exact ACTIVE pilot baseline and no existing sentinel.
+
+~~~bash
+run_case VM-08
+~~~
+
+The runner creates an unmanaged sentinel and exercises disable, recovery and
+drift rejection. It compares sentinel bytes, hash, inode, owner, mode,
+link-count and systemd properties before/after. The sentinel and deliberate
+drift are preserved; restore/destroy the disposable VM rather than deleting
+them manually.
+
+### Independent observation boundary
+
+The runner's evidence includes bounded systemctl/journal observations and
+file identities. Reviewer commands such as systemctl show, systemctl is-active
+and systemctl is-enabled may be run independently for read-back, but must
+remain read-only. Do not use manual source entrypoints, Python heredocs or
+direct systemctl enable/disable commands as substitutes for the runner.
 
 ## 14. Evidence package and pass criteria
 
