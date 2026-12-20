@@ -173,18 +173,21 @@ This append-only refresh supersedes the older runbook baseline references for fu
 |---|---|---|
 | Ownership source under test | `a6b79e813a57595d2e225ec280e017d64d1857eb` | `568e78f6d6b80ff4344c13cfde685b400fadaf5e` |
 | Separate runner/harness checkout | `9c2ab602a79ed5f7b2279abdec33bf1bde29c887` | `d7b501f184e37a15e190d1ec0f000b673c65d4d1` |
-| Current branch/documentation HEAD at this refresh | `b9b723c21a7352681456b38d8ac8e1aebefb09eb` | see exact GitHub commit object |
+| Current branch/documentation HEAD at this refresh | `fb388d33618fe96bf3cdd503ce2fa4443a9e3055` | `27d6effdda5add0b6db5e3c324465052201519b3` |
 
 The source-under-test commit is a single-parent commit with direct parent
 `b86ba9b2267c0a0a55dfda28c8a198330bc04a89`. Its parent is 166 commits ahead /
 0 behind Integration, with merge-base `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
 The source commit is 167 ahead / 0 behind Integration.
 
-The harness is a separate clean checkout. It is 11 commits after the immutable
-source commit in this branch history; those changes touch only:
+The harness is a separate clean checkout. The selected harness commit
+`9c2ab602a79ed5f7b2279abdec33bf1bde29c887` is six commits after the immutable
+source commit. The current branch/documentation HEAD is 12 commits after the
+source commit. Across that 12-commit delta, only these files changed:
 - `docs/05_quality/OWNERSHIP_DISPOSABLE_VM_ACCEPTANCE_RUNBOOK.md`;
 - `docs/05_quality/OWNERSHIP_VM_ACCEPTANCE_EVIDENCE_SCHEMA.md`;
 - `docs/05_quality/OWNERSHIP_VM_ACCEPTANCE_RUNNER.md`;
+- `docs/07_repository_audit/OWNERSHIP_PROVENANCE_LIFECYCLE_FINAL_AUDIT_2026-12-17.md`;
 - `tests/ownership_vm_acceptance_support.py` (the expected source commit/tree
   constants and acceptance parent pin).
 
