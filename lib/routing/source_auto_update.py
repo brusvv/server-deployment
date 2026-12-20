@@ -1892,9 +1892,11 @@ def _verify_panel_recovery_bundle(backup: Path, index: dict, new_checkout: Path)
 def recover_incomplete_promotions() -> dict:
     """Recover local crash journals and reconcile exact pending Panel generations.
 
-    The caller must hold the source updater state lock. This function takes
-    only the same globally ordered resource leases used by candidate apply and
-    source promotion.
+    The caller must hold the updater admission lease. Local recovery is performed
+    under the ordered resource lease. Panel lifecycle work is deliberately run
+    after releasing that lease because its action/lifecycle path acquires the same
+    resource locks itself. The lease is reacquired and the full sealed bundle is
+    revalidated before the journal may be marked COMMITTED.
     """
     if BACKUPS.is_symlink():
         raise UpdateRecoveryRequired("source-update backup directory must not be a symlink")
@@ -1921,9 +1923,12 @@ def recover_incomplete_promotions() -> dict:
         if phase in {"COMMITTED", "ROLLED_BACK"}:
             continue
         old_checkout, new_checkout = _promotion_lock_paths(index)
+
         with ordered_lock_lease(_managed_resource_lock_paths(old_checkout, new_checkout)):
             index = _read_promotion_index(backup)
             phase = index.get("phase")
+            if phase in {"COMMITTED", "ROLLED_BACK"}:
+                continue
             if phase in {"PREPARED", "APPLYING", "LOCAL_RECOVERY_REQUIRED"}:
                 try:
                     _restore_promotion_snapshot_under_locks(backup, index)
@@ -1962,15 +1967,75 @@ def recover_incomplete_promotions() -> dict:
                     f"sealed source candidate failed recovery verification; Panel sync was not attempted; inspect {backup}"
                 ) from exc
 
+        # Do not hold the updater's full resource set here. The Client Whitelist
+        # action registry and lifecycle manager acquire overlapping locks as part
+        # of their own validated transaction; nesting those flocks deadlocks.
+        try:
             sync = synchronize_active_client_templates(
                 expected_artifact_sha256=index.get("candidate_artifact_sha256"),
                 expected_sidecar_sha256=index.get("candidate_sidecar_sha256"),
                 panel_binding=index.get("panel_binding"),
             )
+        except Exception as exc:
+            sync = {
+                "mode": "FAILED",
+                "status": "UNKNOWN",
+                "panel_changed": None,
+                "error": str(exc),
+            }
+
+        with ordered_lock_lease(_managed_resource_lock_paths(old_checkout, new_checkout)):
+            latest = _read_promotion_index(backup)
+            if (
+                latest.get("phase") not in {
+                    "LOCAL_COMMITTED_PANEL_PENDING", "PANEL_SYNC_FAILED", "PANEL_RECOVERY_REQUIRED"
+                }
+                or latest.get("candidate_bundle_sha256") != index.get("candidate_bundle_sha256")
+                or latest.get("panel_binding") != index.get("panel_binding")
+            ):
+                raise UpdateRecoveryRequired(
+                    f"source promotion journal changed while Panel synchronization was running; inspect {backup}"
+                )
+            try:
+                _verify_panel_recovery_bundle(backup, latest, new_checkout)
+                _verify_lifecycle_binding_under_resource_locks(latest["panel_binding"])
+            except Exception as exc:
+                try:
+                    _write_index_phase(
+                        backup,
+                        latest,
+                        "PANEL_RECOVERY_REQUIRED",
+                        recovery_error=str(exc),
+                    )
+                except Exception:
+                    pass
+                raise UpdateRecoveryRequired(
+                    f"source candidate or lifecycle changed during Panel synchronization; inspect {backup}"
+                ) from exc
+
             if sync.get("mode") in {"SYNCHRONIZED", "SKIPPED_INACTIVE"}:
+                panel_binding = latest.get("panel_binding", {})
+                if (
+                    panel_binding.get("lifecycle_status") == "ACTIVE"
+                    and sync.get("mode") == "SYNCHRONIZED"
+                    and (
+                        sync.get("plan_sha256") != panel_binding.get("plan_sha256")
+                        or sync.get("delivery_fingerprint") != panel_binding.get("delivery_fingerprint")
+                        or sync.get("lifecycle_state_sha256") != panel_binding.get("lifecycle_state_sha256")
+                    )
+                ):
+                    _write_index_phase(
+                        backup,
+                        latest,
+                        "PANEL_RECOVERY_REQUIRED",
+                        recovery_error="Panel result does not match the original sealed plan binding",
+                    )
+                    raise UpdateRecoveryRequired(
+                        f"Panel result does not match the original sealed plan binding; inspect {backup}"
+                    )
                 _write_index_phase(
                     backup,
-                    index,
+                    latest,
                     "COMMITTED",
                     panel_result={
                         "mode": sync.get("mode"),
@@ -1991,7 +2056,7 @@ def recover_incomplete_promotions() -> dict:
             next_phase = "PANEL_SYNC_FAILED" if known_failure else "PANEL_RECOVERY_REQUIRED"
             _write_index_phase(
                 backup,
-                index,
+                latest,
                 next_phase,
                 panel_error=str(sync.get("error") or sync.get("mode") or "Panel synchronization failed"),
             )
