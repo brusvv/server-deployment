@@ -24,12 +24,15 @@ from routing.source_intelligence import (  # noqa: E402
     parse_source_manifest,
     render_source_snapshot,
 )
-from routing.source_intelligence.contracts import QualityRules, SourceLimits  # noqa: E402
+from routing.source_intelligence.contracts import QualityRules, SourceLimits, timestamp_text  # noqa: E402
 from routing.source_intelligence.manifest import source_manifest_sha256  # noqa: E402
 
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
 BASELINE_TIME = NOW - timedelta(hours=12)
+
+precise_timestamp = datetime(2026, 12, 20, 12, 0, 0, 123456, tzinfo=timezone.utc)
+assert timestamp_text(precise_timestamp) == "2026-12-20T12:00:00.123456Z"
 
 
 def make_spec(
@@ -106,6 +109,10 @@ for bad_catalog, expected in (
     (
         b"schema_version: 1\nsources:\n  - id: x\n    type: network_ranges\n    provider: https\n    url: http://feeds.example.invalid/list\n    format: ip\n    policy: deny\n    required: false\n",
         "HTTPS",
+    ),
+    (
+        b"schema_version: 1\\nsources:\\n  - id: x\\n    type: network_ranges\\n    provider: https\\n    url: https://feeds.example.invalid:99999/list\\n    format: ip\\n    policy: deny\\n    required: false\\n",
+        "malformed",
     ),
     (
         b"schema_version: 1\nsources:\n  - id: x\n    type: network_ranges\n    provider: local\n    format: ip\n    policy: firewall\n    required: false\n",

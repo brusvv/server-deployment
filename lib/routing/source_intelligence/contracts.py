@@ -30,7 +30,7 @@ def utc_timestamp(value: datetime, label: str = "timestamp") -> datetime:
 def timestamp_text(value: datetime) -> str:
     """Serialize a timezone-aware timestamp in canonical UTC form."""
     normalized = utc_timestamp(value)
-    return normalized.isoformat(timespec="seconds").replace("+00:00", "Z")
+    return normalized.isoformat().replace("+00:00", "Z")
 
 
 def _positive_int(value: int, label: str, maximum: int) -> None:
@@ -109,13 +109,13 @@ class SourceSpec:
     def __post_init__(self) -> None:
         if not isinstance(self.source_id, str) or not _SOURCE_ID_RE.fullmatch(self.source_id):
             raise SourceContractError("source id must be a lowercase identifier up to 64 characters")
-        if self.source_type not in _SOURCE_TYPES:
+        if not isinstance(self.source_type, str) or self.source_type not in _SOURCE_TYPES:
             raise SourceContractError(f"unsupported source type: {self.source_type!r}")
-        if self.provider not in _PROVIDERS:
+        if not isinstance(self.provider, str) or self.provider not in _PROVIDERS:
             raise SourceContractError(f"unsupported provider: {self.provider!r}")
-        if self.format not in _FORMATS:
+        if not isinstance(self.format, str) or self.format not in _FORMATS:
             raise SourceContractError(f"unsupported source format: {self.format!r}")
-        if self.policy not in _POLICIES:
+        if not isinstance(self.policy, str) or self.policy not in _POLICIES:
             raise SourceContractError(f"unsupported policy: {self.policy!r}")
         if type(self.required) is not bool:
             raise SourceContractError("required must be a boolean")
@@ -128,20 +128,26 @@ class SourceSpec:
         else:
             if not isinstance(self.url, str) or not self.url:
                 raise SourceContractError(f"{self.provider} sources require an HTTPS URL")
-            parts = urlsplit(self.url)
+            try:
+                parts = urlsplit(self.url)
+                hostname = parts.hostname
+                port = parts.port
+            except ValueError as exc:
+                raise SourceContractError("source URL is malformed") from exc
             if (
                 parts.scheme != "https"
-                or not parts.hostname
+                or not hostname
+                or port == 0
                 or parts.username is not None
                 or parts.password is not None
                 or parts.query
                 or parts.fragment
-                or any(ch.isspace() for ch in self.url)
+                or any(ord(ch) < 33 or ord(ch) == 127 for ch in self.url)
             ):
                 raise SourceContractError(
                     "source URL must be a plain HTTPS URL without credentials, query, or fragment"
                 )
-            if self.provider == "github" and parts.hostname.lower() not in {
+            if self.provider == "github" and hostname.lower() not in {
                 "github.com", "raw.githubusercontent.com"
             }:
                 raise SourceContractError(
@@ -153,6 +159,6 @@ class SourceSpec:
                 not isinstance(self.revision, str)
                 or not self.revision
                 or len(self.revision) > 256
-                or any(ord(ch) < 32 for ch in self.revision)
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in self.revision)
             ):
                 raise SourceContractError("revision must be a printable string up to 256 characters")
