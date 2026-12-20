@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Optional Cloudflare WARP-over-MASQUE integration for Remnawave."""
 from __future__ import annotations
-import base64, datetime as dt, getpass, ipaddress, json, os, re, secrets
+import base64, datetime as dt, fcntl, getpass, hashlib, ipaddress, json, os, re, secrets, stat
 import shutil, socket, ssl, subprocess, sys, tempfile, urllib.error, urllib.parse, urllib.request
+from contextlib import contextmanager
 from pathlib import Path
 
 # The script is also loaded by tests via importlib from outside lib/.
@@ -250,7 +251,7 @@ def paths(cfg):
     shared_panel = Path(shared_override) if shared_override else remnawave_api.DEFAULT_STATE_FILE
     return {"state":state, "backup":backup, "creds":state/"credentials.json",
             "panel":state/"panel-api.json", "shared_panel":shared_panel,
-            "managed":state/"managed-profiles.json"}
+            "managed":state/"managed-profiles.json", "transactions":state/"profile-transactions"}
 
 def write_secure(path, data):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700); os.chmod(path.parent, 0o700)
@@ -259,6 +260,9 @@ def write_secure(path, data):
         os.fchmod(fd, 0o600)
         with os.fdopen(fd, "wb") as f: f.write(data); f.flush(); os.fsync(f.fileno())
         os.replace(temp, path); os.chmod(path, 0o600)
+        directory_fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try: os.fsync(directory_fd)
+        finally: os.close(directory_fd)
     finally:
         if os.path.exists(temp): os.unlink(temp)
 
