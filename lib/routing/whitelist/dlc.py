@@ -1073,6 +1073,7 @@ def _tx_recover_locked(output: Path, sidecar: Path, journal: Path) -> None:
                 "rolled-back Client Whitelist artifact transaction no longer matches "
                 f"its restored hashes; refusing to overwrite drifted files: {journal}"
             )
+            doc["recovery_origin_phase"] = phase
             doc["phase"] = "RECOVERY_REQUIRED"
             doc["recovery_error"] = reason
             _tx_journal_write(journal, doc)
