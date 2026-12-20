@@ -107,7 +107,7 @@ preflight.json uses schema version 3. It binds:
 - operator attestations for image provenance, network isolation, no production material, VM identity and powered-off snapshot/recreate capability;
 - VM-01…VM-08 initialized as NOT_RUN.
 
-A preflight pass is not live acceptance. Snapshot IDs and hypervisor claims remain operator attestations. The required `--expected-harness-commit` and `--expected-harness-tree` values must match the clean harness checkout; a later runner invocation that supplies different pins or observes changed HEAD/tree is rejected.
+A preflight pass is not live acceptance. Snapshot IDs and hypervisor claims remain operator attestations. The required `--expected-harness-commit` and `--expected-harness-tree` values must match the clean harness checkout; a later runner invocation that supplies different pins or observes changed HEAD/tree is rejected. Before preflight/snapshot, live run and report, the executing entrypoint and imported support module must resolve to the exact expected files under that checkout; their bytes are compared with `git show` at the pinned commit using no-follow file reads. Copied entrypoints, external support imports, symlinks and byte drift are rejected before evidence creation or live side effects.
 
 ## 6. Report aggregation
 
