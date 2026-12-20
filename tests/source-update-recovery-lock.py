@@ -286,6 +286,32 @@ assert read_index(post_sync_crash_backup)["phase"] == "COMMITTED"
 assert read_index(post_sync_crash_backup)["panel_result"]["reconciled_existing_checkpoint"] is True
 assert repeated_panel_calls == []
 assert {"backup": str(post_sync_crash_backup), "phase": "COMMITTED"} in post_sync_recovered["recovered"]
+
+# A forged journal baseline must not authorize recovery, even when the
+# lifecycle file itself is still the exact pre-sync state.
+reset_lifecycle_state()
+tampered_baseline_backup = write_panel_journal("20261220T040000B")
+tampered_baseline_index = read_index(tampered_baseline_backup)
+tampered_baseline_index["panel_lifecycle_baseline_sha256"] = "9" * 64
+(tampered_baseline_backup / "backup-index.json").write_text(
+    json.dumps(tampered_baseline_index), encoding="utf-8"
+)
+panel_readback_attempts = []
+def track_preview_disable():
+    panel_readback_attempts.append(True)
+    return fake_preview_disable()
+client_whitelist_lifecycle.preview_disable = track_preview_disable
+try:
+    with updater.state_lock():
+        updater.recover_incomplete_promotions()
+except updater.UpdateRecoveryRequired:
+    pass
+else:
+    raise AssertionError("tampered immutable lifecycle baseline was accepted")
+assert read_index(tampered_baseline_backup)["phase"] == "PANEL_RECOVERY_REQUIRED"
+assert panel_readback_attempts == []
+shutil.rmtree(tampered_baseline_backup)
+client_whitelist_lifecycle.preview_disable = fake_preview_disable
 updater.synchronize_active_client_templates = fake_panel_sync
 
 # Opposite resource enumeration must resolve to one identical globally
