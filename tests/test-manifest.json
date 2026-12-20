@@ -874,7 +874,7 @@
       "requires": [
         "python3"
       ],
-      "notes": "Runs both HAProxy configuration helper CLIs in RU/EN and ru_RU. Checks translated help and safe validation failures for the candidate config and SNI bootstrap helper; uses temporary paths and does not change services or active configs."
+      "notes": "Runs both HAProxy configuration helper CLIs in RU/EN and ru_RU. Checks translated help and safe validation failures for the candidate config and SNI bootstrap helper; uses temporary paths and does not change services or active configs. Also tests HTTP redirect enable-disable-reenable lifecycle, removal of stale managed ACL/redirect/ACME dispatch rules, minimal owned ACME backend cleanup and preservation of user-expanded backend directives."
     },
     {
       "id": "configuration-contract",

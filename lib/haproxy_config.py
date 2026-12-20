@@ -240,11 +240,39 @@ def rename_web_backend(lines: list[str]) -> str:
     return "mtproxyl_web_backend"
 
 
-def patch_http_frontend(lines: list[str], redirect_domains: list[str], acme_host: str, acme_port: str):
-    """Opt-in same-host HTTPS redirects while keeping HTTP-01 reachable."""
-    if not redirect_domains:
-        return
+def remove_managed_acme_backend(lines: list[str]) -> bool:
+    """Remove only the exact minimal backend emitted by this helper.
 
+    Operator-added comments, checks, options or extra servers make the section
+    user-owned for this cleanup operation, so the backend is retained.
+    """
+    headers = [
+        index for index, line in enumerate(lines)
+        if line.strip() == "backend mtproxyl_acme"
+    ]
+    if len(headers) > 1:
+        raise ValueError("duplicate backend mtproxyl_acme")
+    if not headers:
+        return False
+
+    section = parse_sections(lines)
+    start, end = section("backend", "mtproxyl_acme")
+    body = lines[start + 1:end]
+    if len(body) != 1:
+        return False
+    if not re.fullmatch(r"\s*server\s+acme\s+[^\s:]+:\d+\s*(?:\r?\n)?", body[0]):
+        return False
+
+    del lines[start:end]
+    return True
+
+
+def patch_http_frontend(lines: list[str], redirect_domains: list[str], acme_host: str, acme_port: str):
+    """Opt-in same-host HTTPS redirects while keeping HTTP-01 reachable.
+
+    An empty domain list removes only rules managed by this helper. It does not
+    leave stale redirects or ACME dispatch rules in the active candidate.
+    """
     redirect_all = redirect_domains == ["all"]
     section = parse_sections(lines)
     start, end = section("frontend", "mtproxyl_http")
@@ -278,7 +306,9 @@ def patch_http_frontend(lines: list[str], redirect_domains: list[str], acme_host
 
     default_index = next(i for i, line in enumerate(kept) if re.match(r"^\s*default_backend\s+\S+", line))
     nl = newline_for(block)
-    rules = [f"    acl acme path_beg /.well-known/acme-challenge/{nl}"]
+    rules = []
+    if redirect_domains:
+        rules.append(f"    acl acme path_beg /.well-known/acme-challenge/{nl}")
     if redirect_all:
         # Catch every HTTP Host handled by this frontend; keep ACME HTTP-01 reachable.
         rules.append(f"    http-request redirect scheme https code 301 if !acme{nl}")
@@ -405,6 +435,8 @@ def patch(args):
     patch_http_frontend(lines, redirect_domains, args.acme_host, args.acme_port)
     if redirect_domains:
         ensure_acme_backend(lines, args.acme_host, args.acme_port)
+    else:
+        remove_managed_acme_backend(lines)
 
     Path(args.target).write_text("".join(lines))
 

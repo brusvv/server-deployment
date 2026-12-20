@@ -125,8 +125,82 @@ def test_bootstrap_config_error() -> None:
         assert not target.exists()
 
 
+
+
+def test_http_redirect_toggle_is_idempotent() -> None:
+    sys.path.insert(0, str(ROOT / "lib"))
+    from haproxy_config import (  # noqa: PLC0415
+        ensure_acme_backend,
+        patch_http_frontend,
+        remove_managed_acme_backend,
+    )
+
+    lines = [
+        "frontend mtproxyl_http\n",
+        "    bind 0.0.0.0:80\n",
+        "    http-request set-header X-Operator keep-me\n",
+        "    default_backend mtproxyl_web_backend\n",
+        "\n",
+        "backend mtproxyl_web_backend\n",
+        "    server web 127.0.0.1:15080\n",
+    ]
+
+    patch_http_frontend(lines, ["panel.example.com"], "127.0.0.1", "18080")
+    ensure_acme_backend(lines, "127.0.0.1", "18080")
+    enabled = "".join(lines)
+    assert "acl sd_http_redirect_hosts hdr(host),field(1,:) -i panel.example.com" in enabled
+    assert "http-request redirect scheme https code 301 if sd_http_redirect_hosts !acme" in enabled
+    assert "use_backend mtproxyl_acme if acme" in enabled
+    assert enabled.count("acl acme path_beg /.well-known/acme-challenge/") == 1
+    assert enabled.count("backend mtproxyl_acme") == 1
+    assert "http-request set-header X-Operator keep-me" in enabled
+
+    patch_http_frontend(lines, [], "127.0.0.1", "18080")
+    assert remove_managed_acme_backend(lines) is True
+    disabled = "".join(lines)
+    for stale in (
+        "acl acme path_beg /.well-known/acme-challenge/",
+        "acl sd_http_redirect_hosts",
+        "http-request deny deny_status 404 unless sd_http_redirect_hosts",
+        "http-request redirect scheme https code 301",
+        "use_backend mtproxyl_acme if acme",
+        "backend mtproxyl_acme",
+    ):
+        assert stale not in disabled, (stale, disabled)
+    assert "http-request set-header X-Operator keep-me" in disabled
+    assert "default_backend mtproxyl_web_backend" in disabled
+
+    # Re-enabling after a clean disable must produce exactly one copy of each
+    # managed rule/backend. Re-running enable is itself idempotent.
+    patch_http_frontend(lines, ["panel.example.com"], "127.0.0.1", "18080")
+    ensure_acme_backend(lines, "127.0.0.1", "18080")
+    patch_http_frontend(lines, ["panel.example.com"], "127.0.0.1", "18080")
+    ensure_acme_backend(lines, "127.0.0.1", "18080")
+    reenabled = "".join(lines)
+    assert reenabled.count("acl sd_http_redirect_hosts") == 1
+    assert reenabled.count("http-request redirect scheme https code 301 if sd_http_redirect_hosts !acme") == 1
+    assert reenabled.count("use_backend mtproxyl_acme if acme") == 1
+    assert reenabled.count("backend mtproxyl_acme") == 1
+
+    # A user-expanded ACME backend is not deleted when disable is requested.
+    custom = [
+        "frontend mtproxyl_http\n",
+        "    bind 0.0.0.0:80\n",
+        "    default_backend mtproxyl_web_backend\n",
+        "\n",
+        "backend mtproxyl_acme\n",
+        "    option httpchk GET /health\n",
+        "    server acme 127.0.0.1:18080 check\n",
+    ]
+    patch_http_frontend(custom, [], "127.0.0.1", "18080")
+    assert remove_managed_acme_backend(custom) is False
+    assert "option httpchk GET /health" in "".join(custom)
+    assert "server acme 127.0.0.1:18080 check" in "".join(custom)
+
+
 def main() -> None:
     test_help_localization()
+    test_http_redirect_toggle_is_idempotent()
     test_haproxy_config_error()
     test_bootstrap_config_error()
     print("HAProxy helper RU/EN CLI localization tests passed.")
