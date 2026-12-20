@@ -15,8 +15,8 @@ Each completed scenario/subcase is written as an individual root-owned mode-0600
   "run_id": "UUID-EXAMPLE",
   "started_at_utc": "2026-12-19T10:00:00+00:00",
   "completed_at_utc": "2026-12-19T10:04:00+00:00",
-  "acceptance_commit": "992a9514e4a8bf771670d9f1e06cb8b8891bcc19",
-  "acceptance_tree": "e3ab4e63a759bf0f20603b39c2224752c70f7013",
+  "acceptance_commit": "a6b79e813a57595d2e225ec280e017d64d1857eb",
+  "acceptance_tree": "568e78f6d6b80ff4344c13cfde685b400fadaf5e",
   "harness_commit": "actual-clean-harness-commit",
   "vm_id": "operator-supplied-hypervisor-vm-id",
   "snapshot_id": "operator-supplied-powered-off-snapshot-id",
@@ -93,12 +93,13 @@ The evidence directory must already exist, be a real root-owned directory mode 0
 
 ## 5. Preflight record
 
-preflight.json uses schema version 2. It binds:
+preflight.json uses schema version 3. It binds:
 
 - unique run ID;
 - operator-supplied VM ID and snapshot ID;
 - SHA-256 of machine-id and current kernel boot ID;
-- exact acceptance commit/tree/parents and harness HEAD;
+- exact acceptance commit/tree/parents;
+- exact harness commit and tree, both required as explicit CLI pins and revalidated by preflight, snapshot, live run and report;
 - Ubuntu Server release/profile and systemd PID1/virtualization/version;
 - effective CPU/memory constraints and filesystem total/available space;
 - opt-in marker SHA-256, owner/mode/link count/device/inode/timestamps;
@@ -106,7 +107,7 @@ preflight.json uses schema version 2. It binds:
 - operator attestations for image provenance, network isolation, no production material, VM identity and powered-off snapshot/recreate capability;
 - VM-01…VM-08 initialized as NOT_RUN.
 
-A preflight pass is not live acceptance. Snapshot IDs and hypervisor claims remain operator attestations.
+A preflight pass is not live acceptance. Snapshot IDs and hypervisor claims remain operator attestations. The required `--expected-harness-commit` and `--expected-harness-tree` values must match the clean harness checkout; a later runner invocation that supplies different pins or observes changed HEAD/tree is rejected. Before preflight/snapshot, live run and report, the executing entrypoint and imported support module must resolve to the exact expected files under that checkout; their bytes are compared with `git show` at the pinned commit using no-follow file reads. Copied entrypoints, external support imports, symlinks and byte drift are rejected before evidence creation or live side effects. Protected commands bootstrap before importing the support module: they verify the pinned entrypoint/support source bytes, replace any preloaded `sys.modules` entry and execute `compile()` on the verified bytes. Timestamp/hash-based `.pyc` loading is bypassed; imported or cached entrypoint execution is rejected.
 
 ## 6. Report aggregation
 
