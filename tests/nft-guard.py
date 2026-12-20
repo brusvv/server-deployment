@@ -166,15 +166,15 @@ with tempfile.TemporaryDirectory() as temp:
     assert "ip6" not in plan.table_text
     assert "chain input" not in plan.table_text
     assert "hook input" not in plan.table_text
-    assert "chain input" not in plan.hook_text
-    assert "hook input" not in plan.hook_text
-    assert "ip6" not in plan.hook_text
     assert "icmpv6" not in plan.table_text.lower()
 
     hook = render_ifup_hook(
         nft_bin="/usr/sbin/nft",
         rules_file=rules_path,
     )
+    assert "chain input" not in hook
+    assert "hook input" not in hook
+    assert "ip6" not in hook
     assert "set -eu" in hook
     assert '"$NFT" -c -f' in hook
     assert '"$NFT" -f' in hook
