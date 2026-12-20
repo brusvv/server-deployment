@@ -728,6 +728,7 @@ def _preview_source_candidate_panel(candidate: Path) -> dict:
             expected_candidate_sidecar_sha256=sidecar_fp.sha256,
             enforce_current_sources=False,
         )
+        expected_formats = list(whitelist_api.FORMATS)
         delivery_fingerprint = "EXPLICIT_ALL_FIVE_FORMATS"
     else:
         preview = client_protection.preview_active_client_protection(
@@ -745,6 +746,25 @@ def _preview_source_candidate_panel(candidate: Path) -> dict:
                 "active Client Whitelist Panel preview is not READY for the source candidate: "
                 + str(preview.get("status"))
             )
+        scope = preview.get("protection_scope")
+        scope_formats = scope.get("formats_to_protect") if isinstance(scope, dict) else None
+        active_formats = lifecycle.get("formats")
+        if (
+            not isinstance(scope_formats, list)
+            or not scope_formats
+            or any(item not in whitelist_api.FORMATS for item in scope_formats)
+            or len(scope_formats) != len(set(scope_formats))
+            or not isinstance(active_formats, list)
+            or len(active_formats) != len(set(active_formats))
+            or set(scope_formats) != set(active_formats)
+        ):
+            raise UpdatePartialRequired(
+                "active Response Rules format scope differs from the persisted Client Whitelist lifecycle; "
+                "review or reconcile the lifecycle before source promotion"
+            )
+        expected_formats = [
+            item for item in whitelist_api.FORMATS if item in set(scope_formats)
+        ]
         plan = preview.get("client_whitelist_preview")
         delivery_fingerprint = preview.get("delivery_fingerprint")
 
@@ -754,8 +774,28 @@ def _preview_source_candidate_panel(candidate: Path) -> dict:
         or not re.fullmatch(r"[0-9a-f]{64}", plan["plan_sha256"])
     ):
         raise UpdateError("source candidate Panel preview did not produce a valid plan fingerprint")
-    if plan.get("total_templates") != len(lifecycle.get("formats", [])) and lifecycle.get("scope_mode") not in explicit_modes:
-        raise UpdateError("source candidate Panel preview did not cover the active lifecycle format scope")
+    plan_templates = plan.get("templates")
+    if (
+        not isinstance(plan_templates, list)
+        or len(plan_templates) != len(expected_formats)
+        or any(
+            not isinstance(item, dict)
+            or item.get("format") not in whitelist_api.FORMATS
+            for item in plan_templates
+        )
+    ):
+        raise UpdatePartialRequired(
+            "source candidate Panel preview did not return one verified template operation per managed format"
+        )
+    plan_formats = [item["format"] for item in plan_templates]
+    if len(plan_formats) != len(set(plan_formats)) or set(plan_formats) != set(expected_formats):
+        raise UpdatePartialRequired(
+            "source candidate Panel preview format set differs from the lifecycle's exact managed format scope"
+        )
+    if plan.get("total_templates") != len(expected_formats):
+        raise UpdatePartialRequired(
+            "source candidate Panel preview did not cover the exact managed lifecycle format scope"
+        )
 
     after, _raw_after = observe_file(
         "source-update-lifecycle-state",
@@ -768,7 +808,7 @@ def _preview_source_candidate_panel(candidate: Path) -> dict:
         **base,
         "delivery_fingerprint": delivery_fingerprint,
         "plan_sha256": plan["plan_sha256"],
-        "formats": list(lifecycle.get("formats", [])),
+        "formats": list(expected_formats),
     }
 
 
