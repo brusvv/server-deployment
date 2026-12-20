@@ -94,6 +94,68 @@ def test_haproxy_config_error() -> None:
         assert not target.exists()
 
 
+
+
+def test_missing_mtproto_default_route_is_controlled() -> None:
+    with tempfile.TemporaryDirectory(prefix="haproxy-config-missing-default-") as raw:
+        root = pathlib.Path(raw)
+        source = root / "source.cfg"
+        target = root / "candidate.cfg"
+        source.write_text(
+            "\n".join([
+                "frontend mtproxyl_http",
+                "    bind 127.0.0.1:80",
+                "    default_backend mtproxyl_web_backend",
+                "frontend mtproxyl_public",
+                "    bind 0.0.0.0:443",
+                "    use_backend mtproxyl_web_tls if { req.ssl_sni -i cdn.example.com }",
+                "frontend mtproxyl_selfmask",
+                "    bind 127.0.0.1:8444",
+                "frontend mtproxyl_web",
+                "    bind 127.0.0.1:15444",
+                "    default_backend mtproxyl_web_backend",
+                "backend mtproxyl_mtproto",
+                "    server mtproto 127.0.0.1:15443",
+                "backend mtproxyl_web_tls",
+                "    server web_tls 127.0.0.1:15444",
+                "backend mtproxyl_site",
+                "    server site 127.0.0.1:18444",
+                "backend mtproxyl_static",
+                "    server static 127.0.0.1:15081",
+                "backend mtproxyl_web_backend",
+                "    server web 127.0.0.1:15080",
+                "",
+            ]),
+            encoding="utf-8",
+        )
+        args = [
+            str(source), str(target),
+            "--domains", "panel.example.com",
+            "--web-domain", "cdn.example.com",
+            "--http-port", "80",
+            "--https-port", "443",
+            "--xray-port", "1443",
+            "--mtproto-port", "15443",
+            "--web-tls-port", "15444",
+            "--web-http-port", "15080",
+            "--static-port", "15081",
+            "--selfsteal-backend-port", "18444",
+            "--selfsteal-port", "8444",
+            "--xray-host", "127.0.0.1",
+            "--mtproto-host", "127.0.0.1",
+            "--web-tls-host", "127.0.0.1",
+            "--web-http-host", "127.0.0.1",
+            "--static-host", "127.0.0.1",
+            "--selfsteal-backend-host", "127.0.0.1",
+        ]
+        result = run(HAPROXY_CONFIG, args, "en")
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "ERROR: expected exactly one MTProto default route in frontend mtproxyl_public" in result.stderr
+        assert "Traceback" not in result.stderr
+        assert "IndexError" not in result.stderr
+        assert not target.exists(), "invalid source config must not publish the candidate"
+
+
 def test_bootstrap_config_error() -> None:
     with tempfile.TemporaryDirectory(prefix="haproxy-bootstrap-config-i18n-") as raw:
         root = pathlib.Path(raw)
@@ -276,6 +338,7 @@ def main() -> None:
     test_help_localization()
     test_http_redirect_toggle_is_idempotent()
     test_haproxy_config_error()
+    test_missing_mtproto_default_route_is_controlled()
     test_bootstrap_config_error()
     print("HAProxy helper RU/EN CLI localization tests passed.")
 
