@@ -412,7 +412,7 @@ def test_self_removal() -> None:
             rm_log.unlink(missing_ok=True)
             rendered, code = run_self_case(
                 test_root, shims, rm_log, state, "en", b"DELETE\n",
-                mountpoint_target="/var/lib/server-deployment",
+                mountpoint_target="/var",
             )
             assert code == 1, (code, rendered)
             assert "refusing to remove a mount point" in rendered, rendered
