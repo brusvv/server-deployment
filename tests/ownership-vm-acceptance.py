@@ -38,7 +38,6 @@ def _bootstrap_pinned_support_module(
     default_harness_repo: Path,
     argv: list[str] | None = None,
     entrypoint_path: Path | None = None,
-    entrypoint_globals: dict[str, Any] | None = None,
 ) -> None:
     """Load support only by compiling source bytes verified against the pinned checkout.
 
@@ -48,7 +47,7 @@ def _bootstrap_pinned_support_module(
     command_argv = list(sys.argv[1:] if argv is None else argv)
     if not command_argv or command_argv[0] not in protected_commands:
         return
-    namespace = globals() if entrypoint_globals is None else entrypoint_globals
+    namespace = globals()
     if namespace.get("__name__") != "__main__" or namespace.get("__cached__") is not None or namespace.get("__spec__") is not None:
         raise SystemExit("BLOCKED: protected VM commands must execute the pinned source entrypoint directly, not imported or cached bytecode")
 
