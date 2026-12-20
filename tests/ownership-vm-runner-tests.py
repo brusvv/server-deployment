@@ -739,7 +739,10 @@ class AdditionalAdversarialTests(unittest.TestCase):
             })
             target = runner.OwnershipAcceptanceRunner.__new__(runner.OwnershipAcceptanceRunner)
             target.store = store
-            target.preflight = {"run_id": "run-1", "harness_commit": "harness-1", "vm_id": "vm-1"}
+            target.preflight = {
+                "run_id": "run-1", "harness_commit": "harness-1",
+                "harness_tree": "harness-tree-1", "vm_id": "vm-1",
+            }
             target.snapshot_id = "snapshot-1"
             with self.assertRaisesRegex(runner.RunnerError, "interrupted after its start marker"):
                 target._ensure_no_incomplete_invocations(
@@ -843,6 +846,8 @@ class AdditionalAdversarialTests(unittest.TestCase):
             namespace = type("Args", (), {
                 "evidence_dir": root, "source_repo": Path("/unused/source"),
                 "harness_repo": Path("/unused/harness"),
+                "expected_harness_commit": "harness-1",
+                "expected_harness_tree": "harness-tree-1",
             })()
             factory = lambda path, owner_uid=0, mode=0o700: support.EvidenceStore(
                 path, owner_uid=owner, mode=mode,
