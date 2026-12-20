@@ -167,11 +167,11 @@ class GitBaselineTests(unittest.TestCase):
             tests.mkdir(parents=True)
             entrypoint = tests / "ownership-vm-preflight.py"
             support_file = tests / "ownership_vm_acceptance_support.py"
-            entrypoint.write_text("pinned entrypoint\\n", encoding="utf-8")
-            support_file.write_text("pinned support module\\n", encoding="utf-8")
+            entrypoint.write_text("pinned entrypoint\n", encoding="utf-8")
+            support_file.write_text("pinned support module\n", encoding="utf-8")
             tracked = {
-                "tests/ownership-vm-preflight.py": "pinned entrypoint\\n",
-                "tests/ownership_vm_acceptance_support.py": "pinned support module\\n",
+                "tests/ownership-vm-preflight.py": "pinned entrypoint\n",
+                "tests/ownership_vm_acceptance_support.py": "pinned support module\n",
             }
             identity = {
                 "root": str(root), "commit": "a" * 40, "tree": "b" * 40,
@@ -184,8 +184,8 @@ class GitBaselineTests(unittest.TestCase):
                 _commit, relative = spec.split(":", 1)
                 return fake_result("git", stdout=tracked[relative])
 
-            with mock.patch.object(support, "get_git_identity", return_value=identity), \\
-                 mock.patch.object(support, "__file__", str(support_file)), \\
+            with mock.patch.object(support, "get_git_identity", return_value=identity), \
+                 mock.patch.object(support, "__file__", str(support_file)), \
                  mock.patch.object(support, "run_fixed", side_effect=fake_git_show):
                 accepted = support.validate_executed_harness_tools(
                     root,
@@ -198,8 +198,8 @@ class GitBaselineTests(unittest.TestCase):
 
             copied_entrypoint = Path(temporary) / "copied-preflight.py"
             copied_entrypoint.write_text(tracked["tests/ownership-vm-preflight.py"], encoding="utf-8")
-            with mock.patch.object(support, "get_git_identity", return_value=identity), \\
-                 mock.patch.object(support, "__file__", str(support_file)), \\
+            with mock.patch.object(support, "get_git_identity", return_value=identity), \
+                 mock.patch.object(support, "__file__", str(support_file)), \
                  mock.patch.object(support, "run_fixed", side_effect=fake_git_show):
                 with self.assertRaisesRegex(support.AcceptanceError, "entrypoint is outside"):
                     support.validate_executed_harness_tools(
@@ -209,8 +209,8 @@ class GitBaselineTests(unittest.TestCase):
 
             copied_support = Path(temporary) / "copied-support.py"
             copied_support.write_text(tracked["tests/ownership_vm_acceptance_support.py"], encoding="utf-8")
-            with mock.patch.object(support, "get_git_identity", return_value=identity), \\
-                 mock.patch.object(support, "__file__", str(copied_support)), \\
+            with mock.patch.object(support, "get_git_identity", return_value=identity), \
+                 mock.patch.object(support, "__file__", str(copied_support)), \
                  mock.patch.object(support, "run_fixed", side_effect=fake_git_show):
                 with self.assertRaisesRegex(support.AcceptanceError, "support module is outside"):
                     support.validate_executed_harness_tools(
@@ -218,9 +218,9 @@ class GitBaselineTests(unittest.TestCase):
                         expected_commit="a" * 40, expected_tree="b" * 40,
                     )
 
-            entrypoint.write_text("modified copied entrypoint\\n", encoding="utf-8")
-            with mock.patch.object(support, "get_git_identity", return_value=identity), \\
-                 mock.patch.object(support, "__file__", str(support_file)), \\
+            entrypoint.write_text("modified copied entrypoint\n", encoding="utf-8")
+            with mock.patch.object(support, "get_git_identity", return_value=identity), \
+                 mock.patch.object(support, "__file__", str(support_file)), \
                  mock.patch.object(support, "run_fixed", side_effect=fake_git_show):
                 with self.assertRaisesRegex(support.AcceptanceError, "bytes differ from the pinned commit"):
                     support.validate_executed_harness_tools(
@@ -408,8 +408,8 @@ class EvidenceStoreTests(unittest.TestCase):
 class ProcessAndAdapterTests(unittest.TestCase):
     def test_15_nonzero_command_exit_is_preserved(self):
         def fake_popen(argv, *, stdout, stderr, **_kwargs):
-            stdout.write(b"bad\\n")
-            stderr.write(b"failed\\n")
+            stdout.write(b"bad\n")
+            stderr.write(b"failed\n")
             return FakeProcess(returncode=42)
         with mock.patch.object(support, "secure_executable", return_value="/usr/bin/true"), \
              mock.patch.object(support.subprocess, "Popen", side_effect=fake_popen):
@@ -601,7 +601,7 @@ class AdditionalAdversarialTests(unittest.TestCase):
 
 
     def test_36_private_key_jwt_and_cloud_key_shaped_secrets_are_redacted(self):
-        private_key = "-----BEGIN PRIVATE KEY-----\\nPRIVATE_MATERIAL\\n-----END PRIVATE KEY-----"
+        private_key = "-----BEGIN PRIVATE KEY-----\nPRIVATE_MATERIAL\n-----END PRIVATE KEY-----"
         jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature-long-value"
         aws_key = "AKIA1234567890ABCDEF"
         rendered = support.sanitize_text(private_key + " " + jwt + " " + aws_key)
@@ -759,12 +759,12 @@ class AdditionalAdversarialTests(unittest.TestCase):
             os.chmod(root, 0o700)
             store = support.EvidenceStore(root, owner_uid=os.geteuid(), mode=0o700)
             digest_only = root / "vm01.json.sha256"
-            digest_only.write_text("0" * 64 + "  vm01.json\\n", encoding="ascii")
+            digest_only.write_text("0" * 64 + "  vm01.json\n", encoding="ascii")
             os.chmod(digest_only, 0o600)
             with self.assertRaises(FileNotFoundError):
                 store.read("vm01.json")
             json_only = root / "vm02.json"
-            json_only.write_text('{"result":"NOT_RUN"}\\n', encoding="utf-8")
+            json_only.write_text('{"result":"NOT_RUN"}\n', encoding="utf-8")
             os.chmod(json_only, 0o600)
             with self.assertRaises(FileNotFoundError):
                 store.read("vm02.json")
@@ -974,7 +974,7 @@ class AdditionalAdversarialTests(unittest.TestCase):
             dropin_dir.mkdir()
             fragment = dropin_dir / "90-extra.conf"
             fragment.write_text(
-                "[Unit]\\nWants=server-deployment-routing-sources.timer\\n",
+                "[Unit]\nWants=server-deployment-routing-sources.timer\n",
                 encoding="utf-8",
             )
             found = support.find_pilot_references([root])
