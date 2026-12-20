@@ -15,6 +15,7 @@ import argparse
 import contextlib
 import ctypes
 import hashlib
+import importlib.abc
 import importlib.util
 import json
 import multiprocessing
@@ -586,25 +587,41 @@ def _patched_updater(auto, adapter: SystemctlAdapter, *, fault_hook: Callable[[s
 
 
 def _load_updater(source_repo: Path):
+    from ownership_vm_acceptance_support import safe_read_file
+    identity = validate_acceptance_checkout(source_repo)
     if os.environ.get("STATE_DIR") not in (None, "", str(STATE_DIR)):
         raise RunnerError("STATE_DIR override is forbidden; runner only accepts /var/lib/server-deployment")
     for name in ("SD_RU_ZONE_FILE", "SD_RU_IPV6_ZONE_FILE"):
         if os.environ.get(name):
             raise RunnerError(f"{name} override is forbidden in Ownership VM acceptance")
     os.environ["STATE_DIR"] = str(STATE_DIR)
-    lib_path = str(source_repo / "lib")
-    if lib_path not in sys.path:
-        sys.path.insert(0, lib_path)
-    spec = importlib.util.spec_from_file_location(
-        "_ownership_acceptance_source_auto_update",
-        source_repo / "lib" / "routing" / "source_auto_update.py",
-    )
-    if spec is None or spec.loader is None:
-        raise RunnerError("cannot load source_auto_update from the immutable acceptance checkout")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+
+    # -S is used by the trusted launcher to disable sitecustomize and ambient
+    # site imports. Add only Ubuntu's root-owned apt package directory for the
+    # declared python3-yaml dependency; never add the source checkout to sys.path.
+    dist_packages = Path("/usr/lib/python3/dist-packages")
+    try:
+        info = dist_packages.stat(follow_symlinks=False)
+        yaml_init = dist_packages / "yaml" / "__init__.py"
+        if (
+            not stat.S_ISDIR(info.st_mode) or info.st_uid != 0
+            or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+        ):
+            raise RunnerError("system Python package directory is not root-owned and protected")
+        safe_read_file(yaml_init, max_bytes=1024 * 1024, owner_uid=0, allow_hardlinks=False)
+    except (OSError, AcceptanceError) as exc:
+        raise RunnerError("root-owned Ubuntu python3-yaml package is unavailable") from exc
+    if str(dist_packages) not in sys.path:
+        sys.path.insert(0, str(dist_packages))
+    for name in tuple(sys.modules):
+        if name == "yaml" or name.startswith("yaml."):
+            sys.modules.pop(name, None)
+
+    _install_pinned_source_tree_importer(source_repo, identity["commit"])
+    try:
+        return importlib.import_module("routing.source_auto_update")
+    except (ImportError, OSError, AcceptanceError) as exc:
+        raise RunnerError("could not load exact pinned source_auto_update and routing/ownership dependencies") from exc
 
 
 def _create_exclusive_file(path: Path, payload: bytes, *, mode: int = 0o644) -> os.stat_result:
