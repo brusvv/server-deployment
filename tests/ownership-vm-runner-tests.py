@@ -7,9 +7,11 @@ is NOT live-systemd or disposable-VM acceptance.
 """
 from __future__ import annotations
 
+import importlib
 import importlib.util
 import json
 import os
+import py_compile
 import signal
 import subprocess
 import sys
@@ -24,6 +26,12 @@ if str(TESTS) not in sys.path:
     sys.path.insert(0, str(TESTS))
 
 import ownership_vm_acceptance_support as support
+# Test fixtures that call the post-import identity verifier emulate the markers
+# written only by the pinned-source bootstrap in the real entrypoints.
+support.__cached__ = None
+support.__pinned_harness_commit__ = "a" * 40
+support.__pinned_harness_tree__ = "b" * 40
+support.__pinned_source_sha256__ = __import__("hashlib").sha256(b"pinned support module\\n").hexdigest()
 
 _runner_spec = importlib.util.spec_from_file_location(
     "ownership_vm_acceptance_runner", TESTS / "ownership-vm-acceptance.py"
@@ -238,6 +246,102 @@ class GitBaselineTests(unittest.TestCase):
                         root, entrypoint_path=entrypoint,
                         expected_commit="a" * 40, expected_tree="b" * 40,
                     )
+
+class HarnessBootstrapTests(unittest.TestCase):
+    def test_01_pinned_source_bootstrap_overrides_timestamp_valid_pyc(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "harness"
+            tests = root / "tests"
+            tests.mkdir(parents=True)
+            entrypoint = tests / "ownership-vm-acceptance.py"
+            support_file = tests / "ownership_vm_acceptance_support.py"
+            entrypoint.write_bytes(b"pinned entrypoint\\n")
+            trusted_source = b'PYC_SENTINEL = "TRUSTED!!!"\\n'
+            malicious_source = b'PYC_SENTINEL = "MALICIOUS!"\\n'
+            self.assertEqual(len(trusted_source), len(malicious_source))
+            support_file.write_bytes(trusted_source)
+            (root / ".gitignore").write_text("__pycache__/\\n", encoding="utf-8")
+
+            def git(*args):
+                return subprocess.run(
+                    ["/usr/bin/git", "-C", str(root), *args],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    check=True,
+                )
+
+            git("init", "-q")
+            git("config", "user.name", "Ownership Harness Test")
+            git("config", "user.email", "ownership-harness-test@example.invalid")
+            git("remote", "add", "origin", "https://github.com/brusvv/server-deployment.git")
+            git("add", ".gitignore", "tests/ownership-vm-acceptance.py", "tests/ownership_vm_acceptance_support.py")
+            git("commit", "-qm", "test pinned harness bootstrap")
+            commit = git("rev-parse", "HEAD").stdout.decode("ascii").strip()
+            tree = git("rev-parse", "HEAD^{tree}").stdout.decode("ascii").strip()
+
+            # Build a timestamp-based cache from malicious bytes, then restore
+            # same-sized trusted source bytes while preserving the cached mtime.
+            support_file.write_bytes(malicious_source)
+            pyc_path = Path(importlib.util.cache_from_source(str(support_file)))
+            pyc_path.parent.mkdir(parents=True, exist_ok=True)
+            py_compile.compile(str(support_file), cfile=str(pyc_path), doraise=True)
+            malicious_stat = support_file.stat()
+            support_file.write_bytes(trusted_source)
+            os.utime(
+                support_file,
+                ns=(malicious_stat.st_atime_ns, malicious_stat.st_mtime_ns),
+            )
+            self.assertEqual(git("status", "--porcelain").stdout, b"")
+
+            # Prove ordinary timestamp-based import would execute the poisoned
+            # cache even though the .py file now contains the trusted bytes.
+            old_module = sys.modules.pop("ownership_vm_acceptance_support", None)
+            sys.path.insert(0, str(tests))
+            try:
+                importlib.invalidate_caches()
+                poisoned = importlib.import_module("ownership_vm_acceptance_support")
+                self.assertEqual(poisoned.PYC_SENTINEL, "MALICIOUS!")
+                sys.modules.pop("ownership_vm_acceptance_support", None)
+
+                runner._bootstrap_pinned_support_module(
+                    protected_commands={"run", "report"},
+                    default_harness_repo=root,
+                    argv=[
+                        "run",
+                        "--harness-repo", str(root),
+                        "--expected-harness-commit", commit,
+                        "--expected-harness-tree", tree,
+                    ],
+                    entrypoint_path=entrypoint,
+                )
+                loaded = sys.modules["ownership_vm_acceptance_support"]
+                self.assertEqual(loaded.PYC_SENTINEL, "TRUSTED!!!")
+                self.assertIsNone(loaded.__cached__)
+                self.assertEqual(loaded.__pinned_harness_commit__, commit)
+                self.assertEqual(loaded.__pinned_harness_tree__, tree)
+                self.assertEqual(
+                    loaded.__pinned_source_sha256__,
+                    __import__("hashlib").sha256(trusted_source).hexdigest(),
+                )
+            finally:
+                sys.path.remove(str(tests))
+                sys.modules.pop("ownership_vm_acceptance_support", None)
+                if old_module is not None:
+                    sys.modules["ownership_vm_acceptance_support"] = old_module
+
+    def test_02_both_live_entrypoints_bootstrap_before_support_import(self):
+        for path in (
+            TESTS / "ownership-vm-preflight.py",
+            TESTS / "ownership-vm-acceptance.py",
+        ):
+            source = path.read_text(encoding="utf-8")
+            bootstrap_call = source.index("_bootstrap_pinned_support_module(")
+            support_import = source.index("from ownership_vm_acceptance_support import")
+            direct_compile = source.index("exec(compile(support_source", source.index("def _bootstrap_pinned_support_module("))
+            self.assertLess(bootstrap_call, support_import)
+            self.assertLess(direct_compile, support_import)
+
 
 class HostGateTests(unittest.TestCase):
     def test_05_fake_pid1_is_rejected(self):
