@@ -116,6 +116,37 @@ class GitBaselineTests(unittest.TestCase):
                 support.get_git_identity(Path("/tmp/source"))
 
 
+    def test_05_harness_checkout_must_match_reviewed_commit_and_tree(self):
+        identity = {
+            "root": "/tmp/harness",
+            "commit": "a" * 40,
+            "tree": "b" * 40,
+            "parents": [],
+            "origin": "https://github.com/brusvv/server-deployment.git",
+            "clean": True,
+        }
+        with mock.patch.object(support, "get_git_identity", return_value=identity):
+            self.assertEqual(
+                support.validate_harness_checkout(
+                    Path("/tmp/harness"),
+                    expected_commit="a" * 40,
+                    expected_tree="b" * 40,
+                ),
+                identity,
+            )
+        for expected_commit, expected_tree in (
+            ("c" * 40, "b" * 40),
+            ("a" * 40, "d" * 40),
+        ):
+            with self.subTest(expected_commit=expected_commit, expected_tree=expected_tree):
+                with mock.patch.object(support, "get_git_identity", return_value=identity):
+                    with self.assertRaisesRegex(support.AcceptanceError, "harness checkout HEAD/tree mismatch"):
+                        support.validate_harness_checkout(
+                            Path("/tmp/harness"),
+                            expected_commit=expected_commit,
+                            expected_tree=expected_tree,
+                        )
+
 class HostGateTests(unittest.TestCase):
     def test_05_fake_pid1_is_rejected(self):
         with mock.patch.object(support, "run_fixed", return_value=fake_result("ps", stdout="python\n")):
@@ -889,7 +920,7 @@ class PreflightManifestTests(unittest.TestCase):
             "device": 1, "inode": 2, "mtime_ns": 3, "ctime_ns": 4,
         }
         record = {
-            "schema_version": 2, "result": "PREFLIGHT_PASS_NOT_VM_ACCEPTANCE",
+            "schema_version": 3, "result": "PREFLIGHT_PASS_NOT_VM_ACCEPTANCE",
             "repository": support.EXPECTED_REPOSITORY,
             "run_id": "12345678-1234-4234-8234-123456789abc",
             "vm_id": "vm-test-01", "snapshot_id": "snapshot-test-01",
@@ -897,6 +928,7 @@ class PreflightManifestTests(unittest.TestCase):
             "acceptance_tree": support.EXPECTED_ACCEPTANCE_TREE,
             "acceptance_parents": list(support.EXPECTED_ACCEPTANCE_PARENTS),
             "harness_commit": "b" * 40,
+            "harness_tree": "c" * 40,
             "operator_attestations": {
                 "ubuntu_server_24_04_image": True,
                 "network_isolated_from_production": True,
@@ -932,7 +964,7 @@ class PreflightManifestTests(unittest.TestCase):
             "tree": support.EXPECTED_ACCEPTANCE_TREE,
             "parents": list(support.EXPECTED_ACCEPTANCE_PARENTS),
         }
-        harness = {"commit": record["harness_commit"]}
+        harness = {"commit": record["harness_commit"], "tree": record["harness_tree"]}
         with mock.patch.object(support, "validate_acceptance_checkout", return_value=identity), \
              mock.patch.object(support, "validate_harness_checkout", return_value=harness), \
              mock.patch.object(support, "machine_identity_hash", return_value="a" * 64), \
@@ -940,14 +972,16 @@ class PreflightManifestTests(unittest.TestCase):
              mock.patch.object(support, "validate_marker", return_value=marker):
             self.assertEqual(
                 support.validate_preflight_record(
-                    store, source_repo=Path("/unused/source"), harness_repo=Path("/unused/harness")
+                    store, source_repo=Path("/unused/source"), harness_repo=Path("/unused/harness"),
+                    expected_harness_commit=record["harness_commit"],
+                    expected_harness_tree=record["harness_tree"],
                 ),
                 record,
             )
 
     def test_60_forged_preflight_attestations_and_pristine_manifest_are_rejected(self):
         record = {
-            "schema_version": 2,
+            "schema_version": 3,
             "result": "PREFLIGHT_PASS_NOT_VM_ACCEPTANCE",
             "repository": support.EXPECTED_REPOSITORY,
             "run_id": "12345678-1234-4234-8234-123456789abc",
@@ -998,7 +1032,9 @@ class PreflightManifestTests(unittest.TestCase):
                 store = type("Store", (), {"read": lambda _self, _name, value=forged: value})()
                 with self.assertRaisesRegex(support.EvidenceError, message):
                     support.validate_preflight_record(
-                        store, source_repo=Path("/unused/source"), harness_repo=Path("/unused/harness")
+                        store, source_repo=Path("/unused/source"), harness_repo=Path("/unused/harness"),
+                        expected_harness_commit="b" * 40,
+                        expected_harness_tree="c" * 40,
                     )
 
 
