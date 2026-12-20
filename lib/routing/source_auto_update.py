@@ -1775,7 +1775,7 @@ def _verify_panel_recovery_bundle(backup: Path, index: dict, new_checkout: Path)
     ):
         raise UpdateRecoveryRequired("original candidate lifecycle fingerprint is invalid")
     if panel_binding["lifecycle_status"] == "OFF":
-        if lifecycle_sha is not None or delivery is not None or plan_sha is not None or panel_binding["formats"]:
+        if delivery is not None or plan_sha is not None or panel_binding["formats"]:
             raise UpdateRecoveryRequired("OFF candidate Panel binding contains ACTIVE-only fields")
     elif (
         lifecycle_sha is None
@@ -1823,7 +1823,7 @@ def _verify_panel_recovery_bundle(backup: Path, index: dict, new_checkout: Path)
         raise UpdateRecoveryRequired("candidate provider snapshot does not match the original bundle seal")
     try:
         provider = validate_provider_document(yaml.safe_load(provider_raw.decode("utf-8")))
-    except (UnicodeError, yaml.YAMLError, ValueError, SourceProviderError) as exc:
+    except Exception as exc:
         raise UpdateRecoveryRequired(f"candidate provider snapshot is invalid: {exc}") from exc
     if any(
         provider[key] != document[manifest_key]
