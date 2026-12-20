@@ -225,3 +225,49 @@ harness documentation. No local test run is claimed.
 - No VM, production VPS, real systemd mutation, Panel, firewall, Docker or
   network operation was performed. No merge, branch deletion, force-push,
   rebase or base change was performed.
+
+
+## Status refresh — harness provenance hardening (2026-12-20)
+
+This section supersedes the earlier manual-only harness verification notes above.
+
+### Immutable source and harness identities
+
+| Role | Commit | Tree |
+|---|---|---|
+| Ownership source under test | `a6b79e813a57595d2e225ec280e017d64d1857eb` | `568e78f6d6b80ff4344c13cfde685b400fadaf5e` |
+| Separate VM runner/harness checkout | `d5d847665ca0e4af63ad836a782511dd3ecad1ad` | `091dc919f60fdd998a8b085e062a66aff62ef8bd` |
+| Ownership implementation/test HEAD | `00ef2c28ffcce266639e51514f521daa475b4cc1` | See exact branch ref; this HEAD includes the runner pinning code and its fixture tests. |
+
+### P2 harness provenance finding — addressed in code
+
+The runner no longer accepts any clean checkout merely because it comes from the expected repository. The CLI now requires both `--expected-harness-commit` and `--expected-harness-tree` at preflight, snapshot, run and report.
+
+- Harness commit/tree arguments must be full lowercase 40-character Git SHAs.
+- Harness checkout must be clean and use the exact canonical credential-free `https://github.com/brusvv/server-deployment.git` origin.
+- Preflight evidence schema is now version 3 and stores both `harness_commit` and `harness_tree`.
+- Snapshot, live run and report revalidate actual commit/tree against the supplied pins and preflight evidence; a clean-but-wrong revision or post-preflight change fails closed.
+- The separate harness pin is explicit in the runbook and Runner Guide. The source-under-test remains a distinct pinned checkout; the runner does not substitute its own current branch for the source checkout.
+
+Regression fixtures cover wrong clean harness commit, wrong clean harness tree, non-canonical origin, schema-v3 preflight evidence, and the required CLI/report pins. Existing preflight and VM scenario boundaries are unchanged.
+
+### Test fixture correction and exact-head CI
+
+The first CI attempt after making the harness pins mandatory failed in two pre-existing fixtures that had not been updated to schema v3: one report fixture omitted `harness_tree`, and one CLI test omitted the new required flags. Both fixtures were corrected; the CLI requirement and validation were not weakened.
+
+Code/test HEAD `00ef2c28ffcce266639e51514f521daa475b4cc1`:
+
+| Trigger | Run | Fast/static | Integration/filesystem |
+|---|---:|---|---|
+| Push | [50592643888](https://github.com/brusvv/server-deployment/actions/runs/50592643888) | SUCCESS (`156109992446`) | SUCCESS (`156109992237`) |
+| Pull request | [50592649167](https://github.com/brusvv/server-deployment/actions/runs/50592649167) | SUCCESS (`156109955253`) | SUCCESS (`156109955561`) |
+
+The CI runs are repository fixture/static and integration regressions only. No local runner or VM execution is inferred from them.
+
+### Review and acceptance boundary
+
+- PR #35 remains OPEN / UNMERGED and targets Integration baseline `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
+- The harness provenance code fix is not a VM acceptance result.
+- VM-01…VM-08 remain **NOT RUN**.
+- No disposable VM, VPS, production systemd, Panel, firewall, Docker or network operation was performed.
+- No merge, branch deletion, force-push, rebase or base change was performed.
