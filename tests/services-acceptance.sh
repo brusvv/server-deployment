@@ -68,18 +68,7 @@ if bash "$ROOT/checks/services.sh" --strict >"$TEMP/no-list.out" 2>&1; then
 fi
 grep -Fq "requires an explicit SD_REQUIRED_SERVICES list" "$TEMP/no-list.out"
 
-if SD_REQUIRED_SERVICES=
-XRAY_SERVICE_HINT=systemd-inactive PUBLIC_HTTP_PORT=38080 PUBLIC_HTTPS_PORT=38443 \
- SS_BRIDGE_ENABLED=0 bash "$ROOT/modules/06-validation.sh" >"$TEMP/diagnostic.out" 2>&1 || {
-  echo "Diagnostic validation unexpectedly failed with a warning-only service hint." >&2
-  cat "$TEMP/diagnostic.out" >&2
-  exit 1
-}
-grep -Fq "Diagnostic checks completed. This is not strict service acceptance or runtime acceptance" "$TEMP/diagnostic.out"
-grep -Fq "systemd-inactive installed but inactive" "$TEMP/diagnostic.out"
-
-echo "Strict service acceptance regressions passed."
-systemd-active\\nmissing-service' bash "$ROOT/checks/services.sh" --strict >"$TEMP/multiline.out" 2>&1; then
+if SD_REQUIRED_SERVICES=$'systemd-active\nmissing-service' bash "$ROOT/checks/services.sh" --strict >"$TEMP/multiline.out" 2>&1; then
   echo "Strict service acceptance silently ignored a newline-separated required service." >&2
   exit 1
 fi
