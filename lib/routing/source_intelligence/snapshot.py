@@ -56,6 +56,9 @@ def build_source_snapshot(
             "duplicate_records": item.duplicate_records,
             "rejected_records": item.rejected_records,
             "normalized_network_count": item.normalized_network_count,
+            "baseline_accepted_records": item.baseline_accepted_records,
+            "baseline_source_sha256": item.baseline_source_sha256,
+            "accepted_records_change_ratio": item.accepted_records_change_ratio,
         })
 
     document: dict[str, object] = {

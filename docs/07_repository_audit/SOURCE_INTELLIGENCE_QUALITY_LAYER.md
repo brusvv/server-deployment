@@ -11,7 +11,7 @@ This is an isolated, read-only foundation for inspecting externally supplied rou
 - Per-source SHA-256, byte count, record counts, duplicate counts, malformed-row counts, and normalized network counts.
 - Hard byte, record, line-length, and normalized-network ceilings. Limit violations fail closed rather than returning a truncated inventory.
 - Per-source quality states: HEALTHY, STALE, DEGRADED, FAILED, and UNKNOWN.
-- Baseline-aware growth/drop checks, freshness checks, and deterministic JSON provenance snapshots.
+- Baseline-aware growth/drop checks use unique accepted source records (not post-collapse network counts), alongside freshness checks and deterministic JSON provenance snapshots.
 
 ## Safety and semantic boundaries
 

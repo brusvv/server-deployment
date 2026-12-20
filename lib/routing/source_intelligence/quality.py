@@ -25,17 +25,17 @@ class QualityStatus:
 class SourceBaseline:
     """Last explicitly accepted count for one source; never inferred from another source."""
 
-    normalized_network_count: int
+    accepted_records: int
     observed_at: datetime
     source_sha256: str | None = None
 
     def __post_init__(self) -> None:
         if (
-            type(self.normalized_network_count) is not int
-            or self.normalized_network_count < 0
-            or self.normalized_network_count > 1_000_000_000
+            type(self.accepted_records) is not int
+            or self.accepted_records < 0
+            or self.accepted_records > 1_000_000_000
         ):
-            raise ValueError("baseline network count must be a non-negative integer")
+            raise ValueError("baseline accepted record count must be a non-negative integer")
         object.__setattr__(self, "observed_at", utc_timestamp(self.observed_at, "baseline observed_at"))
         if self.source_sha256 is not None and not _SHA256_RE.fullmatch(self.source_sha256):
             raise ValueError("baseline source_sha256 must be lowercase SHA-256")
@@ -61,6 +61,9 @@ class SourceAssessment:
     duplicate_records: int | None
     rejected_records: int | None
     normalized_network_count: int | None
+    baseline_accepted_records: int | None
+    baseline_source_sha256: str | None
+    accepted_records_change_ratio: float | None
 
 
 def assess_source_quality(
@@ -111,6 +114,9 @@ def assess_source_quality(
             duplicate_records=None,
             rejected_records=None,
             normalized_network_count=None,
+            baseline_accepted_records=(baseline.accepted_records if baseline else None),
+            baseline_source_sha256=(baseline.source_sha256 if baseline else None),
+            accepted_records_change_ratio=None,
         )
 
     fetched_timestamp = utc_timestamp(inventory.fetched_at, "inventory fetched_at")
@@ -144,6 +150,8 @@ def assess_source_quality(
             status = QualityStatus.DEGRADED
         reasons.append("duplicate_records")
 
+    change_ratio: float | None = None
+
     if baseline is None:
         reasons.append("baseline_missing")
         if status == QualityStatus.HEALTHY:
@@ -152,12 +160,13 @@ def assess_source_quality(
         reasons.append("baseline_not_older_than_snapshot")
         if status == QualityStatus.HEALTHY:
             status = QualityStatus.UNKNOWN
-    elif baseline.normalized_network_count == 0:
+    elif baseline.accepted_records == 0:
         reasons.append("baseline_empty")
         if status == QualityStatus.HEALTHY:
             status = QualityStatus.UNKNOWN
     else:
-        ratio = normalized_count / baseline.normalized_network_count
+        ratio = inventory.accepted_records / baseline.accepted_records
+        change_ratio = ratio
         if (
             spec.quality.max_growth_factor is not None
             and ratio > spec.quality.max_growth_factor
@@ -192,4 +201,7 @@ def assess_source_quality(
         duplicate_records=inventory.duplicate_records,
         rejected_records=inventory.rejected_records,
         normalized_network_count=normalized_count,
+        baseline_accepted_records=(baseline.accepted_records if baseline else None),
+        baseline_source_sha256=(baseline.source_sha256 if baseline else None),
+        accepted_records_change_ratio=change_ratio,
     )

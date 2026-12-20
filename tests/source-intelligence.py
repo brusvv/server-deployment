@@ -235,6 +235,8 @@ healthy = assess_source_quality(
 )
 assert healthy.status == QualityStatus.HEALTHY
 assert healthy.reason_codes == ()
+assert healthy.baseline_accepted_records == 2
+assert healthy.accepted_records_change_ratio == 1.0
 
 
 # Unexpected growth/drop, stale data and malformed rows produce visible
