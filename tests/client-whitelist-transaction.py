@@ -512,7 +512,7 @@ with tempfile.TemporaryDirectory() as temp:
         operation_id="a" * 32,
         phase="COMMITTED",
         current_artifact=drift,
-        current_sidecar=after_sidecar if "after_sidecar" in locals() else b"candidate sidecar bytes\n",
+        current_sidecar=b"candidate sidecar bytes\n",
     )
     try:
         whitelist_dlc.recover_expansion_transaction(output)
