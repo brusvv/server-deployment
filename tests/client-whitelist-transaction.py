@@ -503,6 +503,30 @@ def write_transaction_fixture(
 
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
+    drift = b"preserve malformed journal target bytes\n"
+    (
+        output, sidecar_path, journal, document,
+        _before_artifact, _before_sidecar, _after_artifact, _after_sidecar,
+    ) = write_transaction_fixture(
+        root,
+        operation_id="e" * 32,
+        phase="APPLYING",
+        current_artifact=drift,
+        current_sidecar=b"previous sidecar bytes\n",
+    )
+    document["recovery_origin_phase"] = "COMMITTED"
+    whitelist_dlc._tx_journal_write(journal, document)
+    try:
+        whitelist_dlc.recover_expansion_transaction(output)
+    except whitelist_dlc.WhitelistArtifactRecoveryRequired as exc:
+        assert "invalid recovery origin phase" in str(exc)
+    else:
+        raise AssertionError("malformed recovery-origin marker was accepted")
+    assert output.read_bytes() == drift
+    assert sidecar_path.read_bytes() == b"previous sidecar bytes\n"
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
     drift = b"operator edit after commit\n"
     (
         output, sidecar_path, journal, document,
