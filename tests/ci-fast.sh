@@ -103,6 +103,7 @@ python3 -m py_compile \
   tests/routing-inspector-catalog.py \
   tests/source-provider.py \
   tests/source-update-recovery-lock.py \
+  tests/client-whitelist-transaction.py \
   tests/geoip-provider.py \
   tests/routing-core.py \
   tests/routing-source-data.py \
@@ -205,6 +206,7 @@ python3 tests/domain-sources.py
 python3 tests/client-protection.py
 python3 tests/whitelist-renderers.py
 python3 tests/whitelist-api.py
+python3 tests/client-whitelist-transaction.py
 python3 tests/subscription-settings.py
 python3 tests/routing-source-data.py
 python3 tests/server-guard.py
