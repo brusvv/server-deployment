@@ -642,3 +642,58 @@ The Fast/static log reports: Test manifest valid: 85 tests, 18 required coverage
 - No VPS, production firewall, Docker, real Panel, network or systemd service was touched.
 - Backup/Restore PR #32 remains unchanged; Restore remains DISABLED / NOT ACCEPTED.
 - Review/merge authorization is still required before changing the candidate base or merging PR #39.
+
+
+## 19. Independent adversarial review — format binding and artifact journal recovery (2026-12-20)
+
+This section supersedes Section 18's earlier code/test ref and acceptance evidence for the current reconciliation candidate. Sections 12–17 remain historical records of the original PR #36 branch and are not rewritten.
+
+### 19.1 Current refs and review boundary
+
+| Ref | Exact value |
+|---|---|
+| Repository | brusvv/server-deployment |
+| Reconciliation branch | integration/workstreams-candidate-wl-reconciled |
+| Exact code/test HEAD | b3e85189df8cd148d4dfe5cdc758720c65c46674 |
+| Base branch | integration/workstreams-candidate |
+| Base SHA | 849ced0305e58915f815213e5332c9dd4bb47e04 |
+| PR | #39 — [candidate] Reconcile Ownership + Client Whitelist |
+| PR state | OPEN / Draft / unmerged; last GitHub read: mergeable=true |
+| Compare | 63 ahead / 0 behind |
+| Changed files | 26 |
+| Review submissions / inline threads | 0 / 0 |
+
+Original PRs #35, #36 and #32 remain unchanged and unmerged. PR #38 remains the earlier conflicted candidate record. No merge, rebase, force-push, base retarget, production change or VM/VPS operation was performed.
+
+### 19.2 New adversarial findings and fixes
+
+A. **Exact Response Rules format binding.** The source-candidate Panel preview previously compared only the number of preview templates with the persisted lifecycle format count. Equal cardinality with a different set could pass preview and only fail later during recovery. The preview now compares the exact Response Rules format set with the persisted lifecycle set, requires exactly one valid plan template per managed format, rejects duplicate or unknown formats, and binds the normalized exact format set into the candidate Panel binding. A regression uses equal counts with a swapped format and proves the candidate is rejected before local source promotion.
+
+B. **Shared resource-lock parity.** The recovery subprocess acceptance now computes the actual Client Whitelist writer lock set and compares it with the source updater lock set, excluding only the old-checkout rollback lock. It also checks reversed checkout enumeration resolves to the same sorted lock tuple and that concurrent acquisitions of the real managed-resource flock set complete without deadlock.
+
+C. **Artifact transaction terminal drift.** The Client Whitelist artifact-pair journal previously treated any COMMITTED or ROLLED_BACK hash mismatch as a reason to restore the prior bytes. That could overwrite an out-of-band edit made after a terminal transaction. Terminal phases now only clean their journal when both targets match the appropriate terminal hashes; otherwise they enter RECOVERY_REQUIRED and preserve the files. PREPARED/APPLYING recovery now restores only when each target is exactly at its recorded before or after digest; a third digest is preserved and requires manual recovery.
+
+D. **Terminal-origin preservation.** When terminal drift is recorded as RECOVERY_REQUIRED, the journal retains recovery_origin_phase as COMMITTED or ROLLED_BACK. After the operator restores the exact terminal generation, a subsequent recovery only cleans the journal; it never converts a completed commit into a rollback. The reader rejects recovery-origin markers outside RECOVERY_REQUIRED or with unsupported values.
+
+E. **Test suite registration.** The new transaction regressions were initially present in tests/client-whitelist-transaction.py but not wired into CI. They are now explicitly included in tests/ci-fast.sh (compile and execution) and tests/test-manifest.json. The suite covers post-COMMITTED drift, post-ROLLED_BACK drift, terminal-origin idempotent cleanup, malformed origin markers, unexpected in-flight target drift and normal partial-apply rollback.
+
+### 19.3 Exact-head CI evidence — HEAD b3e85189...
+
+All four shell workflow jobs completed SUCCESS on the exact code/test HEAD:
+
+| Trigger | Run | Job | Result |
+|---|---:|---|---|
+| Push | 50584015273 | Fast/static 156083509893 | SUCCESS |
+| Push | 50584015273 | Integration/filesystem 156083510139 | SUCCESS |
+| Pull request | 50584018159 | Fast/static 156083564399 | SUCCESS |
+| Pull request | 50584018159 | Integration/filesystem 156083564202 | SUCCESS |
+
+The Fast/static logs confirm Test manifest valid: 86 tests, 18 required coverage items; the new Client Whitelist candidate preview/apply transaction tests passed, the source-update recovery bundle integrity/post-sync CAS/public-entrypoint lock tests passed, and the complete Fast/static suite passed. Both Integration/local regression jobs also passed.
+
+### 19.4 Remaining gates and explicit non-claims
+
+- PR #39 remains OPEN / Draft / unmerged, based on candidate SHA 849ced0305e58915f815213e5332c9dd4bb47e04. Mergeability does not mean approval or merge authorization.
+- The new transaction tests use local files, injected failures and mocked Panel collaborators. The source-update recovery Panel adapter is mocked. This proves local transaction, lock and state-machine behavior, not live Remnawave Panel compatibility.
+- No live Panel, real systemd service, disposable VM/VPS, production firewall, Docker or network operation was performed.
+- Backup/Restore PR #32 remains unchanged. Restore remains DISABLED / NOT ACCEPTED.
+- Independent human review and explicit merge authorization are still required before changing the candidate base or merging PR #39.
