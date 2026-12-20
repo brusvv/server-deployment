@@ -754,3 +754,36 @@ PR #36 now opens candidate inputs and persisted candidates with \`O_NONBLOCK\` i
 - Keep \`XRAY_SEND_PROXY=0\`.
 - Keep existing public \`:443\` listener and Remnawave Hosts unchanged.
 - Complete and review disposable-VM evidence before any VPS test. The requested later VPS test must use a separate runbook, explicit maintenance window, pre-change snapshot/backup, operator-confirmed rollback path and a final go/no-go decision. CI green is not runtime proof.
+
+
+## Consolidated readiness checkpoint — 2026-12-21 (CI and review refresh)
+
+This checkpoint supersedes earlier status snapshots where they conflict. It records repository and CI evidence only. It does not claim disposable-VM, VPS, Panel, Node, firewall, or client-traffic acceptance.
+
+### Exact-head CI and review status
+
+| Workstream | PR / exact HEAD | Current repository evidence | Remaining gate |
+|---|---|---|---|
+| Integration / MTProxyL / HAProxy | #18 / `f34e8450cdf3c9ce4bddfbeea04d1ade61104481` | Push and PR shell checks PASS; Remnawave user migration fixtures PASS | Complete disposable-VM runtime/cutover acceptance; no public :443 changes yet |
+| Ownership lifecycle + VM runner | #35 / `d6aaa9e5a54b754d30d537cda5c9c8f33e966c98` | Push and PR shell checks PASS; all 11 review threads resolved | Runbook-prepared disposable Ubuntu 24.04 VM acceptance; still NOT_RUN |
+| Client Whitelist | #36 / `708154cdb12e7249480d4ebd2105948ea337dc65` | Push and PR shell checks PASS; push and PR Client Whitelist candidate regressions PASS; no inline review threads | Integration/recovery acceptance with Ownership |
+| Ownership + Client Whitelist candidate | #39 / `36274d560d04f95c98cd6dc6e85aff9207d6f21e` | Push and PR shell checks PASS; push and PR candidate regressions PASS; post-sync recovery review thread resolved | Keep candidate separate until component-level acceptance is complete |
+| Backup / Restore | #32 / `d93e8e2fae4c5bc8136ed8130afa7d5c8d19c4f0` | Push and PR shell checks PASS | Continue backup/restore adversarial review; Restore remains DISABLED |
+| Source Intelligence | #40 / `e5129a74e43b798cc0d063a63c61faf3786c5b5d` | Push and PR shell checks PASS; PR Source Intelligence workflow PASS; push Source Intelligence workflow was cancelled during a newer update | Adversarial review; read-only isolated layer only, no source-feed activation |
+| Self-uninstall safety | #41 / `3684280d8d8489b7e2c7b96273570395272e382e` | Push and PR runs both PASS for Fast/static and Integration/filesystem; no open review threads | P0 source/fixture fix is CI-validated; no destructive VM/VPS uninstall has been performed |
+
+### P0/P1 closure state
+
+- **P0 self-uninstall path boundary:** CI-validated on the exact #41 HEAD above. Automatic state deletion is restricted to canonical `/var/lib/server-deployment`; custom paths fail closed. Symlink and mount-point guards execute before the interactive confirmation. The PTY fixture exercises canonical deletion through an intercepted `rm` and verifies that custom state paths are preserved. This is source/test validation, not live uninstall acceptance.
+- **P0 one-SHA CI for Integration:** PASS on the current #18 HEAD above for the shell workflow and the Remnawave migration fixture workflow. Historical Python UTF-8 PTY / MTProxyL localization fixes remain covered by this suite.
+- **P1 Ownership runner trust boundary:** both previously raised P1 review threads are resolved on #35. The runbook pins harness commit `4b8a33a2436a1d46d0f5b7beac7958ba3fa333c8` / tree `5f3f461eba96efd541d35b921a10354190103a12`, installs a root-owned trusted launcher, and requires `/usr/bin/python3 -I -S -B`. The launcher authenticates entrypoint bytes before executing them; the source-under-test importer purges preloaded `routing`/`ownership` modules and compiles verified Git source bytes instead of using `.pyc`.
+- **P1 Client Whitelist post-sync recovery:** the candidate #39 review thread is resolved. Exact candidate CI (shell plus dedicated candidate regressions) is green on the current HEAD.
+- **VM lifecycle acceptance:** still NOT_RUN. The CI and local adversarial fixture suite do not prove systemd PID 1 behavior, reboot recovery or real unit read-back.
+
+### Runtime and VPS boundary
+
+- No disposable VM or VPS was operated during this update.
+- No production systemd lifecycle, Docker, firewall, Remnawave Config Profile/Host, subscription, or public listener was changed.
+- Keep `XRAY_SEND_PROXY=0`; keep the current public `:443` listener and Hosts unchanged.
+- Complete and review disposable-VM evidence before any VPS test. Treat VPS acceptance as a separate maintenance operation with its own backup, rollback and explicit scope. A green GitHub Actions run is not permission or evidence for production changes.
+- Backup/Restore Restore stays disabled until its independent acceptance criteria are met.
