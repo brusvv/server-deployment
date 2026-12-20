@@ -13,10 +13,230 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
+import types
 import uuid
 from pathlib import Path
 from typing import Any
+
+def _bootstrap_pinned_support_module(
+    *,
+    protected_commands: set[str],
+    default_harness_repo: Path,
+    argv: list[str] | None = None,
+    entrypoint_path: Path | None = None,
+) -> None:
+    """Load support only by compiling source bytes verified against the pinned checkout.
+
+    This runs before importing ownership_vm_acceptance_support, so timestamp-based
+    __pycache__ bytecode cannot run before the trust-boundary checks.
+    """
+    command_argv = list(sys.argv[1:] if argv is None else argv)
+    if not command_argv or command_argv[0] not in protected_commands:
+        return
+
+    pin_parser = argparse.ArgumentParser(add_help=False)
+    pin_parser.add_argument("--harness-repo", type=Path, default=default_harness_repo)
+    pin_parser.add_argument("--expected-harness-commit", required=True)
+    pin_parser.add_argument("--expected-harness-tree", required=True)
+    options, _unknown = pin_parser.parse_known_args(command_argv)
+    if not re.fullmatch(r"[0-9a-f]{40}", options.expected_harness_commit):
+        raise SystemExit("BLOCKED: expected harness commit must be a full lowercase Git SHA")
+    if not re.fullmatch(r"[0-9a-f]{40}", options.expected_harness_tree):
+        raise SystemExit("BLOCKED: expected harness tree must be a full lowercase Git SHA")
+
+    repo_input = Path(options.harness_repo).expanduser()
+    if not repo_input.is_absolute():
+        raise SystemExit("BLOCKED: pinned harness repository path must be absolute")
+    try:
+        if repo_input.is_symlink():
+            raise SystemExit("BLOCKED: pinned harness repository path must not be a symlink")
+        repo_root = repo_input.resolve(strict=True)
+        repo_info = repo_root.stat(follow_symlinks=False)
+    except OSError as exc:
+        raise SystemExit("BLOCKED: pinned harness repository cannot be inspected") from exc
+    if (
+        not stat.S_ISDIR(repo_info.st_mode)
+        or repo_info.st_uid != os.geteuid()
+        or repo_info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+    ):
+        raise SystemExit("BLOCKED: harness repository must be a private, current-operator-owned directory")
+
+    git_binary = Path("/usr/bin/git")
+    try:
+        git_info = git_binary.stat(follow_symlinks=False)
+    except OSError as exc:
+        raise SystemExit("BLOCKED: trusted /usr/bin/git is unavailable") from exc
+    if (
+        not stat.S_ISREG(git_info.st_mode)
+        or git_info.st_uid != 0
+        or git_info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+        or not git_info.st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    ):
+        raise SystemExit("BLOCKED: /usr/bin/git is not a trusted root-owned executable")
+
+    git_env = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": "/nonexistent",
+        "LC_ALL": "C",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+
+    def git_bytes(*args: str) -> bytes:
+        try:
+            completed = subprocess.run(
+                [str(git_binary), "-C", str(repo_root), *args],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=git_env,
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise SystemExit("BLOCKED: trusted Git identity verification failed") from exc
+        if completed.returncode != 0:
+            raise SystemExit("BLOCKED: pinned harness Git identity verification failed")
+        return completed.stdout
+
+    try:
+        reported_root = Path(git_bytes("rev-parse", "--show-toplevel").decode("utf-8").strip()).resolve(strict=True)
+        observed_commit = git_bytes("rev-parse", "--verify", "HEAD").decode("ascii").strip()
+        observed_tree = git_bytes("rev-parse", "--verify", "HEAD^{tree}").decode("ascii").strip()
+        dirty = git_bytes("status", "--porcelain", "--untracked-files=all")
+        origin = git_bytes("config", "--local", "--get", "remote.origin.url").decode("utf-8").strip()
+    except (OSError, UnicodeError) as exc:
+        raise SystemExit("BLOCKED: pinned harness Git metadata is malformed") from exc
+    if reported_root != repo_root:
+        raise SystemExit("BLOCKED: --harness-repo is not the Git checkout root")
+    if observed_commit != options.expected_harness_commit or observed_tree != options.expected_harness_tree:
+        raise SystemExit("BLOCKED: harness checkout HEAD/tree mismatch")
+    if dirty:
+        raise SystemExit("BLOCKED: harness checkout is not clean")
+    if origin != "https://github.com/brusvv/server-deployment.git":
+        raise SystemExit("BLOCKED: harness origin is not the exact canonical repository URL")
+
+    invoked = Path(entrypoint_path if entrypoint_path is not None else __file__).absolute()
+    entrypoint_name = invoked.name
+    if entrypoint_name not in {"ownership-vm-preflight.py", "ownership-vm-acceptance.py"}:
+        raise SystemExit("BLOCKED: unexpected Ownership VM harness entrypoint")
+    expected_entrypoint = repo_root / "tests" / entrypoint_name
+    expected_support = repo_root / "tests" / "ownership_vm_acceptance_support.py"
+    try:
+        if invoked.is_symlink() or invoked.resolve(strict=True) != expected_entrypoint:
+            raise SystemExit("BLOCKED: executing entrypoint is not inside the pinned harness checkout")
+    except OSError as exc:
+        raise SystemExit("BLOCKED: executing entrypoint cannot be safely resolved") from exc
+
+    directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
+
+    def read_pinned_file(filename: str) -> bytes:
+        root_fd = tests_fd = file_fd = -1
+        try:
+            root_fd = os.open(repo_root, directory_flags)
+            root_stat = os.fstat(root_fd)
+            if (
+                not stat.S_ISDIR(root_stat.st_mode)
+                or root_stat.st_uid != os.geteuid()
+                or root_stat.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+            ):
+                raise SystemExit("BLOCKED: harness root directory changed or is unsafe")
+            tests_fd = os.open("tests", directory_flags, dir_fd=root_fd)
+            tests_stat = os.fstat(tests_fd)
+            if (
+                not stat.S_ISDIR(tests_stat.st_mode)
+                or tests_stat.st_uid != os.geteuid()
+                or tests_stat.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+            ):
+                raise SystemExit("BLOCKED: harness tests directory is unsafe")
+            file_fd = os.open(filename, file_flags, dir_fd=tests_fd)
+            before = os.fstat(file_fd)
+            if (
+                not stat.S_ISREG(before.st_mode)
+                or before.st_uid != os.geteuid()
+                or before.st_nlink != 1
+                or before.st_size > 2 * 1024 * 1024
+            ):
+                raise SystemExit("BLOCKED: pinned harness tool file has unsafe metadata")
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = os.read(file_fd, 65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > 2 * 1024 * 1024:
+                    raise SystemExit("BLOCKED: pinned harness tool exceeds the size limit")
+                chunks.append(chunk)
+            after = os.fstat(file_fd)
+            path_after = os.stat(filename, dir_fd=tests_fd, follow_symlinks=False)
+            identity_before = (
+                before.st_dev, before.st_ino, before.st_mode, before.st_uid,
+                before.st_nlink, before.st_size, before.st_mtime_ns, before.st_ctime_ns,
+            )
+            identity_after = (
+                after.st_dev, after.st_ino, after.st_mode, after.st_uid,
+                after.st_nlink, after.st_size, after.st_mtime_ns, after.st_ctime_ns,
+            )
+            identity_path = (
+                path_after.st_dev, path_after.st_ino, path_after.st_mode, path_after.st_uid,
+                path_after.st_nlink, path_after.st_size, path_after.st_mtime_ns, path_after.st_ctime_ns,
+            )
+            if identity_before != identity_after or identity_after != identity_path:
+                raise SystemExit("BLOCKED: pinned harness tool changed during its read")
+            return b"".join(chunks)
+        except OSError as exc:
+            raise SystemExit("BLOCKED: pinned harness tool could not be read without following links") from exc
+        finally:
+            if file_fd >= 0:
+                os.close(file_fd)
+            if tests_fd >= 0:
+                os.close(tests_fd)
+            if root_fd >= 0:
+                os.close(root_fd)
+
+    relative_entrypoint = f"tests/{entrypoint_name}"
+    entrypoint_source = read_pinned_file(entrypoint_name)
+    support_source = read_pinned_file("ownership_vm_acceptance_support.py")
+    tracked_entrypoint = git_bytes("show", f"{options.expected_harness_commit}:{relative_entrypoint}")
+    tracked_support = git_bytes("show", f"{options.expected_harness_commit}:tests/ownership_vm_acceptance_support.py")
+    if entrypoint_source != tracked_entrypoint:
+        raise SystemExit("BLOCKED: executing entrypoint bytes differ from the pinned commit")
+    if support_source != tracked_support:
+        raise SystemExit("BLOCKED: support module source bytes differ from the pinned commit")
+
+    # Replace any module preloaded by sitecustomize and execute only source bytes
+    # already verified above. Never consult a timestamp-based or hash-based .pyc.
+    module_name = "ownership_vm_acceptance_support"
+    module = types.ModuleType(module_name)
+    module.__file__ = str(expected_support)
+    module.__cached__ = None
+    module.__loader__ = None
+    module.__package__ = ""
+    module.__spec__ = None
+    module.__pinned_source_sha256__ = hashlib.sha256(support_source).hexdigest()
+    module.__pinned_harness_commit__ = options.expected_harness_commit
+    module.__pinned_harness_tree__ = options.expected_harness_tree
+    sys.modules[module_name] = module
+    try:
+        exec(compile(support_source, str(expected_support), "exec", dont_inherit=True), module.__dict__)
+    except BaseException:
+        sys.modules.pop(module_name, None)
+        raise
+    module.__cached__ = None
+    module.__pinned_source_sha256__ = hashlib.sha256(support_source).hexdigest()
+    module.__pinned_harness_commit__ = options.expected_harness_commit
+    module.__pinned_harness_tree__ = options.expected_harness_tree
+
+
+_bootstrap_pinned_support_module(
+    protected_commands={"preflight", "snapshot"},
+    default_harness_repo=Path("/opt/server-deployment-harness"),
+)
 
 from ownership_vm_acceptance_support import (
     AcceptanceError, EvidenceError, EvidenceStore, EXPECTED_ACCEPTANCE_COMMIT,
