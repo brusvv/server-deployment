@@ -388,6 +388,8 @@ class ProcessAndAdapterTests(unittest.TestCase):
             os.chmod(evidence, 0o700)
             argv = [
                 "ownership-vm-acceptance.py", "run", "--case", "VM-01",
+                "--expected-harness-commit", "b" * 40,
+                "--expected-harness-tree", "c" * 40,
                 "--evidence-dir", str(evidence), "--snapshot-id", "snapshot-test-01",
             ]
             with mock.patch.object(sys, "argv", argv), \
@@ -841,7 +843,7 @@ class AdditionalAdversarialTests(unittest.TestCase):
                 "run_id": "run-1",
                 "acceptance_commit": support.EXPECTED_ACCEPTANCE_COMMIT,
                 "acceptance_tree": support.EXPECTED_ACCEPTANCE_TREE,
-                "harness_commit": "harness-1",
+                "harness_commit": "harness-1", "harness_tree": "harness-tree-1",
                 "vm_id": "vm-1", "snapshot_id": "snapshot-1",
             }
             store.write("started-vm01.json", {
