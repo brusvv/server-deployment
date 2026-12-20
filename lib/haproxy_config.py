@@ -344,6 +344,16 @@ def ensure_acme_backend(lines: list[str], host: str, port: str):
         raise ValueError("duplicate backend mtproxyl_acme")
     section = parse_sections(lines)
     if headers:
+        start, end = section("backend", "mtproxyl_acme")
+        body = lines[start + 1:end]
+        if len(body) != 2 or body[0].strip() != ACME_BACKEND_OWNER_MARKER:
+            raise ValueError(
+                "backend mtproxyl_acme exists without an exact Server Deployment ownership marker; refusing to modify it"
+            )
+        # The marker is the ownership boundary. Keep the section shape narrow:
+        # only the single expected server directive may be edited by this helper.
+        if not re.match(r"^\\s*server\\s+acme\\s+", body[1]):
+            raise ValueError("managed backend mtproxyl_acme has an unexpected server directive")
         replace_server(lines, section, "mtproxyl_acme", "acme", host, port)
     else:
         if lines and not lines[-1].endswith(("\n", "\r")):

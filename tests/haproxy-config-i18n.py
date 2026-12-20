@@ -227,6 +227,16 @@ def test_http_redirect_toggle_is_idempotent() -> None:
     assert remove_managed_acme_backend(unmarked_minimal, "127.0.0.1", "18080") is False
     assert "backend mtproxyl_acme" in "".join(unmarked_minimal)
 
+    # Enabling must not silently rewrite an existing unmarked/user backend.
+    unmarked_before_enable = "".join(unmarked_minimal)
+    try:
+        ensure_acme_backend(unmarked_minimal, "127.0.0.1", "18081")
+    except ValueError as exc:
+        assert "without an exact Server Deployment ownership marker" in str(exc)
+    else:
+        raise AssertionError("unmarked ACME backend was unexpectedly modified")
+    assert "".join(unmarked_minimal) == unmarked_before_enable
+
     # IPv6 formatting must round-trip through create -> disable -> remove.
     ipv6 = [
         "frontend mtproxyl_http\n",
