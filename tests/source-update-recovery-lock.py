@@ -18,6 +18,9 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 import yaml
 
 repo_root = Path(sys.argv[1]).resolve()
@@ -204,6 +207,22 @@ def fake_panel_sync(**kwargs):
 
 updater.synchronize_active_client_templates = fake_panel_sync
 
+# Opposite caller order must still serialize through the same globally sorted
+# lock order. The parent test subprocess bounds this probe against deadlock.
+lock_a = routing / "locks" / ".reverse-a.lock"
+lock_b = routing / "locks" / ".reverse-b.lock"
+with ThreadPoolExecutor(max_workers=2) as pool:
+    barrier = threading.Barrier(2)
+    def acquire_reverse(paths):
+        barrier.wait()
+        with updater.ordered_lock_lease(paths):
+            time.sleep(0.03)
+        return True
+    first = pool.submit(acquire_reverse, (lock_a, lock_b))
+    second = pool.submit(acquire_reverse, (lock_b, lock_a))
+    assert first.result(timeout=3) is True
+    assert second.result(timeout=3) is True
+
 # A payload changed after promotion must prevent any retrying Panel call.
 tampered_backup = write_panel_journal("20261220T040001Z")
 updater.ZONE.write_bytes(payloads["ru.zone"] + b"tampered")
@@ -242,9 +261,52 @@ else:
     raise AssertionError("post-Panel active source drift was incorrectly committed")
 assert read_index(drift_backup)["phase"] == "PANEL_RECOVERY_REQUIRED"
 
-# Restore the payload so subsequent public entrypoint tests can retry cleanly.
+# Restore the payload, then retry the exact sealed journal successfully.
 updater.IPV6_ZONE.write_bytes(payloads["ru6.zone"])
 updater.synchronize_active_client_templates = fake_panel_sync
+with updater.state_lock():
+    repaired = updater.recover_incomplete_promotions()
+assert read_index(drift_backup)["phase"] == "COMMITTED"
+assert {"backup": str(drift_backup), "phase": "COMMITTED"} in repaired["recovered"]
+
+# An ambiguous/lost Panel response must leave the journal non-committed.
+# A later retry is permitted only with the same manifest, bundle digest and
+# artifact/sidecar hashes.
+ambiguous_backup = write_panel_journal("20261220T040002A")
+sealed_sha = read_index(ambiguous_backup)["candidate_bundle_sha256"]
+def ambiguous_panel_sync(**kwargs):
+    expected = {
+        "expected_artifact_sha256": files["client-whitelist.txt"],
+        "expected_sidecar_sha256": files["client-whitelist.txt.manifest.json"],
+        "panel_binding": panel_binding,
+    }
+    assert kwargs == expected
+    with updater.ordered_lock_lease(
+        updater._managed_resource_lock_paths(old_checkout, new_checkout)
+    ):
+        pass
+    return {
+        "mode": "FAILED",
+        "status": "UNKNOWN",
+        "panel_changed": None,
+        "error": "simulated lost Panel response after remote commit",
+    }
+updater.synchronize_active_client_templates = ambiguous_panel_sync
+try:
+    with updater.state_lock():
+        updater.recover_incomplete_promotions()
+except updater.UpdateRecoveryRequired:
+    pass
+else:
+    raise AssertionError("ambiguous Panel response was reported as committed")
+assert read_index(ambiguous_backup)["phase"] == "PANEL_RECOVERY_REQUIRED"
+assert read_index(ambiguous_backup)["candidate_bundle_sha256"] == sealed_sha
+updater.synchronize_active_client_templates = fake_panel_sync
+with updater.state_lock():
+    retried = updater.recover_incomplete_promotions()
+assert read_index(ambiguous_backup)["phase"] == "COMMITTED"
+assert read_index(ambiguous_backup)["candidate_bundle_sha256"] == sealed_sha
+assert {"backup": str(ambiguous_backup), "phase": "COMMITTED"} in retried["recovered"]
 
 # Exercise the real public scheduled entrypoint. Its ACTIVE ownership gate
 # must run before recovery; a pending candidate then stops source/network IO.
@@ -255,17 +317,45 @@ class FakeOwnershipLifecycle:
         assert len(specs) == 2
         ownership_gate.append(True)
 ownership_gate = []
-updater.SystemdUnitLifecycle = FakeOwnershipLifecycle
 updater.CONFIG.write_text(
     "schema_version: 1\nenabled: true\nschedule: weekly\nupdated_at: null\n",
     encoding="utf-8",
 )
 os.chmod(updater.CONFIG, 0o600)
 updater.PENDING.mkdir(parents=True, mode=0o700)
+
+# Missing/invalid Ownership must stop a scheduled invocation before journal
+# recovery or Panel I/O, even when a pending Panel transaction exists.
+blocked_backup = write_panel_journal("20261220T040003A")
+panel_attempts = []
+def forbidden_panel_sync(**kwargs):
+    panel_attempts.append(kwargs)
+    raise AssertionError("Panel sync bypassed the scheduled Ownership ACTIVE gate")
+updater.synchronize_active_client_templates = forbidden_panel_sync
+class RejectOwnershipLifecycle:
+    def __init__(self, store, systemd_dir=None):
+        pass
+    def verify_active(self, specs):
+        raise RuntimeError("simulated Ownership not ACTIVE")
+updater.SystemdUnitLifecycle = RejectOwnershipLifecycle
+try:
+    updater.run_update(scheduled=True)
+except RuntimeError as exc:
+    assert "Ownership not ACTIVE" in str(exc)
+else:
+    raise AssertionError("scheduled updater bypassed failed Ownership ACTIVE verification")
+assert read_index(blocked_backup)["phase"] == "LOCAL_COMMITTED_PANEL_PENDING"
+assert panel_attempts == []
+
+# With verified ACTIVE ownership, scheduled recovery may proceed; pending
+# candidate state then stops before downloading or preparing another update.
+updater.synchronize_active_client_templates = fake_panel_sync
+updater.SystemdUnitLifecycle = FakeOwnershipLifecycle
 scheduled_backup = write_panel_journal("20261220T040003Z")
 scheduled = updater.run_update(scheduled=True)
 assert scheduled["mode"] == "REVIEW_ALREADY_PENDING", scheduled
 assert ownership_gate == [True]
+assert read_index(blocked_backup)["phase"] == "COMMITTED"
 assert read_index(scheduled_backup)["phase"] == "COMMITTED"
 
 class TTYProxy:
