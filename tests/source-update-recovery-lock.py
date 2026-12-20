@@ -30,6 +30,7 @@ sys.path.insert(0, str(repo_root / "lib"))
 
 import routing.source_auto_update as updater
 from routing import client_whitelist_lifecycle
+from routing.whitelist import api as whitelist_api
 
 state = root / "state"
 routing = state / "routing"
@@ -92,10 +93,50 @@ provider = {
     "tags": ["youtube", "google"],
 }
 provider_raw = yaml.safe_dump(provider, allow_unicode=True, sort_keys=False).encode("utf-8")
-lifecycle_raw = b'{"fixture":"ACTIVE"}\n'
 lifecycle_path = client_whitelist_lifecycle.DEFAULT_STATE_FILE
-lifecycle_path.write_bytes(lifecycle_raw)
-lifecycle_sha = hashlib.sha256(lifecycle_raw).hexdigest()
+lifecycle_baseline = {
+    "schema_version": 1,
+    "kind": client_whitelist_lifecycle.STATE_KIND,
+    "status": "ACTIVE",
+    "created_at": "2026-12-19T00:00:00+00:00",
+    "updated_at": "2026-12-19T01:00:00+00:00",
+    "artifact_sha256": "a" * 64,
+    "delivery_fingerprint": "e" * 64,
+    "plan_sha256": "f" * 64,
+    "scope_mode": "EXPLICIT_API_FORMAT_SCOPE",
+    "formats": ["singbox", "xray"],
+    "templates": [
+        {
+            "format": "singbox", "template_type": "singbox", "name": "Baseline Sing-box",
+            "uuid": "11111111-1111-4111-8111-111111111111", "field": "json",
+            "original_payload": {"route": {"rules": []}}, "original_sha256": "1" * 64,
+            "managed_payload": {"route": {"rules": []}}, "managed_sha256": "2" * 64,
+        },
+        {
+            "format": "xray", "template_type": "xray", "name": "Baseline Xray",
+            "uuid": "22222222-2222-4222-8222-222222222222", "field": "json",
+            "original_payload": {"routing": {"rules": []}}, "original_sha256": "3" * 64,
+            "managed_payload": {"routing": {"rules": []}}, "managed_sha256": "4" * 64,
+        },
+    ],
+    "baseline_sidecar": {"schema_version": 1, "templates": {}},
+    "baseline_sidecar_existed": False,
+    "managed_sidecar": {"schema_version": 1, "templates": {}},
+    "managed_sidecar_existed": False,
+}
+def persist_lifecycle_state(document):
+    unsigned = {key: value for key, value in document.items() if key != "state_sha256"}
+    saved = {**unsigned, "state_sha256": whitelist_api._sha256(unsigned)}
+    lifecycle_path.write_text(
+        json.dumps(saved, ensure_ascii=True, sort_keys=True, separators=(",", ":")) + "\\n",
+        encoding="utf-8",
+    )
+    os.chmod(lifecycle_path, 0o600)
+    return saved
+def reset_lifecycle_state():
+    return persist_lifecycle_state(lifecycle_baseline)
+initial_lifecycle = reset_lifecycle_state()
+lifecycle_sha = initial_lifecycle["state_sha256"]
 panel_binding = {
     "schema_version": 1,
     "lifecycle_status": "ACTIVE",
@@ -104,7 +145,6 @@ panel_binding = {
     "plan_sha256": "f" * 64,
     "formats": ["singbox", "xray"],
 }
-client_whitelist_lifecycle.status = lambda path=lifecycle_path: {"status": "ACTIVE"}
 
 payloads = {
     "provider.yaml": provider_raw,
@@ -194,7 +234,14 @@ def fake_panel_sync(**kwargs):
     with updater.ordered_lock_lease(
         updater._managed_resource_lock_paths(old_checkout, new_checkout)
     ):
-        pass
+        current = client_whitelist_lifecycle._load_state(lifecycle_path)
+        updated = dict(current)
+        updated["updated_at"] = "2026-12-20T04:30:00+00:00"
+        updated["artifact_sha256"] = files["client-whitelist.txt"]
+        updated["delivery_fingerprint"] = panel_binding["delivery_fingerprint"]
+        updated["plan_sha256"] = panel_binding["plan_sha256"]
+        updated["formats"] = list(panel_binding["formats"])
+        persist_lifecycle_state(updated)
     return {
         "mode": "SYNCHRONIZED",
         "status": "ACTIVE",
@@ -247,6 +294,7 @@ assert {"backup": str(tampered_backup), "phase": "COMMITTED"} in recovered["reco
 
 # If a resource changes while the Panel transaction runs, the post-sync
 # reacquisition must refuse COMMITTED and retain a recovery marker.
+reset_lifecycle_state()
 drift_backup = write_panel_journal("20261220T040002Z")
 def sync_then_drift(**kwargs):
     result = fake_panel_sync(**kwargs)
@@ -273,6 +321,7 @@ assert {"backup": str(drift_backup), "phase": "COMMITTED"} in repaired["recovere
 # An ambiguous/lost Panel response must leave the journal non-committed.
 # A later retry is permitted only with the same manifest, bundle digest and
 # artifact/sidecar hashes.
+reset_lifecycle_state()
 ambiguous_backup = write_panel_journal("20261220T040002A")
 sealed_sha = read_index(ambiguous_backup)["candidate_bundle_sha256"]
 def ambiguous_panel_sync(**kwargs):
@@ -327,6 +376,7 @@ updater.PENDING.mkdir(parents=True, mode=0o700)
 
 # Missing/invalid Ownership must stop a scheduled invocation before journal
 # recovery or Panel I/O, even when a pending Panel transaction exists.
+reset_lifecycle_state()
 blocked_backup = write_panel_journal("20261220T040003A")
 panel_attempts = []
 def forbidden_panel_sync(**kwargs):
@@ -352,6 +402,7 @@ assert panel_attempts == []
 # candidate state then stops before downloading or preparing another update.
 updater.synchronize_active_client_templates = fake_panel_sync
 updater.SystemdUnitLifecycle = FakeOwnershipLifecycle
+reset_lifecycle_state()
 scheduled_backup = write_panel_journal("20261220T040003Z")
 scheduled = updater.run_update(scheduled=True)
 assert scheduled["mode"] == "REVIEW_ALREADY_PENDING", scheduled
@@ -370,6 +421,7 @@ class TTYProxy:
 # approve_pending must enter recovery under the admission lock before it
 # refuses the deliberately absent pending candidate.
 updater.PENDING = root / "missing-approve" / "source-update"
+reset_lifecycle_state()
 approve_backup = write_panel_journal("20261220T040004Z")
 old_stdin, old_stdout = sys.stdin, sys.stdout
 sys.stdin, sys.stdout = TTYProxy(sys.stdin), TTYProxy(sys.stdout)
@@ -386,6 +438,7 @@ assert read_index(approve_backup)["phase"] == "COMMITTED"
 
 # rollback_latest must also release recovery resource locks before returning
 # to its own TTY confirmation flow. Declining keeps the backup untouched.
+reset_lifecycle_state()
 rollback_backup = write_panel_journal("20991231T235959Z")
 old_stdin, old_stdout = sys.stdin, sys.stdout
 old_input = builtins.input
