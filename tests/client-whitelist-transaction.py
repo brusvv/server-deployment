@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from routing import client_whitelist_candidate  # noqa: E402
 from routing import client_whitelist_lifecycle  # noqa: E402
 from routing.whitelist.dlc import ExpandedClientList  # noqa: E402
+from routing.whitelist import dlc as whitelist_dlc  # noqa: E402
 from routing import protection_manager as pm  # noqa: E402
 
 
@@ -451,5 +452,117 @@ with tempfile.TemporaryDirectory() as temporary:
         "remnawave.subscription_templates": "recovery_required",
     }
     assert fx["output"].is_file()
+
+# Artifact-pair recovery must not overwrite edits made after a durable terminal phase.
+def write_transaction_fixture(
+    root: Path,
+    *,
+    operation_id: str,
+    phase: str,
+    current_artifact: bytes,
+    current_sidecar: bytes,
+):
+    output = root / "generated" / "client-whitelist.txt"
+    sidecar_path = Path(str(output) + ".manifest.json")
+    output.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(output.parent, 0o700)
+    before_artifact = b"previous artifact bytes\n"
+    before_sidecar = b"previous sidecar bytes\n"
+    after_artifact = b"candidate artifact bytes\n"
+    after_sidecar = b"candidate sidecar bytes\n"
+    write_private(output, current_artifact)
+    write_private(sidecar_path, current_sidecar)
+    artifact_backup_name = f".{output.name}.{operation_id}.backup"
+    sidecar_backup_name = f".{sidecar_path.name}.{operation_id}.backup"
+    write_private(output.parent / artifact_backup_name, before_artifact)
+    write_private(output.parent / sidecar_backup_name, before_sidecar)
+    journal = whitelist_dlc._tx_journal_path(output)
+    document = {
+        "schema_version": 1,
+        "kind": "client-whitelist-artifact-transaction",
+        "operation_id": operation_id,
+        "phase": phase,
+        "output_path": str(output),
+        "sidecar_path": str(sidecar_path),
+        "artifact": {
+            "before_sha256": hashlib.sha256(before_artifact).hexdigest(),
+            "after_sha256": hashlib.sha256(after_artifact).hexdigest(),
+            "backup_name": artifact_backup_name,
+            "stage_name": None,
+        },
+        "sidecar": {
+            "before_sha256": hashlib.sha256(before_sidecar).hexdigest(),
+            "after_sha256": hashlib.sha256(after_sidecar).hexdigest(),
+            "backup_name": sidecar_backup_name,
+            "stage_name": None,
+        },
+    }
+    whitelist_dlc._tx_journal_write(journal, document)
+    return output, sidecar_path, journal, document, before_artifact, before_sidecar, after_artifact, after_sidecar
+
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    drift = b"operator edit after commit\n"
+    (
+        output, sidecar_path, journal, document,
+        _before_artifact, _before_sidecar, after_artifact, after_sidecar,
+    ) = write_transaction_fixture(
+        root,
+        operation_id="a" * 32,
+        phase="COMMITTED",
+        current_artifact=drift,
+        current_sidecar=after_sidecar if "after_sidecar" in locals() else b"candidate sidecar bytes\n",
+    )
+    try:
+        whitelist_dlc.recover_expansion_transaction(output)
+    except whitelist_dlc.WhitelistArtifactRecoveryRequired as exc:
+        assert "committed" in str(exc)
+    else:
+        raise AssertionError("COMMITTED recovery overwrote a post-commit operator edit")
+    assert output.read_bytes() == drift
+    assert sidecar_path.read_bytes() == b"candidate sidecar bytes\n"
+    recovered_doc = json.loads(journal.read_text(encoding="utf-8"))
+    assert recovered_doc["phase"] == "RECOVERY_REQUIRED"
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    drift = b"unrelated edit during an incomplete transaction\n"
+    (
+        output, sidecar_path, journal, _document,
+        _before_artifact, before_sidecar, _after_artifact, _after_sidecar,
+    ) = write_transaction_fixture(
+        root,
+        operation_id="b" * 32,
+        phase="APPLYING",
+        current_artifact=drift,
+        current_sidecar=b"previous sidecar bytes\n",
+    )
+    try:
+        whitelist_dlc.recover_expansion_transaction(output)
+    except whitelist_dlc.WhitelistArtifactRecoveryRequired as exc:
+        assert "drifted outside" in str(exc)
+    else:
+        raise AssertionError("APPLYING recovery overwrote an unexpected target value")
+    assert output.read_bytes() == drift
+    assert sidecar_path.read_bytes() == before_sidecar
+    assert json.loads(journal.read_text(encoding="utf-8"))["phase"] == "RECOVERY_REQUIRED"
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    (
+        output, sidecar_path, journal, _document,
+        before_artifact, before_sidecar, after_artifact, _after_sidecar,
+    ) = write_transaction_fixture(
+        root,
+        operation_id="c" * 32,
+        phase="APPLYING",
+        current_artifact=b"candidate artifact bytes\n",
+        current_sidecar=b"previous sidecar bytes\n",
+    )
+    whitelist_dlc.recover_expansion_transaction(output)
+    assert output.read_bytes() == before_artifact
+    assert sidecar_path.read_bytes() == before_sidecar
+    assert not journal.exists()
 
 print("Client Whitelist candidate preview/apply transaction tests passed.")
