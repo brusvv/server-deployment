@@ -6,8 +6,8 @@ Acceptance source tree: `568e78f6d6b80ff4344c13cfde685b400fadaf5e`
 Direct parent: `b86ba9b2267c0a0a55dfda28c8a198330bc04a89`  
 Integration merge-base: `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`  
 Ownership source commit selected at baseline review: `a6b79e813a57595d2e225ec280e017d64d1857eb`  
-Harness/evidence commit: `1c540f2b853801126b8dc8f498fadf645fef21f8`  
-Harness/evidence tree: `660be0b15b8113a507f328ace538668b159e984e`  
+Harness/evidence commit: `a5a300eb8635c8d5d3cd95594fce43f322bc35f4`  
+Harness/evidence tree: `d9fdf7050156ca4c50bf96db24d29abe4ced8695`  
 Historical implementation checkpoint (superseded): `b9daa2200de627156c88521b6cf329cbd4706f60`  
 Branch: `feature/ownership-provenance-lifecycle`  
 Integration: `feature/mtproxyl-haproxy-nginx-inspector`  
@@ -49,8 +49,8 @@ Keep three identities distinct in all records:
 - **Acceptance source tree:** Git tree SHA:
   `568e78f6d6b80ff4344c13cfde685b400fadaf5e`.
 - **Harness/evidence commit:** use the separate clean harness checkout
-  `1c540f2b853801126b8dc8f498fadf645fef21f8`, tree
-  `660be0b15b8113a507f328ace538668b159e984e`. This commit contains the runner,
+  `a5a300eb8635c8d5d3cd95594fce43f322bc35f4`, tree
+  `d9fdf7050156ca4c50bf96db24d29abe4ced8695`. This commit contains the runner,
   support, collector and adversarial tests. Its runner documentation is
   historical; the current source/harness pins and execution instructions are
   maintained in the branch's current runbook and runner guide. It is 83 commits after the source-under-test commit (83 ahead / 0 behind);
@@ -290,6 +290,21 @@ and [GitHub self-hosted runner requirements]
 
 ## 4. Checkout and pristine-state preflight
 
+### Mandatory trusted launcher
+
+Do not invoke either Python entrypoint directly. Python executes module-level code before an entrypoint can validate itself. Install the separately reviewed launcher from the clean pinned harness checkout with root ownership and mode 0755, then use the isolated interpreter shown below:
+
+~~~bash
+cd /opt/server-deployment-harness
+git status --porcelain
+test "$(git rev-parse HEAD)" = a5a300eb8635c8d5d3cd95594fce43f322bc35f4
+test "$(git rev-parse HEAD^{tree})" = d9fdf7050156ca4c50bf96db24d29abe4ced8695
+sudo install -D -o root -g root -m 0755 tests/ownership-vm-launcher.py /usr/local/libexec/server-deployment/ownership-vm-launcher.py
+sudo stat -c '%U:%G %a %n' /usr/local/libexec/server-deployment/ownership-vm-launcher.py
+~~~
+
+The launcher must remain at `/usr/local/libexec/server-deployment/ownership-vm-launcher.py`, root-owned and non-writable by group/others. Invoke with `/usr/bin/python3 -I -S -B`. It verifies the clean harness commit/tree and canonical origin, reads entrypoint and support source without following symlinks, compares both byte-for-byte with the pinned Git objects, and only then compiles/executes the entrypoint bytes. The runner also installs a pinned-source importer for `routing` and `ownership`, removing preloaded modules and ignoring `.pyc` caches while loading dependencies of `source_auto_update.py`.
+
 The VM must checkout the exact immutable acceptance execution commit, not
 the later harness commit:
 
@@ -309,10 +324,10 @@ harness commit. Keep it separate from the acceptance source checkout:
 ~~~bash
 sudo git clone https://github.com/brusvv/server-deployment.git /opt/server-deployment-harness
 cd /opt/server-deployment-harness
-sudo git fetch --no-tags origin 1c540f2b853801126b8dc8f498fadf645fef21f8
-sudo git checkout --detach 1c540f2b853801126b8dc8f498fadf645fef21f8
-test "$(git rev-parse HEAD)" = 1c540f2b853801126b8dc8f498fadf645fef21f8
-test "$(git rev-parse HEAD^{tree})" = 660be0b15b8113a507f328ace538668b159e984e
+sudo git fetch --no-tags origin a5a300eb8635c8d5d3cd95594fce43f322bc35f4
+sudo git checkout --detach a5a300eb8635c8d5d3cd95594fce43f322bc35f4
+test "$(git rev-parse HEAD)" = a5a300eb8635c8d5d3cd95594fce43f322bc35f4
+test "$(git rev-parse HEAD^{tree})" = d9fdf7050156ca4c50bf96db24d29abe4ced8695
 test -z "$(git status --porcelain)"
 test -f tests/ownership-vm-preflight.py
 ~~~
@@ -324,34 +339,24 @@ preflight.json (schema version 3). Snapshot, live run and report require the
 same pins and revalidate the checkout against them; a clean but different
 commit/tree, or a checkout changed after preflight, is rejected.
 
-The executing entrypoint itself must be
-`/opt/server-deployment-harness/tests/ownership-vm-preflight.py` or
-`/opt/server-deployment-harness/tests/ownership-vm-acceptance.py`, as
-appropriate. The imported `ownership_vm_acceptance_support.py` must resolve
-to `/opt/server-deployment-harness/tests/ownership_vm_acceptance_support.py`.
-Before preflight/snapshot, live run or report, the runner compares both
-executed files byte-for-byte with `git show <pinned-commit>:<path>` from the
-pinned checkout. A copied entrypoint, external `PYTHONPATH` support module,
-or content mismatch is rejected before evidence creation or live side effects.
+The trusted launcher only accepts the two named entrypoints below the exact pinned harness checkout. It opens both source files without following symlinks, checks ownership/link-count/size and stable file identity, compares each byte sequence with `git show <pinned-commit>:<path>`, and executes only the verified entrypoint bytes. Copied entrypoints, external support modules, dirty source, wrong pins and path substitution are rejected before evidence creation or lifecycle operations. The entrypoint then recompiles the verified support bytes rather than importing a `.pyc` file.
 
-For protected commands, the entrypoint bootstrap runs before the support module
-is imported. It replaces any preloaded `sys.modules` entry and executes the
-support module with `compile()` over the verified pinned source bytes; it does
-not call the timestamp/hash-based `.pyc` loader. A regression fixture creates a
-timestamp-valid poisoned `tests/__pycache__` entry, proves the normal import
-loader executes it, and then proves the pinned bootstrap replaces that loaded
-module with the exact source compiled from the reviewed harness commit.
+For the source-under-test, `_load_updater()` installs a dedicated importer for all modules in the `routing` and `ownership` namespaces. It purges preloaded namespace modules, precedes the default path finder, verifies each worktree file against the pinned Git object and uses `compile()` directly. It does not import tested modules through timestamp- or hash-based bytecode caches. Ubuntu's root-owned apt package directory is added only for the declared `python3-yaml` dependency.
 
 Run the collector from the harness checkout, but pass the immutable
 acceptance checkout explicitly:
 
 ~~~bash
 sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
-  python3 /opt/server-deployment-harness/tests/ownership-vm-preflight.py preflight \
-  --acceptance-repo /opt/server-deployment \
+    /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
+    --entrypoint ownership-vm-preflight.py \
+    --harness-repo /opt/server-deployment-harness \
+    --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+    --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
+    -- preflight \  --acceptance-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
-  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e \
+  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
   --evidence-root /var/lib/server-deployment/ownership-acceptance \
   --vm-id <HYPERVISOR-VM-ID> \
   --snapshot-id <POWERED-OFF-SNAPSHOT-ID> \
@@ -411,12 +416,16 @@ before execution and an observation after execution/reboot/recovery:
 
 ~~~bash
 sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
-  python3 /opt/server-deployment-harness/tests/ownership-vm-preflight.py snapshot \
-  --scenario VM-01 --phase before --case primary \
+    /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
+    --entrypoint ownership-vm-preflight.py \
+    --harness-repo /opt/server-deployment-harness \
+    --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+    --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
+    -- snapshot \  --scenario VM-01 --phase before --case primary \
   --acceptance-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
-  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e \
+  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --vm-id <HYPERVISOR-VM-ID> \
   --snapshot-id <POWERED-OFF-SNAPSHOT-ID>
@@ -429,8 +438,8 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
   --scenario VM-01 --phase after --case primary \
   --acceptance-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
-  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e \
+  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --vm-id <HYPERVISOR-VM-ID> \
   --snapshot-id <POWERED-OFF-SNAPSHOT-ID>
@@ -959,18 +968,30 @@ The safe development commands are:
 
 ~~~bash
 cd /opt/server-deployment-harness
-python3 tests/ownership-vm-acceptance.py list \
-  --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
-  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e
-python3 tests/ownership-vm-acceptance.py validate --source-repo /opt/server-deployment \
-  --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
-  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e
-python3 tests/ownership-vm-acceptance.py plan --case VM-01 \
-  --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
-  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e
+  /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
+    --entrypoint ownership-vm-acceptance.py \
+    --harness-repo /opt/server-deployment-harness \
+    --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+    --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
+    -- list \  --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695
+  /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
+    --entrypoint ownership-vm-acceptance.py \
+    --harness-repo /opt/server-deployment-harness \
+    --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+    --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
+    -- validate --source-repo /opt/server-deployment \  --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695
+  /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
+    --entrypoint ownership-vm-acceptance.py \
+    --harness-repo /opt/server-deployment-harness \
+    --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+    --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
+    -- plan --case VM-01 \  --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695
 python3 tests/ownership-vm-runner-tests.py
 ~~~
 
@@ -983,8 +1004,8 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
   python3 /opt/server-deployment-harness/tests/ownership-vm-acceptance.py run --case VM-01 \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
-  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e \
+  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --snapshot-id clean-powered-off-snapshot-01 \
   --confirm-disposable-vm I_CONFIRM_DISPOSABLE_VM

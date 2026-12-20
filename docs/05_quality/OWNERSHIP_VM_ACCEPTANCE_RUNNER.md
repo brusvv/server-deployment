@@ -19,24 +19,44 @@ Live systemctl mutations are restricted to daemon-reload, enable --now for the e
 
 ## 2. Read-only development commands
 
+### Mandatory trusted launcher
+
+Do not invoke the entrypoint files directly. Install `tests/ownership-vm-launcher.py` from the exact clean reviewed harness commit at `/usr/local/libexec/server-deployment/ownership-vm-launcher.py` using `sudo install -D -o root -g root -m 0755`. Keep the installed file root-owned, mode 0755 and non-writable by group/others. Use `/usr/bin/python3 -I -S -B` for every launcher invocation. The launcher validates the pinned harness checkout and both source files before compiling or executing any entrypoint code.
+
 ~~~bash
 cd /opt/server-deployment-harness
-python3 tests/ownership-vm-acceptance.py list \
-  --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
-  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e
-python3 tests/ownership-vm-acceptance.py validate --source-repo /opt/server-deployment \
-  --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
-  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e
-python3 tests/ownership-vm-acceptance.py plan --case VM-01 \
-  --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
-  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e
-python3 tests/ownership-vm-acceptance.py plan --case VM-04 \
-  --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
-  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e
+  /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
+    --entrypoint ownership-vm-acceptance.py \
+    --harness-repo /opt/server-deployment-harness \
+    --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+    --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
+    -- list \  --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695
+  /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
+    --entrypoint ownership-vm-acceptance.py \
+    --harness-repo /opt/server-deployment-harness \
+    --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+    --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
+    -- validate --source-repo /opt/server-deployment \  --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695
+  /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
+    --entrypoint ownership-vm-acceptance.py \
+    --harness-repo /opt/server-deployment-harness \
+    --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+    --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
+    -- plan --case VM-01 \  --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695
+  /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
+    --entrypoint ownership-vm-acceptance.py \
+    --harness-repo /opt/server-deployment-harness \
+    --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+    --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
+    -- plan --case VM-04 \  --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695
 python3 tests/ownership-vm-runner-tests.py
 ~~~
 
@@ -45,12 +65,16 @@ list, validate and plan do not call systemctl or mutate the filesystem, but each
 The report command is read-only for lifecycle/filesystem state but does inspect the guest, preflight, evidence and systemd state:
 
 ~~~bash
-sudo python3 /opt/server-deployment-harness/tests/ownership-vm-acceptance.py report \
-  --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
+sudo /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
+  --entrypoint ownership-vm-acceptance.py \
+  --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
+  -- report \  --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
-  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e
+  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695
 ~~~
 
 ## 3. VM prerequisites
@@ -99,7 +123,7 @@ Use two separate clean checkouts.
 Use two distinct directories with separate immutable identities:
 
 - Source under test: `a6b79e813a57595d2e225ec280e017d64d1857eb`, tree `568e78f6d6b80ff4344c13cfde685b400fadaf5e`.
-- Harness/evidence checkout: `1c540f2b853801126b8dc8f498fadf645fef21f8`, tree `660be0b15b8113a507f328ace538668b159e984e`.
+- Harness/evidence checkout: `a5a300eb8635c8d5d3cd95594fce43f322bc35f4`, tree `d9fdf7050156ca4c50bf96db24d29abe4ced8695`.
 
 The pinned harness is 83 commits after the source-under-test commit (66 ahead /
 0 behind). The ancestry comparison shows the delta contains only the runner
@@ -124,26 +148,9 @@ current harness commit and tree against both the supplied pins and preflight
 evidence. A wrong-but-clean revision or post-preflight checkout change fails
 closed.
 
-The actual entrypoint must be invoked from the pinned harness checkout at
-`/opt/server-deployment-harness/tests/ownership-vm-preflight.py` or
-`/opt/server-deployment-harness/tests/ownership-vm-acceptance.py`. The
-imported support module must resolve to
-`/opt/server-deployment-harness/tests/ownership_vm_acceptance_support.py`.
-Before preflight/snapshot, live run or report, the tool checks both resolved
-paths and compares the executed entrypoint/support bytes with
-`git show <pinned-commit>:<path>`. Copied scripts, an external imported
-support module, symlinks or modified bytes fail closed before evidence
-creation or live side effects.
+The installed root-owned launcher opens the two allowed entrypoints and the shared support module using no-follow filesystem access, checks their metadata and exact bytes against `git show` at the pinned harness commit, then compiles and executes the verified entrypoint bytes in the current process. The worktree scripts are never passed to Python's normal script loader. The support bootstrap separately compiles the verified support source bytes. Tests prove that dirty/copy substitutions are rejected before entrypoint execution.
 
-For protected commands (`preflight`, `snapshot`, `run`, `report`), both
-entrypoints require direct source execution as the main script; imported or
-cached entrypoint execution is rejected. Before importing the support module,
-the bootstrap replaces any module already present in `sys.modules`, compiles
-the source bytes just read and verified against the pinned Git commit, and
-sets no cached bytecode path. It never imports the support module through
-CPython's timestamp/hash-based `.pyc` loader. A regression fixture first
-proves that ordinary import executes a timestamp-valid poisoned `.pyc`, then
-proves that the pinned bootstrap executes only the trusted source bytes.
+The source-under-test loader also purges preloaded `routing`/`ownership` modules and imports the complete namespaces from verified pinned Git source bytes with a custom finder/loader. It does not read `.pyc` files. An adversarial fixture first demonstrates successful execution of a timestamp-valid poisoned cache under normal import, then confirms that the pinned loader executes only trusted source bytes and replaces a preloaded package.
 
 ## 5. Example preflight
 
@@ -154,8 +161,8 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
   python3 /opt/server-deployment-harness/tests/ownership-vm-preflight.py preflight \
   --acceptance-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
-  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e \
+  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
   --evidence-root /var/lib/server-deployment/ownership-acceptance \
   --vm-id hypervisor-vm-ownership-01 \
   --snapshot-id clean-powered-off-snapshot-01 \
@@ -177,8 +184,8 @@ python3 /opt/server-deployment-harness/tests/ownership-vm-acceptance.py run \
   --case VM-01 \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
-  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e \
+  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --snapshot-id clean-powered-off-snapshot-01 \
   --dry-run
@@ -194,8 +201,8 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
   --case VM-01 \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
-  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e \
+  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --snapshot-id clean-powered-off-snapshot-01 \
   --confirm-disposable-vm I_CONFIRM_DISPOSABLE_VM
@@ -215,8 +222,8 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
   --subcase after_planned --resume \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
-  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e \
+  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --snapshot-id clean-powered-off-snapshot-01 \
   --confirm-disposable-vm I_CONFIRM_DISPOSABLE_VM
@@ -254,8 +261,8 @@ sudo python3 /opt/server-deployment-harness/tests/ownership-vm-acceptance.py rep
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
-  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e
+  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695
 ~~~
 
 The report prints JSON to stdout and does not rewrite evidence. It requires valid SHA-256 sidecars, exact run/source/harness/VM/snapshot identities, correct phase/subcase, UTC timestamps, complete schema, all assertions and resolved recovery before PASS.
