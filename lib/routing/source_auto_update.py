@@ -2219,7 +2219,10 @@ def recover_incomplete_promotions() -> dict:
                 sync = {
                     "mode": "SYNCHRONIZED",
                     "status": "ACTIVE",
-                    "panel_changed": True,
+                    # This recovery invocation performs only a read-only Panel
+                    # verification; the prior mutation is evidenced by the
+                    # durable ACTIVE checkpoint and live template read-back.
+                    "panel_changed": False,
                     "changed_templates": 0,
                     "plan_sha256": index["panel_binding"].get("plan_sha256"),
                     "delivery_fingerprint": index["panel_binding"].get("delivery_fingerprint"),
