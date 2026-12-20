@@ -236,7 +236,7 @@ This section supersedes the earlier manual-only harness verification notes above
 | Role | Commit | Tree |
 |---|---|---|
 | Ownership source under test | `a6b79e813a57595d2e225ec280e017d64d1857eb` | `568e78f6d6b80ff4344c13cfde685b400fadaf5e` |
-| Separate VM runner/harness checkout | `d5d847665ca0e4af63ad836a782511dd3ecad1ad` | `091dc919f60fdd998a8b085e062a66aff62ef8bd` |
+| Separate VM runner/harness checkout | `b993db3e441ece4129173a8a066e44f756f8f174` | `5275d82899ef65e57c1b8d62ed3b4b1a6615e375` |
 | Ownership implementation/test HEAD | `00ef2c28ffcce266639e51514f521daa475b4cc1` | See exact branch ref; this HEAD includes the runner pinning code and its fixture tests. |
 
 ### P2 harness provenance finding — addressed in code
