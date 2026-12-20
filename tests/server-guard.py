@@ -397,6 +397,14 @@ assert multi_inbound_result["routing"]["rules"][:3] == [
     },
 ]
 
+# The only permitted structural delta is routing.rules. Every other top-level
+# and nested field (including policy, DNS, observatory, inbounds and outbounds)
+# must survive generation unchanged.
+non_rules_before = copy.deepcopy(multi_inbound_config)
+non_rules_after = copy.deepcopy(multi_inbound_result)
+non_rules_before["routing"]["rules"] = non_rules_after["routing"]["rules"]
+assert non_rules_after == non_rules_before
+
 # Outbounds required by source policy must already exist and have safe protocols.
 bad_outbounds = copy.deepcopy(original)
 bad_outbounds["outbounds"][0]["protocol"] = "blackhole"
