@@ -843,7 +843,7 @@ class AdditionalAdversarialTests(unittest.TestCase):
                 "run_id": "run-1",
                 "acceptance_commit": support.EXPECTED_ACCEPTANCE_COMMIT,
                 "acceptance_tree": support.EXPECTED_ACCEPTANCE_TREE,
-                "harness_commit": "harness-1", "harness_tree": "harness-tree-1",
+                "harness_commit": "b" * 40, "harness_tree": "c" * 40,
                 "vm_id": "vm-1", "snapshot_id": "snapshot-1",
             }
             store.write("started-vm01.json", {
@@ -860,8 +860,8 @@ class AdditionalAdversarialTests(unittest.TestCase):
             namespace = type("Args", (), {
                 "evidence_dir": root, "source_repo": Path("/unused/source"),
                 "harness_repo": Path("/unused/harness"),
-                "expected_harness_commit": "harness-1",
-                "expected_harness_tree": "harness-tree-1",
+                "expected_harness_commit": "b" * 40,
+                "expected_harness_tree": "c" * 40,
             })()
             factory = lambda path, owner_uid=0, mode=0o700: support.EvidenceStore(
                 path, owner_uid=owner, mode=mode,
