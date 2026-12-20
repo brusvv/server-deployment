@@ -353,10 +353,8 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
     --harness-repo /opt/server-deployment-harness \
     --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
     --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
-    -- preflight \  --acceptance-repo /opt/server-deployment \
-  --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
-  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
+    -- preflight \
+  --acceptance-repo /opt/server-deployment \
   --evidence-root /var/lib/server-deployment/ownership-acceptance \
   --vm-id <HYPERVISOR-VM-ID> \
   --snapshot-id <POWERED-OFF-SNAPSHOT-ID> \
@@ -421,11 +419,9 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
     --harness-repo /opt/server-deployment-harness \
     --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
     --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
-    -- snapshot \  --scenario VM-01 --phase before --case primary \
+    -- snapshot \
+  --scenario VM-01 --phase before --case primary \
   --acceptance-repo /opt/server-deployment \
-  --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
-  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --vm-id <HYPERVISOR-VM-ID> \
   --snapshot-id <POWERED-OFF-SNAPSHOT-ID>
@@ -436,14 +432,9 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
 sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
     /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
     --entrypoint ownership-vm-preflight.py \
-    --harness-repo /opt/server-deployment-harness \
-    --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
-    --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
-    -- snapshot \  --scenario VM-01 --phase after --case primary \
+    -- snapshot \
+  --scenario VM-01 --phase after --case primary \
   --acceptance-repo /opt/server-deployment \
-  --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
-  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --vm-id <HYPERVISOR-VM-ID> \
   --snapshot-id <POWERED-OFF-SNAPSHOT-ID>
@@ -977,25 +968,13 @@ cd /opt/server-deployment-harness
     --harness-repo /opt/server-deployment-harness \
     --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
     --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
-    -- list \  --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
-  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695
+    -- list \
   /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
     --entrypoint ownership-vm-acceptance.py \
-    --harness-repo /opt/server-deployment-harness \
-    --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
-    --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
-    -- validate --source-repo /opt/server-deployment \  --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
-  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695
+    -- validate --source-repo /opt/server-deployment \
   /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
     --entrypoint ownership-vm-acceptance.py \
-    --harness-repo /opt/server-deployment-harness \
-    --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
-    --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
-    -- plan --case VM-01 \  --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
-  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695
+    -- plan --case VM-01 \
 python3 tests/ownership-vm-runner-tests.py
 ~~~
 
@@ -1010,10 +989,8 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
     --harness-repo /opt/server-deployment-harness \
     --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
     --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
-    -- run --case VM-01 \  --source-repo /opt/server-deployment \
-  --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
-  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
+    -- run --case VM-01 \
+  --source-repo /opt/server-deployment \
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --snapshot-id clean-powered-off-snapshot-01 \
   --confirm-disposable-vm I_CONFIRM_DISPOSABLE_VM
