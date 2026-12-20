@@ -233,12 +233,16 @@ def do_preflight(args: argparse.Namespace) -> int:
         "boot_and_machine": __import__("ownership_vm_acceptance_support").get_boot_and_machine_identity(),
     }
     source = validate_acceptance_checkout(args.acceptance_repo)
-    harness = validate_harness_checkout(args.harness_repo)
+    harness = validate_harness_checkout(
+        args.harness_repo,
+        expected_commit=args.expected_harness_commit,
+        expected_tree=args.expected_harness_tree,
+    )
     pristine = require_pristine_systemd()
     evidence_dir, run_id = create_run_directory(args.evidence_root)
     store = EvidenceStore(evidence_dir)
     payload = {
-        "schema_version": 2,
+        "schema_version": 3,
         "result": "PREFLIGHT_PASS_NOT_VM_ACCEPTANCE",
         "run_id": run_id,
         "created_at_utc": utc_now(),
@@ -251,6 +255,7 @@ def do_preflight(args: argparse.Namespace) -> int:
         "acceptance_tree": source["tree"],
         "acceptance_parents": source["parents"],
         "harness_commit": harness["commit"],
+        "harness_tree": harness["tree"],
         "environment": environment,
         "marker": marker,
         "operator_attestations": attestations,
@@ -266,7 +271,8 @@ def do_preflight(args: argparse.Namespace) -> int:
         "result": payload["result"], "run_id": run_id,
         "evidence_dir": str(evidence_dir),
         "acceptance_commit": source["commit"], "acceptance_tree": source["tree"],
-        "harness_commit": harness["commit"], "scenario_status": payload["scenario_status"],
+        "harness_commit": harness["commit"], "harness_tree": harness["tree"],
+        "scenario_status": payload["scenario_status"],
     }, indent=2))
     return 0
 
@@ -283,6 +289,8 @@ def do_snapshot(args: argparse.Namespace) -> int:
     store = EvidenceStore(args.evidence_dir)
     record = validate_preflight_record(
         store, source_repo=args.acceptance_repo, harness_repo=args.harness_repo,
+        expected_harness_commit=args.expected_harness_commit,
+        expected_harness_tree=args.expected_harness_tree,
         expected_vm_id=args.vm_id, expected_snapshot_id=args.snapshot_id,
     )
     case = args.case or "main"
@@ -302,6 +310,7 @@ def do_snapshot(args: argparse.Namespace) -> int:
         "acceptance_commit": record["acceptance_commit"],
         "acceptance_tree": record["acceptance_tree"],
         "harness_commit": record["harness_commit"],
+        "harness_tree": record["harness_tree"],
         "vm_id": record["vm_id"],
         "snapshot_id": record["snapshot_id"],
         "boot_id": boot["boot_id"],
@@ -322,6 +331,8 @@ def make_parser() -> argparse.ArgumentParser:
     preflight = sub.add_parser("preflight", help="validate disposable VM and write initial preflight evidence")
     preflight.add_argument("--acceptance-repo", type=Path, default=Path("/opt/server-deployment"))
     preflight.add_argument("--harness-repo", type=Path, default=Path("/opt/server-deployment-harness"))
+    preflight.add_argument("--expected-harness-commit", required=True, help="reviewed full Git commit SHA for the harness checkout")
+    preflight.add_argument("--expected-harness-tree", required=True, help="reviewed full Git tree SHA for the harness checkout")
     preflight.add_argument("--evidence-root", type=Path, default=DEFAULT_EVIDENCE_ROOT)
     preflight.add_argument("--vm-id", required=True)
     preflight.add_argument("--snapshot-id", required=True)
@@ -336,6 +347,8 @@ def make_parser() -> argparse.ArgumentParser:
     snapshot = sub.add_parser("snapshot", help="write a read-only before/after system observation")
     snapshot.add_argument("--acceptance-repo", type=Path, default=Path("/opt/server-deployment"))
     snapshot.add_argument("--harness-repo", type=Path, default=Path("/opt/server-deployment-harness"))
+    snapshot.add_argument("--expected-harness-commit", required=True, help="reviewed full Git commit SHA for the harness checkout")
+    snapshot.add_argument("--expected-harness-tree", required=True, help="reviewed full Git tree SHA for the harness checkout")
     snapshot.add_argument("--evidence-dir", type=Path, required=True)
     snapshot.add_argument("--vm-id", required=True)
     snapshot.add_argument("--snapshot-id", required=True)
