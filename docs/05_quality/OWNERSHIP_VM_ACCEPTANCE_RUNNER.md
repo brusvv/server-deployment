@@ -21,14 +21,26 @@ Live systemctl mutations are restricted to daemon-reload, enable --now for the e
 
 ~~~bash
 cd /opt/server-deployment-harness
-python3 tests/ownership-vm-acceptance.py list
-python3 tests/ownership-vm-acceptance.py validate --source-repo /opt/server-deployment
-python3 tests/ownership-vm-acceptance.py plan --case VM-01
-python3 tests/ownership-vm-acceptance.py plan --case VM-04
+python3 tests/ownership-vm-acceptance.py list \
+  --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit e629b00338f77e27dffd83b47947034865cf67ab \
+  --expected-harness-tree f7cc3d372c7d6a198b5e49d73a78d48f81667561
+python3 tests/ownership-vm-acceptance.py validate --source-repo /opt/server-deployment \
+  --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit e629b00338f77e27dffd83b47947034865cf67ab \
+  --expected-harness-tree f7cc3d372c7d6a198b5e49d73a78d48f81667561
+python3 tests/ownership-vm-acceptance.py plan --case VM-01 \
+  --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit e629b00338f77e27dffd83b47947034865cf67ab \
+  --expected-harness-tree f7cc3d372c7d6a198b5e49d73a78d48f81667561
+python3 tests/ownership-vm-acceptance.py plan --case VM-04 \
+  --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit e629b00338f77e27dffd83b47947034865cf67ab \
+  --expected-harness-tree f7cc3d372c7d6a198b5e49d73a78d48f81667561
 python3 tests/ownership-vm-runner-tests.py
 ~~~
 
-list, validate and plan do not call systemctl or mutate the filesystem. The local test suite uses fake adapters and temporary directories. It is not live-systemd acceptance.
+list, validate and plan do not call systemctl or mutate the filesystem, but each still requires the reviewed harness commit/tree pins because all commands that import support use the same pre-import pinned-source bootstrap. The local test suite uses fake adapters and temporary directories. It is not live-systemd acceptance.
 
 The report command is read-only for lifecycle/filesystem state but does inspect the guest, preflight, evidence and systemd state:
 
