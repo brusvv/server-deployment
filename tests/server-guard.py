@@ -337,6 +337,66 @@ assert updated["outbounds"] == original["outbounds"]
 assert updated["routing"]["domainStrategy"] == "IPIfNonMatch"
 assert build_xray_guard_config(updated, source) == updated
 
+# Server Guard must preserve every inbound exactly, not only the common
+# one-inbound profile. Exercise public, loopback and non-default inbounds.
+multi_inbound_config = copy.deepcopy(original)
+multi_inbound_config["inbounds"] = [
+    {
+        "tag": "public-vless-443",
+        "listen": "0.0.0.0",
+        "port": 443,
+        "protocol": "vless",
+        "settings": {"clients": [{"id": "PUBLIC-FIXTURE-UUID"}]},
+        "streamSettings": {
+            "network": "tcp",
+            "security": "reality",
+            "sockopt": {"tcpFastOpen": True, "tcpNoDelay": True},
+        },
+    },
+    {
+        "tag": "loopback-vless-1443",
+        "listen": "127.0.0.1",
+        "port": 1443,
+        "protocol": "vless",
+        "settings": {"clients": [{"id": "LOOPBACK-FIXTURE-UUID"}]},
+        "streamSettings": {
+            "network": "xhttp",
+            "sockopt": {"acceptProxyProtocol": True, "mark": 17},
+        },
+    },
+    {
+        "tag": "legacy-shadowsocks-8443",
+        "listen": "::",
+        "port": 8443,
+        "protocol": "shadowsocks",
+        "settings": {"method": "2022-blake3-aes-128-gcm"},
+        "sniffing": {"enabled": False, "destOverride": []},
+    },
+]
+expected_inbounds = copy.deepcopy(multi_inbound_config["inbounds"])
+multi_inbound_result = build_xray_guard_config(multi_inbound_config, source)
+assert multi_inbound_result["inbounds"] == expected_inbounds
+assert multi_inbound_result["outbounds"] == multi_inbound_config["outbounds"]
+assert multi_inbound_result["log"] == multi_inbound_config["log"]
+assert multi_inbound_result["routing"]["domainStrategy"] == multi_inbound_config["routing"]["domainStrategy"]
+assert multi_inbound_result["routing"]["rules"][:3] == [
+    {
+        "type": "field",
+        "domain": ["domain:" + item for item in source.allow_domains],
+        "outboundTag": "DIRECT",
+    },
+    {
+        "type": "field",
+        "domain": list(source.ru_domain_rules),
+        "outboundTag": "BLOCK",
+    },
+    {
+        "type": "field",
+        "ip": list(source.block_ip_tags),
+        "outboundTag": "BLOCK",
+    },
+]
+
 # Outbounds required by source policy must already exist and have safe protocols.
 bad_outbounds = copy.deepcopy(original)
 bad_outbounds["outbounds"][0]["protocol"] = "blackhole"
