@@ -25,12 +25,16 @@ STATE_DIR="${STATE_DIR:-/var/lib/server-deployment}"
   exit 1
 }
 # Reject symlinked path components and mount points before prompting.
+command -v mountpoint >/dev/null 2>&1 || {
+  printf '%s\\n' "$(_sd_msg "ERROR: mountpoint verification is required; refusing automatic removal." "ОШИБКА: для удаления требуется проверка mountpoint; автоматическое удаление запрещено.")" >&2
+  exit 1
+}
 for protected_path in /var /var/lib /var/lib/server-deployment /var/log /var/log/server-deployment /opt /opt/server-deployment; do
   [[ ! -L "$protected_path" ]] || {
     printf '%s\\n' "$(_sd_msg "ERROR: refusing removal through symlink path: $protected_path" "ОШИБКА: отказ от удаления через символьную ссылку: $protected_path")" >&2
     exit 1
   }
-  if [[ -e "$protected_path" ]] && command -v mountpoint >/dev/null 2>&1 && mountpoint -q -- "$protected_path"; then
+  if [[ -e "$protected_path" ]] && mountpoint -q -- "$protected_path"; then
     printf '%s\\n' "$(_sd_msg "ERROR: refusing to remove a mount point: $protected_path" "ОШИБКА: отказ удалять точку монтирования: $protected_path")" >&2
     exit 1
   fi
