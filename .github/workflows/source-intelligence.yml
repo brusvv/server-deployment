@@ -1,0 +1,54 @@
+name: Source Intelligence
+
+on:
+  push:
+    branches:
+      - "**"
+    paths:
+      - "lib/routing/source_intelligence/**"
+      - "tests/source-intelligence.py"
+      - ".github/workflows/source-intelligence.yml"
+  pull_request:
+    paths:
+      - "lib/routing/source_intelligence/**"
+      - "tests/source-intelligence.py"
+      - ".github/workflows/source-intelligence.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: source-intelligence
+  cancel-in-progress: false
+
+jobs:
+  source-intelligence:
+    name: Source Intelligence offline contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Install parser dependency
+        run: python3 -m pip install --disable-pip-version-check PyYAML
+
+      - name: Compile isolated package and tests
+        run: |
+          python3 -m py_compile \
+            lib/routing/source_intelligence/__init__.py \
+            lib/routing/source_intelligence/contracts.py \
+            lib/routing/source_intelligence/manifest.py \
+            lib/routing/source_intelligence/inventory.py \
+            lib/routing/source_intelligence/quality.py \
+            lib/routing/source_intelligence/snapshot.py \
+            tests/source-intelligence.py
+
+      - name: Run offline contracts and parser regressions
+        run: python3 tests/source-intelligence.py
