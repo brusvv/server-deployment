@@ -331,16 +331,23 @@ class HarnessBootstrapTests(unittest.TestCase):
                     sys.modules["ownership_vm_acceptance_support"] = old_module
 
     def test_02_both_live_entrypoints_bootstrap_before_support_import(self):
+        definitions = []
         for path in (
             TESTS / "ownership-vm-preflight.py",
             TESTS / "ownership-vm-acceptance.py",
         ):
             source = path.read_text(encoding="utf-8")
-            bootstrap_call = source.index("_bootstrap_pinned_support_module(")
+            definition_start = source.index("def _bootstrap_pinned_support_module(")
+            call_start = source.index("\\n_bootstrap_pinned_support_module(", definition_start)
             support_import = source.index("from ownership_vm_acceptance_support import")
-            direct_compile = source.index("exec(compile(support_source", source.index("def _bootstrap_pinned_support_module("))
-            self.assertLess(bootstrap_call, support_import)
-            self.assertLess(direct_compile, support_import)
+            direct_compile = source.index("exec(compile(support_source", definition_start)
+            self.assertLess(definition_start, call_start)
+            self.assertLess(call_start, support_import)
+            self.assertLess(direct_compile, call_start)
+            self.assertIn("sys.modules[module_name] = module", source[definition_start:call_start])
+            self.assertIn("globals().get(\"__cached__\") is not None", source[definition_start:call_start])
+            definitions.append(source[definition_start:call_start])
+        self.assertEqual(definitions[0], definitions[1])
 
 
 class HostGateTests(unittest.TestCase):
