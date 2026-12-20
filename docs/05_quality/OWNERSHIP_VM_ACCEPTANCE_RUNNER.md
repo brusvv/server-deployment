@@ -35,7 +35,9 @@ The report command is read-only for lifecycle/filesystem state but does inspect 
 sudo python3 tests/ownership-vm-acceptance.py report \
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --source-repo /opt/server-deployment \
-  --harness-repo /opt/server-deployment-harness
+  --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit 84d855f530777267688468c5db5a57a0ae1eb414 \
+  --expected-harness-tree 17fda28f814cea2900ebc7e1de1d0530f57080d5
 ~~~
 
 ## 3. VM prerequisites
@@ -84,7 +86,7 @@ Use two separate clean checkouts.
 Use two distinct directories with separate immutable identities:
 
 - Source under test: `a6b79e813a57595d2e225ec280e017d64d1857eb`, tree `568e78f6d6b80ff4344c13cfde685b400fadaf5e`.
-- Harness/evidence checkout: `9c2ab602a79ed5f7b2279abdec33bf1bde29c887`, tree `d7b501f184e37a15e190d1ec0f000b673c65d4d1`.
+- Harness/evidence checkout: `84d855f530777267688468c5db5a57a0ae1eb414`, tree `17fda28f814cea2900ebc7e1de1d0530f57080d5`.
 
 The harness commit is six commits after the source commit and contains only
 the runner-support/documentation changes recorded in the handoff; it must not
@@ -96,10 +98,12 @@ replace source_repo.
 
 The source and harness origins must each be exactly the credential-free URL
 https://github.com/brusvv/server-deployment.git. Both checkouts must be clean.
-Before preflight, verify the exact commit and tree for each directory using the
-pins above. The collector records the harness commit but does not enforce a
-fixed harness SHA; the operator/reviewer must verify it independently and
-retain the evidence. Revalidate both identities before every live case.
+Preflight requires `--expected-harness-commit` and `--expected-harness-tree`
+and compares them against the live harness checkout before writing evidence.
+Snapshot, run and report require the same pins; each path revalidates the
+current harness commit and tree against both the supplied pins and preflight
+evidence. A wrong-but-clean revision or post-preflight checkout change fails
+closed.
 
 ## 5. Example preflight
 
@@ -110,6 +114,8 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
   python3 tests/ownership-vm-preflight.py preflight \
   --acceptance-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit 84d855f530777267688468c5db5a57a0ae1eb414 \
+  --expected-harness-tree 17fda28f814cea2900ebc7e1de1d0530f57080d5 \
   --evidence-root /var/lib/server-deployment/ownership-acceptance \
   --vm-id hypervisor-vm-ownership-01 \
   --snapshot-id clean-powered-off-snapshot-01 \
@@ -129,6 +135,10 @@ Dry run is read-only:
 ~~~bash
 python3 tests/ownership-vm-acceptance.py run \
   --case VM-01 \
+  --source-repo /opt/server-deployment \
+  --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit 84d855f530777267688468c5db5a57a0ae1eb414 \
+  --expected-harness-tree 17fda28f814cea2900ebc7e1de1d0530f57080d5 \
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --snapshot-id clean-powered-off-snapshot-01 \
   --dry-run
@@ -144,6 +154,8 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
   --case VM-01 \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit 84d855f530777267688468c5db5a57a0ae1eb414 \
+  --expected-harness-tree 17fda28f814cea2900ebc7e1de1d0530f57080d5 \
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --snapshot-id clean-powered-off-snapshot-01 \
   --confirm-disposable-vm I_CONFIRM_DISPOSABLE_VM
@@ -161,6 +173,10 @@ VM-04/05 use a separate child process for each existing lifecycle fault_hook. Th
 sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
   python3 tests/ownership-vm-acceptance.py run --case VM-04 \
   --subcase after_planned --resume \
+  --source-repo /opt/server-deployment \
+  --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit 84d855f530777267688468c5db5a57a0ae1eb414 \
+  --expected-harness-tree 17fda28f814cea2900ebc7e1de1d0530f57080d5 \
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --snapshot-id clean-powered-off-snapshot-01 \
   --confirm-disposable-vm I_CONFIRM_DISPOSABLE_VM
@@ -197,7 +213,9 @@ After scenarios/subcases:
 sudo python3 tests/ownership-vm-acceptance.py report \
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --source-repo /opt/server-deployment \
-  --harness-repo /opt/server-deployment-harness
+  --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit 84d855f530777267688468c5db5a57a0ae1eb414 \
+  --expected-harness-tree 17fda28f814cea2900ebc7e1de1d0530f57080d5
 ~~~
 
 The report prints JSON to stdout and does not rewrite evidence. It requires valid SHA-256 sidecars, exact run/source/harness/VM/snapshot identities, correct phase/subcase, UTC timestamps, complete schema, all assertions and resolved recovery before PASS.
