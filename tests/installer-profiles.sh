@@ -37,9 +37,9 @@ grep -Fq 'Panel and firewall are never changed by this updater' "$ROOT/modules/1
 # Status 10 is a deliberate skip; status 11 is a failed optional component.
 # Both keep the profile explicitly incomplete instead of claiming full deployment.
 installer_main="$ROOT/installer/main.sh"
-grep -Fq 'if (( result == 10 )) && [[ " \${PROFILE_OPTIONAL_STAGES[*]:-} " == *" $stage "* ]]' "$installer_main"
+grep -Fq 'if (( result == 10 )) && [[ " ${PROFILE_OPTIONAL_STAGES[*]:-} " == *" $stage "* ]]' "$installer_main"
 grep -Fq 'skipped_stages+=("$stage")' "$installer_main"
-grep -Fq 'elif (( result == 11 )) && [[ " \${PROFILE_OPTIONAL_STAGES[*]:-} " == *" $stage "* ]]' "$installer_main"
+grep -Fq 'elif (( result == 11 )) && [[ " ${PROFILE_OPTIONAL_STAGES[*]:-} " == *" $stage "* ]]' "$installer_main"
 grep -Fq 'failed_optional_stages+=("$stage")' "$installer_main"
 grep -Fq 'The profile is not fully deployed until these components are completed.' "$installer_main"
 grep -Fq 'Профиль не следует считать полностью развёрнутым до выполнения этих компонентов.' "$installer_main"

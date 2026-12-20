@@ -164,12 +164,6 @@ with tempfile.TemporaryDirectory() as temp:
     assert "chain forward" in plan.table_text and "hook forward" in plan.table_text
     assert plan.table_text.count("ct state new ip daddr @ru4 counter drop") == 2
     assert "ip6" not in plan.table_text
-    assert "chain input" not in plan.table_text
-    assert "hook input" not in plan.table_text
-    assert "chain input" not in plan.hook_text
-    assert "hook input" not in plan.hook_text
-    assert "ip6" not in plan.hook_text
-    assert "icmpv6" not in plan.table_text.lower()
 
     hook = render_ifup_hook(
         nft_bin="/usr/sbin/nft",

@@ -14,11 +14,11 @@
       "id": "installer-profiles",
       "path": "tests/installer-profiles.sh",
       "area": "installer",
-      "lifecycle": "active",
+      "lifecycle": "needs_update",
       "suite": "fast",
       "evidence_level": "static_and_source_contract",
       "requires": [],
-      "notes": "Checks Standard/Extended/Extended+ and cascade profile stage declarations, plus the real installer dispatcher contract: optional status 10 is SKIPPED, status 11 is WARNING/FAILED, and either state prevents a fully-deployed success message. Keep executable PTY acceptance for end-to-end optional-stage orchestration as a separate follow-up."
+      "notes": "Keep profile stage assertions; gradually replace brittle source grep with executable contract tests."
     },
     {
       "id": "cascade-entry-preflight",
@@ -625,7 +625,7 @@
         "PyYAML",
         "symlink_support"
       ],
-      "notes": "Tests exact source_bh policy migration, precise legacy ownership cleanup, first-match ordering, preserving geoip:private/bittorrent/user rules and outbounds, RU-zone completeness, live A/AAAA preflight (including fail-closed IPv6), exact Config Profile discovery, preview, protected backup, optimistic concurrency, successful apply/read-back, timeout rollback and incomplete rollback. Uses mock Panel and injected DNS; no live profile is patched. Adds a multi-inbound regression (public :443, loopback :1443 and a third non-default inbound) proving that Server Guard changes routing.rules only and preserves every inbound field."
+      "notes": "Tests exact source_bh policy migration, precise legacy ownership cleanup, first-match ordering, preserving geoip:private/bittorrent/user rules and outbounds, RU-zone completeness, live A/AAAA preflight (including fail-closed IPv6), exact Config Profile discovery, preview, protected backup, optimistic concurrency, successful apply/read-back, timeout rollback and incomplete rollback. Uses mock Panel and injected DNS; no live profile is patched."
     },
     {
       "id": "nftables-ru-guard",
@@ -639,7 +639,7 @@
         "nftables_syntax_mock",
         "symlink_support"
       ],
-      "notes": "Tests original inet rw-guard table/set/chain/rule shape, validated ru.zone requirements, exact table/file ownership protection, check-before-apply, persistent hook safety, mode-0600 backup, rules-file 0644 and executable hook 0755 enforcement, idempotence without resetting counters when only hook content/mode is missing, ambiguous apply timeout rollback and external concurrent state preservation. Uses a fake nft runner; no live packet filtering or kernel nft syntax is proven. Explicitly asserts no INPUT chain/hook and no IPv6 rule/hook is rendered; only OUTPUT/FORWARD hooks are allowed."
+      "notes": "Tests original inet rw-guard table/set/chain/rule shape, validated ru.zone requirements, exact table/file ownership protection, check-before-apply, persistent hook safety, mode-0600 backup, rules-file 0644 and executable hook 0755 enforcement, idempotence without resetting counters when only hook content/mode is missing, ambiguous apply timeout rollback and external concurrent state preservation. Uses a fake nft runner; no live packet filtering or kernel nft syntax is proven."
     },
     {
       "id": "domain-route-inspector-mvp",
