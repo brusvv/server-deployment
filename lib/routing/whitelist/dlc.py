@@ -1031,6 +1031,20 @@ def _tx_recover_locked(output: Path, sidecar: Path, journal: Path) -> None:
             ("artifact", output),
             ("sidecar", sidecar),
         )
+        recovery_origin = doc.get("recovery_origin_phase")
+        if phase == "RECOVERY_REQUIRED" and recovery_origin in {"COMMITTED", "ROLLED_BACK"}:
+            terminal_field = "after_sha256" if recovery_origin == "COMMITTED" else "before_sha256"
+            if all(
+                _tx_matches(target, doc[key][terminal_field])
+                for key, target in targets
+            ):
+                _tx_cleanup(journal, doc, output, sidecar)
+                return
+            raise WhitelistArtifactRecoveryRequired(
+                f"terminal Client Whitelist transaction remains drifted from its "
+                f"{recovery_origin} state; refusing automatic rollback: {journal}"
+            )
+
         if phase == "COMMITTED":
             if all(
                 _tx_matches(target, doc[key]["after_sha256"])
@@ -1042,6 +1056,7 @@ def _tx_recover_locked(output: Path, sidecar: Path, journal: Path) -> None:
                 "committed Client Whitelist artifact transaction no longer matches "
                 f"its published hashes; refusing to overwrite drifted files: {journal}"
             )
+            doc["recovery_origin_phase"] = phase
             doc["phase"] = "RECOVERY_REQUIRED"
             doc["recovery_error"] = reason
             _tx_journal_write(journal, doc)
