@@ -336,7 +336,7 @@ def make_self_fixture(base: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path, p
     state.mkdir()
     (state / "secret-state-fixture.txt").write_text("fixture\n", encoding="utf-8")
     (project / "config" / "services.env").write_text(
-        f"STATE_DIR={shlex.quote(str(state))}\n",
+        "STATE_DIR=/var/lib/server-deployment\n",
         encoding="utf-8",
     )
     rm_log = base / "rm.log"
@@ -385,6 +385,16 @@ def test_self_removal() -> None:
             test_root = project
 
         try:
+            # Custom state paths must fail closed before prompting or deletion.
+            custom_config = test_root / "config" / "services.env"
+            custom_config.write_text(f"STATE_DIR={shlex.quote(str(state))}\\n", encoding="utf-8")
+            rendered, code = run_self_case(test_root, shims, rm_log, state, "en", b"DELETE\\n")
+            assert code == 1, (code, rendered)
+            assert "non-canonical STATE_DIR" in rendered, rendered
+            assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
+            assert state.exists() and project.exists(), rendered
+            custom_config.write_text("STATE_DIR=/var/lib/server-deployment\\n", encoding="utf-8")
+
             for language in ("ru", "ru_RU", "en"):
                 for label, payload in (("enter", b"\n"), ("wrong-case", b"delete\n"), ("wrong-word", b"REMOVE\n")):
                     rm_log.unlink(missing_ok=True)
@@ -407,7 +417,7 @@ def test_self_removal() -> None:
                     assert len(calls) == 2, calls
                     assert calls[0] == f"-rf --one-file-system -- {CANONICAL_PROJECT}", calls
                     assert "/var/log/server-deployment" in calls[1], calls
-                    assert str(state) in calls[1], calls
+                    assert "/var/lib/server-deployment" in calls[1], calls
                     assert "/var/backups/server-deployment" not in "\n".join(calls), calls
                     assert "Backups in /var/backups/server-deployment were preserved" in rendered or "Резервные копии в /var/backups/server-deployment сохранены" in rendered, rendered
                     assert project.exists() and state.exists(), "rm shim must prevent real deletion"
