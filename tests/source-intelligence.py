@@ -143,7 +143,7 @@ else:
 ip_spec = make_spec()
 ip_payload = b"# fixture\n198.51.100.1\n198.51.100.1\nnot-an-ip\n2001:db8::1\n"
 try:
-    parse_source_content(ip_spec, b"198.51.100.1\\n", NOW, source_revision="bad\\x7frevision")
+    parse_source_content(ip_spec, b"198.51.100.1", NOW, source_revision="bad" + chr(127) + "revision")
 except SourceInventoryError:
     pass
 else:
