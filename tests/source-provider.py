@@ -1152,6 +1152,7 @@ with tempfile.TemporaryDirectory() as temp:
                     "preview_client_whitelist",
                     return_value={
                         "plan_sha256": "5" * 64,
+                        "total_templates": len(panel_whitelist_api.FORMATS),
                         "templates": [
                             {"format": fmt} for fmt in panel_whitelist_api.FORMATS
                         ],
