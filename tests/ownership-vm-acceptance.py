@@ -62,7 +62,6 @@ def _bootstrap_pinned_support_module(
     if command_argv[0] not in protected_commands:
         command_list = ", ".join(sorted(protected_commands))
         raise SystemExit(f"BLOCKED: unsupported command; choose one of: {command_list}")
-        raise SystemExit("BLOCKED: protected VM commands must execute the pinned source entrypoint directly, not imported or cached bytecode")
 
     pin_parser = argparse.ArgumentParser(add_help=False)
     pin_parser.add_argument("--harness-repo", type=Path, default=default_harness_repo)
