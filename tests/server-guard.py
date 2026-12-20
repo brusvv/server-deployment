@@ -373,6 +373,24 @@ multi_inbound_config["inbounds"] = [
         "sniffing": {"enabled": False, "destOverride": []},
     },
 ]
+# Include additional supported Xray sections so the structural equality
+# below verifies they are preserved too, not only the common listener fields.
+multi_inbound_config["dns"] = {
+    "servers": ["1.1.1.1", "8.8.8.8"],
+    "queryStrategy": "UseIP",
+}
+multi_inbound_config["policy"] = {
+    "levels": {"0": {"handshake": 4, "connIdle": 300}},
+    "system": {"statsInboundUplink": True, "statsInboundDownlink": True},
+}
+multi_inbound_config["observatory"] = {
+    "subjectSelector": ["VPS-A"],
+    "probeURL": "https://www.google.com/generate_204",
+    "probeInterval": "10m",
+}
+multi_inbound_config["stats"] = {}
+multi_inbound_config["api"] = {"tag": "api", "services": ["StatsService"]}
+
 expected_inbounds = copy.deepcopy(multi_inbound_config["inbounds"])
 multi_inbound_result = build_xray_guard_config(multi_inbound_config, source)
 assert multi_inbound_result["inbounds"] == expected_inbounds
