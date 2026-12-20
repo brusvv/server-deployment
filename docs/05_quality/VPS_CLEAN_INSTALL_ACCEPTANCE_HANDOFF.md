@@ -1,6 +1,6 @@
 # Clean VPS installation acceptance — handoff
 
-Date: 2026-12-14
+Historical operator-baseline date: 2026-12-14 (stale; not current pre-change evidence)
 Repository: `brusvv/server-deployment`
 Working branch: `feature/mtproxyl-haproxy-nginx-inspector`
 Operator checkout observed HEAD: `5d86e1f` (`docs: define HAProxy to Xray PROXY CI evidence boundary`)
@@ -78,6 +78,68 @@ The preflight result is not evidence of an installer code defect or a successful
 
 ## Current status
 
-**Next action: reconcile checkout path and collect the five distinct operator-owned hostnames; then prepare `config/domains.env` and rerun preflight.**
+The 2026-12-14 operator-provided baseline and incomplete domain-preflight record above are historical only. They are NOT a current clean-host attestation and must not be used as evidence that the VPS remains unchanged on 2026-12-21.
 
-Installation, MTProxyL runtime acceptance, HAProxy handover, PROXY Protocol end-to-end acceptance, WEB/Selfmask, ACME and public SNI cutover are all **NOT_RUN** on this clean VPS.
+No VPS installation or runtime acceptance has been performed by this continuation. Do not run a mutating installer step from the historical baseline alone. The five distinct operator-owned hostnames remain required before the install preflight can pass.
+
+
+## Consolidated readiness checkpoint — 2026-12-21 (current exact-head evidence)
+
+This checkpoint supersedes earlier workstream HEAD and CI tables in this document. It records GitHub repository, source-review and fixture/CI evidence only. It does NOT claim disposable-VM, VPS, live Panel API, live Node, firewall, or end-to-end client-traffic acceptance.
+
+### Exact workstream status
+
+| Workstream | PR / exact code HEAD | Exact-head CI and review evidence | Remaining acceptance |
+|---|---|---|---|
+| Integration / MTProxyL / HAProxy | #18 / b7d3584e67990411b2c114f34aef7af4e2d249f0 | Draft, open and unmerged. Push shell 50692650931 PASS; PR shell 50692656411 PASS; PR Remnawave migration fixtures 50692656415 PASS. Both Fast/static and Integration/filesystem passed on push and PR. | Disposable-VM RU/EN install/update/backup/restore/uninstall; native HAProxy and PROXY sender/receiver; Node heartbeat; actual client traffic; explicit public :443 cutover approval. |
+| Ownership lifecycle + VM Runner | #35 / d6aaa9e5a54b754d30d537cda5c9c8f33e966c98 | Push shell 50689324449 PASS; PR shell 50689329307 PASS; 11 review threads, 0 unresolved. | VM-01…VM-08 remain NOT_RUN. Runner pin: 4b8a33a2436a1d46d0f5b7beac7958ba3fa333c8 / tree 5f3f461eba96efd541d35b921a10354190103a12. Separate user authorization and verified disposable Ubuntu 24.04 VM are still required. |
+| Client Whitelist | #36 / 708154cdb12e7249480d4ebd2105948ea337dc65 | Push/PR shell 50687699586 / 50687704853 PASS; push/PR candidate tests 50687699572 / 50687704832 PASS; 0 unresolved threads. | Cross-workstream transaction/recovery acceptance with Ownership; no live Panel operation claimed. |
+| Ownership + Client Whitelist candidate | #39 / 36274d560d04f95c98cd6dc6e85aff9207d6f21e | Push/PR shell 50690462348 / 50690575293 PASS; push/PR candidate tests 50690462323 / 50690575315 PASS; 1 thread, 0 unresolved. | Remains an unmerged candidate on its separate candidate base; it does not replace the Integration branch. |
+| Backup / Restore | #32 / d93e8e2fae4c5bc8136ed8130afa7d5c8d19c4f0 | Push/PR shell 50688628578 / 50688632955 PASS; 0 unresolved threads. | Continue hostile-filesystem, transaction/recovery and rollback acceptance. Production Restore Apply remains hard-disabled and unexposed. |
+| Source Intelligence | #40 / 3189e9c725e639284c1a50fc22fb17868749ec40 | Push/PR Source Intelligence 50691242377 / 50691246323 PASS; push/PR shell 50691242383 / 50691246335 PASS; 0 review threads. | Isolated, offline, read-only quality layer only. No feed fetching, scheduling, persistence, policy activation, or Whitelist/Server Guard integration. |
+| Self-uninstall deletion boundary | #41 / 3b44648b8abfbe08d9ddc8d23308b4ca7f8c42cc | Push/PR shell 50691203886 / 50691207885 PASS; both Fast/static and Integration/filesystem; 0 review threads. | Source/test P0 boundary CI-validated. Destructive disposable-VM uninstall acceptance remains NOT_RUN. |
+
+### Source-level gates now closed
+
+- **Uninstall P0 (#41):** automatic state deletion is restricted to canonical /var/lib/server-deployment; custom paths fail closed. Symlinked path components and mount-point targets are rejected before confirmation. PTY fixtures exercise canonical deletion through an intercepted rm, custom-path refusal, mount-point refusal and confirmation behavior. This is not live uninstall acceptance.
+- **Ownership Runner P1 (#35):** both prior P1 review findings are resolved. Protected entrypoints require the separately installed root-owned launcher, pinned harness identity and exact entrypoint/support bytes before execution. The source-under-test importer rejects bytecode/preloaded-module substitution and compiles source bytes matching pinned Git objects. Adversarial fixtures and exact-head CI pass. This does not prove systemd PID 1 behavior.
+- **Client Whitelist recovery P1 (#39):** recovery recognizes only the exact original pre-sync checkpoint or a candidate-bound durable post-sync ACTIVE checkpoint with the immutable original disable baseline. Post-sync recovery performs read-only Panel read-back and does not repeat the mutating lifecycle transaction. The review thread is resolved and candidate CI is green.
+- **Integration guard contracts (#18):** Server Guard fixture covers public :443, loopback :1443 and a third non-default inbound, and compares the entire rendered Config Profile after normalizing only routing.rules. DNS, policy, observatory, stats, API, inbounds and outbounds are included in the preservation fixture. nftables fixture checks no INPUT chain/hook and no IPv6 rule/hook. Installer profile contracts distinguish optional-stage status 10 (SKIPPED) and 11 (WARNING); either prevents a fully-deployed success message. All tests are offline/mock/source fixtures and do not mutate a live Config Profile, kernel firewall or service.
+- **HAProxy HTTP redirect lifecycle (#18):** the candidate helper now removes only known managed HTTP/ACME rules when redirect is disabled, preserves unknown operator redirect rules, and removes the ACME backend only when its sole server directive exactly matches the expected host and port. Offline fixtures cover disable/re-enable idempotency, operator-rule preservation, and foreign/custom backend preservation. This does not apply or reload an active HAProxy configuration.
+- **Source Intelligence parser (#40):** bounded input is parsed by streaming line iteration rather than materializing a splitlines() list; CR-only line endings are covered. The layer accepts supplied bytes only and remains disconnected from policy activation.
+- **Backup / Restore (#32):** Backup create/list/validation is covered by CI. Restore Apply stays disabled. The production action registry exposes backup create/list only; direct Restore invocation fails closed before destination mutation. The staged Restore executor remains unaccepted.
+
+### What remains before runtime testing
+
+1. Review exact source and harness pins, current PR refs and the prepared runbooks.
+2. Execute Ownership VM-01…VM-08 only in a verified disposable Ubuntu 24.04 VM, through the trusted launcher, after a separate explicit authorization. Preserve digest-bound evidence and review every PASS / FAIL / BLOCKED / NOT_RUN.
+3. Complete the applicable disposable-VM installer and MTProxyL/HAProxy/PROXY matrix, including rollback, before any VPS test. Restore remains disabled unless its independent ADR and hard-reset acceptance gates are separately satisfied.
+4. Only after disposable-VM evidence is reviewed, prepare the VPS acceptance window using a fresh read-only host inventory, verified provider snapshot/backup, explicit scope, operator-confirmed rollback path and final go/no-go.
+5. The VPS test has NOT_RUN. No VPS or VM operation was performed by this checkpoint.
+
+No PR was merged. No production systemd lifecycle, Docker, firewall, Remnawave Config Profile/Host, subscription, or public listener was changed. Keep XRAY_SEND_PROXY=0; keep the current public :443 listener and Remnawave Hosts unchanged. CI PASS is not runtime proof or authorization for production changes.
+
+## VPS readiness gate — refreshed 2026-12-21
+
+This is a future acceptance gate, not permission to change the VPS.
+
+### Mandatory order
+
+1. Complete and review the required disposable Ubuntu 24.04 VM acceptance first, including Ownership VM-01…VM-08 via the trusted launcher and the relevant installer/MTProxyL/HAProxy/PROXY runtime scenarios. Keep each result PASS / FAIL / BLOCKED / NOT_RUN; do not infer a PASS from CI.
+2. Immediately before a VPS window, capture a new read-only inventory. Record provider instance identity, hostname, distribution/kernel, current checkout absolute path, branch/commit/working-tree state, installed units and container state, process identities, listening sockets, relevant configuration paths and hashes, firewall read-only state, Panel/Node reachability and existing public :443 ownership. Do not assume the VPS remains clean based on the 14 December report.
+3. Reconcile the actual repository root using read-only Git inspection; the older report contained a /root/server-deployment versus /opt/server-deployment path mismatch. Confirm the exact approved branch/commit and clean worktree before path-dependent commands.
+4. Confirm the five distinct operator-owned hostnames in config/domains.env: PANEL_DOMAIN, SUBSCRIPTION_DOMAIN, SELFSTEAL_DOMAIN, SELFMASK_DOMAIN, WEB_DOMAIN. Confirm whether HTTP redirect remains disabled or has an explicit allowlist. Do not fabricate placeholder production domains.
+5. Obtain a fresh provider snapshot or equivalent verified backup. Record snapshot ID/time and prove the provider rollback/recovery path is available. If this cannot be verified, stop before mutation.
+6. Prepare a step-by-step change list naming every file, service, container, API object, listener and firewall surface that could change. Include preconditions, post-change read-back, failure criteria and exact rollback commands. Obtain an explicit maintenance window and final operator go/no-go before any mutating action.
+7. Keep this initial VPS acceptance separate from final public ingress cutover. Do not enable WEB, alter public :80/:443 routing, apply Server Guard/nftables protection, change Panel Hosts, or enable PROXY sending during the clean-install stage unless each separate gate is passed and separately approved.
+
+### Hard safety invariants
+
+- Keep XRAY_SEND_PROXY=0 throughout the initial VPS acceptance.
+- Keep the existing public :443 listener and Remnawave Hosts unchanged until a separately reviewed cutover gate.
+- Do not stop/restart unrelated services or run uninstall/purge/recursive cleanup during this acceptance.
+- No live Config Profile/Host mutation, firewall update or public port rebind is part of read-only preflight.
+- A failed preflight means STOP and reconcile configuration; it is not permission to improvise changes.
+- If the live host inventory differs from the disposable-VM rehearsal assumptions, stop and update the plan before proceeding.
+
+**Status at refresh:** VPS mutation NOT_RUN; current live host baseline NOT_REVALIDATED; fresh provider snapshot NOT_VERIFIED; maintenance window NOT_SCHEDULED; no VPS go/no-go has been given.
