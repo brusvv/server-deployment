@@ -107,6 +107,18 @@ def load_test_expansion(path: Path, root: Path):
     return result
 
 
+def write_test_expansion(path: Path, expanded: ExpandedClientList, root: Path) -> str:
+    """Publish using the same private source fixtures and manifest as build_artifact."""
+    overrides_path, _ = source_fixture_paths(root)
+    expected_manifest = load_test_manifest(root)
+    return write_expansion(
+        path,
+        expanded,
+        overrides_path=overrides_path,
+        expected_manifest=expected_manifest,
+    )
+
+
 def assert_fixture_provenance(root: Path, callback):
     """Fail closed unless manifest and provenance use this test's exact fixtures."""
     overrides_path, provider_config_path = source_fixture_paths(root)
@@ -1115,7 +1127,7 @@ with tempfile.TemporaryDirectory() as temp:
         return original_replace(src, dst)
     dlc_module.os.replace = fail_second_publication
     try:
-        raises(dlc_module.DLCExpansionError, write_expansion, artifact_path, replacement)
+        raises(dlc_module.DLCExpansionError, write_test_expansion, artifact_path, replacement, root)
     finally:
         dlc_module.os.replace = original_replace
     assert failed["done"]
@@ -1152,7 +1164,7 @@ with tempfile.TemporaryDirectory() as temp:
     dlc_module.os.replace = fail_publication_and_restore
     dlc_module._tx_restore = fail_restore
     try:
-        raises(dlc_module.WhitelistArtifactRecoveryRequired, write_expansion, artifact_path, replacement)
+        raises(dlc_module.WhitelistArtifactRecoveryRequired, write_test_expansion, artifact_path, replacement, root)
     finally:
         dlc_module.os.replace = original_replace
         dlc_module._tx_restore = original_restore
@@ -1171,8 +1183,8 @@ with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     artifact_path = build_artifact(root)
     expanded = load_test_expansion(artifact_path, root)
-    digest1 = write_expansion(artifact_path, expanded)
-    digest2 = write_expansion(artifact_path, expanded)
+    digest1 = write_test_expansion(artifact_path, expanded, root)
+    digest2 = write_test_expansion(artifact_path, expanded, root)
     assert digest1 == digest2
     assert load_test_expansion(artifact_path, root)
 
