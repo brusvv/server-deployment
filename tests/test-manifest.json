@@ -975,6 +975,20 @@
       "notes": "Bounded subprocess fixture exercises sealed source-bundle recovery, rejects active payload drift before Panel retry and after Panel sync, and proves public scheduled/approve/rollback recovery paths can reacquire the shared resource flock set without nested-flock deadlock. No live Panel, systemd or network calls."
     },
     {
+      "id": "client-whitelist-artifact-transaction",
+      "path": "tests/client-whitelist-transaction.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3",
+        "PyYAML",
+        "symlink_support"
+      ],
+      "notes": "Exercises the complete Client Whitelist candidate publish/Panel lifecycle transaction and artifact-pair recovery journal. Covers post-COMMITTED and post-ROLLED_BACK drift without clobbering operator edits, terminal-origin preservation and idempotent cleanup, PREPARED/APPLYING partial publication rollback, optimistic concurrency and ambiguous Panel recovery. Panel collaborators are mocked; no live Panel, systemd or firewall mutations."
+    },
+    {
       "id": "routing-source-provider",
       "path": "tests/source-provider.py",
       "area": "routing",
