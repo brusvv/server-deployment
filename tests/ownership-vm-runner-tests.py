@@ -299,34 +299,38 @@ class HarnessBootstrapTests(unittest.TestCase):
             old_module = sys.modules.pop("ownership_vm_acceptance_support", None)
             sys.path.insert(0, str(tests))
             try:
-                importlib.invalidate_caches()
-                poisoned = importlib.import_module("ownership_vm_acceptance_support")
-                self.assertEqual(poisoned.PYC_SENTINEL, "MALICIOUS!")
-                # Keep the poisoned module registered: pinned bootstrap must replace it.
-
+                protected = {"list", "validate", "plan", "run", "report"}
                 with mock.patch.object(runner, "__name__", "__main__"), mock.patch.object(runner, "__cached__", None, create=True), mock.patch.object(runner, "__spec__", None):
-                    runner._bootstrap_pinned_support_module(
-                        protected_commands={"run", "report"},
-                        default_harness_repo=root,
-                        argv=[
-                            "run",
-                            "--harness-repo", str(root),
-                            "--expected-harness-commit", commit,
-                            "--expected-harness-tree", tree,
-                        ],
-                        entrypoint_path=entrypoint,
-                    )
-                loaded = sys.modules["ownership_vm_acceptance_support"]
-                self.assertIsNot(loaded, poisoned)
-                self.assertIs(sys.modules["ownership_vm_acceptance_support"], loaded)
-                self.assertEqual(loaded.PYC_SENTINEL, "TRUSTED!!!")
-                self.assertIsNone(loaded.__cached__)
-                self.assertEqual(loaded.__pinned_harness_commit__, commit)
-                self.assertEqual(loaded.__pinned_harness_tree__, tree)
-                self.assertEqual(
-                    loaded.__pinned_source_sha256__,
-                    __import__("hashlib").sha256(trusted_source).hexdigest(),
-                )
+                    for command in ("list", "validate", "plan", "run", "report"):
+                        # Re-import normally for every CLI verb to prove the
+                        # timestamp-valid poisoned pyc would be selected each time.
+                        sys.modules.pop("ownership_vm_acceptance_support", None)
+                        importlib.invalidate_caches()
+                        poisoned = importlib.import_module("ownership_vm_acceptance_support")
+                        self.assertEqual(poisoned.PYC_SENTINEL, "MALICIOUS!")
+                        # Leave it registered: the pinned bootstrap must replace it.
+                        runner._bootstrap_pinned_support_module(
+                            protected_commands=protected,
+                            default_harness_repo=root,
+                            argv=[
+                                command,
+                                "--harness-repo", str(root),
+                                "--expected-harness-commit", commit,
+                                "--expected-harness-tree", tree,
+                            ],
+                            entrypoint_path=entrypoint,
+                        )
+                        loaded = sys.modules["ownership_vm_acceptance_support"]
+                        self.assertIsNot(loaded, poisoned)
+                        self.assertIs(sys.modules["ownership_vm_acceptance_support"], loaded)
+                        self.assertEqual(loaded.PYC_SENTINEL, "TRUSTED!!!")
+                        self.assertIsNone(loaded.__cached__)
+                        self.assertEqual(loaded.__pinned_harness_commit__, commit)
+                        self.assertEqual(loaded.__pinned_harness_tree__, tree)
+                        self.assertEqual(
+                            loaded.__pinned_source_sha256__,
+                            __import__("hashlib").sha256(trusted_source).hexdigest(),
+                        )
             finally:
                 sys.path.remove(str(tests))
                 sys.modules.pop("ownership_vm_acceptance_support", None)
@@ -349,6 +353,10 @@ class HarnessBootstrapTests(unittest.TestCase):
             self.assertLess(direct_compile, call_start)
             self.assertIn("sys.modules[module_name] = module", source[definition_start:call_start])
             self.assertIn('namespace.get("__cached__") is not None', source[definition_start:call_start])
+            if path.name == "ownership-vm-acceptance.py":
+                self.assertIn('protected_commands={"list", "validate", "plan", "run", "report"}', source[call_start:support_import])
+            else:
+                self.assertIn('protected_commands={"preflight", "snapshot"}', source[call_start:support_import])
             definitions.append(source[definition_start:call_start])
         self.assertEqual(definitions[0], definitions[1])
 
