@@ -165,3 +165,18 @@ No isolated disposable VM with a dedicated throwaway virtual disk and controllab
 - No PR merge or base change was performed.
 
 **Decision: code-level hardening and fixture CI are not equivalent to acceptance. Restore is NOT ACCEPTED.** Remaining blockers: same-UID/root/privileged name-exchange races (no expected-inode CAS), no independent authenticated journal witness so torn-tail Recovery remains blocked, no accepted filesystem/mount-type support contract backed by power-loss evidence, and unrun disposable-VM adversarial/hard-reset acceptance. The process now refuses root and non-zero Linux capabilities, but exclusive same-UID service identity remains an external deployment requirement. Keep Restore disabled until every mandatory safety and VM gate passes.
+
+## 11. Safety blockers ADR — 2026-12-20
+
+A focused architecture decision record has been added:
+
+- `docs/07_repository_audit/BACKUP_RESTORE_SAFETY_BLOCKERS_ADR.md`
+- The ADR is **PROPOSED**; no implementation option has been selected.
+- It is grounded in the exact publication/executor/journal/repair artifacts listed in its evidence table.
+- It explicitly distinguishes atomic `RENAME_EXCHANGE` plus post-read-back classification from expected-inode CAS.
+- It rejects a local-only hash chain as an independent authentication anchor for torn-journal repair.
+- It records the operational requirement for a genuinely exclusive Restore UID and the current application's inability to prove that exclusivity.
+- It retains ext4/XFS/Btrfs only as candidate VM test filesystems, not supported filesystems.
+- It enumerates the guest hard-reset and adversarial namespace evidence required before any later acceptance decision.
+
+**Decision:** no code behavior changed. Restore remains **DISABLED / NOT ACCEPTED**; torn-journal truncation and Recovery remain fail-closed; no CLI/menu/action registry route was added. The ADR does not authorize VM or production execution.
