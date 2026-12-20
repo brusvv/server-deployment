@@ -260,7 +260,7 @@ def remove_managed_acme_backend(lines: list[str]) -> bool:
     body = lines[start + 1:end]
     if len(body) != 1:
         return False
-    if not re.fullmatch(r"\s*server\s+acme\s+[^\s:]+:\d+\s*(?:\r?\n)?", body[0]):
+    if not re.fullmatch(r"\s*server\s+acme\s+\S+:\d+\s*(?:\r?\n)?", body[0]):
         return False
 
     del lines[start:end]
