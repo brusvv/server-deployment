@@ -108,24 +108,24 @@ def make_shims(directory: pathlib.Path, log: pathlib.Path) -> None:
         """#!/bin/sh
 case "$1" in
   list-unit-files)
-    printf '%s\\n' 'mtproxyl-haproxy.service enabled'
+    printf '%s\n' 'mtproxyl-haproxy.service enabled'
     ;;
   disable)
-    printf 'systemctl %s\\n' "$*" >> "$TEST_COMMAND_LOG"
+    printf 'systemctl %s\n' "$*" >> "$TEST_COMMAND_LOG"
     exit "${TEST_SYSTEMCTL_DISABLE_EXIT:-0}"
     ;;
   is-active)
-    printf 'systemctl %s\\n' "$*" >> "$TEST_COMMAND_LOG"
+    printf 'systemctl %s\n' "$*" >> "$TEST_COMMAND_LOG"
     exit "${TEST_SYSTEMCTL_ACTIVE_EXIT:-1}"
     ;;
   show)
-    printf '\\n'
+    printf '\n'
     ;;
   daemon-reload)
-    printf 'systemctl daemon-reload\\n' >> "$TEST_COMMAND_LOG"
+    printf 'systemctl daemon-reload\n' >> "$TEST_COMMAND_LOG"
     ;;
   *)
-    printf 'unexpected systemctl call: %s\\n' "$*" >> "$TEST_COMMAND_LOG"
+    printf 'unexpected systemctl call: %s\n' "$*" >> "$TEST_COMMAND_LOG"
     exit 64
     ;;
 esac
@@ -138,17 +138,17 @@ if [ "$1" = compose ] && [ "$2" = version ]; then
   exit 0
 fi
 if [ "$1" = compose ] && [ "$2" = down ]; then
-  printf 'docker %s\\n' "$*" >> "$TEST_COMMAND_LOG"
+  printf 'docker %s\n' "$*" >> "$TEST_COMMAND_LOG"
   exit "${TEST_DOCKER_DOWN_EXIT:-0}"
 fi
-printf 'unexpected docker call: %s\\n' "$*" >> "$TEST_COMMAND_LOG"
+printf 'unexpected docker call: %s\n' "$*" >> "$TEST_COMMAND_LOG"
 exit 64
 """,
     )
     write_executable(
         directory / "rm",
         """#!/bin/sh
-printf '%s\\n' "$*" >> "$TEST_RM_LOG"
+printf '%s\n' "$*" >> "$TEST_RM_LOG"
 if [ "$TEST_RM_DELETE" = "1" ]; then
   after_separator=0
   for path in "$@"; do
@@ -159,7 +159,7 @@ if [ "$TEST_RM_DELETE" = "1" ]; then
     if [ "$after_separator" = "1" ]; then
       case "$path" in
         "$TEST_SAFE_ROOT"/*) ;;
-        *) printf 'refusing non-fixture rm target: %s\\n' "$path" >&2; exit 64 ;;
+        *) printf 'refusing non-fixture rm target: %s\n' "$path" >&2; exit 64 ;;
       esac
     fi
   done
@@ -345,7 +345,7 @@ def make_self_fixture(base: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path, p
     write_executable(
         shims / "rm",
         """#!/bin/sh
-printf '%s\\n' "$*" >> "$TEST_RM_LOG"
+printf '%s\n' "$*" >> "$TEST_RM_LOG"
 exit 0
 """,
     )
@@ -387,13 +387,13 @@ def test_self_removal() -> None:
         try:
             # Custom state paths must fail closed before prompting or deletion.
             custom_config = test_root / "config" / "services.env"
-            custom_config.write_text(f"STATE_DIR={shlex.quote(str(state))}\\n", encoding="utf-8")
-            rendered, code = run_self_case(test_root, shims, rm_log, state, "en", b"DELETE\\n")
+            custom_config.write_text(f"STATE_DIR={shlex.quote(str(state))}\n", encoding="utf-8")
+            rendered, code = run_self_case(test_root, shims, rm_log, state, "en", b"DELETE\n")
             assert code == 1, (code, rendered)
             assert "non-canonical STATE_DIR" in rendered, rendered
             assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
             assert state.exists() and project.exists(), rendered
-            custom_config.write_text("STATE_DIR=/var/lib/server-deployment\\n", encoding="utf-8")
+            custom_config.write_text("STATE_DIR=/var/lib/server-deployment\n", encoding="utf-8")
 
             for language in ("ru", "ru_RU", "en"):
                 for label, payload in (("enter", b"\n"), ("wrong-case", b"delete\n"), ("wrong-word", b"REMOVE\n")):
