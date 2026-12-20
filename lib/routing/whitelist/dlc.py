@@ -1117,6 +1117,11 @@ def _tx_recover_locked(output: Path, sidecar: Path, journal: Path) -> None:
     except Exception as exc:
         try:
             if "doc" in locals() and isinstance(doc, dict):
+                if (
+                    doc.get("recovery_origin_phase") is None
+                    and doc.get("phase") in {"COMMITTED", "ROLLED_BACK"}
+                ):
+                    doc["recovery_origin_phase"] = doc["phase"]
                 doc["phase"] = "RECOVERY_REQUIRED"
                 doc["recovery_error"] = str(exc)
                 _tx_journal_write(journal, doc)
