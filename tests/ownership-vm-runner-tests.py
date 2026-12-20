@@ -369,9 +369,7 @@ class HarnessBootstrapTests(unittest.TestCase):
             (["unknown"], "unsupported command"),
         ):
             with self.subTest(argv=argv):
-                with mock.patch.object(runner, "__name__", "__main__"), \\
-                     mock.patch.object(runner, "__cached__", None, create=True), \\
-                     mock.patch.object(runner, "__spec__", None):
+                with mock.patch.object(runner, "__name__", "__main__"), mock.patch.object(runner, "__cached__", None, create=True), mock.patch.object(runner, "__spec__", None):
                     with self.assertRaisesRegex(SystemExit, message):
                         runner._bootstrap_pinned_support_module(
                             protected_commands=protected,
@@ -383,10 +381,7 @@ class HarnessBootstrapTests(unittest.TestCase):
     def test_04_top_level_help_does_not_import_support(self):
         protected = {"list", "validate", "plan", "run", "report"}
         original = sys.modules.get("ownership_vm_acceptance_support")
-        with mock.patch.object(runner, "__name__", "__main__"), \\
-             mock.patch.object(runner, "__cached__", None, create=True), \\
-             mock.patch.object(runner, "__spec__", None), \\
-             mock.patch("builtins.print") as printer:
+        with mock.patch.object(runner, "__name__", "__main__"), mock.patch.object(runner, "__cached__", None, create=True), mock.patch.object(runner, "__spec__", None), mock.patch("builtins.print") as printer:
             with self.assertRaises(SystemExit) as caught:
                 runner._bootstrap_pinned_support_module(
                     protected_commands=protected,
