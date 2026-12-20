@@ -163,7 +163,7 @@ assert "not-an-ip" not in repr(inventory.issues)
 # list of every line in memory.
 cr_inventory = parse_source_content(
     ip_spec,
-    b"198.51.100.10\\r198.51.100.11\\r# CR-only comment\\r",
+    b"198.51.100.10\r198.51.100.11\r# CR-only comment\r",
     NOW,
 )
 assert cr_inventory.records_seen == 2
