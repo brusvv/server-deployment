@@ -53,7 +53,7 @@ Keep three identities distinct in all records:
   `f7cc3d372c7d6a198b5e49d73a78d48f81667561`. This commit contains the runner,
   support, collector and adversarial tests. Its runner documentation is
   historical; the current source/harness pins and execution instructions are
-  maintained in the branch's current runbook and runner guide. It is 53 commits after the source-under-test commit (53 ahead / 0 behind);
+  maintained in the branch's current runbook and runner guide. It is 66 commits after the source-under-test commit (66 ahead / 0 behind);
   the compare shows that the delta changes only the runner entrypoints, support
   module, runner regression tests, test manifest and Ownership acceptance/audit
   documents. No Ownership lifecycle implementation file changes after the
@@ -333,6 +333,14 @@ Before preflight/snapshot, live run or report, the runner compares both
 executed files byte-for-byte with `git show <pinned-commit>:<path>` from the
 pinned checkout. A copied entrypoint, external `PYTHONPATH` support module,
 or content mismatch is rejected before evidence creation or live side effects.
+
+For protected commands, the entrypoint bootstrap runs before the support module
+is imported. It replaces any preloaded `sys.modules` entry and executes the
+support module with `compile()` over the verified pinned source bytes; it does
+not call the timestamp/hash-based `.pyc` loader. A regression fixture creates a
+timestamp-valid poisoned `tests/__pycache__` entry, proves the normal import
+loader executes it, and then proves the pinned bootstrap replaces that loaded
+module with the exact source compiled from the reviewed harness commit.
 
 Run the collector from the harness checkout, but pass the immutable
 acceptance checkout explicitly:
