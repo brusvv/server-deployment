@@ -919,10 +919,15 @@ def validate_executed_harness_tools(
         if tracked.returncode != 0:
             raise AcceptanceError(f"executed harness tool is not present in the pinned commit: {relative}")
         try:
-            actual = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeError) as exc:
+            actual, _metadata = safe_read_file(
+                path,
+                max_bytes=2 * 1024 * 1024,
+                owner_uid=os.geteuid(),
+                allow_hardlinks=False,
+            )
+        except (OSError, UnicodeError, AcceptanceError) as exc:
             raise AcceptanceError(f"cannot safely read executed harness tool: {relative}") from exc
-        if actual != tracked.stdout:
+        if actual != tracked.stdout.encode("utf-8"):
             raise AcceptanceError(f"executed harness tool bytes differ from the pinned commit: {relative}")
 
     return {
