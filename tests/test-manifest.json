@@ -741,7 +741,7 @@
         "python3",
         "symlink_support"
       ],
-      "notes": "Adversarial tests for baseline identity, fake PID1/container/systemd gates, cgroup resource boundaries, symlink/evidence integrity, no-overwrite publication, digest interruption, secret sanitization, command failures/timeouts, verifier completeness, recovery barriers, explicit live-run opt-in and binding of the executing preflight/runner entrypoint plus imported support module to the exact pinned harness commit/tree. Copied entrypoints, external support modules and byte-drift from git show are rejected. No real systemctl or VM acceptance operations."
+      "notes": "Adversarial tests for baseline identity, fake PID1/container/systemd gates, cgroup resource boundaries, symlink/evidence integrity, no-overwrite publication, digest interruption, secret sanitization, command failures/timeouts, verifier completeness, recovery barriers, explicit live-run opt-in and binding of the executing preflight/runner entrypoint plus imported support module to the exact pinned harness commit/tree. Copied entrypoints, external support modules and byte-drift from git show are rejected. A timestamp-valid poisoned __pycache__ .pyc fixture proves the normal import loader executes untrusted bytecode, while the pinned bootstrap replaces any preloaded module and compiles only the verified support source bytes. No real systemctl or VM acceptance operations."
     },
     {
       "id": "port-discovery",
