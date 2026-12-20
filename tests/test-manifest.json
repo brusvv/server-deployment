@@ -972,7 +972,7 @@
         "PyYAML",
         "root_for_flock_acceptance"
       ],
-      "notes": "Bounded subprocess fixture exercises sealed source-bundle recovery, rejects active payload and immutable lifecycle-baseline drift, recovers a crash after a durable post-sync ACTIVE checkpoint without repeating Panel mutation after read-only template verification, and proves public scheduled/approve/rollback recovery paths can reacquire the shared resource flock set without nested-flock deadlock. Panel and systemd collaborators are fixtures; no live Panel, systemd or network calls."
+      "notes": "Bounded subprocess fixture exercises sealed source-bundle recovery, rejects active payload and immutable lifecycle-baseline drift, recovers a crash after a durable post-sync ACTIVE checkpoint without repeating Panel mutation after read-only template verification, preserves PANEL_RECOVERY_REQUIRED when live template read-back conflicts, and proves public scheduled/approve/rollback recovery paths can reacquire the shared resource flock set without nested-flock deadlock. Panel and systemd collaborators are fixtures; no live Panel, systemd or network calls."
     },
     {
       "id": "client-whitelist-artifact-transaction",
