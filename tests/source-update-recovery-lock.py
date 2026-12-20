@@ -128,7 +128,7 @@ def persist_lifecycle_state(document):
     unsigned = {key: value for key, value in document.items() if key != "state_sha256"}
     saved = {**unsigned, "state_sha256": whitelist_api._sha256(unsigned)}
     lifecycle_path.write_text(
-        json.dumps(saved, ensure_ascii=True, sort_keys=True, separators=(",", ":")) + "\\n",
+        json.dumps(saved, ensure_ascii=True, sort_keys=True, separators=(",", ":")) + "\n",
         encoding="utf-8",
     )
     os.chmod(lifecycle_path, 0o600)
@@ -313,6 +313,7 @@ assert read_index(drift_backup)["phase"] == "PANEL_RECOVERY_REQUIRED"
 # Restore the payload, then retry the exact sealed journal successfully.
 updater.IPV6_ZONE.write_bytes(payloads["ru6.zone"])
 updater.synchronize_active_client_templates = fake_panel_sync
+reset_lifecycle_state()
 with updater.state_lock():
     repaired = updater.recover_incomplete_promotions()
 assert read_index(drift_backup)["phase"] == "COMMITTED"
@@ -397,6 +398,9 @@ else:
     raise AssertionError("scheduled updater bypassed failed Ownership ACTIVE verification")
 assert read_index(blocked_backup)["phase"] == "LOCAL_COMMITTED_PANEL_PENDING"
 assert panel_attempts == []
+# Remove the still-pending fixture journal after proving the gate blocked it;
+# its recovery is exercised separately below with ACTIVE ownership.
+shutil.rmtree(blocked_backup)
 
 # With verified ACTIVE ownership, scheduled recovery may proceed; pending
 # candidate state then stops before downloading or preparing another update.
@@ -409,6 +413,7 @@ assert scheduled["mode"] == "REVIEW_ALREADY_PENDING", scheduled
 assert ownership_gate == [True]
 assert read_index(blocked_backup)["phase"] == "COMMITTED"
 assert read_index(scheduled_backup)["phase"] == "COMMITTED"
+shutil.rmtree(updater.PENDING)
 
 class TTYProxy:
     def __init__(self, stream):
