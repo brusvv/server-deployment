@@ -137,13 +137,41 @@ python3 -m py_compile \
   tests/ownership_vm_acceptance_support.py \
   tests/ownership-vm-preflight.py \
   tests/ownership-vm-acceptance.py \
+  tests/ownership-vm-launcher.py \
   tests/ownership-vm-runner-tests.py
 # Runner-only safety tests use fake command adapters and temporary filesystem fixtures.
 # They must not execute live systemd or disposable-VM acceptance.
 python3 tests/ownership-vm-runner-tests.py
-python3 tests/ownership-vm-acceptance.py list >/dev/null
-python3 tests/ownership-vm-acceptance.py validate --source-repo "$ROOT"
-python3 tests/ownership-vm-acceptance.py plan --case VM-01 >/dev/null
+# The launcher validates the clean checkout and exact pinned source bytes before
+# the entrypoint executes. Use isolated Python and a root-owned launcher copy.
+HARNESS_COMMIT="$(git rev-parse --verify HEAD)"
+HARNESS_TREE="$(git rev-parse --verify 'HEAD^{tree}')"
+ORIGINAL_ORIGIN_URLS=()
+if git config --local --get-all remote.origin.url >/dev/null 2>&1; then
+  while IFS= read -r original_url; do
+    ORIGINAL_ORIGIN_URLS+=("$original_url")
+  done < <(git config --local --get-all remote.origin.url)
+fi
+restore_origin_urls() {
+  git config --local --unset-all remote.origin.url >/dev/null 2>&1 || true
+  local original_url
+  for original_url in "\${ORIGINAL_ORIGIN_URLS[@]}"; do
+    git config --local --add remote.origin.url "$original_url"
+  done
+}
+trap restore_origin_urls EXIT
+git config --local --unset-all remote.origin.url >/dev/null 2>&1 || true
+git config --local --add remote.origin.url https://github.com/brusvv/server-deployment.git
+LAUNCHER=/usr/local/libexec/server-deployment/ownership-vm-launcher.py
+sudo install -D -o root -g root -m 0755 "$ROOT/tests/ownership-vm-launcher.py" "$LAUNCHER"
+HARNESS_LAUNCHER_ARGS=(
+  --harness-repo "$ROOT"
+  --expected-harness-commit "$HARNESS_COMMIT"
+  --expected-harness-tree "$HARNESS_TREE"
+)
+/usr/bin/python3 -I -S -B "$LAUNCHER" --entrypoint ownership-vm-acceptance.py "\${HARNESS_LAUNCHER_ARGS[@]}" -- list >/dev/null
+/usr/bin/python3 -I -S -B "$LAUNCHER" --entrypoint ownership-vm-acceptance.py "\${HARNESS_LAUNCHER_ARGS[@]}" -- validate --source-repo "$ROOT"
+/usr/bin/python3 -I -S -B "$LAUNCHER" --entrypoint ownership-vm-acceptance.py "\${HARNESS_LAUNCHER_ARGS[@]}" -- plan --case VM-01 >/dev/null
 bash tests/port-discovery.sh
 bash tests/ports-validation.sh
 bash tests/domain-validation.sh

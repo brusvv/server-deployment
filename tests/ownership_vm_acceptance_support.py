@@ -21,11 +21,10 @@ from typing import Any, Callable, Iterable
 from urllib.parse import urlparse
 
 EXPECTED_REPOSITORY = "brusvv/server-deployment"
-EXPECTED_ACCEPTANCE_COMMIT = "992a9514e4a8bf771670d9f1e06cb8b8891bcc19"
-EXPECTED_ACCEPTANCE_TREE = "e3ab4e63a759bf0f20603b39c2224752c70f7013"
+EXPECTED_ACCEPTANCE_COMMIT = "a6b79e813a57595d2e225ec280e017d64d1857eb"
+EXPECTED_ACCEPTANCE_TREE = "568e78f6d6b80ff4344c13cfde685b400fadaf5e"
 EXPECTED_ACCEPTANCE_PARENTS = (
-    "e1c76d3971e952237676d6980b893cc24f9267d9",
-    "0ab33db0ecfb5f1e93c5fa43580cdeb688760b36",
+    "b86ba9b2267c0a0a55dfda28c8a198330bc04a89",
 )
 EXPECTED_MARKER = "DISPOSABLE OWNERSHIP ACCEPTANCE VM — DO NOT USE ON PRODUCTION"
 MARKER_PATH = Path("/etc/server-deployment-ownership-disposable-vm")
@@ -859,10 +858,91 @@ def validate_acceptance_checkout(repo: Path) -> dict[str, Any]:
     return identity
 
 
-def validate_harness_checkout(repo: Path) -> dict[str, Any]:
+def validate_harness_checkout(
+    repo: Path, *, expected_commit: str, expected_tree: str,
+) -> dict[str, Any]:
+    """Accept only the operator/reviewer-pinned immutable harness revision."""
+    if not isinstance(expected_commit, str) or not re.fullmatch(r"[0-9a-f]{40}", expected_commit):
+        raise AcceptanceError("expected harness commit must be a full lowercase Git SHA")
+    if not isinstance(expected_tree, str) or not re.fullmatch(r"[0-9a-f]{40}", expected_tree):
+        raise AcceptanceError("expected harness tree must be a full lowercase Git SHA")
     identity = get_git_identity(repo)
-    _validate_origin(identity["origin"], exact=False)
+    if identity["commit"] != expected_commit or identity["tree"] != expected_tree:
+        raise AcceptanceError("harness checkout HEAD/tree mismatch")
+    _validate_origin(identity["origin"], exact=True)
     return identity
+
+
+def validate_executed_harness_tools(
+    repo: Path,
+    *,
+    entrypoint_path: Path,
+    expected_commit: str,
+    expected_tree: str,
+) -> dict[str, Any]:
+    """Bind the executing entrypoint and imported support module to the pinned checkout."""
+    identity = validate_harness_checkout(
+        repo,
+        expected_commit=expected_commit,
+        expected_tree=expected_tree,
+    )
+    root = Path(identity["root"]).resolve(strict=True)
+    raw_entrypoint = Path(entrypoint_path).absolute()
+    raw_support = Path(__file__).absolute()
+    if raw_entrypoint.is_symlink() or raw_support.is_symlink():
+        raise AcceptanceError("executed harness tools must not be symlinks")
+    entrypoint = raw_entrypoint.resolve(strict=True)
+    support_file = raw_support.resolve(strict=True)
+    allowed_entrypoints = {
+        root / "tests" / "ownership-vm-preflight.py",
+        root / "tests" / "ownership-vm-acceptance.py",
+    }
+    expected_support = root / "tests" / "ownership_vm_acceptance_support.py"
+    if entrypoint not in allowed_entrypoints:
+        raise AcceptanceError("executing entrypoint is outside the exact pinned harness checkout")
+    if support_file != expected_support:
+        raise AcceptanceError("imported support module is outside the exact pinned harness checkout")
+    if not entrypoint.is_file() or not support_file.is_file():
+        raise AcceptanceError("executed harness entrypoint/support module is not a regular file")
+
+    loaded = sys.modules.get("ownership_vm_acceptance_support")
+    loaded_file = getattr(loaded, "__file__", None) if loaded is not None else None
+    if not isinstance(loaded_file, str) or Path(loaded_file).resolve(strict=True) != expected_support:
+        raise AcceptanceError("loaded support module path does not match the pinned harness checkout")
+    if (
+        getattr(loaded, "__cached__", None) is not None
+        or getattr(loaded, "__pinned_harness_commit__", None) != expected_commit
+        or getattr(loaded, "__pinned_harness_tree__", None) != expected_tree
+    ):
+        raise AcceptanceError("loaded support module was not compiled by the pinned-source bootstrap")
+
+    for path in (entrypoint, support_file):
+        relative = path.relative_to(root).as_posix()
+        tracked = run_fixed(
+            "git",
+            ["-C", str(root), "show", f"{expected_commit}:{relative}"],
+        )
+        if tracked.returncode != 0:
+            raise AcceptanceError(f"executed harness tool is not present in the pinned commit: {relative}")
+        try:
+            actual, _metadata = safe_read_file(
+                path,
+                max_bytes=2 * 1024 * 1024,
+                owner_uid=os.geteuid(),
+                allow_hardlinks=False,
+            )
+        except (OSError, UnicodeError, AcceptanceError) as exc:
+            raise AcceptanceError(f"cannot safely read executed harness tool: {relative}") from exc
+        if actual != tracked.stdout.encode("utf-8"):
+            raise AcceptanceError(f"executed harness tool bytes differ from the pinned commit: {relative}")
+        if path == support_file and getattr(loaded, "__pinned_source_sha256__", None) != hashlib.sha256(actual).hexdigest():
+            raise AcceptanceError("loaded support module source digest differs from the verified pinned bytes")
+
+    return {
+        **identity,
+        "executed_entrypoint": entrypoint.relative_to(root).as_posix(),
+        "imported_support_module": support_file.relative_to(root).as_posix(),
+    }
 
 
 def check_systemd_vm() -> dict[str, Any]:
@@ -1019,10 +1099,13 @@ def require_pristine_systemd(
     return {"units": observations, "references": [], "ownership_ledger": "absent", "scheduler_config": "absent"}
 
 
-def validate_preflight_record(store: EvidenceStore, *, source_repo: Path, harness_repo: Path,
-                              expected_vm_id: str | None = None, expected_snapshot_id: str | None = None) -> dict[str, Any]:
+def validate_preflight_record(
+    store: EvidenceStore, *, source_repo: Path, harness_repo: Path,
+    expected_harness_commit: str, expected_harness_tree: str,
+    expected_vm_id: str | None = None, expected_snapshot_id: str | None = None,
+) -> dict[str, Any]:
     record = store.read("preflight.json")
-    if record.get("schema_version") != 2 or record.get("result") != "PREFLIGHT_PASS_NOT_VM_ACCEPTANCE":
+    if record.get("schema_version") != 3 or record.get("result") != "PREFLIGHT_PASS_NOT_VM_ACCEPTANCE":
         raise EvidenceError("preflight evidence schema/result is not accepted")
     if record.get("repository") != EXPECTED_REPOSITORY:
         raise EvidenceError("preflight repository identity is missing or unexpected")
@@ -1090,9 +1173,18 @@ def validate_preflight_record(store: EvidenceStore, *, source_repo: Path, harnes
     identity = validate_acceptance_checkout(source_repo)
     if record.get("acceptance_commit") != identity["commit"] or record.get("acceptance_tree") != identity["tree"]:
         raise EvidenceError("preflight evidence acceptance commit/tree mismatch")
-    harness_identity = validate_harness_checkout(harness_repo)
-    if record.get("harness_commit") != harness_identity["commit"]:
-        raise EvidenceError("preflight evidence harness commit mismatch")
+    harness_identity = validate_harness_checkout(
+        harness_repo,
+        expected_commit=expected_harness_commit,
+        expected_tree=expected_harness_tree,
+    )
+    if (
+        record.get("harness_commit") != harness_identity["commit"]
+        or record.get("harness_tree") != harness_identity["tree"]
+        or record.get("harness_commit") != expected_harness_commit
+        or record.get("harness_tree") != expected_harness_tree
+    ):
+        raise EvidenceError("preflight evidence harness commit/tree mismatch")
     if record.get("machine_id_sha256") != machine_identity_hash():
         raise EvidenceError("VM machine identity differs from preflight evidence")
     current_vm = check_systemd_vm()

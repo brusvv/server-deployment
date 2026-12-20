@@ -15,6 +15,7 @@ import argparse
 import contextlib
 import ctypes
 import hashlib
+import importlib.abc
 import importlib.util
 import json
 import multiprocessing
@@ -23,19 +24,254 @@ import re
 import shutil
 import signal
 import stat
+import subprocess
 import sys
 import time
+import types
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
+
+def _bootstrap_pinned_support_module(
+    *,
+    protected_commands: set[str],
+    default_harness_repo: Path,
+    argv: list[str] | None = None,
+    entrypoint_path: Path | None = None,
+) -> None:
+    """Load support only by compiling source bytes verified against the pinned checkout.
+
+    This runs before importing ownership_vm_acceptance_support, so timestamp-based
+    __pycache__ bytecode cannot run before the trust-boundary checks.
+    """
+    command_argv = list(sys.argv[1:] if argv is None else argv)
+    namespace = globals()
+    if namespace.get("__name__") != "__main__":
+        return
+    if namespace.get("__cached__") is not None or namespace.get("__spec__") is not None:
+        raise SystemExit("BLOCKED: protected VM commands must execute the pinned source entrypoint directly, not imported or cached bytecode")
+    if not command_argv:
+        raise SystemExit("BLOCKED: an explicit command and pinned harness identity are required")
+    if command_argv[0] in {"-h", "--help"}:
+        command_list = ", ".join(sorted(protected_commands))
+        print(
+            f"Usage: {Path(__file__).name} {{{command_list}}} "
+            "--harness-repo PATH --expected-harness-commit SHA --expected-harness-tree SHA"
+        )
+        raise SystemExit(0)
+    if command_argv[0] not in protected_commands:
+        command_list = ", ".join(sorted(protected_commands))
+        raise SystemExit(f"BLOCKED: unsupported command; choose one of: {command_list}")
+
+    pin_parser = argparse.ArgumentParser(add_help=False)
+    pin_parser.add_argument("--harness-repo", type=Path, default=default_harness_repo)
+    pin_parser.add_argument("--expected-harness-commit", required=True)
+    pin_parser.add_argument("--expected-harness-tree", required=True)
+    options, _unknown = pin_parser.parse_known_args(command_argv)
+    if not re.fullmatch(r"[0-9a-f]{40}", options.expected_harness_commit):
+        raise SystemExit("BLOCKED: expected harness commit must be a full lowercase Git SHA")
+    if not re.fullmatch(r"[0-9a-f]{40}", options.expected_harness_tree):
+        raise SystemExit("BLOCKED: expected harness tree must be a full lowercase Git SHA")
+
+    repo_input = Path(options.harness_repo).expanduser()
+    if not repo_input.is_absolute():
+        raise SystemExit("BLOCKED: pinned harness repository path must be absolute")
+    try:
+        if repo_input.is_symlink():
+            raise SystemExit("BLOCKED: pinned harness repository path must not be a symlink")
+        repo_root = repo_input.resolve(strict=True)
+        repo_info = repo_root.stat(follow_symlinks=False)
+    except OSError as exc:
+        raise SystemExit("BLOCKED: pinned harness repository cannot be inspected") from exc
+    if (
+        not stat.S_ISDIR(repo_info.st_mode)
+        or repo_info.st_uid != os.geteuid()
+        or repo_info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+    ):
+        raise SystemExit("BLOCKED: harness repository must be a private, current-operator-owned directory")
+
+    git_binary = Path("/usr/bin/git")
+    try:
+        git_info = git_binary.stat(follow_symlinks=False)
+    except OSError as exc:
+        raise SystemExit("BLOCKED: trusted /usr/bin/git is unavailable") from exc
+    if (
+        not stat.S_ISREG(git_info.st_mode)
+        or git_info.st_uid != 0
+        or git_info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+        or not git_info.st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    ):
+        raise SystemExit("BLOCKED: /usr/bin/git is not a trusted root-owned executable")
+
+    git_env = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": "/nonexistent",
+        "LC_ALL": "C",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+
+    def git_bytes(*args: str) -> bytes:
+        try:
+            completed = subprocess.run(
+                [str(git_binary), "-C", str(repo_root), *args],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=git_env,
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise SystemExit("BLOCKED: trusted Git identity verification failed") from exc
+        if completed.returncode != 0:
+            raise SystemExit("BLOCKED: pinned harness Git identity verification failed")
+        return completed.stdout
+
+    try:
+        reported_root = Path(git_bytes("rev-parse", "--show-toplevel").decode("utf-8").strip()).resolve(strict=True)
+        observed_commit = git_bytes("rev-parse", "--verify", "HEAD").decode("ascii").strip()
+        observed_tree = git_bytes("rev-parse", "--verify", "HEAD^{tree}").decode("ascii").strip()
+        dirty = git_bytes("status", "--porcelain", "--untracked-files=all")
+        origin = git_bytes("config", "--local", "--get", "remote.origin.url").decode("utf-8").strip()
+    except (OSError, UnicodeError) as exc:
+        raise SystemExit("BLOCKED: pinned harness Git metadata is malformed") from exc
+    if reported_root != repo_root:
+        raise SystemExit("BLOCKED: --harness-repo is not the Git checkout root")
+    if observed_commit != options.expected_harness_commit or observed_tree != options.expected_harness_tree:
+        raise SystemExit("BLOCKED: harness checkout HEAD/tree mismatch")
+    if dirty:
+        raise SystemExit("BLOCKED: harness checkout is not clean")
+    if origin != "https://github.com/brusvv/server-deployment.git":
+        raise SystemExit("BLOCKED: harness origin is not the exact canonical repository URL")
+
+    invoked = Path(entrypoint_path if entrypoint_path is not None else __file__).absolute()
+    entrypoint_name = invoked.name
+    if entrypoint_name not in {"ownership-vm-preflight.py", "ownership-vm-acceptance.py"}:
+        raise SystemExit("BLOCKED: unexpected Ownership VM harness entrypoint")
+    expected_entrypoint = repo_root / "tests" / entrypoint_name
+    expected_support = repo_root / "tests" / "ownership_vm_acceptance_support.py"
+    try:
+        if invoked.is_symlink() or invoked.resolve(strict=True) != expected_entrypoint:
+            raise SystemExit("BLOCKED: executing entrypoint is not inside the pinned harness checkout")
+    except OSError as exc:
+        raise SystemExit("BLOCKED: executing entrypoint cannot be safely resolved") from exc
+
+    directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
+
+    def read_pinned_file(filename: str) -> bytes:
+        root_fd = tests_fd = file_fd = -1
+        try:
+            root_fd = os.open(repo_root, directory_flags)
+            root_stat = os.fstat(root_fd)
+            if (
+                not stat.S_ISDIR(root_stat.st_mode)
+                or root_stat.st_uid != os.geteuid()
+                or root_stat.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+            ):
+                raise SystemExit("BLOCKED: harness root directory changed or is unsafe")
+            tests_fd = os.open("tests", directory_flags, dir_fd=root_fd)
+            tests_stat = os.fstat(tests_fd)
+            if (
+                not stat.S_ISDIR(tests_stat.st_mode)
+                or tests_stat.st_uid != os.geteuid()
+                or tests_stat.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+            ):
+                raise SystemExit("BLOCKED: harness tests directory is unsafe")
+            file_fd = os.open(filename, file_flags, dir_fd=tests_fd)
+            before = os.fstat(file_fd)
+            if (
+                not stat.S_ISREG(before.st_mode)
+                or before.st_uid != os.geteuid()
+                or before.st_nlink != 1
+                or before.st_size > 2 * 1024 * 1024
+            ):
+                raise SystemExit("BLOCKED: pinned harness tool file has unsafe metadata")
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = os.read(file_fd, 65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > 2 * 1024 * 1024:
+                    raise SystemExit("BLOCKED: pinned harness tool exceeds the size limit")
+                chunks.append(chunk)
+            after = os.fstat(file_fd)
+            path_after = os.stat(filename, dir_fd=tests_fd, follow_symlinks=False)
+            identity_before = (
+                before.st_dev, before.st_ino, before.st_mode, before.st_uid,
+                before.st_nlink, before.st_size, before.st_mtime_ns, before.st_ctime_ns,
+            )
+            identity_after = (
+                after.st_dev, after.st_ino, after.st_mode, after.st_uid,
+                after.st_nlink, after.st_size, after.st_mtime_ns, after.st_ctime_ns,
+            )
+            identity_path = (
+                path_after.st_dev, path_after.st_ino, path_after.st_mode, path_after.st_uid,
+                path_after.st_nlink, path_after.st_size, path_after.st_mtime_ns, path_after.st_ctime_ns,
+            )
+            if identity_before != identity_after or identity_after != identity_path:
+                raise SystemExit("BLOCKED: pinned harness tool changed during its read")
+            return b"".join(chunks)
+        except OSError as exc:
+            raise SystemExit("BLOCKED: pinned harness tool could not be read without following links") from exc
+        finally:
+            if file_fd >= 0:
+                os.close(file_fd)
+            if tests_fd >= 0:
+                os.close(tests_fd)
+            if root_fd >= 0:
+                os.close(root_fd)
+
+    relative_entrypoint = f"tests/{entrypoint_name}"
+    entrypoint_source = read_pinned_file(entrypoint_name)
+    support_source = read_pinned_file("ownership_vm_acceptance_support.py")
+    tracked_entrypoint = git_bytes("show", f"{options.expected_harness_commit}:{relative_entrypoint}")
+    tracked_support = git_bytes("show", f"{options.expected_harness_commit}:tests/ownership_vm_acceptance_support.py")
+    if entrypoint_source != tracked_entrypoint:
+        raise SystemExit("BLOCKED: executing entrypoint bytes differ from the pinned commit")
+    if support_source != tracked_support:
+        raise SystemExit("BLOCKED: support module source bytes differ from the pinned commit")
+
+    # Replace any module preloaded by sitecustomize and execute only source bytes
+    # already verified above. Never consult a timestamp-based or hash-based .pyc.
+    module_name = "ownership_vm_acceptance_support"
+    module = types.ModuleType(module_name)
+    module.__file__ = str(expected_support)
+    module.__cached__ = None
+    module.__loader__ = None
+    module.__package__ = ""
+    module.__spec__ = None
+    module.__pinned_source_sha256__ = hashlib.sha256(support_source).hexdigest()
+    module.__pinned_harness_commit__ = options.expected_harness_commit
+    module.__pinned_harness_tree__ = options.expected_harness_tree
+    sys.modules[module_name] = module
+    try:
+        exec(compile(support_source, str(expected_support), "exec", dont_inherit=True), module.__dict__)
+    except BaseException:
+        sys.modules.pop(module_name, None)
+        raise
+    module.__cached__ = None
+    module.__pinned_source_sha256__ = hashlib.sha256(support_source).hexdigest()
+    module.__pinned_harness_commit__ = options.expected_harness_commit
+    module.__pinned_harness_tree__ = options.expected_harness_tree
+
+
+_bootstrap_pinned_support_module(
+    protected_commands={"list", "validate", "plan", "run", "report"},
+    default_harness_repo=Path(__file__).resolve().parents[1],
+)
 
 from ownership_vm_acceptance_support import (
     AcceptanceError, EvidenceError, EvidenceStore, EXPECTED_ACCEPTANCE_COMMIT,
     EXPECTED_ACCEPTANCE_TREE, PILOT_UNITS, boot_changed, check_systemd_vm,
     current_boot_id, machine_identity_hash, require_pristine_systemd,
     run_fixed, safe_read_file, sanitize_value, utc_now, validate_preflight_record,
-    validate_acceptance_checkout, validate_scenario_evidence, verify_assertions,
+    validate_acceptance_checkout, validate_executed_harness_tools, validate_scenario_evidence, verify_assertions,
 )
 
 RUNNER_VERSION = 1
@@ -350,26 +586,164 @@ def _patched_updater(auto, adapter: SystemctlAdapter, *, fault_hook: Callable[[s
         SystemdUnitLifecycle._default_systemctl = staticmethod(original_default_systemctl)
 
 
+
+class _PinnedSourceTreeFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    """Import routing/ownership packages only from verified pinned Git blobs."""
+
+    ROOTS = {"routing", "ownership"}
+    MAX_SOURCE_BYTES = 4 * 1024 * 1024
+
+    def __init__(self, source_repo: Path, commit: str):
+        from ownership_vm_acceptance_support import secure_executable
+        self.source_repo = Path(source_repo).resolve(strict=True)
+        self.lib_root = self.source_repo / "lib"
+        self.commit = commit
+        self.git = secure_executable("git")
+        self.git_env = {
+            "PATH": "/usr/bin:/bin",
+            "HOME": "/nonexistent",
+            "LC_ALL": "C",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_TERMINAL_PROMPT": "0",
+        }
+        self.pending: dict[str, tuple[Path, bytes]] = {}
+
+    def _git(self, *args: str) -> subprocess.CompletedProcess:
+        try:
+            result = subprocess.run(
+                [self.git, "-C", str(self.source_repo), *args],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=self.git_env,
+                timeout=15,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise RunnerError("pinned source Git lookup failed") from exc
+        return result
+
+    def find_spec(self, fullname, path=None, target=None):
+        root = fullname.split(".", 1)[0]
+        if root not in self.ROOTS:
+            return None
+
+        relative_module = fullname.replace(".", "/")
+        candidates = (
+            (f"{relative_module}/__init__.py", True),
+            (f"{relative_module}.py", False),
+        )
+        selected = None
+        for relative, is_package in candidates:
+            object_path = f"lib/{relative}"
+            probe = self._git("cat-file", "-e", f"{self.commit}:{object_path}")
+            if probe.returncode == 0:
+                selected = (relative, object_path, is_package)
+                break
+
+        if selected is None:
+            raise ModuleNotFoundError(
+                f"module is absent from pinned source tree: {fullname}",
+                name=fullname,
+            )
+
+        relative, object_path, is_package = selected
+        from ownership_vm_acceptance_support import safe_read_file
+        source_path = self.lib_root / relative
+        try:
+            worktree_bytes, _info = safe_read_file(
+                source_path,
+                max_bytes=self.MAX_SOURCE_BYTES,
+                owner_uid=os.geteuid(),
+                allow_hardlinks=False,
+            )
+        except (OSError, AcceptanceError) as exc:
+            raise RunnerError(f"pinned source file is unsafe: {relative}") from exc
+
+        tracked = self._git("show", f"{self.commit}:{object_path}")
+        if tracked.returncode != 0:
+            raise RunnerError(f"pinned source object is unavailable: {object_path}")
+        if worktree_bytes != tracked.stdout:
+            raise RunnerError(f"source worktree differs from pinned Git bytes: {relative}")
+
+        self.pending[fullname] = (source_path, tracked.stdout)
+        return importlib.util.spec_from_loader(
+            fullname,
+            self,
+            origin=str(source_path),
+            is_package=is_package,
+        )
+
+    def exec_module(self, module):
+        prepared = self.pending.pop(module.__name__, None)
+        if prepared is None:
+            raise RunnerError(f"no verified Git source prepared for {module.__name__}")
+        source_path, source_bytes = prepared
+        module.__file__ = str(source_path)
+        module.__cached__ = None
+        exec(
+            compile(source_bytes, str(source_path), "exec", dont_inherit=True),
+            module.__dict__,
+        )
+
+
+def _install_pinned_source_tree_importer(
+    source_repo: Path,
+    expected_commit: str,
+):
+    """Purge ambient modules and install a no-bytecode loader for tested packages."""
+    if not re.fullmatch(r"[0-9a-f]{40}", expected_commit):
+        raise RunnerError("source-under-test commit must be a full lowercase Git SHA")
+
+    finder = _PinnedSourceTreeFinder(source_repo, expected_commit)
+    for name in tuple(sys.modules):
+        if name in finder.ROOTS or any(
+            name.startswith(root + ".") for root in finder.ROOTS
+        ):
+            sys.modules.pop(name, None)
+
+    sys.dont_write_bytecode = True
+    sys.meta_path.insert(0, finder)
+    return finder
+
+
 def _load_updater(source_repo: Path):
+    from ownership_vm_acceptance_support import safe_read_file
+    identity = validate_acceptance_checkout(source_repo)
     if os.environ.get("STATE_DIR") not in (None, "", str(STATE_DIR)):
         raise RunnerError("STATE_DIR override is forbidden; runner only accepts /var/lib/server-deployment")
     for name in ("SD_RU_ZONE_FILE", "SD_RU_IPV6_ZONE_FILE"):
         if os.environ.get(name):
             raise RunnerError(f"{name} override is forbidden in Ownership VM acceptance")
     os.environ["STATE_DIR"] = str(STATE_DIR)
-    lib_path = str(source_repo / "lib")
-    if lib_path not in sys.path:
-        sys.path.insert(0, lib_path)
-    spec = importlib.util.spec_from_file_location(
-        "_ownership_acceptance_source_auto_update",
-        source_repo / "lib" / "routing" / "source_auto_update.py",
-    )
-    if spec is None or spec.loader is None:
-        raise RunnerError("cannot load source_auto_update from the immutable acceptance checkout")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+
+    # -S is used by the trusted launcher to disable sitecustomize and ambient
+    # site imports. Add only Ubuntu's root-owned apt package directory for the
+    # declared python3-yaml dependency; never add the source checkout to sys.path.
+    dist_packages = Path("/usr/lib/python3/dist-packages")
+    try:
+        info = dist_packages.stat(follow_symlinks=False)
+        yaml_init = dist_packages / "yaml" / "__init__.py"
+        if (
+            not stat.S_ISDIR(info.st_mode) or info.st_uid != 0
+            or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+        ):
+            raise RunnerError("system Python package directory is not root-owned and protected")
+        safe_read_file(yaml_init, max_bytes=1024 * 1024, owner_uid=0, allow_hardlinks=False)
+    except (OSError, AcceptanceError) as exc:
+        raise RunnerError("root-owned Ubuntu python3-yaml package is unavailable") from exc
+    if str(dist_packages) not in sys.path:
+        sys.path.insert(0, str(dist_packages))
+    for name in tuple(sys.modules):
+        if name == "yaml" or name.startswith("yaml."):
+            sys.modules.pop(name, None)
+
+    _install_pinned_source_tree_importer(source_repo, identity["commit"])
+    try:
+        return importlib.import_module("routing.source_auto_update")
+    except (ImportError, OSError, AcceptanceError) as exc:
+        raise RunnerError("could not load exact pinned source_auto_update and routing/ownership dependencies") from exc
 
 
 def _create_exclusive_file(path: Path, payload: bytes, *, mode: int = 0o644) -> os.stat_result:
@@ -573,12 +947,17 @@ def _read_child_log(path: Path) -> list[dict[str, Any]]:
 
 class OwnershipAcceptanceRunner:
     def __init__(self, *, source_repo: Path, harness_repo: Path, evidence_dir: Path,
+                 expected_harness_commit: str, expected_harness_tree: str,
                  snapshot_id: str | None, acknowledgement: str | None):
         self.source_repo = Path(source_repo)
         self.harness_repo = Path(harness_repo)
+        self.expected_harness_commit = expected_harness_commit
+        self.expected_harness_tree = expected_harness_tree
         self.store = EvidenceStore(Path(evidence_dir), owner_uid=0, mode=0o700)
         self.preflight = validate_preflight_record(
             self.store, source_repo=self.source_repo, harness_repo=self.harness_repo,
+            expected_harness_commit=self.expected_harness_commit,
+            expected_harness_tree=self.expected_harness_tree,
         )
         if snapshot_id is not None and snapshot_id != self.preflight["snapshot_id"]:
             raise RunnerError("requested snapshot ID differs from the preflight-attested snapshot ID")
@@ -833,9 +1212,15 @@ class OwnershipAcceptanceRunner:
         validate_marker(ack=self.acknowledgement)
         current = validate_preflight_record(
             self.store, source_repo=self.source_repo, harness_repo=self.harness_repo,
+            expected_harness_commit=self.expected_harness_commit,
+            expected_harness_tree=self.expected_harness_tree,
             expected_vm_id=self.preflight["vm_id"], expected_snapshot_id=self.snapshot_id,
         )
-        if current["run_id"] != self.run_id or current["harness_commit"] != self.preflight["harness_commit"]:
+        if (
+            current["run_id"] != self.run_id
+            or current["harness_commit"] != self.preflight["harness_commit"]
+            or current["harness_tree"] != self.preflight["harness_tree"]
+        ):
             raise RunnerError("preflight run/harness identity changed since runner initialization")
         require_server_profile()
         collect_resource_limits()
@@ -1722,14 +2107,31 @@ def plan_case(case: str) -> None:
     }, indent=2))
 
 
+def _add_harness_pin_arguments(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        "--harness-repo", type=Path, default=Path(__file__).resolve().parents[1],
+    )
+    command.add_argument(
+        "--expected-harness-commit", required=True,
+        help="reviewed full Git commit SHA for the harness checkout",
+    )
+    command.add_argument(
+        "--expected-harness-tree", required=True,
+        help="reviewed full Git tree SHA for the harness checkout",
+    )
+
+
 def make_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("list", help="list scenarios (read-only)")
+    list_command = sub.add_parser("list", help="list scenarios (read-only)")
+    _add_harness_pin_arguments(list_command)
     validate = sub.add_parser("validate", help="static validation of source contracts (read-only)")
     validate.add_argument("--source-repo", type=Path, default=DEFAULT_SOURCE_REPO)
+    _add_harness_pin_arguments(validate)
     plan = sub.add_parser("plan", help="show planned side effects (read-only)")
     plan.add_argument("--case", choices=tuple(CASES), required=True)
+    _add_harness_pin_arguments(plan)
 
     run = sub.add_parser("run", help="execute one scenario only on a confirmed disposable VM")
     run.add_argument("--case", choices=tuple(CASES), required=True)
@@ -1737,6 +2139,8 @@ def make_parser() -> argparse.ArgumentParser:
     run.add_argument("--resume", action="store_true", help="resume a pending VM-04/05 crash case after actual reboot")
     run.add_argument("--source-repo", type=Path, default=DEFAULT_SOURCE_REPO)
     run.add_argument("--harness-repo", type=Path, default=Path(__file__).resolve().parents[1])
+    run.add_argument("--expected-harness-commit", required=True, help="reviewed full Git commit SHA for the harness checkout")
+    run.add_argument("--expected-harness-tree", required=True, help="reviewed full Git tree SHA for the harness checkout")
     run.add_argument("--evidence-dir", type=Path, required=True)
     run.add_argument("--snapshot-id", required=True)
     run.add_argument("--confirm-disposable-vm", default=None)
@@ -1746,12 +2150,18 @@ def make_parser() -> argparse.ArgumentParser:
     report.add_argument("--evidence-dir", type=Path, required=True)
     report.add_argument("--source-repo", type=Path, default=DEFAULT_SOURCE_REPO)
     report.add_argument("--harness-repo", type=Path, default=Path(__file__).resolve().parents[1])
+    report.add_argument("--expected-harness-commit", required=True, help="reviewed full Git commit SHA for the harness checkout")
+    report.add_argument("--expected-harness-tree", required=True, help="reviewed full Git tree SHA for the harness checkout")
     return parser
 
 
 def _report(args: argparse.Namespace) -> int:
     store = EvidenceStore(args.evidence_dir, owner_uid=0, mode=0o700)
-    preflight = validate_preflight_record(store, source_repo=args.source_repo, harness_repo=args.harness_repo)
+    preflight = validate_preflight_record(
+        store, source_repo=args.source_repo, harness_repo=args.harness_repo,
+        expected_harness_commit=args.expected_harness_commit,
+        expected_harness_tree=args.expected_harness_tree,
+    )
     run_id = preflight["run_id"]
     statuses = {case: "NOT_RUN" for case in CASES}
     details: dict[str, Any] = {}
@@ -1916,6 +2326,7 @@ def _report(args: argparse.Namespace) -> int:
         "schema_version": 1, "run_id": run_id, "created_at_utc": utc_now(),
         "acceptance_commit": preflight["acceptance_commit"],
         "acceptance_tree": preflight["acceptance_tree"], "harness_commit": preflight["harness_commit"],
+        "harness_tree": preflight["harness_tree"],
         "vm_id": preflight["vm_id"], "snapshot_id": preflight["snapshot_id"],
         "scenario_status": statuses, "subcase_status": details,
         "evidence_files": file_map, "invalid_evidence": invalid,
@@ -1944,11 +2355,23 @@ def main() -> int:
             plan_case(args.case)
             return 0
         if args.command == "report":
+            validate_executed_harness_tools(
+                args.harness_repo,
+                entrypoint_path=Path(__file__),
+                expected_commit=args.expected_harness_commit,
+                expected_tree=args.expected_harness_tree,
+            )
             return _report(args)
         if args.command == "run":
             if args.dry_run:
                 plan_case(args.case)
                 return 0
+            validate_executed_harness_tools(
+                args.harness_repo,
+                entrypoint_path=Path(__file__),
+                expected_commit=args.expected_harness_commit,
+                expected_tree=args.expected_harness_tree,
+            )
             if os.geteuid() != 0:
                 raise RunnerError("live scenario execution requires root")
             interpreter = Path(sys.executable)
@@ -1988,7 +2411,10 @@ def main() -> int:
                 raise RunnerError("source validation failed: " + "; ".join(errors))
             runner = OwnershipAcceptanceRunner(
                 source_repo=args.source_repo, harness_repo=args.harness_repo,
-                evidence_dir=args.evidence_dir, snapshot_id=args.snapshot_id,
+                evidence_dir=args.evidence_dir,
+                expected_harness_commit=args.expected_harness_commit,
+                expected_harness_tree=args.expected_harness_tree,
+                snapshot_id=args.snapshot_id,
                 acknowledgement=args.confirm_disposable_vm,
             )
             result = runner.run(args.case, subcase=args.subcase, resume=args.resume)
