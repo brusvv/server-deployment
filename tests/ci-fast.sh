@@ -168,14 +168,16 @@ trap restore_origin_urls EXIT
 git config --local --unset-all remote.origin.url >/dev/null 2>&1 || true
 git config --local --add remote.origin.url https://github.com/brusvv/server-deployment.git
 
-HARNESS_PINS=(
+LAUNCHER=/usr/local/libexec/server-deployment/ownership-vm-launcher.py
+sudo install -D -o root -g root -m 0755 "$ROOT/tests/ownership-vm-launcher.py" "$LAUNCHER"
+HARNESS_LAUNCHER_ARGS=(
   --harness-repo "$ROOT"
   --expected-harness-commit "$HARNESS_COMMIT"
   --expected-harness-tree "$HARNESS_TREE"
 )
-python3 tests/ownership-vm-acceptance.py list "${HARNESS_PINS[@]}" >/dev/null
-python3 tests/ownership-vm-acceptance.py validate --source-repo "$ROOT" "${HARNESS_PINS[@]}"
-python3 tests/ownership-vm-acceptance.py plan --case VM-01 "${HARNESS_PINS[@]}" >/dev/null
+/usr/bin/python3 -I -S -B "$LAUNCHER" --entrypoint ownership-vm-acceptance.py "${HARNESS_LAUNCHER_ARGS[@]}" -- list >/dev/null
+/usr/bin/python3 -I -S -B "$LAUNCHER" --entrypoint ownership-vm-acceptance.py "${HARNESS_LAUNCHER_ARGS[@]}" -- validate --source-repo "$ROOT"
+/usr/bin/python3 -I -S -B "$LAUNCHER" --entrypoint ownership-vm-acceptance.py "${HARNESS_LAUNCHER_ARGS[@]}" -- plan --case VM-01 >/dev/null
 bash tests/port-discovery.sh
 bash tests/ports-validation.sh
 bash tests/domain-validation.sh
