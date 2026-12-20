@@ -31,7 +31,7 @@ import ownership_vm_acceptance_support as support
 support.__cached__ = None
 support.__pinned_harness_commit__ = "a" * 40
 support.__pinned_harness_tree__ = "b" * 40
-support.__pinned_source_sha256__ = __import__("hashlib").sha256(b"pinned support module\n").hexdigest()
+support.__pinned_source_sha256__ = __import__("hashlib").sha256(b"pinned support module" + bytes([10])).hexdigest()
 
 _runner_spec = importlib.util.spec_from_file_location(
     "ownership_vm_acceptance_runner", TESTS / "ownership-vm-acceptance.py"
@@ -176,7 +176,7 @@ class GitBaselineTests(unittest.TestCase):
             entrypoint = tests / "ownership-vm-preflight.py"
             support_file = tests / "ownership_vm_acceptance_support.py"
             entrypoint.write_text("pinned entrypoint\n", encoding="utf-8")
-            support_file.write_text("pinned support module\n", encoding="utf-8")
+            support_file.write_bytes(b"pinned support module" + bytes([10]))
             tracked = {
                 "tests/ownership-vm-preflight.py": "pinned entrypoint\n",
                 "tests/ownership_vm_acceptance_support.py": "pinned support module\n",
@@ -255,12 +255,12 @@ class HarnessBootstrapTests(unittest.TestCase):
             tests.mkdir(parents=True)
             entrypoint = tests / "ownership-vm-acceptance.py"
             support_file = tests / "ownership_vm_acceptance_support.py"
-            entrypoint.write_bytes(b"pinned entrypoint\n")
-            trusted_source = b'PYC_SENTINEL = "TRUSTED!!!"\n'
-            malicious_source = b'PYC_SENTINEL = "MALICIOUS!"\n'
+            entrypoint.write_bytes(b"pinned entrypoint" + bytes([10]))
+            trusted_source = b'PYC_SENTINEL = "TRUSTED!!!"' + bytes([10])
+            malicious_source = b'PYC_SENTINEL = "MALICIOUS!"' + bytes([10])
             self.assertEqual(len(trusted_source), len(malicious_source))
             support_file.write_bytes(trusted_source)
-            (root / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")
+            (root / ".gitignore").write_bytes(b"__pycache__/" + bytes([10]))
 
             def git(*args):
                 return subprocess.run(
