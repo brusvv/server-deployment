@@ -159,6 +159,19 @@ assert inventory.source_sha256 == hashlib.sha256(ip_payload).hexdigest()
 assert inventory.issues[0].code == "invalid_ip"
 assert "not-an-ip" not in repr(inventory.issues)
 
+# Streaming line iteration preserves CR-only feeds without materializing a
+# list of every line in memory.
+cr_inventory = parse_source_content(
+    ip_spec,
+    b"198.51.100.10\\r198.51.100.11\\r# CR-only comment\\r",
+    NOW,
+)
+assert cr_inventory.records_seen == 2
+assert cr_inventory.accepted_records == 2
+assert cr_inventory.normalized_networks == (
+    "198.51.100.10/32", "198.51.100.11/32",
+)
+
 
 # CIDR parsing is strict; host bits are not silently normalized.
 cidr_spec = make_spec("fixture-cidr", source_format="cidr")

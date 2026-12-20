@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import hashlib
 import ipaddress
+from io import StringIO
 from typing import Iterable
 
 from routing.source_intelligence.contracts import SourceSpec, timestamp_text, utc_timestamp
@@ -133,7 +134,7 @@ def parse_source_content(
     issues: list[ParseIssue] = []
     issues_truncated = False
 
-    for line_number, raw_line in enumerate(text.splitlines(), start=1):
+    for line_number, raw_line in enumerate(StringIO(text, newline=None), start=1):
         value = raw_line.strip()
         if not value or value.startswith("#") or value.startswith("!"):
             continue
