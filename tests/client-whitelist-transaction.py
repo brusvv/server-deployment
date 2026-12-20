@@ -524,6 +524,16 @@ with tempfile.TemporaryDirectory() as temp:
     assert sidecar_path.read_bytes() == b"candidate sidecar bytes\n"
     recovered_doc = json.loads(journal.read_text(encoding="utf-8"))
     assert recovered_doc["phase"] == "RECOVERY_REQUIRED"
+    assert recovered_doc["recovery_origin_phase"] == "COMMITTED"
+
+    # Once the exact committed generation is restored, recovery only cleans
+    # the terminal journal; it must never roll back to the previous generation.
+    output.write_bytes(after_artifact)
+    sidecar_path.write_bytes(after_sidecar)
+    whitelist_dlc.recover_expansion_transaction(output)
+    assert output.read_bytes() == after_artifact
+    assert sidecar_path.read_bytes() == after_sidecar
+    assert not journal.exists()
 
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
