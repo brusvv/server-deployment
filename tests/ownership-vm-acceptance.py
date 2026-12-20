@@ -47,6 +47,8 @@ def _bootstrap_pinned_support_module(
     command_argv = list(sys.argv[1:] if argv is None else argv)
     if not command_argv or command_argv[0] not in protected_commands:
         return
+    if __name__ != "__main__" or globals().get("__cached__") is not None or globals().get("__spec__") is not None:
+        raise SystemExit("BLOCKED: protected VM commands must execute the pinned source entrypoint directly, not imported or cached bytecode")
 
     pin_parser = argparse.ArgumentParser(add_help=False)
     pin_parser.add_argument("--harness-repo", type=Path, default=default_harness_repo)
