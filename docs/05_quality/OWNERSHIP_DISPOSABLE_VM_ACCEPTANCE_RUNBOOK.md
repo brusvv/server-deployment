@@ -327,18 +327,18 @@ acceptance checkout explicitly:
 ~~~bash
 sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
   python3 /opt/server-deployment-harness/tests/ownership-vm-preflight.py preflight \
-  --expected-commit a6b79e813a57595d2e225ec280e017d64d1857eb \
-  --expected-tree 568e78f6d6b80ff4344c13cfde685b400fadaf5e \
   --acceptance-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
   --expected-harness-commit 84d855f530777267688468c5db5a57a0ae1eb414 \
   --expected-harness-tree 17fda28f814cea2900ebc7e1de1d0530f57080d5 \
-  --evidence-dir /var/tmp/ownership-acceptance-evidence \
+  --evidence-root /var/lib/server-deployment/ownership-acceptance \
   --vm-id <HYPERVISOR-VM-ID> \
   --snapshot-id <POWERED-OFF-SNAPSHOT-ID> \
   --server-image-attested \
   --network-isolation-attested \
-  --no-production-material-attested
+  --no-production-material-attested \
+  --snapshot-restore-attested \
+  --vm-identity-attested
 ~~~
 
 The collector only inspects the acceptance checkout and VM. It does not
@@ -396,7 +396,9 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
   --harness-repo /opt/server-deployment-harness \
   --expected-harness-commit 84d855f530777267688468c5db5a57a0ae1eb414 \
   --expected-harness-tree 17fda28f814cea2900ebc7e1de1d0530f57080d5 \
-  --evidence-dir /var/tmp/ownership-acceptance-evidence
+  --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
+  --vm-id <HYPERVISOR-VM-ID> \
+  --snapshot-id <POWERED-OFF-SNAPSHOT-ID>
 
 # Run the scenario manually exactly as specified below. Retain the command
 # transcript and exit codes using the VM console/session recorder.
@@ -408,7 +410,9 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
   --harness-repo /opt/server-deployment-harness \
   --expected-harness-commit 84d855f530777267688468c5db5a57a0ae1eb414 \
   --expected-harness-tree 17fda28f814cea2900ebc7e1de1d0530f57080d5 \
-  --evidence-dir /var/tmp/ownership-acceptance-evidence
+  --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
+  --vm-id <HYPERVISOR-VM-ID> \
+  --snapshot-id <POWERED-OFF-SNAPSHOT-ID>
 ~~~
 
 Snapshot files record systemctl observations, timer state, sanitized journal
