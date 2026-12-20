@@ -139,9 +139,22 @@ python3 -m py_compile \
 # Runner-only safety tests use fake command adapters and temporary filesystem fixtures.
 # They must not execute live systemd or disposable-VM acceptance.
 python3 tests/ownership-vm-runner-tests.py
-python3 tests/ownership-vm-acceptance.py list >/dev/null
-python3 tests/ownership-vm-acceptance.py validate --source-repo "$ROOT"
-python3 tests/ownership-vm-acceptance.py plan --case VM-01 >/dev/null
+
+# The read-only CLI still imports the pinned support module, so CI must bind
+# every invocation to the exact checkout being tested. Normalize this ephemeral
+# checkout's remote to the canonical credential-free origin required by runner
+# verification; no repository files or user remotes outside CI are modified.
+HARNESS_COMMIT="$(git rev-parse --verify HEAD)"
+HARNESS_TREE="$(git rev-parse --verify 'HEAD^{tree}')"
+git remote set-url origin https://github.com/brusvv/server-deployment.git
+HARNESS_PINS=(
+  --harness-repo "$ROOT"
+  --expected-harness-commit "$HARNESS_COMMIT"
+  --expected-harness-tree "$HARNESS_TREE"
+)
+python3 tests/ownership-vm-acceptance.py list "${HARNESS_PINS[@]}" >/dev/null
+python3 tests/ownership-vm-acceptance.py validate --source-repo "$ROOT" "${HARNESS_PINS[@]}"
+python3 tests/ownership-vm-acceptance.py plan --case VM-01 "${HARNESS_PINS[@]}" >/dev/null
 bash tests/port-discovery.sh
 bash tests/ports-validation.sh
 bash tests/domain-validation.sh
