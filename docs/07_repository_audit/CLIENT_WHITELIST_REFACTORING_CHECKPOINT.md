@@ -798,3 +798,69 @@ The successful runs followed the fixture correction and both include the same ex
 - No live Panel, VM/VPS, production systemd, firewall, Docker or network operation was performed.
 - Original PRs #35, #36 and #32 remain unmerged. Backup/Restore remains DISABLED / NOT ACCEPTED.
 - Independent human review and explicit merge authorization are still required.
+
+
+## 22. Post-sync ACTIVE checkpoint recovery — P1 remediation (2026-12-20)
+
+### 22.1 Failure mode confirmed
+
+A source promotion can durably publish the candidate and then call the Client Whitelist lifecycle. The lifecycle manager writes its new `ACTIVE` state only after the Panel template mutation and independent record read-back have succeeded. A process crash in the small window after that durable `ACTIVE` write but before the promotion journal is advanced to `COMMITTED` left the journal at `LOCAL_COMMITTED_PANEL_PENDING`.
+
+The old recovery path accepted only the original pre-sync lifecycle file SHA from the candidate's Panel binding. The durable, valid post-sync lifecycle file necessarily has a different SHA, so recovery incorrectly classified this state as drift and retained `PANEL_RECOVERY_REQUIRED`.
+
+### 22.2 Recovery classification and safety binding
+
+The candidate branch now distinguishes two admissible lifecycle checkpoints under the ordered resource locks:
+
+- **PRE_SYNC:** the exact original lifecycle status and raw file SHA still match the sealed candidate Panel binding. For a journal that carries an original ACTIVE disable-baseline fingerprint, that fingerprint must also match.
+- **POST_SYNC:** only an originally ACTIVE binding may take this path. The current record must be ACTIVE, its original disable-baseline fingerprint must match the value recorded at promotion time, and its artifact SHA, delivery fingerprint, plan SHA and exact format set must match the sealed candidate and original Panel plan binding.
+
+The promotion journal records `panel_lifecycle_baseline_sha256` while the exact original lifecycle file SHA is still verified under the lock set. Existing schema-v5 journals without this additional field remain eligible for PRE_SYNC recovery only; they cannot claim POST_SYNC without a recorded baseline and remain fail-closed.
+
+For a classified POST_SYNC checkpoint, recovery does **not** retry the mutating Panel lifecycle action. It releases the source updater's resource lock set, runs the read-only Client Whitelist `preview_disable()` to verify that the live Panel templates and managed sidecar still match the recorded ACTIVE state, then reacquires the ordered lock set and verifies the raw lifecycle file SHA and candidate-bound fields did not change before marking the promotion journal COMMITTED. The preview's logical lifecycle-record SHA is compared with the embedded `state_sha256`; the under-lock TOCTOU guard separately compares the raw file SHA. These are intentionally distinct digests.
+
+Any changed baseline, non-READY Panel read-back, changed lifecycle file or mismatched candidate-bound field leaves the journal `PANEL_RECOVERY_REQUIRED`; no automatic retry or rollback is inferred from ambiguous state.
+
+### 22.3 Regression coverage
+
+`tests/source-update-recovery-lock.py` now covers:
+
+1. process-crash simulation after the durable post-sync ACTIVE lifecycle checkpoint but before promotion-journal COMMITTED;
+2. successful recovery after read-only Panel read-back, with an assertion that the mutating Panel sync function is not called a second time;
+3. a forged lifecycle-baseline fingerprint, rejected before Panel read-back;
+4. a conflicting live Panel read-back, which preserves `PANEL_RECOVERY_REQUIRED`;
+5. existing sealed-bundle, payload-drift, recovery/lock ordering and no-nested-flock cases.
+
+The test uses isolated filesystem/lifecycle fixtures and mocked Panel collaborators. It is not evidence from a live Remnawave Panel or production system.
+
+Exact source/test blobs at candidate HEAD `9c880932887587b7b684b0a21eedacdcffc9470c`:
+
+| File | Blob SHA |
+|---|---|
+| `lib/routing/source_auto_update.py` | `1378f0e96173dc14f6a8adb4b13048224b8ea195` |
+| `tests/source-update-recovery-lock.py` | `226ef36ad73f3768c6f7664a358c9105ca0dd36f` |
+| `tests/test-manifest.json` | `bab075ef570e44a21d7a8255ac8b8e6e0965a863` |
+
+### 22.4 Exact-head CI — candidate HEAD `9c880932887587b7b684b0a21eedacdcffc9470c`
+
+All six required jobs completed SUCCESS:
+
+| Workflow | Run | Job | Result |
+|---|---:|---|---|
+| Candidate Push | [50593047171](https://github.com/brusvv/server-deployment/actions/runs/50593047171) | Immutable candidate filesystem regressions `156110967092` | SUCCESS |
+| Shell Push | [50593047180](https://github.com/brusvv/server-deployment/actions/runs/50593047180) | Fast/static `156110967066` | SUCCESS |
+| Shell Push | [50593047180](https://github.com/brusvv/server-deployment/actions/runs/50593047180) | Integration/filesystem `156110967308` | SUCCESS |
+| Candidate Pull Request | [50593052965](https://github.com/brusvv/server-deployment/actions/runs/50593052965) | Immutable candidate filesystem regressions `156110984288` | SUCCESS |
+| Shell Pull Request | [50593052968](https://github.com/brusvv/server-deployment/actions/runs/50593052968) | Integration/filesystem `156110984388` | SUCCESS |
+| Shell Pull Request | [50593052968](https://github.com/brusvv/server-deployment/actions/runs/50593052968) | Fast/static `156110984402` | SUCCESS |
+
+The first shell run after adding the recovery case failed because the read-only preview returns the embedded logical lifecycle-record SHA while the source recovery helper had compared it to the raw-file SHA. The implementation now carries both values explicitly and compares each at the correct boundary. The exact-head workflows above ran after that correction. No test assertion or validation was removed or weakened.
+
+### 22.5 Review and remaining limits
+
+- PR #39 remains OPEN / DRAFT / unmerged; the candidate base `integration/workstreams-candidate` remains `849ced0305e58915f815213e5332c9dd4bb47e04`.
+- Codex's first follow-up review on pre-digest-fix HEAD `a9f759fb7779bb775b0951ebf63366abdd344132` found no major issues. A fresh review has been requested for current HEAD `9c880932887587b7b684b0a21eedacdcffc9470c`.
+- Panel collaborators remain mocked in CI. The tests do not establish live Panel API compatibility or resistance to an unrelated external Panel administrator changing templates after read-back.
+- No VM/VPS, production Panel, systemd service, firewall, Docker or live network operation was performed.
+- Original PRs #35, #36 and #32 remain unmerged. Restore remains **DISABLED / NOT ACCEPTED**.
+- No candidate-base update, main Integration update, merge, rebase, force-push or branch deletion was performed.
