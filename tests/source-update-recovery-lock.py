@@ -2,6 +2,7 @@
 """Bounded subprocess acceptance for source-update recovery and shared flock ordering."""
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -312,6 +313,9 @@ print("Source-update recovery bundle integrity, post-sync CAS, and public-entryp
 
 
 def main() -> int:
+    if os.geteuid() != 0:
+        print("Source-update recovery lock acceptance requires root; skipped outside the privileged CI fixture.")
+        return 0
     with tempfile.TemporaryDirectory(prefix="source-update-recovery-") as directory:
         root = Path(directory)
         process = subprocess.Popen(
