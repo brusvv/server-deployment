@@ -147,6 +147,18 @@ class GitBaselineTests(unittest.TestCase):
                             expected_tree=expected_tree,
                         )
 
+
+        # A clean checkout at the correct commit is still rejected when its
+        # remote is not the exact canonical .git origin required by the runbook.
+        wrong_origin = {**identity, "origin": "https://github.com/brusvv/server-deployment"}
+        with mock.patch.object(support, "get_git_identity", return_value=wrong_origin):
+            with self.assertRaisesRegex(support.AcceptanceError, "exact canonical"):
+                support.validate_harness_checkout(
+                    Path("/tmp/harness"),
+                    expected_commit="a" * 40,
+                    expected_tree="b" * 40,
+                )
+
 class HostGateTests(unittest.TestCase):
     def test_05_fake_pid1_is_rejected(self):
         with mock.patch.object(support, "run_fixed", return_value=fake_result("ps", stdout="python\n")):
