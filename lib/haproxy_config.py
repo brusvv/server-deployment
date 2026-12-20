@@ -352,7 +352,7 @@ def ensure_acme_backend(lines: list[str], host: str, port: str):
             )
         # The marker is the ownership boundary. Keep the section shape narrow:
         # only the single expected server directive may be edited by this helper.
-        if not re.match(r"^\\s*server\\s+acme\\s+", body[1]):
+        if not re.match(r"^\s*server\s+acme\s+", body[1]):
             raise ValueError("managed backend mtproxyl_acme has an unexpected server directive")
         replace_server(lines, section, "mtproxyl_acme", "acme", host, port)
     else:
