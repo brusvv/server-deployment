@@ -858,8 +858,17 @@ def validate_acceptance_checkout(repo: Path) -> dict[str, Any]:
     return identity
 
 
-def validate_harness_checkout(repo: Path) -> dict[str, Any]:
+def validate_harness_checkout(
+    repo: Path, *, expected_commit: str, expected_tree: str,
+) -> dict[str, Any]:
+    """Accept only the operator/reviewer-pinned immutable harness revision."""
+    if not isinstance(expected_commit, str) or not re.fullmatch(r"[0-9a-f]{40}", expected_commit):
+        raise AcceptanceError("expected harness commit must be a full lowercase Git SHA")
+    if not isinstance(expected_tree, str) or not re.fullmatch(r"[0-9a-f]{40}", expected_tree):
+        raise AcceptanceError("expected harness tree must be a full lowercase Git SHA")
     identity = get_git_identity(repo)
+    if identity["commit"] != expected_commit or identity["tree"] != expected_tree:
+        raise AcceptanceError("harness checkout HEAD/tree mismatch")
     _validate_origin(identity["origin"], exact=False)
     return identity
 
@@ -1018,10 +1027,13 @@ def require_pristine_systemd(
     return {"units": observations, "references": [], "ownership_ledger": "absent", "scheduler_config": "absent"}
 
 
-def validate_preflight_record(store: EvidenceStore, *, source_repo: Path, harness_repo: Path,
-                              expected_vm_id: str | None = None, expected_snapshot_id: str | None = None) -> dict[str, Any]:
+def validate_preflight_record(
+    store: EvidenceStore, *, source_repo: Path, harness_repo: Path,
+    expected_harness_commit: str, expected_harness_tree: str,
+    expected_vm_id: str | None = None, expected_snapshot_id: str | None = None,
+) -> dict[str, Any]:
     record = store.read("preflight.json")
-    if record.get("schema_version") != 2 or record.get("result") != "PREFLIGHT_PASS_NOT_VM_ACCEPTANCE":
+    if record.get("schema_version") != 3 or record.get("result") != "PREFLIGHT_PASS_NOT_VM_ACCEPTANCE":
         raise EvidenceError("preflight evidence schema/result is not accepted")
     if record.get("repository") != EXPECTED_REPOSITORY:
         raise EvidenceError("preflight repository identity is missing or unexpected")
@@ -1089,9 +1101,18 @@ def validate_preflight_record(store: EvidenceStore, *, source_repo: Path, harnes
     identity = validate_acceptance_checkout(source_repo)
     if record.get("acceptance_commit") != identity["commit"] or record.get("acceptance_tree") != identity["tree"]:
         raise EvidenceError("preflight evidence acceptance commit/tree mismatch")
-    harness_identity = validate_harness_checkout(harness_repo)
-    if record.get("harness_commit") != harness_identity["commit"]:
-        raise EvidenceError("preflight evidence harness commit mismatch")
+    harness_identity = validate_harness_checkout(
+        harness_repo,
+        expected_commit=expected_harness_commit,
+        expected_tree=expected_harness_tree,
+    )
+    if (
+        record.get("harness_commit") != harness_identity["commit"]
+        or record.get("harness_tree") != harness_identity["tree"]
+        or record.get("harness_commit") != expected_harness_commit
+        or record.get("harness_tree") != expected_harness_tree
+    ):
+        raise EvidenceError("preflight evidence harness commit/tree mismatch")
     if record.get("machine_id_sha256") != machine_identity_hash():
         raise EvidenceError("VM machine identity differs from preflight evidence")
     current_vm = check_systemd_vm()
