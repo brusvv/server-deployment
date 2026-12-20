@@ -38,6 +38,35 @@ with tempfile.TemporaryDirectory() as temporary:
     root = Path(temporary)
     os.chmod(root, 0o700)
 
+    # Special files must fail promptly rather than blocking on a read-only open.
+    fifo_path = root / "input.fifo"
+    os.mkfifo(fifo_path, 0o600)
+    candidate_fifo_dir = root / "candidate-fifo"
+    candidate_fifo_dir.mkdir(mode=0o700)
+    fifo_candidate = candidate_fifo_dir / "candidate.json"
+    os.mkfifo(fifo_candidate, 0o600)
+    fifo_code = (
+        "import sys; "
+        + f"sys.path.insert(0, {str(ROOT / 'lib')!r}); "
+        + "from routing.client_whitelist_candidate import CandidateError, observe_file, load_candidate; "
+        + f"observe = lambda: observe_file('source.fifo', {str(fifo_path)!r}); "
+        + f"candidate = lambda: load_candidate({str(fifo_candidate)!r}); "
+        + "[(fn()) for fn in (observe, candidate)]"
+    )
+    try:
+        fifo_result = subprocess.run(
+            [sys.executable, "-c", fifo_code],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise AssertionError("FIFO input/candidate open blocked instead of failing closed") from exc
+    assert fifo_result.returncode != 0, (fifo_result.stdout, fifo_result.stderr)
+    assert "CandidateError" in fifo_result.stderr, (fifo_result.stdout, fifo_result.stderr)
+
     # Every multi-resource lease uses the same lexicographic lock order.
     lock_dir = root / "locks"
     lock_dir.mkdir(mode=0o700)
