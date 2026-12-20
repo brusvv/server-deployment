@@ -525,6 +525,69 @@ with tempfile.TemporaryDirectory() as temp:
     assert output.read_bytes() == drift
     assert sidecar_path.read_bytes() == b"previous sidecar bytes\n"
 
+# Cleanup failures after a terminal journal write must preserve the terminal origin.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    (
+        output, sidecar_path, journal, _document,
+        _before_artifact, _before_sidecar, after_artifact, after_sidecar,
+    ) = write_transaction_fixture(
+        root,
+        operation_id="f" * 32,
+        phase="COMMITTED",
+        current_artifact=b"candidate artifact bytes\n",
+        current_sidecar=b"candidate sidecar bytes\n",
+    )
+    with patch.object(
+        whitelist_dlc,
+        "_tx_cleanup",
+        side_effect=OSError("simulated committed cleanup failure"),
+    ):
+        try:
+            whitelist_dlc.recover_expansion_transaction(output)
+        except whitelist_dlc.WhitelistArtifactRecoveryRequired:
+            pass
+        else:
+            raise AssertionError("committed cleanup fault was not reported")
+    document = json.loads(journal.read_text(encoding="utf-8"))
+    assert document["phase"] == "RECOVERY_REQUIRED"
+    assert document["recovery_origin_phase"] == "COMMITTED"
+    whitelist_dlc.recover_expansion_transaction(output)
+    assert output.read_bytes() == after_artifact
+    assert sidecar_path.read_bytes() == after_sidecar
+    assert not journal.exists()
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    (
+        output, sidecar_path, journal, _document,
+        before_artifact, before_sidecar, _after_artifact, _after_sidecar,
+    ) = write_transaction_fixture(
+        root,
+        operation_id="9" * 32,
+        phase="ROLLED_BACK",
+        current_artifact=b"previous artifact bytes\n",
+        current_sidecar=b"previous sidecar bytes\n",
+    )
+    with patch.object(
+        whitelist_dlc,
+        "_tx_cleanup",
+        side_effect=OSError("simulated rolled-back cleanup failure"),
+    ):
+        try:
+            whitelist_dlc.recover_expansion_transaction(output)
+        except whitelist_dlc.WhitelistArtifactRecoveryRequired:
+            pass
+        else:
+            raise AssertionError("rolled-back cleanup fault was not reported")
+    document = json.loads(journal.read_text(encoding="utf-8"))
+    assert document["phase"] == "RECOVERY_REQUIRED"
+    assert document["recovery_origin_phase"] == "ROLLED_BACK"
+    whitelist_dlc.recover_expansion_transaction(output)
+    assert output.read_bytes() == before_artifact
+    assert sidecar_path.read_bytes() == before_sidecar
+    assert not journal.exists()
+
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     drift = b"operator edit after commit\n"
