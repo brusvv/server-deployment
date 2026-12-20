@@ -17,12 +17,24 @@ if [[ -f "$ROOT_DIR/config/services.env" && ! -L "$ROOT_DIR/config/services.env"
   set +a
 fi
 STATE_DIR="${STATE_DIR:-/var/lib/server-deployment}"
-[[ "$STATE_DIR" == /* && "$STATE_DIR" != "/" ]] || { printf '%s\n' "$(_sd_msg "ERROR: refusing unsafe STATE_DIR: $STATE_DIR" "ОШИБКА: небезопасный STATE_DIR: $STATE_DIR")" >&2; exit 1; }
-case "/$STATE_DIR/" in */../*) printf '%s\n' "$(_sd_msg "ERROR: STATE_DIR must not contain parent traversal." "ОШИБКА: STATE_DIR не должен содержать переходы к родительским каталогам.")" >&2; exit 1;; esac
-[[ "$STATE_DIR" != "/var/lib" && "$STATE_DIR" != "/var" && "$STATE_DIR" != "/usr" && "$STATE_DIR" != "/etc" ]] || {
-  printf '%s\n' "$(_sd_msg "ERROR: refusing to remove a shared system directory: $STATE_DIR" "ОШИБКА: отказ удалять общий системный каталог: $STATE_DIR")" >&2
+# Self-removal is intentionally narrower than ordinary configuration: only the
+# canonical project state directory may be deleted. A custom path is preserved
+# for manual review instead of being treated as an authorized recursive target.
+[[ "$STATE_DIR" == "/var/lib/server-deployment" ]] || {
+  printf '%s\\n' "$(_sd_msg "ERROR: refusing automatic removal of non-canonical STATE_DIR: $STATE_DIR" "ОШИБКА: автоматическое удаление нестандартного STATE_DIR запрещено: $STATE_DIR")" >&2
   exit 1
 }
+# Reject symlinked path components and mount points before prompting.
+for protected_path in /var /var/lib /var/lib/server-deployment /var/log /var/log/server-deployment /opt /opt/server-deployment; do
+  [[ ! -L "$protected_path" ]] || {
+    printf '%s\\n' "$(_sd_msg "ERROR: refusing removal through symlink path: $protected_path" "ОШИБКА: отказ от удаления через символьную ссылку: $protected_path")" >&2
+    exit 1
+  }
+  if [[ -e "$protected_path" ]] && command -v mountpoint >/dev/null 2>&1 && mountpoint -q -- "$protected_path"; then
+    printf '%s\\n' "$(_sd_msg "ERROR: refusing to remove a mount point: $protected_path" "ОШИБКА: отказ удалять точку монтирования: $protected_path")" >&2
+    exit 1
+  fi
+done
 [[ -r /dev/tty && -w /dev/tty ]] || { printf '%s\n' "$(_sd_msg "ERROR: interactive terminal required." "ОШИБКА: требуется интерактивный терминал.")" >&2; exit 1; }
 [[ -d "$ROOT_DIR/.git" && -f "$ROOT_DIR/install.sh" ]] || { printf '%s\n' "$(_sd_msg "ERROR: refusing to remove an unrecognized project directory: $ROOT_DIR" "ОШИБКА: отказ удалять каталог, не распознанный как каталог проекта: $ROOT_DIR")" >&2; exit 1; }
 if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then

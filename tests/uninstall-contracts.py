@@ -27,4 +27,9 @@ assert 'Type the exact word DELETE to remove only Server Deployment files:' in s
 assert '/var/backups/server-deployment' in self_remove
 assert 'Installed services and Docker data will NOT be touched.' in self_remove
 assert '/var/backups/server-deployment' not in components.split('rm -rf', 1)[-1]
+assert '[[ "$STATE_DIR" == "/var/lib/server-deployment" ]]' in self_remove
+assert 'refusing automatic removal of non-canonical STATE_DIR' in self_remove
+assert '[[ ! -L "$protected_path" ]]' in self_remove
+assert 'mountpoint -q -- "$protected_path"' in self_remove
+assert 'for protected_path in /var /var/lib /var/lib/server-deployment /var/log /var/log/server-deployment /opt /opt/server-deployment;' in self_remove
 print("Uninstall source contracts passed.")
