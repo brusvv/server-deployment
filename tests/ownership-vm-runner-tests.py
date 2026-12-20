@@ -302,7 +302,7 @@ class HarnessBootstrapTests(unittest.TestCase):
                 importlib.invalidate_caches()
                 poisoned = importlib.import_module("ownership_vm_acceptance_support")
                 self.assertEqual(poisoned.PYC_SENTINEL, "MALICIOUS!")
-                sys.modules.pop("ownership_vm_acceptance_support", None)
+                # Keep the poisoned module registered: pinned bootstrap must replace it.
 
                 with mock.patch.object(runner, "__name__", "__main__"), mock.patch.object(runner, "__cached__", None), mock.patch.object(runner, "__spec__", None):
                     runner._bootstrap_pinned_support_module(
@@ -317,6 +317,8 @@ class HarnessBootstrapTests(unittest.TestCase):
                         entrypoint_path=entrypoint,
                     )
                 loaded = sys.modules["ownership_vm_acceptance_support"]
+                self.assertIsNot(loaded, poisoned)
+                self.assertIs(sys.modules["ownership_vm_acceptance_support"], loaded)
                 self.assertEqual(loaded.PYC_SENTINEL, "TRUSTED!!!")
                 self.assertIsNone(loaded.__cached__)
                 self.assertEqual(loaded.__pinned_harness_commit__, commit)
