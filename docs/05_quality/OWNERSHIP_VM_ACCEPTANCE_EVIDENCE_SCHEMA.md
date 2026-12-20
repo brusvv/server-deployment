@@ -93,12 +93,13 @@ The evidence directory must already exist, be a real root-owned directory mode 0
 
 ## 5. Preflight record
 
-preflight.json uses schema version 2. It binds:
+preflight.json uses schema version 3. It binds:
 
 - unique run ID;
 - operator-supplied VM ID and snapshot ID;
 - SHA-256 of machine-id and current kernel boot ID;
-- exact acceptance commit/tree/parents and harness HEAD;
+- exact acceptance commit/tree/parents;
+- exact harness commit and tree, both required as explicit CLI pins and revalidated by preflight, snapshot, live run and report;
 - Ubuntu Server release/profile and systemd PID1/virtualization/version;
 - effective CPU/memory constraints and filesystem total/available space;
 - opt-in marker SHA-256, owner/mode/link count/device/inode/timestamps;
@@ -106,7 +107,7 @@ preflight.json uses schema version 2. It binds:
 - operator attestations for image provenance, network isolation, no production material, VM identity and powered-off snapshot/recreate capability;
 - VM-01…VM-08 initialized as NOT_RUN.
 
-A preflight pass is not live acceptance. Snapshot IDs and hypervisor claims remain operator attestations.
+A preflight pass is not live acceptance. Snapshot IDs and hypervisor claims remain operator attestations. The required `--expected-harness-commit` and `--expected-harness-tree` values must match the clean harness checkout; a later runner invocation that supplies different pins or observes changed HEAD/tree is rejected.
 
 ## 6. Report aggregation
 
