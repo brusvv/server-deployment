@@ -240,7 +240,7 @@ def rename_web_backend(lines: list[str]) -> str:
     return "mtproxyl_web_backend"
 
 
-def remove_managed_acme_backend(lines: list[str]) -> bool:
+def remove_managed_acme_backend(lines: list[str], host: str, port: str) -> bool:
     """Remove only the exact minimal backend emitted by this helper.
 
     Operator-added comments, checks, options or extra servers make the section
@@ -309,16 +309,16 @@ def patch_http_frontend(lines: list[str], redirect_domains: list[str], acme_host
     rules = []
     if redirect_domains:
         rules.append(f"    acl acme path_beg /.well-known/acme-challenge/{nl}")
-    if redirect_all:
-        # Catch every HTTP Host handled by this frontend; keep ACME HTTP-01 reachable.
-        rules.append(f"    http-request redirect scheme https code 301 if !acme{nl}")
-    else:
-        rules.extend([
-            f"    acl sd_http_redirect_hosts hdr(host),field(1,:) -i {' '.join(redirect_domains)}{nl}",
-            f"    http-request deny deny_status 404 unless sd_http_redirect_hosts{nl}",
-            f"    http-request redirect scheme https code 301 if sd_http_redirect_hosts !acme{nl}",
-        ])
-    rules.append(f"    use_backend mtproxyl_acme if acme{nl}")
+        if redirect_all:
+            # Catch every HTTP Host handled by this frontend; keep HTTP-01 reachable.
+            rules.append(f"    http-request redirect scheme https code 301 if !acme{nl}")
+        else:
+            rules.extend([
+                f"    acl sd_http_redirect_hosts hdr(host),field(1,:) -i {' '.join(redirect_domains)}{nl}",
+                f"    http-request deny deny_status 404 unless sd_http_redirect_hosts{nl}",
+                f"    http-request redirect scheme https code 301 if sd_http_redirect_hosts !acme{nl}",
+            ])
+        rules.append(f"    use_backend mtproxyl_acme if acme{nl}")
     block = kept[:default_index] + rules + kept[default_index:]
     lines[start:end] = block
 
@@ -436,7 +436,7 @@ def patch(args):
     if redirect_domains:
         ensure_acme_backend(lines, args.acme_host, args.acme_port)
     else:
-        remove_managed_acme_backend(lines)
+        remove_managed_acme_backend(lines, args.acme_host, args.acme_port)
 
     Path(args.target).write_text("".join(lines))
 

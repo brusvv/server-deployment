@@ -156,7 +156,7 @@ def test_http_redirect_toggle_is_idempotent() -> None:
     assert "http-request set-header X-Operator keep-me" in enabled
 
     patch_http_frontend(lines, [], "127.0.0.1", "18080")
-    assert remove_managed_acme_backend(lines) is True
+    assert remove_managed_acme_backend(lines, "127.0.0.1", "18080") is True
     disabled = "".join(lines)
     for stale in (
         "acl acme path_beg /.well-known/acme-challenge/",
@@ -168,6 +168,7 @@ def test_http_redirect_toggle_is_idempotent() -> None:
     ):
         assert stale not in disabled, (stale, disabled)
     assert "http-request set-header X-Operator keep-me" in disabled
+    assert "http-request redirect location https://operator.example/ if !acme" in disabled
     assert "default_backend mtproxyl_web_backend" in disabled
 
     # Re-enabling after a clean disable must produce exactly one copy of each
@@ -193,9 +194,22 @@ def test_http_redirect_toggle_is_idempotent() -> None:
         "    server acme 127.0.0.1:18080 check\n",
     ]
     patch_http_frontend(custom, [], "127.0.0.1", "18080")
-    assert remove_managed_acme_backend(custom) is False
+    assert remove_managed_acme_backend(custom, "127.0.0.1", "18080") is False
     assert "option httpchk GET /health" in "".join(custom)
     assert "server acme 127.0.0.1:18080 check" in "".join(custom)
+
+    # A minimal-looking backend with a different endpoint is not ours to delete.
+    foreign_backend = [
+        "frontend mtproxyl_http\\n",
+        "    bind 0.0.0.0:80\\n",
+        "    default_backend mtproxyl_web_backend\\n",
+        "\\n",
+        "backend mtproxyl_acme\\n",
+        "    server acme 127.0.0.1:19090\\n",
+    ]
+    patch_http_frontend(foreign_backend, [], "127.0.0.1", "18080")
+    assert remove_managed_acme_backend(foreign_backend, "127.0.0.1", "18080") is False
+    assert "server acme 127.0.0.1:19090" in "".join(foreign_backend)
 
 
 def main() -> None:
