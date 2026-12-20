@@ -1796,21 +1796,67 @@ def recover_incomplete_promotions() -> dict:
 
 
 def attach_template_sync(result: dict) -> dict:
-    """Add an honest template-sync result to a successful source operation."""
-    sync = synchronize_active_client_templates()
+    """Bind the Panel lifecycle operation to the exact source-bundle artifact bytes."""
+    from routing import client_whitelist_lifecycle
+
+    source_mode = result.get("mode")
+    bundle_sha256 = result.get("candidate_bundle_sha256")
+    artifact_sha256 = result.get("candidate_artifact_sha256")
+    sidecar_sha256 = result.get("candidate_sidecar_sha256")
+    panel_binding = result.get("panel_binding")
+    sync = synchronize_active_client_templates(
+        expected_artifact_sha256=artifact_sha256,
+        expected_sidecar_sha256=sidecar_sha256,
+        panel_binding=panel_binding,
+    )
+    if artifact_sha256 is None:
+        artifact_sha256 = sync.get("candidate_artifact_sha256")
+    if sidecar_sha256 is None:
+        sidecar_sha256 = sync.get("candidate_sidecar_sha256")
+    if bundle_sha256:
+        sync["candidate_bundle_sha256"] = bundle_sha256
+    if artifact_sha256:
+        sync["candidate_artifact_sha256"] = artifact_sha256
+        result["candidate_artifact_sha256"] = artifact_sha256
+    if sidecar_sha256:
+        sync["candidate_sidecar_sha256"] = sidecar_sha256
+        result["candidate_sidecar_sha256"] = sidecar_sha256
+    if bundle_sha256:
+        result["candidate_bundle_sha256"] = bundle_sha256
     result["template_sync"] = sync
     if sync.get("mode") == "FAILED":
-        result["source_update_mode"] = result.get("mode")
-        result["mode"] = "TEMPLATE_SYNC_FAILED"
-        result["panel_changed"] = sync.get("panel_changed")
+        result["source_update_mode"] = source_mode
         result["template_sync_required"] = True
         result["follow_up"] = (
             "Resolve the reported Client Whitelist/lifecycle issue, then run "
             "protection_manager.py client-update to reconcile templates."
         )
+        if (
+            sync.get("status") in {"APPLYING", "DISABLING", "RECOVERY_REQUIRED", "UNKNOWN"}
+            or sync.get("panel_changed") is None
+        ):
+            result["mode"] = "RECOVERY_REQUIRED"
+            result["status"] = "RECOVERY_REQUIRED"
+            result["recovery_reference"] = str(client_whitelist_lifecycle.DEFAULT_STATE_FILE)
+        else:
+            result["mode"] = "PARTIAL"
+            result["status"] = "PARTIAL"
+        result["panel_changed"] = sync.get("panel_changed")
     else:
         result["panel_changed"] = bool(sync.get("panel_changed"))
+
+    if result.get("backup") and result.get("candidate_bundle_sha256"):
+        try:
+            _mark_promotion_panel_result(result, sync)
+        except Exception as exc:
+            result["mode"] = "RECOVERY_REQUIRED"
+            result["status"] = "RECOVERY_REQUIRED"
+            result["panel_changed"] = None
+            result["recovery_reference"] = str(result.get("backup"))
+            result["journal_error"] = str(exc)
     return result
+
+
 def run_update(scheduled: bool = False) -> dict:
     if os.geteuid() != 0:
         raise UpdateError("run as root")
