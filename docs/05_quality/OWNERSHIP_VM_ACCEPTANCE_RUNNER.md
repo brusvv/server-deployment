@@ -37,8 +37,8 @@ sudo python3 /opt/server-deployment-harness/tests/ownership-vm-acceptance.py rep
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit 14f0c4d67c58bffe5a2dabf7b47eb289d5687eae \
-  --expected-harness-tree 3e871511e9fb3dc9f45e0f2f5321c15b19aa60d0
+  --expected-harness-commit e629b00338f77e27dffd83b47947034865cf67ab \
+  --expected-harness-tree f7cc3d372c7d6a198b5e49d73a78d48f81667561
 ~~~
 
 ## 3. VM prerequisites
@@ -87,9 +87,9 @@ Use two separate clean checkouts.
 Use two distinct directories with separate immutable identities:
 
 - Source under test: `a6b79e813a57595d2e225ec280e017d64d1857eb`, tree `568e78f6d6b80ff4344c13cfde685b400fadaf5e`.
-- Harness/evidence checkout: `14f0c4d67c58bffe5a2dabf7b47eb289d5687eae`, tree `3e871511e9fb3dc9f45e0f2f5321c15b19aa60d0`.
+- Harness/evidence checkout: `e629b00338f77e27dffd83b47947034865cf67ab`, tree `f7cc3d372c7d6a198b5e49d73a78d48f81667561`.
 
-The pinned harness is 53 commits after the source-under-test commit (53 ahead /
+The pinned harness is 66 commits after the source-under-test commit (66 ahead /
 0 behind). The ancestry comparison shows the delta contains only the runner
 entrypoints, support module, runner regression tests, test manifest and
 Ownership acceptance/audit documents. No Ownership lifecycle implementation
@@ -142,8 +142,8 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
   python3 /opt/server-deployment-harness/tests/ownership-vm-preflight.py preflight \
   --acceptance-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit 14f0c4d67c58bffe5a2dabf7b47eb289d5687eae \
-  --expected-harness-tree 3e871511e9fb3dc9f45e0f2f5321c15b19aa60d0 \
+  --expected-harness-commit e629b00338f77e27dffd83b47947034865cf67ab \
+  --expected-harness-tree f7cc3d372c7d6a198b5e49d73a78d48f81667561 \
   --evidence-root /var/lib/server-deployment/ownership-acceptance \
   --vm-id hypervisor-vm-ownership-01 \
   --snapshot-id clean-powered-off-snapshot-01 \
@@ -165,8 +165,8 @@ python3 /opt/server-deployment-harness/tests/ownership-vm-acceptance.py run \
   --case VM-01 \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit 14f0c4d67c58bffe5a2dabf7b47eb289d5687eae \
-  --expected-harness-tree 3e871511e9fb3dc9f45e0f2f5321c15b19aa60d0 \
+  --expected-harness-commit e629b00338f77e27dffd83b47947034865cf67ab \
+  --expected-harness-tree f7cc3d372c7d6a198b5e49d73a78d48f81667561 \
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --snapshot-id clean-powered-off-snapshot-01 \
   --dry-run
@@ -182,8 +182,8 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
   --case VM-01 \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit 14f0c4d67c58bffe5a2dabf7b47eb289d5687eae \
-  --expected-harness-tree 3e871511e9fb3dc9f45e0f2f5321c15b19aa60d0 \
+  --expected-harness-commit e629b00338f77e27dffd83b47947034865cf67ab \
+  --expected-harness-tree f7cc3d372c7d6a198b5e49d73a78d48f81667561 \
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --snapshot-id clean-powered-off-snapshot-01 \
   --confirm-disposable-vm I_CONFIRM_DISPOSABLE_VM
@@ -203,8 +203,8 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
   --subcase after_planned --resume \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit 14f0c4d67c58bffe5a2dabf7b47eb289d5687eae \
-  --expected-harness-tree 3e871511e9fb3dc9f45e0f2f5321c15b19aa60d0 \
+  --expected-harness-commit e629b00338f77e27dffd83b47947034865cf67ab \
+  --expected-harness-tree f7cc3d372c7d6a198b5e49d73a78d48f81667561 \
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --snapshot-id clean-powered-off-snapshot-01 \
   --confirm-disposable-vm I_CONFIRM_DISPOSABLE_VM
@@ -242,8 +242,8 @@ sudo python3 /opt/server-deployment-harness/tests/ownership-vm-acceptance.py rep
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit 14f0c4d67c58bffe5a2dabf7b47eb289d5687eae \
-  --expected-harness-tree 3e871511e9fb3dc9f45e0f2f5321c15b19aa60d0
+  --expected-harness-commit e629b00338f77e27dffd83b47947034865cf67ab \
+  --expected-harness-tree f7cc3d372c7d6a198b5e49d73a78d48f81667561
 ~~~
 
 The report prints JSON to stdout and does not rewrite evidence. It requires valid SHA-256 sidecars, exact run/source/harness/VM/snapshot identities, correct phase/subcase, UTC timestamps, complete schema, all assertions and resolved recovery before PASS.
