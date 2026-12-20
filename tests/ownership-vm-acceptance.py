@@ -586,6 +586,128 @@ def _patched_updater(auto, adapter: SystemctlAdapter, *, fault_hook: Callable[[s
         SystemdUnitLifecycle._default_systemctl = staticmethod(original_default_systemctl)
 
 
+
+class _PinnedSourceTreeFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    """Import routing/ownership packages only from verified pinned Git blobs."""
+
+    ROOTS = {"routing", "ownership"}
+    MAX_SOURCE_BYTES = 4 * 1024 * 1024
+
+    def __init__(self, source_repo: Path, commit: str):
+        from ownership_vm_acceptance_support import secure_executable
+        self.source_repo = Path(source_repo).resolve(strict=True)
+        self.lib_root = self.source_repo / "lib"
+        self.commit = commit
+        self.git = secure_executable("git")
+        self.git_env = {
+            "PATH": "/usr/bin:/bin",
+            "HOME": "/nonexistent",
+            "LC_ALL": "C",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_TERMINAL_PROMPT": "0",
+        }
+        self.pending: dict[str, tuple[Path, bytes]] = {}
+
+    def _git(self, *args: str) -> subprocess.CompletedProcess:
+        try:
+            result = subprocess.run(
+                [self.git, "-C", str(self.source_repo), *args],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=self.git_env,
+                timeout=15,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise RunnerError("pinned source Git lookup failed") from exc
+        return result
+
+    def find_spec(self, fullname, path=None, target=None):
+        root = fullname.split(".", 1)[0]
+        if root not in self.ROOTS:
+            return None
+
+        relative_module = fullname.replace(".", "/")
+        candidates = (
+            (f"{relative_module}/__init__.py", True),
+            (f"{relative_module}.py", False),
+        )
+        selected = None
+        for relative, is_package in candidates:
+            object_path = f"lib/{relative}"
+            probe = self._git("cat-file", "-e", f"{self.commit}:{object_path}")
+            if probe.returncode == 0:
+                selected = (relative, object_path, is_package)
+                break
+
+        if selected is None:
+            raise ModuleNotFoundError(
+                f"module is absent from pinned source tree: {fullname}",
+                name=fullname,
+            )
+
+        relative, object_path, is_package = selected
+        from ownership_vm_acceptance_support import safe_read_file
+        source_path = self.lib_root / relative
+        try:
+            worktree_bytes, _info = safe_read_file(
+                source_path,
+                max_bytes=self.MAX_SOURCE_BYTES,
+                owner_uid=os.geteuid(),
+                allow_hardlinks=False,
+            )
+        except (OSError, AcceptanceError) as exc:
+            raise RunnerError(f"pinned source file is unsafe: {relative}") from exc
+
+        tracked = self._git("show", f"{self.commit}:{object_path}")
+        if tracked.returncode != 0:
+            raise RunnerError(f"pinned source object is unavailable: {object_path}")
+        if worktree_bytes != tracked.stdout:
+            raise RunnerError(f"source worktree differs from pinned Git bytes: {relative}")
+
+        self.pending[fullname] = (source_path, tracked.stdout)
+        return importlib.util.spec_from_loader(
+            fullname,
+            self,
+            origin=str(source_path),
+            is_package=is_package,
+        )
+
+    def exec_module(self, module):
+        prepared = self.pending.pop(module.__name__, None)
+        if prepared is None:
+            raise RunnerError(f"no verified Git source prepared for {module.__name__}")
+        source_path, source_bytes = prepared
+        module.__file__ = str(source_path)
+        module.__cached__ = None
+        exec(
+            compile(source_bytes, str(source_path), "exec", dont_inherit=True),
+            module.__dict__,
+        )
+
+
+def _install_pinned_source_tree_importer(
+    source_repo: Path,
+    expected_commit: str,
+):
+    """Purge ambient modules and install a no-bytecode loader for tested packages."""
+    if not re.fullmatch(r"[0-9a-f]{40}", expected_commit):
+        raise RunnerError("source-under-test commit must be a full lowercase Git SHA")
+
+    finder = _PinnedSourceTreeFinder(source_repo, expected_commit)
+    for name in tuple(sys.modules):
+        if name in finder.ROOTS or any(
+            name.startswith(root + ".") for root in finder.ROOTS
+        ):
+            sys.modules.pop(name, None)
+
+    sys.dont_write_bytecode = True
+    sys.meta_path.insert(0, finder)
+    return finder
+
+
 def _load_updater(source_repo: Path):
     from ownership_vm_acceptance_support import safe_read_file
     identity = validate_acceptance_checkout(source_repo)
