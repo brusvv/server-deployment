@@ -213,6 +213,7 @@ def write_panel_journal(name, phase="LOCAL_COMMITTED_PANEL_PENDING"):
         "candidate_artifact_sha256": files["client-whitelist.txt"],
         "candidate_sidecar_sha256": files["client-whitelist.txt.manifest.json"],
         "panel_binding": panel_binding,
+        "panel_lifecycle_baseline_sha256": updater._lifecycle_disable_baseline_sha256(lifecycle_baseline),
         "candidate_directory": str(root / "candidate"),
         "published_targets": list(payloads),
     }
@@ -252,6 +253,39 @@ def fake_panel_sync(**kwargs):
         "lifecycle_state_sha256": panel_binding["lifecycle_state_sha256"],
     }
 
+updater.synchronize_active_client_templates = fake_panel_sync
+
+def fake_preview_disable():
+    current = client_whitelist_lifecycle._load_state(lifecycle_path)
+    return {"status": "READY", "state_sha256": current["state_sha256"]}
+
+client_whitelist_lifecycle.preview_disable = fake_preview_disable
+
+# Simulate a process crash after enable_or_update durably wrote ACTIVE, but
+# before _mark_promotion_panel_result() moved the source journal to COMMITTED.
+# Recovery must verify the live Panel read-back and finalize without retrying
+# the already-completed mutating lifecycle transaction.
+reset_lifecycle_state()
+post_sync_crash_backup = write_panel_journal("20261220T040000Z")
+original_lifecycle_sha = panel_binding["lifecycle_state_sha256"]
+fake_panel_sync(
+    expected_artifact_sha256=files["client-whitelist.txt"],
+    expected_sidecar_sha256=files["client-whitelist.txt.manifest.json"],
+    panel_binding=panel_binding,
+)
+post_sync_state = client_whitelist_lifecycle._load_state(lifecycle_path)
+assert post_sync_state["state_sha256"] != original_lifecycle_sha
+repeated_panel_calls = []
+def forbid_repeated_panel_mutation(**kwargs):
+    repeated_panel_calls.append(kwargs)
+    raise AssertionError("recovery repeated a completed Panel lifecycle mutation")
+updater.synchronize_active_client_templates = forbid_repeated_panel_mutation
+with updater.state_lock():
+    post_sync_recovered = updater.recover_incomplete_promotions()
+assert read_index(post_sync_crash_backup)["phase"] == "COMMITTED"
+assert read_index(post_sync_crash_backup)["panel_result"]["reconciled_existing_checkpoint"] is True
+assert repeated_panel_calls == []
+assert {"backup": str(post_sync_crash_backup), "phase": "COMMITTED"} in post_sync_recovered["recovered"]
 updater.synchronize_active_client_templates = fake_panel_sync
 
 # Opposite resource enumeration must resolve to one identical globally
