@@ -909,6 +909,12 @@ def validate_executed_harness_tools(
     loaded_file = getattr(loaded, "__file__", None) if loaded is not None else None
     if not isinstance(loaded_file, str) or Path(loaded_file).resolve(strict=True) != expected_support:
         raise AcceptanceError("loaded support module path does not match the pinned harness checkout")
+    if (
+        getattr(loaded, "__cached__", None) is not None
+        or getattr(loaded, "__pinned_harness_commit__", None) != expected_commit
+        or getattr(loaded, "__pinned_harness_tree__", None) != expected_tree
+    ):
+        raise AcceptanceError("loaded support module was not compiled by the pinned-source bootstrap")
 
     for path in (entrypoint, support_file):
         relative = path.relative_to(root).as_posix()
@@ -929,6 +935,8 @@ def validate_executed_harness_tools(
             raise AcceptanceError(f"cannot safely read executed harness tool: {relative}") from exc
         if actual != tracked.stdout.encode("utf-8"):
             raise AcceptanceError(f"executed harness tool bytes differ from the pinned commit: {relative}")
+        if path == support_file and getattr(loaded, "__pinned_source_sha256__", None) != hashlib.sha256(actual).hexdigest():
+            raise AcceptanceError("loaded support module source digest differs from the verified pinned bytes")
 
     return {
         **identity,
