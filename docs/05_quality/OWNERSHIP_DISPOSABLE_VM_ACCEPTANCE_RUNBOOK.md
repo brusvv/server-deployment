@@ -6,6 +6,8 @@ Acceptance source tree: `568e78f6d6b80ff4344c13cfde685b400fadaf5e`
 Direct parent: `b86ba9b2267c0a0a55dfda28c8a198330bc04a89`  
 Integration merge-base: `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`  
 Current Ownership branch HEAD at baseline review: `a6b79e813a57595d2e225ec280e017d64d1857eb`  
+Harness/evidence commit: `9c2ab602a79ed5f7b2279abdec33bf1bde29c887`  
+Harness/evidence tree: `d7b501f184e37a15e190d1ec0f000b673c65d4d1`  
 Historical implementation checkpoint (superseded): `b9daa2200de627156c88521b6cf329cbd4706f60`  
 Branch: `feature/ownership-provenance-lifecycle`  
 Integration: `feature/mtproxyl-haproxy-nginx-inspector`  
@@ -46,11 +48,15 @@ Keep three identities distinct in all records:
   `a6b79e813a57595d2e225ec280e017d64d1857eb`.
 - **Acceptance source tree:** Git tree SHA:
   `568e78f6d6b80ff4344c13cfde685b400fadaf5e`.
-- **Harness/evidence commit:** for this reviewed runner baseline, use
-  `a6b79e813a57595d2e225ec280e017d64d1857eb` in a second, separate clean
-  checkout. The source and harness directories are distinct even though their
-  commit SHA is currently the same. Record the value independently as
-  `harness_commit`; never run lifecycle imports from the harness directory.
+- **Harness/evidence commit:** use the separate clean harness checkout
+  `9c2ab602a79ed5f7b2279abdec33bf1bde29c887`, tree
+  `d7b501f184e37a15e190d1ec0f000b673c65d4d1`. This commit contains the runner,
+  support, collector, adversarial tests and the synchronized runbook/guide.
+  It is six documentation/harness-only commits after the source-under-test
+  commit; the lifecycle source itself is still imported only from the detached
+  source checkout at `a6b79e813a57595d2e225ec280e017d64d1857eb`. Record
+  `harness_commit` independently and never import the lifecycle under test
+  from the harness directory.
 
 The current acceptance source is a single-parent commit, not a merge commit.
 Record its direct parent and tree independently. The parent-to-Integration
@@ -292,15 +298,24 @@ test "$(git rev-parse HEAD^{tree})" = 568e78f6d6b80ff4344c13cfde685b400fadaf5e
 test -z "$(git status --porcelain)"
 ~~~
 
-Create a second checkout of the same repository at the harness commit that
-contains this collector. Keep it separate from the acceptance source checkout:
+Create a second checkout of the same repository at the exact reviewed
+harness commit. Keep it separate from the acceptance source checkout:
 
 ~~~bash
 sudo git clone https://github.com/brusvv/server-deployment.git /opt/server-deployment-harness
 cd /opt/server-deployment-harness
-sudo git checkout --detach <HARNESS_EVIDENCE_COMMIT_SHA>
+sudo git fetch --no-tags origin 9c2ab602a79ed5f7b2279abdec33bf1bde29c887
+sudo git checkout --detach 9c2ab602a79ed5f7b2279abdec33bf1bde29c887
+test "$(git rev-parse HEAD)" = 9c2ab602a79ed5f7b2279abdec33bf1bde29c887
+test "$(git rev-parse HEAD^{tree})" = d7b501f184e37a15e190d1ec0f000b673c65d4d1
+test -z "$(git status --porcelain)"
 test -f tests/ownership-vm-preflight.py
 ~~~
+
+The preflight collector records the harness commit but does not itself enforce
+a predetermined harness SHA. Therefore, the operator/reviewer must verify the
+exact HEAD/tree above before running preflight and preserve both values with
+the evidence package.
 
 Run the collector from the harness checkout, but pass the immutable
 acceptance checkout explicitly:
