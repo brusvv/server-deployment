@@ -1,8 +1,11 @@
 # Ownership disposable-VM acceptance runbook
 
 Status: PREPARED — VM execution NOT_RUN  
-Acceptance execution baseline (exact commit): `992a9514e4a8bf771670d9f1e06cb8b8891bcc19`  
-Acceptance source tree: `e3ab4e63a759bf0f20603b39c2224752c70f7013`  
+Acceptance execution baseline (exact current Ownership HEAD): `a6b79e813a57595d2e225ec280e017d64d1857eb`  
+Acceptance source tree: `568e78f6d6b80ff4344c13cfde685b400fadaf5e`  
+Direct parent: `b86ba9b2267c0a0a55dfda28c8a198330bc04a89`  
+Integration merge-base: `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`  
+Current Ownership branch HEAD at baseline review: `a6b79e813a57595d2e225ec280e017d64d1857eb`  
 Historical implementation checkpoint (superseded): `b9daa2200de627156c88521b6cf329cbd4706f60`  
 Branch: `feature/ownership-provenance-lifecycle`  
 Integration: `feature/mtproxyl-haproxy-nginx-inspector`  
@@ -11,35 +14,38 @@ Scope: the exact Routing Sources systemd service/timer pilot only
 
 ## 0. Immutable acceptance baseline and provenance
 
-The only valid source/test checkout for this acceptance is the detached commit
-`992a9514e4a8bf771670d9f1e06cb8b8891bcc19`. Its Git tree is
-`e3ab4e63a759bf0f20603b39c2224752c70f7013`.
+The only valid source/test checkout for this acceptance is detached at
+`a6b79e813a57595d2e225ec280e017d64d1857eb`. Its Git tree is
+`568e78f6d6b80ff4344c13cfde685b400fadaf5e`.
 
-This is a two-parent merge commit:
+This is a single-parent commit on the Ownership branch:
 
-1. First parent (Ownership before Integration sync):
-   `e1c76d3971e952237676d6980b893cc24f9267d9`
-2. Second parent (Integration):
-   `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`
+- Direct parent: `b86ba9b2267c0a0a55dfda28c8a198330bc04a89`.
+- The direct parent compares to Integration as 166 commits ahead / 0 behind.
+- Its merge-base with Integration is exactly `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
+- The exact acceptance commit is 167 commits ahead / 0 behind Integration.
+- PR #35 remains OPEN and unmerged. Recheck all refs immediately before any
+  separately authorized VM execution; do not silently continue if refs move.
 
-The Integration HEAD is also the merge-base. At the last explicit branch-ref
-verification before VM runner development, Ownership HEAD
-298b544a611c673e47de21c443137f0c3ee90c09 was 116 commits ahead and 0 behind
-Integration. PR #35 remained OPEN and unmerged. Recheck all refs immediately
-before execution; do not silently continue if refs move.
+The previous acceptance source baseline
+`992a9514e4a8bf771670d9f1e06cb8b8891bcc19` (tree
+`e3ab4e63a759bf0f20603b39c2224752c70f7013`) is historical only. It was a
+two-parent merge commit with parents
+`e1c76d3971e952237676d6980b893cc24f9267d9` and
+`0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`. It is superseded because current Ownership implementation
+and test files changed after that source snapshot. Never use it in current
+clone/fetch/checkout or preflight commands.
 
-The historical implementation checkpoint `b9daa2200de627156c88521b6cf329cbd4706f60`
-is retained in history for provenance only. It is superseded as the current
-acceptance checkout. It is the ancestor of Ownership parent
-`e1c76d3971e952237676d6980b893cc24f9267d9`, not the acceptance execution
-commit. Never use it in the current clone/fetch/checkout commands.
+The earlier implementation checkpoint
+`b9daa2200de627156c88521b6cf329cbd4706f60` remains historical provenance;
+it is not the acceptance source commit and must not be used for execution.
 
 Keep three identities distinct in all records:
 
 - **Acceptance execution commit:** exact commit checked out in the VM:
-  `992a9514e4a8bf771670d9f1e06cb8b8891bcc19`.
+  `a6b79e813a57595d2e225ec280e017d64d1857eb`.
 - **Acceptance source tree:** Git tree SHA:
-  `e3ab4e63a759bf0f20603b39c2224752c70f7013`.
+  `568e78f6d6b80ff4344c13cfde685b400fadaf5e`.
 - **Harness/evidence commit:** the later Ownership-branch commit containing
   the preflight collector, VM Acceptance Runner, support primitives, local
   adversarial tests and documentation. It is not the source under test and
@@ -275,10 +281,10 @@ the later harness commit:
 ~~~bash
 sudo git clone https://github.com/brusvv/server-deployment.git /opt/server-deployment
 cd /opt/server-deployment
-sudo git fetch --no-tags origin 992a9514e4a8bf771670d9f1e06cb8b8891bcc19
-sudo git checkout --detach 992a9514e4a8bf771670d9f1e06cb8b8891bcc19
-test "$(git rev-parse HEAD)" = 992a9514e4a8bf771670d9f1e06cb8b8891bcc19
-test "$(git rev-parse HEAD^{tree})" = e3ab4e63a759bf0f20603b39c2224752c70f7013
+sudo git fetch --no-tags origin a6b79e813a57595d2e225ec280e017d64d1857eb
+sudo git checkout --detach a6b79e813a57595d2e225ec280e017d64d1857eb
+test "$(git rev-parse HEAD)" = a6b79e813a57595d2e225ec280e017d64d1857eb
+test "$(git rev-parse HEAD^{tree})" = 568e78f6d6b80ff4344c13cfde685b400fadaf5e
 test -z "$(git status --porcelain)"
 ~~~
 
@@ -298,8 +304,8 @@ acceptance checkout explicitly:
 ~~~bash
 sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
   python3 /opt/server-deployment-harness/tests/ownership-vm-preflight.py preflight \
-  --expected-commit 992a9514e4a8bf771670d9f1e06cb8b8891bcc19 \
-  --expected-tree e3ab4e63a759bf0f20603b39c2224752c70f7013 \
+  --expected-commit a6b79e813a57595d2e225ec280e017d64d1857eb \
+  --expected-tree 568e78f6d6b80ff4344c13cfde685b400fadaf5e \
   --acceptance-repo /opt/server-deployment \
   --evidence-dir /var/tmp/ownership-acceptance-evidence \
   --vm-id <HYPERVISOR-VM-ID> \
