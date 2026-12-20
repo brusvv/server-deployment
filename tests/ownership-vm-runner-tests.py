@@ -361,6 +361,43 @@ class HarnessBootstrapTests(unittest.TestCase):
         self.assertEqual(definitions[0], definitions[1])
 
 
+    def test_03_unknown_or_empty_direct_invocation_fails_before_support_import(self):
+        protected = {"list", "validate", "plan", "run", "report"}
+        original = sys.modules.get("ownership_vm_acceptance_support")
+        for argv, message in (
+            ([], "an explicit command and pinned harness identity"),
+            (["unknown"], "unsupported command"),
+        ):
+            with self.subTest(argv=argv):
+                with mock.patch.object(runner, "__name__", "__main__"), \\
+                     mock.patch.object(runner, "__cached__", None, create=True), \\
+                     mock.patch.object(runner, "__spec__", None):
+                    with self.assertRaisesRegex(SystemExit, message):
+                        runner._bootstrap_pinned_support_module(
+                            protected_commands=protected,
+                            default_harness_repo=Path("/must-not-be-inspected"),
+                            argv=argv,
+                        )
+                self.assertIs(sys.modules.get("ownership_vm_acceptance_support"), original)
+
+    def test_04_top_level_help_does_not_import_support(self):
+        protected = {"list", "validate", "plan", "run", "report"}
+        original = sys.modules.get("ownership_vm_acceptance_support")
+        with mock.patch.object(runner, "__name__", "__main__"), \\
+             mock.patch.object(runner, "__cached__", None, create=True), \\
+             mock.patch.object(runner, "__spec__", None), \\
+             mock.patch("builtins.print") as printer:
+            with self.assertRaises(SystemExit) as caught:
+                runner._bootstrap_pinned_support_module(
+                    protected_commands=protected,
+                    default_harness_repo=Path("/must-not-be-inspected"),
+                    argv=["--help"],
+                )
+        self.assertEqual(caught.exception.code, 0)
+        self.assertIn("Usage:", printer.call_args.args[0])
+        self.assertIs(sys.modules.get("ownership_vm_acceptance_support"), original)
+
+
 class HostGateTests(unittest.TestCase):
     def test_05_fake_pid1_is_rejected(self):
         with mock.patch.object(support, "run_fixed", return_value=fake_result("ps", stdout="python\n")):
