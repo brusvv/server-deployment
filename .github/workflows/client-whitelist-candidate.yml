@@ -72,5 +72,15 @@ jobs:
 
       - name: Check branch diff formatting
         run: |
-          git fetch --no-tags --depth=1 origin 7e55e49f06ba66af46ebbed71ef15cd4091fd4eb
-          git diff --check 7e55e49f06ba66af46ebbed71ef15cd4091fd4eb HEAD
+          if [[ "${GITHUB_EVENT_NAME:-}" == "pull_request" ]]; then
+            base_ref="${GITHUB_BASE_REF:-}"
+          else
+            case "${GITHUB_REF_NAME:-}" in
+              feature/client-whitelist-transaction-lifecycle) base_ref="feature/mtproxyl-haproxy-nginx-inspector" ;;
+              integration/workstreams-candidate-wl-reconciled) base_ref="integration/workstreams-candidate" ;;
+              *) echo "Unexpected push branch for Client Whitelist candidate workflow" >&2; exit 1 ;;
+            esac
+          fi
+          [[ -n "$base_ref" ]] || { echo "Missing event base branch" >&2; exit 1; }
+          git fetch --no-tags --depth=1 origin "$base_ref"
+          git diff --check FETCH_HEAD HEAD
