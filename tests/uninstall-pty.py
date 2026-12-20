@@ -349,6 +349,15 @@ printf '%s\n' "$*" >> "$TEST_RM_LOG"
 exit 0
 """,
     )
+    write_executable(
+        shims / "mountpoint",
+        """#!/bin/sh
+[ "$1" = "-q" ] || exit 2
+shift
+[ "$1" = "--" ] && shift
+[ -n "${TEST_MOUNTPOINT_TARGET:-}" ] && [ "$1" = "$TEST_MOUNTPOINT_TARGET" ]
+""",
+    )
     return project, shims, rm_log
 
 
@@ -359,12 +368,14 @@ def run_self_case(
     state: pathlib.Path,
     language: str,
     payload: bytes,
+    mountpoint_target: str = "",
 ) -> tuple[str, int]:
     env = {
         "SD_ROOT": str(root),
         "SD_LANGUAGE": language,
         "PATH": str(shims) + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
         "TEST_RM_LOG": str(rm_log),
+        "TEST_MOUNTPOINT_TARGET": mountpoint_target,
     }
     return run_pty(SELF_SCRIPT, payload, env)
 
@@ -396,6 +407,17 @@ def test_self_removal() -> None:
             assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
             assert state.exists() and project.exists(), rendered
             custom_config.write_text("STATE_DIR=/var/lib/server-deployment\n", encoding="utf-8")
+
+            # Simulate a mount point without touching the host mount table.
+            rm_log.unlink(missing_ok=True)
+            rendered, code = run_self_case(
+                test_root, shims, rm_log, state, "en", b"DELETE\n",
+                mountpoint_target="/var/lib/server-deployment",
+            )
+            assert code == 1, (code, rendered)
+            assert "refusing to remove a mount point" in rendered, rendered
+            assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
+            assert state.exists() and project.exists(), rendered
 
             for language in ("ru", "ru_RU", "en"):
                 for label, payload in (("enter", b"\n"), ("wrong-case", b"delete\n"), ("wrong-word", b"REMOVE\n")):
