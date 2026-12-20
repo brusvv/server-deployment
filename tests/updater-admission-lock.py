@@ -163,6 +163,8 @@ elif mode == "approve":
 
 elif mode == "rollback":
     class ProbePath:
+        def exists(self):
+            return False
         def is_symlink(self):
             mark("backup_check")
             return False
