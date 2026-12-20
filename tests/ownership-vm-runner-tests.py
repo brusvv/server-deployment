@@ -304,17 +304,20 @@ class HarnessBootstrapTests(unittest.TestCase):
                 self.assertEqual(poisoned.PYC_SENTINEL, "MALICIOUS!")
                 sys.modules.pop("ownership_vm_acceptance_support", None)
 
-                runner._bootstrap_pinned_support_module(
-                    protected_commands={"run", "report"},
-                    default_harness_repo=root,
-                    argv=[
-                        "run",
-                        "--harness-repo", str(root),
-                        "--expected-harness-commit", commit,
-                        "--expected-harness-tree", tree,
-                    ],
-                    entrypoint_path=entrypoint,
-                )
+                with mock.patch.object(runner, "__name__", "__main__"), \\
+                     mock.patch.object(runner, "__cached__", None), \\
+                     mock.patch.object(runner, "__spec__", None):
+                    runner._bootstrap_pinned_support_module(
+                        protected_commands={"run", "report"},
+                        default_harness_repo=root,
+                        argv=[
+                            "run",
+                            "--harness-repo", str(root),
+                            "--expected-harness-commit", commit,
+                            "--expected-harness-tree", tree,
+                        ],
+                        entrypoint_path=entrypoint,
+                    )
                 loaded = sys.modules["ownership_vm_acceptance_support"]
                 self.assertEqual(loaded.PYC_SENTINEL, "TRUSTED!!!")
                 self.assertIsNone(loaded.__cached__)
