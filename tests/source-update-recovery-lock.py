@@ -136,7 +136,7 @@ def persist_lifecycle_state(document):
 def reset_lifecycle_state():
     return persist_lifecycle_state(lifecycle_baseline)
 initial_lifecycle = reset_lifecycle_state()
-lifecycle_sha = initial_lifecycle["state_sha256"]
+lifecycle_sha = hashlib.sha256(lifecycle_path.read_bytes()).hexdigest()
 panel_binding = {
     "schema_version": 1,
     "lifecycle_status": "ACTIVE",
