@@ -271,3 +271,63 @@ The CI runs are repository fixture/static and integration regressions only. No l
 - VM-01…VM-08 remain **NOT RUN**.
 - No disposable VM, VPS, production systemd, Panel, firewall, Docker or network operation was performed.
 - No merge, branch deletion, force-push, rebase or base change was performed.
+
+
+## Status refresh — executable-to-harness provenance binding P2 (2026-12-20)
+
+### Finding and correction
+
+A clean pinned harness checkout alone did not prove that the operator actually executed the preflight/runner entrypoint from that checkout or imported its support module from the same checkout. A copied script could previously be invoked while supplying the hash of an unrelated clean harness directory.
+
+The runner now uses `validate_executed_harness_tools()` before evidence or live actions:
+
+- `__file__` must resolve to one of the two allowed entrypoints inside the exact pinned harness checkout: `tests/ownership-vm-preflight.py` or `tests/ownership-vm-acceptance.py`.
+- The imported `ownership_vm_acceptance_support` module must be present in `sys.modules`, and both its loaded `__file__` and the module's actual path must resolve to the single expected support file inside that checkout.
+- Entry-point and support-file bytes are read through `safe_read_file()` with no-follow semantics, stable inode/path identity checks, current-operator ownership, no hardlinks and a 2 MiB bound.
+- The raw bytes are compared with `git show <expected-harness-commit>:<relative-path>` from the exact clean pinned checkout.
+- Preflight and snapshot perform the check before creating/accepting evidence. Live run and report perform it before the live runner or evidence/report path.
+- Symlinked files, copied entrypoints, external support-module imports, wrong paths and content drift fail closed.
+
+### Immutable harness pin
+
+The separate harness checkout is pinned to commit `b993db3e441ece4129173a8a066e44f756f8f174`, tree `5275d82899ef65e57c1b8d62ed3b4b1a6615e375`.
+
+The four relevant blobs were independently fetched at that commit and compared with current PR #35 branch; all are identical:
+
+| File | Blob SHA |
+|---|---|
+| `tests/ownership-vm-preflight.py` | `378d729c9bb943ad8bdc953b188fa645ce801683` |
+| `tests/ownership-vm-acceptance.py` | `701dfa5b16340c90ba663f3e967a9476500c053d` |
+| `tests/ownership_vm_acceptance_support.py` | `84e108010470c01eddbc6c037be59fc8686d6b9a` |
+| `tests/ownership-vm-runner-tests.py` | `b75d1011128b4451b075bffe8a9a6a5e3599507c` |
+
+### Adversarial regressions
+
+The registered `ownership-vm-runner-adversarial` suite now proves:
+- exact pinned entrypoint and support-module paths are accepted;
+- copied entrypoints outside the pinned harness are rejected;
+- support modules outside the pinned harness are rejected;
+- modified entrypoint bytes are rejected even when the expected Git identity is mocked as clean;
+- modified support-module bytes are independently rejected;
+- the existing no-follow, hardlink, owner, evidence and explicit live-run gates remain active.
+
+The runtime implementation was not replaced. The immutable source-under-test remains commit `a6b79e813a57595d2e225ec280e017d64d1857eb` / tree `568e78f6d6b80ff4344c13cfde685b400fadaf5e`; harness checkout is only the execution home for runner/support tools and must not supply lifecycle modules.
+
+### Exact-head CI — `ee12eb3ca46b97565b61fb4f413c8ff04d60cce3`
+
+All four required jobs completed SUCCESS:
+
+| Trigger | Run | Fast/static | Integration/filesystem |
+|---|---:|---|---|
+| Push | [50594436268](https://github.com/brusvv/server-deployment/actions/runs/50594436268) | SUCCESS (`156115344211`) | SUCCESS (`156115344482`) |
+| Pull request | [50594440373](https://github.com/brusvv/server-deployment/actions/runs/50594440373) | SUCCESS (`156115227878`) | SUCCESS (`156115227614`) |
+
+The adversarial tests run only in fixtures; no real systemctl, VM acceptance or production operation was executed.
+
+### Review and acceptance boundary
+
+- PR #35 remains OPEN / UNMERGED, targets Integration `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`, and is not approved by CI.
+- The P2 review threads about manual harness pinning, invalid CLI documentation and entrypoint/support binding are addressed in code/docs and await independent review resolution.
+- VM-01…VM-08 remain **NOT RUN**.
+- No disposable VM, VPS, production systemd, Panel, firewall, Docker or network operation was performed.
+- No merge, base change, rebase, force-push or branch deletion was performed.
