@@ -1062,16 +1062,36 @@ with tempfile.TemporaryDirectory() as temp:
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     candidate = root / "candidate"
-    candidate.mkdir()
+    candidate.mkdir(mode=0o700)
+    os.chmod(candidate, 0o700)
     (candidate / "client-whitelist.txt").write_bytes(b"domain:panel-candidate")
-    (candidate / "client-whitelist.txt.manifest.json").write_bytes(b'{"candidate":"panel"}')
+    provenance_path = candidate / "client-whitelist.txt.manifest.json"
+    provenance_path.write_bytes(b'{"candidate":"panel"}')
+    os.chmod(provenance_path, 0o600)
+    managed_sidecar = root / "client-whitelist-sidecar.json"
+    managed_sidecar.write_text('{"schema_version":1,"templates":{}}', encoding="utf-8")
+    os.chmod(managed_sidecar, 0o600)
     lifecycle_state = root / "lifecycle.json"
     lifecycle_state.write_text('{"status":"ACTIVE"}', encoding="utf-8")
     lifecycle_fingerprint = hashlib.sha256(lifecycle_state.read_bytes()).hexdigest()
     from routing import client_whitelist_lifecycle as panel_lifecycle
     from routing import client_protection as panel_protection
+    from routing.whitelist import api as panel_whitelist_api
     old_lifecycle_path = panel_lifecycle.DEFAULT_STATE_FILE
+    old_managed_sidecar_path = panel_protection.DEFAULT_SIDECAR_FILE
     panel_lifecycle.DEFAULT_STATE_FILE = lifecycle_state
+    panel_protection.DEFAULT_SIDECAR_FILE = managed_sidecar
+
+    # These are distinct schemas and must never be substituted for one another.
+    assert panel_whitelist_api.load_singbox_sidecar(managed_sidecar) == {
+        "schema_version": 1, "templates": {}
+    }
+    try:
+        panel_whitelist_api.load_singbox_sidecar(provenance_path)
+    except panel_whitelist_api.WhitelistAPIError:
+        pass
+    else:
+        raise AssertionError("provenance manifest was accepted as the managed Sing-box sidecar")
     try:
         with (
             patch.object(
@@ -1110,7 +1130,42 @@ with tempfile.TemporaryDirectory() as temp:
             assert binding["plan_sha256"] == "2" * 64
             panel_preview.assert_called_once()
             assert panel_preview.call_args.args[0] == candidate / "client-whitelist.txt"
-            assert panel_preview.call_args.kwargs["sidecar_file"] == candidate / "client-whitelist.txt.manifest.json"
+            assert panel_preview.call_args.kwargs["sidecar_file"] == managed_sidecar
+            assert (
+                panel_preview.call_args.kwargs["expected_candidate_sidecar_sha256"]
+                == hashlib.sha256(provenance_path.read_bytes()).hexdigest()
+            )
+
+            # The explicit all-five path must preserve the same separation.
+            with (
+                patch.object(
+                    panel_lifecycle,
+                    "status",
+                    return_value={
+                        "status": "ACTIVE",
+                        "scope_mode": "EXPLICIT_ALL_FIVE_FORMATS",
+                        "formats": list(panel_whitelist_api.FORMATS),
+                    },
+                ),
+                patch.object(
+                    panel_whitelist_api,
+                    "preview_client_whitelist",
+                    return_value={
+                        "plan_sha256": "5" * 64,
+                        "templates": [
+                            {"format": fmt} for fmt in panel_whitelist_api.FORMATS
+                        ],
+                    },
+                ) as explicit_preview,
+            ):
+                explicit_binding = auto._preview_source_candidate_panel(candidate)
+                explicit_preview.assert_called_once()
+                assert explicit_preview.call_args.kwargs["sidecar_file"] == managed_sidecar
+                assert (
+                    explicit_preview.call_args.kwargs["expected_candidate_sidecar_sha256"]
+                    == hashlib.sha256(provenance_path.read_bytes()).hexdigest()
+                )
+                assert explicit_binding["plan_sha256"] == "5" * 64
 
             bundle = {
                 "panel_binding": binding,
@@ -1172,6 +1227,7 @@ with tempfile.TemporaryDirectory() as temp:
                     )
     finally:
         panel_lifecycle.DEFAULT_STATE_FILE = old_lifecycle_path
+        panel_protection.DEFAULT_SIDECAR_FILE = old_managed_sidecar_path
 
 
 # Active Panel synchronization is bound to the exact promoted artifact+sidecar
