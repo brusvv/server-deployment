@@ -571,3 +571,74 @@ Exact-head CI for `1caee7f...`:
 - Shell PR run `50440306875`: PENDING at last query; no job rows returned.
 
 No code/test changes occurred. Three integration blockers remain NOT IMPLEMENTED; all nine joint acceptance tests remain BLOCKED / NOT RUN pending Ownership integration. This is not a joint acceptance result.
+
+
+## 18. Ownership + Client Whitelist reconciled candidate — exact-head acceptance (2026-12-20)
+
+This section supersedes the earlier "blocked / not implemented" status only for the separate reconciliation candidate below. Sections 12–17 remain historical records of the original PR #36 branch before Ownership integration was available; their original refs and CI results are not rewritten.
+
+### 18.1 Exact refs and PR state
+
+| Ref | Exact value |
+|---|---|
+| Repository | brusvv/server-deployment |
+| Reconciliation branch | integration/workstreams-candidate-wl-reconciled |
+| Reconciliation HEAD | 7214a29851d7357bafd8174a43ef9a9cb60c227f |
+| Base branch | integration/workstreams-candidate |
+| Base SHA | 849ced0305e58915f815213e5332c9dd4bb47e04 |
+| Draft PR | #39 — [candidate] Reconcile Ownership + Client Whitelist |
+| PR #39 state | OPEN / Draft / unmerged; last GitHub read: mergeable=true |
+| Original Ownership PR #35 | unchanged; OPEN / unmerged |
+| Original Client Whitelist PR #36 | unchanged; OPEN / Draft / unmerged |
+| Earlier conflicted candidate PR #38 | unchanged; OPEN / unmerged |
+
+PR #39 is a manually reconciled candidate branch, not a merge of PR #36. The base candidate already contains the Ownership integration candidate; source PR #35 itself remains unmerged. The original source branches and PR bases were not changed during this task. No merge, rebase or force-push was performed.
+
+### 18.2 Adversarial review findings and remediations
+
+A. **Nested recovery lock / Panel handoff.** Recovery previously held the managed-resource lock set while dispatching Panel synchronization. The Client Whitelist action/lifecycle path acquires overlapping lifecycle/resource locks, which can self-deadlock with separate flock file descriptors. Recovery now verifies the journal under the ordered lock lease, releases that lease before Panel synchronization, reacquires it afterwards, and re-reads both the journal and every managed payload before committing.
+
+B. **Sealed-bundle retry.** Before another Panel attempt, recovery now re-reads the original backup manifest, validates its exact schema and five payload names, recomputes the canonical bundle digest, checks all five payload hashes against the journal, verifies the backup provider snapshot, pinned checkout origin/HEAD/cleanliness, original Panel binding, and current active artifact/sidecar/source files. Any mismatch fails closed before Panel is called.
+
+C. **Post-sync compare-and-swap.** The original lifecycle-state file SHA is checked before the Panel call. A successful lifecycle enable_or_update intentionally writes a new checkpoint, so recovery no longer incorrectly requires the post-sync file SHA to equal the old candidate SHA. Instead it requires ACTIVE status, the exact new artifact/plan/delivery fingerprints and format scope, and an unchanged original disable/restore baseline. A failed Panel attempt is classified as a known rollback only when the lifecycle checkpoint is byte-identical to the original; otherwise the result remains recovery-required.
+
+D. **Bounded lock/recovery acceptance.** Added tests/source-update-recovery-lock.py, wired into tests/ci-fast.sh and tests/test-manifest.json. Its child process has a 15-second hard timeout and uses isolated fixture paths plus real kernel flock calls. The Panel collaborator is deliberately mocked; the fixture proves lock release/reacquisition, state transitions and fail-closed behavior without contacting a live Panel, systemd or network service.
+
+### 18.3 Nine joint acceptance scenarios — candidate-HEAD coverage
+
+The nine scenarios below have test coverage on the same reconciliation HEAD. Coverage is distributed across Ownership lifecycle, updater admission and recovery subprocess suites; it is not represented as one monolithic end-to-end test module.
+
+| # | Acceptance scenario | Candidate-HEAD coverage |
+|---|---|---|
+| 1 | Missing/uninitialized Ownership, non-ACTIVE lifecycle states, inactive timer and drift block scheduled work before source/Panel mutation | COVERED — tests/ownership-store.py scheduled/live ACTIVE, missing-ledger, PLANNED/RECOVERY_REQUIRED, timer/readback and drift cases; tests/source-update-recovery-lock.py proves failed scheduled Ownership verification leaves a pending promotion untouched and performs no Panel call |
+| 2 | Queued invocation cannot use stale enabled=true after Disable | COVERED — real cross-process flock test test_disable_wins_and_waiter_reads_fresh_disabled_config in tests/updater-admission-lock.py |
+| 3 | Disable and scheduled update serialize without an unverified transition | COVERED — test_scheduled_wins_disable_waits_for_terminal_completion and concurrent scheduled serialization in tests/updater-admission-lock.py |
+| 4 | Ownership verification/recovery and scheduled execution cannot observe or create a half-transition | COVERED — Ownership transition/crash/compensation tests in tests/ownership-store.py, combined with updater admission and public-entrypoint flock tests |
+| 5 | Reversed resource enumeration resolves to the same deterministic lock order; concurrent entry does not deadlock | COVERED — opposite resource enumeration equality assertion and concurrent acquisition of the real managed-resource flock set in tests/source-update-recovery-lock.py |
+| 6 | run_update, approve_pending and rollback_latest recovery paths do not retain/reacquire an already-held resource flock | COVERED — bounded subprocess calls all three public entrypoints; the Panel adapter reacquires the exact real resource lock set and the parent kills/fails the child on timeout |
+| 7 | Ambiguous/lost Panel response remains PANEL_RECOVERY_REQUIRED, never COMMITTED | COVERED — unknown Panel result remains recovery-required; later retry commits only the same journal/bundle digest |
+| 8 | Retry validates and reuses the same sealed bundle, artifact, sidecar and Panel binding | COVERED — tampered active payload blocks Panel retry; post-sync active-file drift blocks COMMITTED; recovery retry retains the same canonical bundle digest and supplies the sealed artifact/sidecar hashes and Panel binding |
+| 9 | Scheduled recovery cannot bypass Ownership ACTIVE gate; manual TTY actions remain separate | COVERED — failed ACTIVE verification leaves the journal untouched and has zero Panel calls; an ACTIVE fixture permits scheduled recovery; TTY-wrapped approve/rollback flows are exercised separately |
+
+The fixture's Panel adapter is mocked, and Ownership lifecycle tests use isolated systemd/readback fixtures. These tests are not live Remnawave Panel acceptance or real systemd/VM acceptance.
+
+### 18.4 Exact-head CI evidence — HEAD 7214a298...
+
+All four shell workflow jobs completed SUCCESS on the exact candidate HEAD:
+
+| Trigger | Run | Job | Result |
+|---|---:|---|---|
+| Push | 50582206668 | Fast/static 156077702770 | SUCCESS |
+| Push | 50582206668 | Integration/filesystem 156077702930 | SUCCESS |
+| Pull request | 50582210109 | Fast/static 156077729991 | SUCCESS |
+| Pull request | 50582210109 | Integration/filesystem 156077730147 | SUCCESS |
+
+The Fast/static log reports: Test manifest valid: 85 tests, 18 required coverage items; the new recovery suite printed Source-update recovery bundle integrity, post-sync CAS, and public-entrypoint lock tests passed. The Fast/static suite and Integration/local regression suite both passed.
+
+### 18.5 Remaining gates and explicit non-claims
+
+- PR #39 remains OPEN / Draft / unmerged. The base candidate SHA remains 849ced0305e58915f815213e5332c9dd4bb47e04.
+- This is a joint local-fixture/CI acceptance result, not a live Panel, production, VM/VPS or real systemd runtime acceptance.
+- No VPS, production firewall, Docker, real Panel, network or systemd service was touched.
+- Backup/Restore PR #32 remains unchanged; Restore remains DISABLED / NOT ACCEPTED.
+- Review/merge authorization is still required before changing the candidate base or merging PR #39.
