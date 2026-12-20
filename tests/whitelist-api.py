@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import copy
 import json
+import hashlib
 import os
 from pathlib import Path
 import stat
@@ -424,9 +425,13 @@ def setup_host_inspector_state(root: Path) -> Path:
     return state
 
 
-def selector_file(root: Path, overrides: dict[str, str | None]) -> Path:
+def _make_selector_file(root: Path, overrides: dict[str, str | None]) -> Path:
     path = root / "state" / "routing" / "template-selectors.json"
-    document = {"schema_version": 1, "templates": {fmt: None for fmt in FORMATS}}
+    document = {
+        "schema_version": 1,
+        "templates": {fmt: None for fmt in FORMATS},
+        "xray_proxy_tag": "custom-vless-out",
+    }
     document["templates"].update(overrides)
     private_file(path, document)
     return path
@@ -492,7 +497,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert stat.S_IMODE(interactive_selector_path.parent.stat().st_mode) == 0o700
     assert load_template_selectors(interactive_selector_path)["xray"] == "Second Xray Template"
 
-    selectors_path = selector_file(root, {"xray": "Second Xray Template"})
+    selectors_path = _make_selector_file(root, {"xray": "Second Xray Template"})
     selected = discover_templates(
         panel,
         selectors=load_template_selectors(selectors_path),
@@ -745,6 +750,7 @@ with tempfile.TemporaryDirectory() as temp:
         expanded,
         confirmed=True,
         state_file=state,
+    selectors_file=_make_selector_file(root, {"xray": "Test Xray Template"}),
         sidecar_file=sidecar,
         backup_dir=backups,
         api_call_fn=fake,
@@ -772,6 +778,7 @@ with tempfile.TemporaryDirectory() as temp:
         expanded,
         confirmed=True,
         state_file=state,
+    selectors_file=_make_selector_file(root, {"xray": "Test Xray Template"}),
         sidecar_file=sidecar,
         backup_dir=backups,
         api_call_fn=fake,
@@ -812,6 +819,7 @@ with tempfile.TemporaryDirectory() as temp:
             expanded,
             confirmed=True,
             state_file=state,
+            selectors_file=_make_selector_file(root, {"xray": "Test Xray Template"}),
             sidecar_file=root / "state" / "routing" / "sidecar.json",
             backup_dir=root / "backups",
             api_call_fn=fake,
@@ -843,6 +851,7 @@ with tempfile.TemporaryDirectory() as temp:
             expanded,
             confirmed=True,
             state_file=state,
+            selectors_file=_make_selector_file(root, {"xray": "Test Xray Template"}),
             backup_dir=root / "backups",
             sidecar_file=root / "sidecar.json",
             api_call_fn=fake,
@@ -866,6 +875,7 @@ with tempfile.TemporaryDirectory() as temp:
             expanded,
             confirmed=True,
             state_file=state,
+            selectors_file=_make_selector_file(root, {"xray": "Test Xray Template"}),
             backup_dir=root / "backups",
             sidecar_file=root / "sidecar.json",
             api_call_fn=fake,
@@ -1187,5 +1197,67 @@ with tempfile.TemporaryDirectory() as temp:
     digest2 = write_test_expansion(artifact_path, expanded, root)
     assert digest1 == digest2
     assert load_test_expansion(artifact_path, root)
+
+# An immutable candidate publishes its exact preview bytes and uses content CAS
+# under the artifact lock; a stale second apply cannot replace the first result.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    artifact_path = build_artifact(root)
+    sidecar_path = Path(str(artifact_path) + ".manifest.json")
+    expanded = load_test_expansion(artifact_path, root)
+    artifact_bytes, sidecar_bytes = dlc_module.render_expansion_candidate(
+        expanded,
+        overrides_path=source_fixture_paths(root)[0],
+        provider_config_path=source_fixture_paths(root)[1],
+        expected_manifest=load_test_manifest(root),
+        generated_at="2026-12-17T00:00:00+00:00",
+    )
+    expected_before = {
+        "artifact": dlc_module._tx_digest(artifact_path.read_bytes()),
+        "sidecar": dlc_module._tx_digest(sidecar_path.read_bytes()),
+    }
+    candidate_digest = dlc_module.publish_expansion_candidate(
+        artifact_path,
+        artifact_bytes,
+        sidecar_bytes,
+        expected_before=expected_before,
+        operation_id="f" * 32,
+    )
+    assert candidate_digest == hashlib.sha256(artifact_bytes).hexdigest()
+    assert artifact_path.read_bytes() == artifact_bytes
+    assert sidecar_path.read_bytes() == sidecar_bytes
+    saved_artifact = artifact_path.read_bytes()
+    saved_sidecar = sidecar_path.read_bytes()
+    # The same immutable operation is safe to retry after an already verified
+    # local commit, even though its original before-fingerprint is now stale.
+    digest_retry = dlc_module.publish_expansion_candidate(
+        artifact_path,
+        artifact_bytes,
+        sidecar_bytes,
+        expected_before=expected_before,
+        operation_id="f" * 32,
+    )
+    assert digest_retry == candidate_digest
+    assert artifact_path.read_bytes() == saved_artifact
+    assert sidecar_path.read_bytes() == saved_sidecar
+
+    # A different candidate cannot reuse the stale before-fingerprint.
+    changed_artifact = artifact_bytes + b"\n"
+    changed_metadata = json.loads(sidecar_bytes.decode("utf-8"))
+    changed_metadata["output_sha256"] = hashlib.sha256(changed_artifact).hexdigest()
+    changed_sidecar = (
+        json.dumps(changed_metadata, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+    ).encode("utf-8")
+    raises(
+        dlc_module.DLCExpansionError,
+        dlc_module.publish_expansion_candidate,
+        artifact_path,
+        changed_artifact,
+        changed_sidecar,
+        expected_before=expected_before,
+        operation_id="e" * 32,
+    )
+    assert artifact_path.read_bytes() == saved_artifact
+    assert sidecar_path.read_bytes() == saved_sidecar
 
 print("Client Whitelist API discovery, preview, apply, rollback and lifecycle tests passed.")
