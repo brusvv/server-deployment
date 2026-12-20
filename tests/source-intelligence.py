@@ -111,7 +111,7 @@ for bad_catalog, expected in (
         "HTTPS",
     ),
     (
-        b"schema_version: 1\\nsources:\\n  - id: x\\n    type: network_ranges\\n    provider: https\\n    url: https://feeds.example.invalid:99999/list\\n    format: ip\\n    policy: deny\\n    required: false\\n",
+        b"schema_version: 1\nsources:\n  - id: x\n    type: network_ranges\n    provider: https\n    url: https://feeds.example.invalid:99999/list\n    format: ip\n    policy: deny\n    required: false\n",
         "malformed",
     ),
     (
