@@ -23,20 +23,20 @@ Live systemctl mutations are restricted to daemon-reload, enable --now for the e
 cd /opt/server-deployment-harness
 python3 tests/ownership-vm-acceptance.py list \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit e629b00338f77e27dffd83b47947034865cf67ab \
-  --expected-harness-tree f7cc3d372c7d6a198b5e49d73a78d48f81667561
+  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
+  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e
 python3 tests/ownership-vm-acceptance.py validate --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit e629b00338f77e27dffd83b47947034865cf67ab \
-  --expected-harness-tree f7cc3d372c7d6a198b5e49d73a78d48f81667561
+  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
+  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e
 python3 tests/ownership-vm-acceptance.py plan --case VM-01 \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit e629b00338f77e27dffd83b47947034865cf67ab \
-  --expected-harness-tree f7cc3d372c7d6a198b5e49d73a78d48f81667561
+  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
+  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e
 python3 tests/ownership-vm-acceptance.py plan --case VM-04 \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit e629b00338f77e27dffd83b47947034865cf67ab \
-  --expected-harness-tree f7cc3d372c7d6a198b5e49d73a78d48f81667561
+  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
+  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e
 python3 tests/ownership-vm-runner-tests.py
 ~~~
 
@@ -49,8 +49,8 @@ sudo python3 /opt/server-deployment-harness/tests/ownership-vm-acceptance.py rep
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit e629b00338f77e27dffd83b47947034865cf67ab \
-  --expected-harness-tree f7cc3d372c7d6a198b5e49d73a78d48f81667561
+  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
+  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e
 ~~~
 
 ## 3. VM prerequisites
@@ -92,16 +92,16 @@ Use two separate clean checkouts.
 **Source under test:** detached at the immutable Ownership acceptance source commit a6b79e813a57595d2e225ec280e017d64d1857eb, tree 568e78f6d6b80ff4344c13cfde685b400fadaf5e.
 
 - Direct parent: b86ba9b2267c0a0a55dfda28c8a198330bc04a89.
-- Parent-to-Integration comparison: 166 ahead / 0 behind.
+- Parent-to-Integration comparison: 183 ahead / 0 behind.
 - Merge-base: 0ab33db0ecfb5f1e93c5fa43580cdeb688760b36.
 - Exact source-to-Integration comparison: 167 ahead / 0 behind.
 
 Use two distinct directories with separate immutable identities:
 
 - Source under test: `a6b79e813a57595d2e225ec280e017d64d1857eb`, tree `568e78f6d6b80ff4344c13cfde685b400fadaf5e`.
-- Harness/evidence checkout: `e629b00338f77e27dffd83b47947034865cf67ab`, tree `f7cc3d372c7d6a198b5e49d73a78d48f81667561`.
+- Harness/evidence checkout: `1c540f2b853801126b8dc8f498fadf645fef21f8`, tree `660be0b15b8113a507f328ace538668b159e984e`.
 
-The pinned harness is 66 commits after the source-under-test commit (66 ahead /
+The pinned harness is 83 commits after the source-under-test commit (66 ahead /
 0 behind). The ancestry comparison shows the delta contains only the runner
 entrypoints, support module, runner regression tests, test manifest and
 Ownership acceptance/audit documents. No Ownership lifecycle implementation
@@ -154,8 +154,8 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
   python3 /opt/server-deployment-harness/tests/ownership-vm-preflight.py preflight \
   --acceptance-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit e629b00338f77e27dffd83b47947034865cf67ab \
-  --expected-harness-tree f7cc3d372c7d6a198b5e49d73a78d48f81667561 \
+  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
+  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e \
   --evidence-root /var/lib/server-deployment/ownership-acceptance \
   --vm-id hypervisor-vm-ownership-01 \
   --snapshot-id clean-powered-off-snapshot-01 \
@@ -177,8 +177,8 @@ python3 /opt/server-deployment-harness/tests/ownership-vm-acceptance.py run \
   --case VM-01 \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit e629b00338f77e27dffd83b47947034865cf67ab \
-  --expected-harness-tree f7cc3d372c7d6a198b5e49d73a78d48f81667561 \
+  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
+  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e \
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --snapshot-id clean-powered-off-snapshot-01 \
   --dry-run
@@ -194,8 +194,8 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
   --case VM-01 \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit e629b00338f77e27dffd83b47947034865cf67ab \
-  --expected-harness-tree f7cc3d372c7d6a198b5e49d73a78d48f81667561 \
+  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
+  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e \
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --snapshot-id clean-powered-off-snapshot-01 \
   --confirm-disposable-vm I_CONFIRM_DISPOSABLE_VM
@@ -215,8 +215,8 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
   --subcase after_planned --resume \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit e629b00338f77e27dffd83b47947034865cf67ab \
-  --expected-harness-tree f7cc3d372c7d6a198b5e49d73a78d48f81667561 \
+  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
+  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e \
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --snapshot-id clean-powered-off-snapshot-01 \
   --confirm-disposable-vm I_CONFIRM_DISPOSABLE_VM
@@ -254,8 +254,8 @@ sudo python3 /opt/server-deployment-harness/tests/ownership-vm-acceptance.py rep
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit e629b00338f77e27dffd83b47947034865cf67ab \
-  --expected-harness-tree f7cc3d372c7d6a198b5e49d73a78d48f81667561
+  --expected-harness-commit 1c540f2b853801126b8dc8f498fadf645fef21f8 \
+  --expected-harness-tree 660be0b15b8113a507f328ace538668b159e984e
 ~~~
 
 The report prints JSON to stdout and does not rewrite evidence. It requires valid SHA-256 sidecars, exact run/source/harness/VM/snapshot identities, correct phase/subcase, UTC timestamps, complete schema, all assertions and resolved recovery before PASS.
