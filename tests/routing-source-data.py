@@ -45,7 +45,14 @@ def raises(error_type, function, *args, **kwargs):
 # canonical target for the current client whitelist.
 client_manifest_path = ROOT / "config/routing/sources/client-whitelist.yaml"
 server_manifest_path = ROOT / "config/routing/sources/server-guard.yaml"
-manifest = load_source_manifest(client_manifest_path)
+TEST_PROVIDER_CONFIG_PATH = ROOT / "tests" / ".missing-domain-provider.yaml"
+if TEST_PROVIDER_CONFIG_PATH.exists():
+    raise AssertionError(f"test provider fixture path must remain absent: {TEST_PROVIDER_CONFIG_PATH}")
+manifest = load_source_manifest(
+    client_manifest_path,
+    overrides_path=None,
+    provider_config_path=TEST_PROVIDER_CONFIG_PATH,
+)
 assert manifest["source"]["archive_sha256"] == (
     "428a2282e735a18c920ea9aee482b2e373c2e2053c8f486bbdb27c79fece5797"
 )
@@ -285,14 +292,23 @@ with tempfile.TemporaryDirectory() as temp:
         source_metadata=trusted_source,
     )
     output = root / "state" / "client-whitelist.txt"
-    digest = write_expansion(output, trusted_artifact)
+    digest = write_expansion(
+        output,
+        trusted_artifact,
+        overrides_path=None,
+        expected_manifest=manifest,
+    )
     assert output.read_text(encoding="utf-8") == trusted_artifact.render()
     assert hashlib.sha256(output.read_bytes()).hexdigest() == digest
     assert stat.S_IMODE(output.stat().st_mode) == 0o600
     sidecar = Path(str(output) + ".manifest.json")
     assert stat.S_IMODE(sidecar.stat().st_mode) == 0o600
     assert stat.S_IMODE(output.parent.stat().st_mode) == 0o700
-    loaded = load_generated_expansion(output)
+    loaded = load_generated_expansion(
+        output,
+        overrides_path=None,
+        provider_config_path=TEST_PROVIDER_CONFIG_PATH,
+    )
     assert loaded.suffix_domains == trusted_artifact.suffix_domains
     assert loaded.exact_domains == trusted_artifact.exact_domains
     assert loaded.networks == trusted_artifact.networks
@@ -340,7 +356,12 @@ with tempfile.TemporaryDirectory() as temp:
         raise AssertionError("changing selected DLC tags must invalidate the generated whitelist")
 
     first = output.read_bytes()
-    write_expansion(output, trusted_artifact)
+    write_expansion(
+        output,
+        trusted_artifact,
+        overrides_path=None,
+        expected_manifest=manifest,
+    )
     assert output.read_bytes() == first
 
     # A fixture expansion without proof that its DLC checkout was pinned and verified
