@@ -74,7 +74,7 @@ OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM
 
 Use two separate clean checkouts.
 
-**Source under test:** detached at current Ownership acceptance commit a6b79e813a57595d2e225ec280e017d64d1857eb, tree 568e78f6d6b80ff4344c13cfde685b400fadaf5e.
+**Source under test:** detached at the immutable Ownership acceptance source commit a6b79e813a57595d2e225ec280e017d64d1857eb, tree 568e78f6d6b80ff4344c13cfde685b400fadaf5e.
 
 - Direct parent: b86ba9b2267c0a0a55dfda28c8a198330bc04a89.
 - Parent-to-Integration comparison: 166 ahead / 0 behind.
