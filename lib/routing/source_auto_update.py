@@ -1969,6 +1969,8 @@ def _verify_panel_recovery_bundle(backup: Path, index: dict, new_checkout: Path)
             raise UpdateRecoveryRequired(f"original candidate manifest has an invalid payload digest: {name}")
 
     panel_binding = document.get("panel_binding")
+    if not isinstance(panel_binding, dict):
+        raise UpdateRecoveryRequired("original candidate Panel binding is missing or malformed")
     journal_baseline = index.get("panel_lifecycle_baseline_sha256")
     if panel_binding.get("lifecycle_status") == "ACTIVE":
         if journal_baseline is not None and (
