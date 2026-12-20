@@ -183,6 +183,8 @@ def preview_active_client_protection(
     template_api_call_fn: Callable | None = None,
     expected_candidate_artifact_sha256: str | None = None,
     expected_candidate_sidecar_sha256: str | None = None,
+    overrides_path: str | Path = whitelist_api.DEFAULT_OVERRIDE_FILE,
+    provider_config_path: str | Path = whitelist_api.DEFAULT_PROVIDER_FILE,
     enforce_current_sources: bool = True,
 ) -> dict[str, Any]:
     """Read-only combined view of Response Rules and selected client templates."""
@@ -252,6 +254,8 @@ def preview_active_client_protection(
         selectors_file=selectors_file,
         sidecar_file=sidecar_file,
         api_call_fn=template_api_call_fn,
+        overrides_path=overrides_path,
+        provider_config_path=provider_config_path,
         expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
         expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
         enforce_current_sources=enforce_current_sources,
