@@ -162,3 +162,63 @@ A dedicated procedure is now available at [OWNERSHIP_DISPOSABLE_VM_ACCEPTANCE_RU
 Status: **PREPARED / NOT_RUN**. The existing `tests/ownership-store.py` suite already exercises the lifecycle's transaction/crash hooks using a controlled systemctl adapter. The runbook reuses those existing hook points with the real lifecycle factory and real systemd in an isolated VM; no duplicate repository test harness was added.
 
 Ownership remains **implementation- and CI-verified, but not fully accepted** until the disposable-VM evidence package passes and is reviewed. No production host was touched.
+
+## Current VM acceptance source/harness baseline refresh — 2026-12-20
+
+This append-only refresh supersedes the older runbook baseline references for future separately authorized VM acceptance. It does not record VM execution.
+
+### Immutable identities
+
+| Role | Commit | Tree |
+|---|---|---|
+| Ownership source under test | `a6b79e813a57595d2e225ec280e017d64d1857eb` | `568e78f6d6b80ff4344c13cfde685b400fadaf5e` |
+| Separate runner/harness checkout | `9c2ab602a79ed5f7b2279abdec33bf1bde29c887` | `d7b501f184e37a15e190d1ec0f000b673c65d4d1` |
+| Current branch/documentation HEAD at this refresh | `b9b723c21a7352681456b38d8ac8e1aebefb09eb` | see exact GitHub commit object |
+
+The source-under-test commit is a single-parent commit with direct parent
+`b86ba9b2267c0a0a55dfda28c8a198330bc04a89`. Its parent is 166 commits ahead /
+0 behind Integration, with merge-base `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
+The source commit is 167 ahead / 0 behind Integration.
+
+The harness is a separate clean checkout. It is 11 commits after the immutable
+source commit in this branch history; those changes touch only:
+- `docs/05_quality/OWNERSHIP_DISPOSABLE_VM_ACCEPTANCE_RUNBOOK.md`;
+- `docs/05_quality/OWNERSHIP_VM_ACCEPTANCE_EVIDENCE_SCHEMA.md`;
+- `docs/05_quality/OWNERSHIP_VM_ACCEPTANCE_RUNNER.md`;
+- `tests/ownership_vm_acceptance_support.py` (the expected source commit/tree
+  constants and acceptance parent pin).
+
+No Ownership lifecycle implementation file changed after the selected source
+commit. The runner imports the lifecycle under test only from the detached
+source checkout. The harness checkout supplies the runner/support tools.
+The preflight collector records `harness_commit` but does not enforce a fixed
+harness SHA; the runbook therefore requires a manual exact commit/tree check
+before preflight and records those identities separately.
+
+### Exact-head CI — current branch HEAD `b9b723c21a7352681456b38d8ac8e1aebefb09eb`
+
+All four required jobs completed SUCCESS on this exact branch HEAD:
+
+| Trigger | Run | Job | Result |
+|---|---:|---|---|
+| Push | 50588856814 | Fast/static 156098185568 | SUCCESS |
+| Push | 50588856814 | Integration/filesystem 156098185779 | SUCCESS |
+| Pull request | 50588861282 | Fast/static 156098156826 | SUCCESS |
+| Pull request | 50588861282 | Integration/filesystem 156098156570 | SUCCESS |
+
+The successful runs include the updated support constants and current source/
+harness documentation. No local test run is claimed.
+
+### Review and acceptance status
+
+- PR #35 remains OPEN / UNMERGED, targeting Integration at
+  `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
+- Three inline review threads are resolved; one is outdated and explicitly
+  resolved. Review submissions remain COMMENTED, not APPROVED.
+- Ownership disposable-VM acceptance remains **PREPARED / NOT RUN**.
+- The runbook's immutable source commit is the lifecycle under test; the
+  harness commit is a separate runner checkout. Neither CI nor preflight is VM
+  acceptance.
+- No VM, production VPS, real systemd mutation, Panel, firewall, Docker or
+  network operation was performed. No merge, branch deletion, force-push,
+  rebase or base change was performed.
