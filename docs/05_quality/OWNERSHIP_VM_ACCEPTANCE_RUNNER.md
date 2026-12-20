@@ -81,15 +81,19 @@ Use two separate clean checkouts.
 - Merge-base: 0ab33db0ecfb5f1e93c5fa43580cdeb688760b36.
 - Exact source-to-Integration comparison: 167 ahead / 0 behind.
 
-The source checkout and harness checkout must remain separate clean directories,
-even though the harness tools are available in the same pinned repository commit.
-The source checkout is the only code imported as the lifecycle under test. The
-harness checkout supplies the runner/support scripts and is recorded separately
-as harness_commit. Never allow the harness checkout to replace source_repo.
+Use two distinct directories, and detach both checkouts at
+`a6b79e813a57595d2e225ec280e017d64d1857eb` for this reviewed baseline.
+The two recorded identities may therefore contain the same commit SHA:
+`acceptance_commit` identifies the lifecycle source, while `harness_commit`
+identifies the separate directory from which the runner/support tools execute.
+The runner must import the lifecycle only from source_repo. Never allow the
+harness checkout or its Python path to replace source_repo.
 
-The source origin must be exactly the credential-free URL https://github.com/brusvv/server-deployment.git.
-
-**Harness checkout:** a separate clean checkout containing runner, support, collector, tests and docs. Its actual HEAD is captured as harness_commit. It is not the source commit under test. Both checkouts are revalidated before every live case.
+The source and harness origins must each be exactly the credential-free URL
+https://github.com/brusvv/server-deployment.git. Both checkouts must be clean,
+must have the exact expected commit/tree identity, and must be revalidated
+before every live case. If harness-only changes are made later, review and pin
+the new harness HEAD separately; do not silently change the lifecycle source.
 
 ## 5. Example preflight
 
