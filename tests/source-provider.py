@@ -1089,9 +1089,16 @@ with tempfile.TemporaryDirectory() as temp:
                 return_value={
                     "status": "READY",
                     "delivery_fingerprint": "1" * 64,
+                    "protection_scope": {
+                        "formats_to_protect": ["singbox", "xray"],
+                    },
                     "client_whitelist_preview": {
                         "plan_sha256": "2" * 64,
                         "total_templates": 2,
+                        "templates": [
+                            {"format": "singbox"},
+                            {"format": "xray"},
+                        ],
                     },
                 },
             ) as panel_preview,
@@ -1114,9 +1121,16 @@ with tempfile.TemporaryDirectory() as temp:
                 return_value={
                     "status": "READY",
                     "delivery_fingerprint": "3" * 64,
+                    "protection_scope": {
+                        "formats_to_protect": ["singbox", "xray"],
+                    },
                     "client_whitelist_preview": {
                         "plan_sha256": "2" * 64,
                         "total_templates": 2,
+                        "templates": [
+                            {"format": "singbox"},
+                            {"format": "xray"},
+                        ],
                     },
                 },
             ):
@@ -1126,6 +1140,36 @@ with tempfile.TemporaryDirectory() as temp:
                     assert "Panel template plan changed" in str(exc)
                 else:
                     raise AssertionError("changed Panel delivery fingerprint passed candidate revalidation")
+
+            # Equal template counts are not enough: a Response Rules scope that
+            # swaps one format must fail before local source promotion.
+            with patch.object(
+                panel_protection,
+                "preview_active_client_protection",
+                return_value={
+                    "status": "READY",
+                    "delivery_fingerprint": "1" * 64,
+                    "protection_scope": {
+                        "formats_to_protect": ["trojan", "xray"],
+                    },
+                    "client_whitelist_preview": {
+                        "plan_sha256": "4" * 64,
+                        "total_templates": 2,
+                        "templates": [
+                            {"format": "trojan"},
+                            {"format": "xray"},
+                        ],
+                    },
+                },
+            ):
+                try:
+                    auto._preview_source_candidate_panel(candidate)
+                except auto.UpdatePartialRequired as exc:
+                    assert "format scope differs" in str(exc)
+                else:
+                    raise AssertionError(
+                        "same-count but different Response Rules format scope passed candidate preview"
+                    )
     finally:
         panel_lifecycle.DEFAULT_STATE_FILE = old_lifecycle_path
 
