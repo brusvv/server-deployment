@@ -20,8 +20,9 @@ Live systemctl mutations are restricted to daemon-reload, enable --now for the e
 ## 2. Read-only development commands
 
 ~~~bash
+cd /opt/server-deployment-harness
 python3 tests/ownership-vm-acceptance.py list
-python3 tests/ownership-vm-acceptance.py validate --source-repo .
+python3 tests/ownership-vm-acceptance.py validate --source-repo /opt/server-deployment
 python3 tests/ownership-vm-acceptance.py plan --case VM-01
 python3 tests/ownership-vm-acceptance.py plan --case VM-04
 python3 tests/ownership-vm-runner-tests.py
@@ -32,7 +33,7 @@ list, validate and plan do not call systemctl or mutate the filesystem. The loca
 The report command is read-only for lifecycle/filesystem state but does inspect the guest, preflight, evidence and systemd state:
 
 ~~~bash
-sudo python3 tests/ownership-vm-acceptance.py report \
+sudo python3 /opt/server-deployment-harness/tests/ownership-vm-acceptance.py report \
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
@@ -105,13 +106,24 @@ current harness commit and tree against both the supplied pins and preflight
 evidence. A wrong-but-clean revision or post-preflight checkout change fails
 closed.
 
+The actual entrypoint must be invoked from the pinned harness checkout at
+`/opt/server-deployment-harness/tests/ownership-vm-preflight.py` or
+`/opt/server-deployment-harness/tests/ownership-vm-acceptance.py`. The
+imported support module must resolve to
+`/opt/server-deployment-harness/tests/ownership_vm_acceptance_support.py`.
+Before preflight/snapshot, live run or report, the tool checks both resolved
+paths and compares the executed entrypoint/support bytes with
+`git show <pinned-commit>:<path>`. Copied scripts, an external imported
+support module, symlinks or modified bytes fail closed before evidence
+creation or live side effects.
+
 ## 5. Example preflight
 
 The VM ID and powered-off snapshot ID are operator-supplied. The attestation flags do not independently verify the hypervisor.
 
 ~~~bash
 sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
-  python3 tests/ownership-vm-preflight.py preflight \
+  python3 /opt/server-deployment-harness/tests/ownership-vm-preflight.py preflight \
   --acceptance-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
   --expected-harness-commit d5d847665ca0e4af63ad836a782511dd3ecad1ad \
@@ -133,7 +145,7 @@ A successful preflight writes preflight.json and its SHA-256 sidecar under a new
 Dry run is read-only:
 
 ~~~bash
-python3 tests/ownership-vm-acceptance.py run \
+python3 /opt/server-deployment-harness/tests/ownership-vm-acceptance.py run \
   --case VM-01 \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
@@ -150,7 +162,7 @@ One live invocation, shown only as documentation (do not execute until separatel
 
 ~~~bash
 sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
-  python3 tests/ownership-vm-acceptance.py run \
+  python3 /opt/server-deployment-harness/tests/ownership-vm-acceptance.py run \
   --case VM-01 \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
@@ -171,7 +183,7 @@ VM-04/05 use a separate child process for each existing lifecycle fault_hook. Th
 
 ~~~bash
 sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
-  python3 tests/ownership-vm-acceptance.py run --case VM-04 \
+  python3 /opt/server-deployment-harness/tests/ownership-vm-acceptance.py run --case VM-04 \
   --subcase after_planned --resume \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
@@ -210,7 +222,7 @@ VM-07 tests refusal of automatic adoption, explicit ledger initialization and ex
 After scenarios/subcases:
 
 ~~~bash
-sudo python3 tests/ownership-vm-acceptance.py report \
+sudo python3 /opt/server-deployment-harness/tests/ownership-vm-acceptance.py report \
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
