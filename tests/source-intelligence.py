@@ -142,6 +142,13 @@ else:
 # the rejected source line into the report.
 ip_spec = make_spec()
 ip_payload = b"# fixture\n198.51.100.1\n198.51.100.1\nnot-an-ip\n2001:db8::1\n"
+try:
+    parse_source_content(ip_spec, b"198.51.100.1\\n", NOW, source_revision="bad\\x7frevision")
+except SourceInventoryError:
+    pass
+else:
+    raise AssertionError("DEL control character in source revision was accepted")
+
 inventory = parse_source_content(ip_spec, ip_payload, NOW - timedelta(minutes=5))
 assert inventory.records_seen == 4
 assert inventory.accepted_records == 2
