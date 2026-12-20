@@ -35,7 +35,7 @@ from ownership_vm_acceptance_support import (
     EXPECTED_ACCEPTANCE_TREE, PILOT_UNITS, boot_changed, check_systemd_vm,
     current_boot_id, machine_identity_hash, require_pristine_systemd,
     run_fixed, safe_read_file, sanitize_value, utc_now, validate_preflight_record,
-    validate_acceptance_checkout, validate_scenario_evidence, verify_assertions,
+    validate_acceptance_checkout, validate_executed_harness_tools, validate_scenario_evidence, verify_assertions,
 )
 
 RUNNER_VERSION = 1
@@ -1964,11 +1964,23 @@ def main() -> int:
             plan_case(args.case)
             return 0
         if args.command == "report":
+            validate_executed_harness_tools(
+                args.harness_repo,
+                entrypoint_path=Path(__file__),
+                expected_commit=args.expected_harness_commit,
+                expected_tree=args.expected_harness_tree,
+            )
             return _report(args)
         if args.command == "run":
             if args.dry_run:
                 plan_case(args.case)
                 return 0
+            validate_executed_harness_tools(
+                args.harness_repo,
+                entrypoint_path=Path(__file__),
+                expected_commit=args.expected_harness_commit,
+                expected_tree=args.expected_harness_tree,
+            )
             if os.geteuid() != 0:
                 raise RunnerError("live scenario execution requires root")
             interpreter = Path(sys.executable)
