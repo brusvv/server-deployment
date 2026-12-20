@@ -25,7 +25,7 @@ from ownership_vm_acceptance_support import (
     check_systemd_vm, current_boot_id, get_boot_and_machine_identity,
     require_pristine_systemd, require_server_profile, run_fixed,
     safe_read_file, sanitize_value, utc_now, validate_acceptance_checkout,
-    validate_harness_checkout, validate_marker, validate_preflight_record,
+    validate_harness_checkout, validate_executed_harness_tools, validate_marker, validate_preflight_record,
 )
 
 DEFAULT_EVIDENCE_ROOT = Path("/var/lib/server-deployment/ownership-acceptance")
@@ -365,6 +365,12 @@ def main() -> int:
     args = parser.parse_args()
     try:
         if args.command in {"preflight", "snapshot"}:
+            validate_executed_harness_tools(
+                args.harness_repo,
+                entrypoint_path=Path(__file__),
+                expected_commit=args.expected_harness_commit,
+                expected_tree=args.expected_harness_tree,
+            )
             args.acknowledgement = args.acknowledgement or os.environ.get("OWNERSHIP_DISPOSABLE_VM_ACK")
         return args.handler(args)
     except (AcceptanceError, EvidenceError, OSError, UnicodeError, ValueError, KeyError) as exc:
