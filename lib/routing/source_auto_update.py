@@ -1694,6 +1694,201 @@ def _mark_promotion_panel_result(result: dict, sync: dict) -> None:
     )
 
 
+def _verify_panel_recovery_bundle(backup: Path, index: dict, new_checkout: Path) -> dict:
+    """Revalidate the original sealed bundle before retrying an uncertain Panel operation.
+
+    The journal is not sufficient by itself: the backup manifest, provider snapshot,
+    all five active payloads, the candidate checkout and the original Panel plan must
+    still describe the exact promotion that reached LOCAL_COMMITTED_PANEL_PENDING.
+    Caller holds the updater admission lease and the ordered managed-resource lease.
+    """
+    if backup.is_symlink() or not backup.is_dir() or backup.parent != BACKUPS:
+        raise UpdateRecoveryRequired("Panel recovery backup directory is missing or unsafe")
+
+    manifest_path = backup / BUNDLE_MANIFEST_NAME
+    try:
+        manifest_fp, manifest_raw = observe_file(
+            "source-update-recovery-manifest",
+            manifest_path,
+            max_bytes=1024 * 1024,
+        )
+    except Exception as exc:
+        raise UpdateRecoveryRequired(f"cannot safely inspect sealed candidate manifest: {exc}") from exc
+    if manifest_fp.state != "present" or manifest_raw is None:
+        raise UpdateRecoveryRequired("Panel recovery has no original sealed candidate manifest")
+
+    try:
+        document = json.loads(manifest_raw.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise UpdateRecoveryRequired(f"original candidate manifest is invalid: {exc}") from exc
+
+    required_manifest_fields = {
+        "schema_version", "kind", "checked_at", "provider_id", "repository",
+        "ref", "commit", "files", "checkout_origin", "checkout_head",
+        "checkout_clean", "panel_binding", "bundle_sha256",
+    }
+    if (
+        not isinstance(document, dict)
+        or set(document) != required_manifest_fields
+        or document.get("schema_version") != 2
+        or document.get("kind") != "server-deployment-routing-source-update-candidate"
+        or not isinstance(document.get("checked_at"), str)
+        or not document["checked_at"]
+        or not isinstance(document.get("provider_id"), str)
+        or not isinstance(document.get("repository"), str)
+        or not isinstance(document.get("ref"), str)
+        or not isinstance(document.get("commit"), str)
+        or not re.fullmatch(r"[0-9a-f]{40}", document["commit"])
+        or document.get("checkout_clean") is not True
+        or document.get("checkout_origin") != document.get("repository")
+        or document.get("checkout_head") != document.get("commit")
+        or not isinstance(document.get("files"), dict)
+        or set(document["files"]) != set(BUNDLE_PAYLOAD_FILES)
+    ):
+        raise UpdateRecoveryRequired("original candidate manifest has an unsupported or incomplete schema")
+
+    for name in BUNDLE_PAYLOAD_FILES:
+        digest = document["files"].get(name)
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise UpdateRecoveryRequired(f"original candidate manifest has an invalid payload digest: {name}")
+
+    panel_binding = document.get("panel_binding")
+    panel_fields = {
+        "schema_version", "lifecycle_status", "lifecycle_state_sha256",
+        "delivery_fingerprint", "plan_sha256", "formats",
+    }
+    if (
+        not isinstance(panel_binding, dict)
+        or set(panel_binding) != panel_fields
+        or panel_binding.get("schema_version") != 1
+        or panel_binding.get("lifecycle_status") not in {"OFF", "ACTIVE"}
+        or not isinstance(panel_binding.get("formats"), list)
+        or any(not isinstance(item, str) or not item for item in panel_binding["formats"])
+        or len(panel_binding["formats"]) != len(set(panel_binding["formats"]))
+    ):
+        raise UpdateRecoveryRequired("original candidate Panel binding has an invalid schema")
+    lifecycle_sha = panel_binding.get("lifecycle_state_sha256")
+    plan_sha = panel_binding.get("plan_sha256")
+    delivery = panel_binding.get("delivery_fingerprint")
+    if lifecycle_sha is not None and (
+        not isinstance(lifecycle_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", lifecycle_sha)
+    ):
+        raise UpdateRecoveryRequired("original candidate lifecycle fingerprint is invalid")
+    if panel_binding["lifecycle_status"] == "OFF":
+        if lifecycle_sha is not None or delivery is not None or plan_sha is not None or panel_binding["formats"]:
+            raise UpdateRecoveryRequired("OFF candidate Panel binding contains ACTIVE-only fields")
+    elif (
+        lifecycle_sha is None
+        or not isinstance(delivery, str)
+        or not delivery
+        or not isinstance(plan_sha, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", plan_sha)
+        or not panel_binding["formats"]
+    ):
+        raise UpdateRecoveryRequired("ACTIVE candidate Panel binding is incomplete")
+
+    payload = {key: value for key, value in document.items() if key != "bundle_sha256"}
+    actual_bundle_sha = hashlib.sha256(_canonical_bundle_bytes(payload)).hexdigest()
+    if (
+        document.get("bundle_sha256") != actual_bundle_sha
+        or index.get("candidate_bundle_sha256") != actual_bundle_sha
+    ):
+        raise UpdateRecoveryRequired("original candidate bundle SHA-256 does not match the promotion journal")
+
+    promoted = index.get("promoted_sha256")
+    if (
+        not isinstance(promoted, dict)
+        or set(promoted) != set(BUNDLE_PAYLOAD_FILES)
+        or promoted != document["files"]
+        or index.get("candidate_artifact_sha256") != document["files"]["client-whitelist.txt"]
+        or index.get("candidate_sidecar_sha256") != document["files"]["client-whitelist.txt.manifest.json"]
+        or index.get("panel_binding") != panel_binding
+    ):
+        raise UpdateRecoveryRequired("promotion journal payload or Panel binding differs from the original sealed bundle")
+
+    provider_snapshot = backup / "candidate-provider.yaml"
+    try:
+        provider_fp, provider_raw = observe_file(
+            "source-update-recovery-provider",
+            provider_snapshot,
+            max_bytes=1024 * 1024,
+        )
+    except Exception as exc:
+        raise UpdateRecoveryRequired(f"cannot safely inspect candidate provider snapshot: {exc}") from exc
+    if (
+        provider_fp.state != "present"
+        or provider_raw is None
+        or provider_fp.sha256 != document["files"]["provider.yaml"]
+    ):
+        raise UpdateRecoveryRequired("candidate provider snapshot does not match the original bundle seal")
+    try:
+        provider = validate_provider_document(yaml.safe_load(provider_raw.decode("utf-8")))
+    except (UnicodeError, yaml.YAMLError, ValueError, SourceProviderError) as exc:
+        raise UpdateRecoveryRequired(f"candidate provider snapshot is invalid: {exc}") from exc
+    if any(
+        provider[key] != document[manifest_key]
+        for key, manifest_key in (
+            ("provider_id", "provider_id"),
+            ("repository", "repository"),
+            ("ref", "ref"),
+            ("commit", "commit"),
+        )
+    ):
+        raise UpdateRecoveryRequired("candidate provider snapshot identity differs from the sealed manifest")
+
+    try:
+        expected_checkout = checkout_path(
+            document["provider_id"], document["commit"], state_dir=STATE
+        )
+        actual_checkout = Path(new_checkout).expanduser().absolute()
+        if (
+            actual_checkout != expected_checkout
+            or actual_checkout != Path(index.get("new_checkout", "")).expanduser().absolute()
+            or actual_checkout.is_symlink()
+            or not actual_checkout.is_dir()
+        ):
+            raise UpdateRecoveryRequired("candidate checkout path does not match the sealed provider identity")
+        origin = git(["remote", "get-url", "origin"], cwd=actual_checkout)
+        head = git(["rev-parse", "--verify", "HEAD"], cwd=actual_checkout)
+        status = git(["status", "--porcelain", "--untracked-files=all"], cwd=actual_checkout)
+    except UpdateRecoveryRequired:
+        raise
+    except Exception as exc:
+        raise UpdateRecoveryRequired(f"cannot verify sealed candidate checkout: {exc}") from exc
+    if (
+        origin != document["checkout_origin"]
+        or origin != document["repository"]
+        or head != document["checkout_head"]
+        or head != document["commit"]
+        or status
+    ):
+        raise UpdateRecoveryRequired("candidate checkout no longer matches the original clean pinned snapshot")
+
+    targets = _rollback_targets(include_ipv6=True)
+    if set(targets) != set(BUNDLE_PAYLOAD_FILES):
+        raise UpdateRecoveryRequired("managed source target map does not match the sealed bundle schema")
+    for name, target in targets.items():
+        try:
+            fingerprint, raw = observe_file(
+                "source-update-recovery-active." + name,
+                target,
+                max_bytes=BUNDLE_MAX_FILE_BYTES,
+            )
+        except Exception as exc:
+            raise UpdateRecoveryRequired(f"cannot safely inspect active promoted payload {name}: {exc}") from exc
+        if (
+            fingerprint.state != "present"
+            or raw is None
+            or fingerprint.sha256 != document["files"][name]
+            or fingerprint.sha256 != promoted[name]
+        ):
+            raise UpdateRecoveryRequired(
+                f"active promoted payload no longer matches the original sealed bundle: {name}"
+            )
+
+    return document
+
+
 def recover_incomplete_promotions() -> dict:
     """Recover local crash journals and reconcile exact pending Panel generations.
 
@@ -1750,6 +1945,22 @@ def recover_incomplete_promotions() -> dict:
 
             if phase not in {"LOCAL_COMMITTED_PANEL_PENDING", "PANEL_SYNC_FAILED", "PANEL_RECOVERY_REQUIRED"}:
                 raise UpdateRecoveryRequired(f"unsupported source-promotion journal phase {phase!r}: {backup}")
+
+            try:
+                _verify_panel_recovery_bundle(backup, index, new_checkout)
+            except Exception as exc:
+                try:
+                    _write_index_phase(
+                        backup,
+                        index,
+                        "PANEL_RECOVERY_REQUIRED",
+                        recovery_error=str(exc),
+                    )
+                except Exception:
+                    pass
+                raise UpdateRecoveryRequired(
+                    f"sealed source candidate failed recovery verification; Panel sync was not attempted; inspect {backup}"
+                ) from exc
 
             sync = synchronize_active_client_templates(
                 expected_artifact_sha256=index.get("candidate_artifact_sha256"),
