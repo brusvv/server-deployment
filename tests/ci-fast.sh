@@ -155,7 +155,7 @@ fi
 restore_origin_urls() {
   git config --local --unset-all remote.origin.url >/dev/null 2>&1 || true
   local original_url
-  for original_url in "\${ORIGINAL_ORIGIN_URLS[@]}"; do
+  for original_url in "${ORIGINAL_ORIGIN_URLS[@]}"; do
     git config --local --add remote.origin.url "$original_url"
   done
 }
@@ -169,9 +169,9 @@ HARNESS_LAUNCHER_ARGS=(
   --expected-harness-commit "$HARNESS_COMMIT"
   --expected-harness-tree "$HARNESS_TREE"
 )
-/usr/bin/python3 -I -S -B "$LAUNCHER" --entrypoint ownership-vm-acceptance.py "\${HARNESS_LAUNCHER_ARGS[@]}" -- list >/dev/null
-/usr/bin/python3 -I -S -B "$LAUNCHER" --entrypoint ownership-vm-acceptance.py "\${HARNESS_LAUNCHER_ARGS[@]}" -- validate --source-repo "$ROOT"
-/usr/bin/python3 -I -S -B "$LAUNCHER" --entrypoint ownership-vm-acceptance.py "\${HARNESS_LAUNCHER_ARGS[@]}" -- plan --case VM-01 >/dev/null
+/usr/bin/python3 -I -S -B "$LAUNCHER" --entrypoint ownership-vm-acceptance.py "${HARNESS_LAUNCHER_ARGS[@]}" -- list >/dev/null
+/usr/bin/python3 -I -S -B "$LAUNCHER" --entrypoint ownership-vm-acceptance.py "${HARNESS_LAUNCHER_ARGS[@]}" -- validate --source-repo "$ROOT"
+/usr/bin/python3 -I -S -B "$LAUNCHER" --entrypoint ownership-vm-acceptance.py "${HARNESS_LAUNCHER_ARGS[@]}" -- plan --case VM-01 >/dev/null
 bash tests/port-discovery.sh
 bash tests/ports-validation.sh
 bash tests/domain-validation.sh
