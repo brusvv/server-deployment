@@ -411,7 +411,7 @@ scheduled_backup = write_panel_journal("20261220T040003Z")
 scheduled = updater.run_update(scheduled=True)
 assert scheduled["mode"] == "REVIEW_ALREADY_PENDING", scheduled
 assert ownership_gate == [True]
-assert read_index(blocked_backup)["phase"] == "COMMITTED"
+assert not blocked_backup.exists()
 assert read_index(scheduled_backup)["phase"] == "COMMITTED"
 shutil.rmtree(updater.PENDING)
 
