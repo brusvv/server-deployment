@@ -254,11 +254,11 @@ def fake_panel_sync(**kwargs):
 
 updater.synchronize_active_client_templates = fake_panel_sync
 
-# Opposite caller order must still serialize through the same globally sorted
-# lock order. The parent test subprocess bounds this probe against deadlock.
-(routing / "locks").mkdir(parents=True, mode=0o700, exist_ok=True)
-lock_a = routing / "locks" / ".reverse-a.lock"
-lock_b = routing / "locks" / ".reverse-b.lock"
+# Opposite resource enumeration must resolve to one identical globally
+# ordered lock set. Both workers then acquire the real resource flocks concurrently.
+forward_paths = updater._managed_resource_lock_paths(old_checkout, new_checkout)
+reverse_paths = updater._managed_resource_lock_paths(new_checkout, old_checkout)
+assert forward_paths == reverse_paths
 with ThreadPoolExecutor(max_workers=2) as pool:
     barrier = threading.Barrier(2)
     def acquire_reverse(paths):
@@ -266,8 +266,8 @@ with ThreadPoolExecutor(max_workers=2) as pool:
         with updater.ordered_lock_lease(paths):
             time.sleep(0.03)
         return True
-    first = pool.submit(acquire_reverse, (lock_a, lock_b))
-    second = pool.submit(acquire_reverse, (lock_b, lock_a))
+    first = pool.submit(acquire_reverse, forward_paths)
+    second = pool.submit(acquire_reverse, reverse_paths)
     assert first.result(timeout=3) is True
     assert second.result(timeout=3) is True
 
