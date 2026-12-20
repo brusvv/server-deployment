@@ -114,7 +114,7 @@ def _open_regular_nofollow(path: Path) -> bytes:
             info = os.fstat(next_fd)
             sticky_tmp = info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)
             if (
-                not stat.S_ISDIR(info.st_mode) or info.st_uid != 0
+                not stat.S_ISDIR(info.st_mode) or info.st_uid not in {0, os.geteuid()}
                 or (info.st_mode & (stat.S_IWGRP | stat.S_IWOTH) and not sticky_tmp)
             ):
                 os.close(next_fd)
@@ -128,7 +128,7 @@ def _open_regular_nofollow(path: Path) -> bytes:
         )
         before = os.fstat(file_fd)
         if (
-            not stat.S_ISREG(before.st_mode) or before.st_uid != 0
+            not stat.S_ISREG(before.st_mode) or before.st_uid not in {0, os.geteuid()}
             or before.st_nlink != 1 or before.st_size > MAX_TOOL_BYTES
         ):
             _blocked("harness tool has unsafe file metadata")

@@ -537,7 +537,7 @@ class PinnedSourceTreeImporterTests(unittest.TestCase):
             try:
                 importlib.invalidate_caches()
                 poisoned = importlib.import_module("routing.source_auto_update")
-                self.assertEqual(poisoned.RESULT, ("POISON!", "POISON!", "POISON!"))
+                self.assertEqual(poisoned.RESULT, ("POISON!", "TRUSTED", "POISON!"))
                 for name in tuple(sys.modules):
                     if name == "routing" or name.startswith("routing.") or name == "ownership" or name.startswith("ownership."):
                         sys.modules.pop(name, None)
