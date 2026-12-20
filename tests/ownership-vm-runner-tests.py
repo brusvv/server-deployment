@@ -228,6 +228,17 @@ class GitBaselineTests(unittest.TestCase):
                         expected_commit="a" * 40, expected_tree="b" * 40,
                     )
 
+            entrypoint.write_text(tracked["tests/ownership-vm-preflight.py"], encoding="utf-8")
+            support_file.write_text("modified support module\n", encoding="utf-8")
+            with mock.patch.object(support, "get_git_identity", return_value=identity), \
+                 mock.patch.object(support, "__file__", str(support_file)), \
+                 mock.patch.object(support, "run_fixed", side_effect=fake_git_show):
+                with self.assertRaisesRegex(support.AcceptanceError, "bytes differ from the pinned commit"):
+                    support.validate_executed_harness_tools(
+                        root, entrypoint_path=entrypoint,
+                        expected_commit="a" * 40, expected_tree="b" * 40,
+                    )
+
 class HostGateTests(unittest.TestCase):
     def test_05_fake_pid1_is_rejected(self):
         with mock.patch.object(support, "run_fixed", return_value=fake_result("ps", stdout="python\n")):
