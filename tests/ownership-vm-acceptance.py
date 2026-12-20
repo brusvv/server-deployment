@@ -573,12 +573,17 @@ def _read_child_log(path: Path) -> list[dict[str, Any]]:
 
 class OwnershipAcceptanceRunner:
     def __init__(self, *, source_repo: Path, harness_repo: Path, evidence_dir: Path,
+                 expected_harness_commit: str, expected_harness_tree: str,
                  snapshot_id: str | None, acknowledgement: str | None):
         self.source_repo = Path(source_repo)
         self.harness_repo = Path(harness_repo)
+        self.expected_harness_commit = expected_harness_commit
+        self.expected_harness_tree = expected_harness_tree
         self.store = EvidenceStore(Path(evidence_dir), owner_uid=0, mode=0o700)
         self.preflight = validate_preflight_record(
             self.store, source_repo=self.source_repo, harness_repo=self.harness_repo,
+            expected_harness_commit=self.expected_harness_commit,
+            expected_harness_tree=self.expected_harness_tree,
         )
         if snapshot_id is not None and snapshot_id != self.preflight["snapshot_id"]:
             raise RunnerError("requested snapshot ID differs from the preflight-attested snapshot ID")
@@ -833,9 +838,15 @@ class OwnershipAcceptanceRunner:
         validate_marker(ack=self.acknowledgement)
         current = validate_preflight_record(
             self.store, source_repo=self.source_repo, harness_repo=self.harness_repo,
+            expected_harness_commit=self.expected_harness_commit,
+            expected_harness_tree=self.expected_harness_tree,
             expected_vm_id=self.preflight["vm_id"], expected_snapshot_id=self.snapshot_id,
         )
-        if current["run_id"] != self.run_id or current["harness_commit"] != self.preflight["harness_commit"]:
+        if (
+            current["run_id"] != self.run_id
+            or current["harness_commit"] != self.preflight["harness_commit"]
+            or current["harness_tree"] != self.preflight["harness_tree"]
+        ):
             raise RunnerError("preflight run/harness identity changed since runner initialization")
         require_server_profile()
         collect_resource_limits()
@@ -1737,6 +1748,8 @@ def make_parser() -> argparse.ArgumentParser:
     run.add_argument("--resume", action="store_true", help="resume a pending VM-04/05 crash case after actual reboot")
     run.add_argument("--source-repo", type=Path, default=DEFAULT_SOURCE_REPO)
     run.add_argument("--harness-repo", type=Path, default=Path(__file__).resolve().parents[1])
+    run.add_argument("--expected-harness-commit", required=True, help="reviewed full Git commit SHA for the harness checkout")
+    run.add_argument("--expected-harness-tree", required=True, help="reviewed full Git tree SHA for the harness checkout")
     run.add_argument("--evidence-dir", type=Path, required=True)
     run.add_argument("--snapshot-id", required=True)
     run.add_argument("--confirm-disposable-vm", default=None)
@@ -1746,12 +1759,18 @@ def make_parser() -> argparse.ArgumentParser:
     report.add_argument("--evidence-dir", type=Path, required=True)
     report.add_argument("--source-repo", type=Path, default=DEFAULT_SOURCE_REPO)
     report.add_argument("--harness-repo", type=Path, default=Path(__file__).resolve().parents[1])
+    report.add_argument("--expected-harness-commit", required=True, help="reviewed full Git commit SHA for the harness checkout")
+    report.add_argument("--expected-harness-tree", required=True, help="reviewed full Git tree SHA for the harness checkout")
     return parser
 
 
 def _report(args: argparse.Namespace) -> int:
     store = EvidenceStore(args.evidence_dir, owner_uid=0, mode=0o700)
-    preflight = validate_preflight_record(store, source_repo=args.source_repo, harness_repo=args.harness_repo)
+    preflight = validate_preflight_record(
+        store, source_repo=args.source_repo, harness_repo=args.harness_repo,
+        expected_harness_commit=args.expected_harness_commit,
+        expected_harness_tree=args.expected_harness_tree,
+    )
     run_id = preflight["run_id"]
     statuses = {case: "NOT_RUN" for case in CASES}
     details: dict[str, Any] = {}
@@ -1916,6 +1935,7 @@ def _report(args: argparse.Namespace) -> int:
         "schema_version": 1, "run_id": run_id, "created_at_utc": utc_now(),
         "acceptance_commit": preflight["acceptance_commit"],
         "acceptance_tree": preflight["acceptance_tree"], "harness_commit": preflight["harness_commit"],
+        "harness_tree": preflight["harness_tree"],
         "vm_id": preflight["vm_id"], "snapshot_id": preflight["snapshot_id"],
         "scenario_status": statuses, "subcase_status": details,
         "evidence_files": file_map, "invalid_evidence": invalid,
@@ -1988,7 +2008,10 @@ def main() -> int:
                 raise RunnerError("source validation failed: " + "; ".join(errors))
             runner = OwnershipAcceptanceRunner(
                 source_repo=args.source_repo, harness_repo=args.harness_repo,
-                evidence_dir=args.evidence_dir, snapshot_id=args.snapshot_id,
+                evidence_dir=args.evidence_dir,
+                expected_harness_commit=args.expected_harness_commit,
+                expected_harness_tree=args.expected_harness_tree,
+                snapshot_id=args.snapshot_id,
                 acknowledgement=args.confirm_disposable_vm,
             )
             result = runner.run(args.case, subcase=args.subcase, resume=args.resume)
