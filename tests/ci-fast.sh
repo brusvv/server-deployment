@@ -180,7 +180,14 @@ else
 fi
 python3 tests/geoip-provider.py
 python3 tests/source-auto-update-i18n.py
-python3 tests/updater-admission-lock.py
+# Public updater entrypoint regressions exercise root-only APIs against temporary state;
+# their systemd collaborators are fake, so no host units or services are touched.
+if [[ -n "${OWNERSHIP_TEST_ROOT:-}" && "$(id -u)" -ne 0 ]]; then
+  sudo env "OWNERSHIP_TEST_ROOT=$OWNERSHIP_TEST_ROOT" \
+    "$(command -v python3)" tests/updater-admission-lock.py
+else
+  python3 tests/updater-admission-lock.py
+fi
 python3 tests/routing-core.py
 # Run domain-source regressions before the known legacy ordering assertion in
 # routing-source-data.py so failures in that older test cannot mask this suite.
