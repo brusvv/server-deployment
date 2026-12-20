@@ -741,3 +741,60 @@ Fast/static confirmed the manifest remains valid at 86 tests and 18 required cov
 - No production VPS, live Panel, systemd service, firewall, Docker or network operation was performed.
 - Backup/Restore PR #32 remains unchanged. Restore remains DISABLED / NOT ACCEPTED.
 - Independent human review and explicit merge authorization are still required.
+
+## 21. Provenance manifest / managed sidecar contract correction — exact-head acceptance (2026-12-20)
+
+This section supersedes prior candidate source/test refs for the specific P1 preview contract below. Earlier sections remain historical evidence.
+
+### 21.1 Exact refs and artifacts
+
+| Item | Exact value |
+|---|---|
+| Candidate branch | `integration/workstreams-candidate-wl-reconciled` |
+| PR | #39 — OPEN / Draft / unmerged |
+| Candidate base | `integration/workstreams-candidate` at `849ced0305e58915f815213e5332c9dd4bb47e04` |
+| Exact code/test HEAD | `ba0765d42a6aa1d7d800a43012afef64f9ed0444` |
+| `lib/routing/source_auto_update.py` blob | `49b27053dca8f5c946a7fd4602ae689dad9aa766` |
+| `tests/source-provider.py` blob | `3d19cd9edd4549f3bf898cbc1f20224af9cccc0d` |
+| `lib/routing/whitelist/api.py` blob (unchanged) | `f4a1330d248131341cee6561302764ab8ecf0a55` |
+
+### 21.2 P1 correction
+
+The source candidate preview had passed `client-whitelist.txt.manifest.json` as `sidecar_file`. That file is the artifact provenance manifest; the API's `sidecar_file` contract is the separate managed Sing-box ownership state (default `client-whitelist-sidecar.json`).
+
+Both preview paths now pass `client_protection.DEFAULT_SIDECAR_FILE`:
+
+- explicit all-five-format preview via `whitelist_api.preview_client_whitelist()`;
+- ACTIVE Response Rules preview via `client_protection.preview_active_client_protection()`.
+
+The candidate provenance remains independently fingerprinted through `expected_candidate_sidecar_sha256`. The two resources are not conflated.
+
+The source-provider regression now:
+- creates a private managed-sidecar fixture and a distinct provenance fixture;
+- proves `load_singbox_sidecar()` accepts the managed sidecar and rejects the provenance manifest;
+- asserts both preview paths receive the managed-sidecar path;
+- asserts both preview paths receive the provenance digest separately;
+- exercises Response Rules and explicit all-five scope bindings.
+
+The first candidate CI attempt exposed an incomplete explicit-preview test fixture (it omitted the required `total_templates` field). The fixture was corrected to return the exact format count; no product validation or test assertion was weakened.
+
+### 21.3 Exact-head CI — HEAD `ba0765d...`
+
+Both Push and Pull Request workflows completed SUCCESS on the exact code/test HEAD:
+
+| Trigger | Run | Fast/static | Integration/filesystem |
+|---|---:|---|---|
+| Push | 50588455693 | job 156096861245 — SUCCESS | job 156096861476 — SUCCESS |
+| Pull request | 50588460144 | job 156096871829 — SUCCESS | job 156096872039 — SUCCESS |
+
+The successful runs followed the fixture correction and both include the same exact head SHA `ba0765d42a6aa1d7d800a43012afef64f9ed0444`. No local test run is claimed.
+
+### 21.4 Remaining gates and explicit non-claims
+
+- PR #39 remains OPEN / Draft / unmerged. At the latest metadata read GitHub reported mergeable=true; this is not approval or merge authorization.
+- PR #39 has no inline review threads or submitted reviews at this checkpoint.
+- The Panel collaborators are mocked in CI. The tests prove the local preview argument/schema boundary, not live Remnawave Panel compatibility.
+- The nested-flock recovery correction from the earlier P1 remains as already documented: release the ordered resource-lock lease before Panel synchronization, reacquire it and revalidate the sealed bundle/lifecycle/artifact state before terminal COMMITTED.
+- No live Panel, VM/VPS, production systemd, firewall, Docker or network operation was performed.
+- Original PRs #35, #36 and #32 remain unmerged. Backup/Restore remains DISABLED / NOT ACCEPTED.
+- Independent human review and explicit merge authorization are still required.
