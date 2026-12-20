@@ -229,6 +229,8 @@ def _preview_enable(
             sidecar_file=sidecar_file,
             subscription_api_call_fn=subscription_api_call_fn,
             template_api_call_fn=template_api_call_fn,
+            overrides_path=overrides_path or whitelist_api.DEFAULT_OVERRIDE_FILE,
+            provider_config_path=provider_config_path or whitelist_api.DEFAULT_PROVIDER_FILE,
             expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
             expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
             enforce_current_sources=enforce_current_sources,
