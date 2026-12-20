@@ -1,11 +1,11 @@
 # Ownership disposable-VM acceptance runbook
 
 Status: PREPARED — VM execution NOT_RUN  
-Acceptance execution baseline (exact current Ownership HEAD): `a6b79e813a57595d2e225ec280e017d64d1857eb`  
+Acceptance execution baseline (immutable source commit selected for this VM run): `a6b79e813a57595d2e225ec280e017d64d1857eb`  
 Acceptance source tree: `568e78f6d6b80ff4344c13cfde685b400fadaf5e`  
 Direct parent: `b86ba9b2267c0a0a55dfda28c8a198330bc04a89`  
 Integration merge-base: `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`  
-Current Ownership branch HEAD at baseline review: `a6b79e813a57595d2e225ec280e017d64d1857eb`  
+Ownership source commit selected at baseline review: `a6b79e813a57595d2e225ec280e017d64d1857eb`  
 Harness/evidence commit: `9c2ab602a79ed5f7b2279abdec33bf1bde29c887`  
 Harness/evidence tree: `d7b501f184e37a15e190d1ec0f000b673c65d4d1`  
 Historical implementation checkpoint (superseded): `b9daa2200de627156c88521b6cf329cbd4706f60`  
