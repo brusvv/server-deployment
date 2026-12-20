@@ -53,6 +53,127 @@ with updater.state_lock():
 """
 
 
+PUBLIC_CHILD = r"""
+import pathlib, sys
+sys.path.insert(0, sys.argv[1])
+import routing.source_auto_update as updater
+
+state = pathlib.Path(sys.argv[2])
+updater.STATE = state
+updater.CONFIG = state / "routing" / "auto-update.yaml"
+updater.LOCK = pathlib.Path(sys.argv[3])
+updater.PENDING = state / "routing" / "pending" / "source-update"
+updater.BACKUPS = state / "routing" / "backups" / "source-auto-update"
+updater.SYSTEMD = state / "systemd"
+mode = sys.argv[4]
+marker = pathlib.Path(sys.argv[5])
+
+def mark(label="entered"):
+    marker.write_text(label, encoding="utf-8")
+
+class TTYProxy:
+    def __init__(self, stream):
+        self.stream = stream
+    def isatty(self):
+        return True
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+if mode == "run_update":
+    original_read = updater.read_config
+    def tracked_read():
+        mark("read_config")
+        return original_read()
+    updater.read_config = tracked_read
+    result = updater.run_update(scheduled=True)
+    print(result["mode"])
+
+elif mode == "configure":
+    original_read = updater.read_config
+    def tracked_read():
+        mark("read_config")
+        return original_read()
+    updater.read_config = tracked_read
+    class FakeLifecycle:
+        def disable(self, specs, persist_disabled):
+            mark("lifecycle_disable")
+            return {
+                "status": "DISABLED",
+                "scheduler_state": "inactive",
+                "ownership_lifecycle": "DISABLED",
+                "resources": [],
+            }
+    updater._systemd_lifecycle = lambda specs: FakeLifecycle()
+    result = updater.configure(False)
+    print(result["mode"])
+
+elif mode == "initialize":
+    updater._require_typed_tty_confirmation = lambda expected, prompt: (mark("confirmation") or True)
+    result = updater.initialize_ownership_ledger()
+    print(result["mode"])
+
+elif mode == "recover":
+    updater._require_typed_tty_confirmation = lambda expected, prompt: (mark("confirmation") or True)
+    class FakeLifecycle:
+        def __init__(self, store, systemd_dir=None):
+            pass
+        def recover_disable(self, specs, persist_disabled, confirmation):
+            persist_disabled()
+            return {"status": "RECOVERED"}
+    updater.SystemdUnitLifecycle = FakeLifecycle
+    result = updater.recover_existing_units(False)
+    print(result["mode"])
+
+elif mode == "adopt":
+    updater._require_typed_tty_confirmation = lambda expected, prompt: (mark("confirmation") or True)
+    class FakeLifecycle:
+        def __init__(self, store, systemd_dir=None):
+            pass
+        def adopt(self, specs, attestation_id, confirmation):
+            mark("adopt")
+            return {"status": "ADOPTED"}
+    updater.SystemdUnitLifecycle = FakeLifecycle
+    result = updater.adopt_existing_units()
+    print(result["mode"])
+
+elif mode == "approve":
+    class ProbePath:
+        def is_symlink(self):
+            mark("pending_check")
+            return False
+        def is_dir(self):
+            return False
+    updater.PENDING = ProbePath()
+    sys.stdin = TTYProxy(sys.stdin)
+    sys.stdout = TTYProxy(sys.stdout)
+    try:
+        updater.approve_pending()
+    except updater.UpdateError as exc:
+        print("EXPECTED_BLOCKED:" + str(exc))
+    else:
+        raise AssertionError("approve_pending unexpectedly passed an absent-candidate guard")
+
+elif mode == "rollback":
+    class ProbePath:
+        def is_symlink(self):
+            mark("backup_check")
+            return False
+        def is_dir(self):
+            return False
+    updater.BACKUPS = ProbePath()
+    sys.stdin = TTYProxy(sys.stdin)
+    sys.stdout = TTYProxy(sys.stdout)
+    try:
+        updater.rollback_latest()
+    except updater.UpdateError as exc:
+        print("EXPECTED_BLOCKED:" + str(exc))
+    else:
+        raise AssertionError("rollback_latest unexpectedly passed an absent-backup guard")
+
+else:
+    raise SystemExit("unknown public entrypoint mode")
+"""
+
 class AdmissionLeaseTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -104,10 +225,11 @@ class AdmissionLeaseTests(unittest.TestCase):
         self.assertEqual(process.returncode, 0, f"stdout={stdout!r}; stderr={stderr!r}")
         return stdout
 
-    def state_fixture(self, schedule="daily", enabled=False):
-        state = self.root / ("state-" + schedule)
+    def state_fixture(self, schedule="daily", enabled=False, name=None):
+        state = self.root / (name or ("state-" + schedule))
         routing = state / "routing"
         routing.mkdir(parents=True, mode=0o700)
+        os.chmod(state, 0o700)
         config = routing / "auto-update.yaml"
         config.write_text(f"""schema_version: 1
 enabled: {str(enabled).lower()}
@@ -228,6 +350,74 @@ updated_at: null
         lifecycle = (ROOT / "lib/ownership/systemd_lifecycle.py").read_text()
         self.assertIn('name = ".routing-source-units.lock"', lifecycle)
         self.assertIn('LOCK_FILENAME = ".ledger.lock"', (ROOT / "lib/ownership/store.py").read_text())
+
+
+    def public_child(self, mode, state, marker):
+        process = subprocess.Popen(
+            [
+                sys.executable, "-c", PUBLIC_CHILD,
+                str(ROOT / "lib"), str(state), str(self.lock), mode, str(marker),
+            ],
+            cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        self.addCleanup(self._cleanup_process, process)
+        return process
+
+    def assert_public_entrypoint_waits(self, mode, *, enabled=False, expected):
+        state, _config = self.state_fixture(
+            enabled=enabled,
+            name="public-" + mode,
+        )
+        marker = self.root / ("public-" + mode + ".entered")
+        with updater.state_lock():
+            process = self.public_child(mode, state, marker)
+            time.sleep(0.2)
+            self.assertIsNone(
+                process.poll(),
+                f"{mode} public entrypoint bypassed the admission lease",
+            )
+            self.assertFalse(
+                marker.exists(),
+                f"{mode} reached its protected body before admission",
+            )
+        output = self.finish(process)
+        self.assertTrue(marker.is_file(), f"{mode} never reached its protected body")
+        self.assertIn(expected, output)
+
+    def test_public_run_update_waits_before_reading_config(self):
+        self.assert_public_entrypoint_waits(
+            "run_update", enabled=False, expected="SKIPPED_DISABLED"
+        )
+
+    def test_public_configure_disable_waits_before_lifecycle(self):
+        self.assert_public_entrypoint_waits(
+            "configure", enabled=True, expected="AUTO_UPDATE_DISABLED"
+        )
+
+    def test_public_initialize_ownership_ledger_waits_for_admission(self):
+        self.assert_public_entrypoint_waits(
+            "initialize", enabled=False, expected="OWNERSHIP_LEDGER_INITIALIZED"
+        )
+
+    def test_public_recover_existing_units_waits_for_admission(self):
+        self.assert_public_entrypoint_waits(
+            "recover", enabled=False, expected="RECOVERED"
+        )
+
+    def test_public_adopt_existing_units_waits_for_admission(self):
+        self.assert_public_entrypoint_waits(
+            "adopt", enabled=False, expected="ADOPTED"
+        )
+
+    def test_public_approve_pending_waits_before_candidate_inspection(self):
+        self.assert_public_entrypoint_waits(
+            "approve", enabled=False, expected="EXPECTED_BLOCKED:"
+        )
+
+    def test_public_rollback_latest_waits_before_backup_inspection(self):
+        self.assert_public_entrypoint_waits(
+            "rollback", enabled=False, expected="EXPECTED_BLOCKED:"
+        )
 
 
 if __name__ == "__main__":
