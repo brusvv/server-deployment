@@ -165,10 +165,14 @@ def _panel_and_plan(
     template_api_call_fn: Callable | None,
     expected_candidate_artifact_sha256: str | None = None,
     expected_candidate_sidecar_sha256: str | None = None,
+    overrides_path: str | Path = whitelist_api.DEFAULT_OVERRIDE_FILE,
+    provider_config_path: str | Path = whitelist_api.DEFAULT_PROVIDER_FILE,
     enforce_current_sources: bool = True,
 ) -> tuple[dict[str, Any], whitelist_api.WhitelistPlan]:
     data = whitelist_api.load_generated_expansion(
         expanded_list_path,
+        overrides_path=overrides_path,
+        provider_config_path=provider_config_path,
         expected_artifact_sha256=expected_candidate_artifact_sha256,
         expected_sidecar_sha256=expected_candidate_sidecar_sha256,
         enforce_current_sources=enforce_current_sources,
@@ -750,6 +754,8 @@ def enable_or_update(
     template_api_call_fn: Callable | None = None,
     expected_candidate_artifact_sha256: str | None = None,
     expected_candidate_sidecar_sha256: str | None = None,
+    overrides_path: str | Path = whitelist_api.DEFAULT_OVERRIDE_FILE,
+    provider_config_path: str | Path = whitelist_api.DEFAULT_PROVIDER_FILE,
     expected_managed_sidecar_sha256: str | None = None,
     expected_managed_sidecar_absent: bool = False,
     expected_lifecycle_state_sha256: str | None = None,
@@ -868,6 +874,8 @@ def enable_or_update(
             template_api_call_fn=template_api_call_fn,
             expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
             expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+            overrides_path=overrides_path,
+            provider_config_path=provider_config_path,
             enforce_current_sources=enforce_current_sources,
         )
     except Exception as exc:
@@ -970,6 +978,8 @@ def enable_or_update(
                 expanded_list_path,
                 expected_artifact_sha256=expected_candidate_artifact_sha256,
                 expected_sidecar_sha256=expected_candidate_sidecar_sha256,
+                overrides_path=overrides_path,
+                provider_config_path=provider_config_path,
                 enforce_current_sources=enforce_current_sources,
             )
         if client_protection is not None:
@@ -1026,6 +1036,8 @@ def enable_or_update(
                 expanded_list_path,
                 expected_artifact_sha256=expected_candidate_artifact_sha256,
                 expected_sidecar_sha256=expected_candidate_sidecar_sha256,
+                overrides_path=overrides_path,
+                provider_config_path=provider_config_path,
                 enforce_current_sources=enforce_current_sources,
             )
         intended["status"] = "ACTIVE"
