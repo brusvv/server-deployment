@@ -873,6 +873,65 @@ def validate_harness_checkout(
     return identity
 
 
+def validate_executed_harness_tools(
+    repo: Path,
+    *,
+    entrypoint_path: Path,
+    expected_commit: str,
+    expected_tree: str,
+) -> dict[str, Any]:
+    """Bind the executing entrypoint and imported support module to the pinned checkout."""
+    identity = validate_harness_checkout(
+        repo,
+        expected_commit=expected_commit,
+        expected_tree=expected_tree,
+    )
+    root = Path(identity["root"]).resolve(strict=True)
+    raw_entrypoint = Path(entrypoint_path).absolute()
+    raw_support = Path(__file__).absolute()
+    if raw_entrypoint.is_symlink() or raw_support.is_symlink():
+        raise AcceptanceError("executed harness tools must not be symlinks")
+    entrypoint = raw_entrypoint.resolve(strict=True)
+    support_file = raw_support.resolve(strict=True)
+    allowed_entrypoints = {
+        root / "tests" / "ownership-vm-preflight.py",
+        root / "tests" / "ownership-vm-acceptance.py",
+    }
+    expected_support = root / "tests" / "ownership_vm_acceptance_support.py"
+    if entrypoint not in allowed_entrypoints:
+        raise AcceptanceError("executing entrypoint is outside the exact pinned harness checkout")
+    if support_file != expected_support:
+        raise AcceptanceError("imported support module is outside the exact pinned harness checkout")
+    if not entrypoint.is_file() or not support_file.is_file():
+        raise AcceptanceError("executed harness entrypoint/support module is not a regular file")
+
+    loaded = sys.modules.get("ownership_vm_acceptance_support")
+    loaded_file = getattr(loaded, "__file__", None) if loaded is not None else None
+    if not isinstance(loaded_file, str) or Path(loaded_file).resolve(strict=True) != expected_support:
+        raise AcceptanceError("loaded support module path does not match the pinned harness checkout")
+
+    for path in (entrypoint, support_file):
+        relative = path.relative_to(root).as_posix()
+        tracked = run_fixed(
+            "git",
+            ["-C", str(root), "show", f"{expected_commit}:{relative}"],
+        )
+        if tracked.returncode != 0:
+            raise AcceptanceError(f"executed harness tool is not present in the pinned commit: {relative}")
+        try:
+            actual = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            raise AcceptanceError(f"cannot safely read executed harness tool: {relative}") from exc
+        if actual != tracked.stdout:
+            raise AcceptanceError(f"executed harness tool bytes differ from the pinned commit: {relative}")
+
+    return {
+        **identity,
+        "executed_entrypoint": entrypoint.relative_to(root).as_posix(),
+        "imported_support_module": support_file.relative_to(root).as_posix(),
+    }
+
+
 def check_systemd_vm() -> dict[str, Any]:
     pid = run_fixed("ps", ["-p", "1", "-o", "comm="])
     if pid.returncode != 0 or pid.stdout.strip() != "systemd":
