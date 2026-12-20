@@ -6,8 +6,8 @@ Acceptance source tree: `568e78f6d6b80ff4344c13cfde685b400fadaf5e`
 Direct parent: `b86ba9b2267c0a0a55dfda28c8a198330bc04a89`  
 Integration merge-base: `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`  
 Ownership source commit selected at baseline review: `a6b79e813a57595d2e225ec280e017d64d1857eb`  
-Harness/evidence commit: `9c2ab602a79ed5f7b2279abdec33bf1bde29c887`  
-Harness/evidence tree: `d7b501f184e37a15e190d1ec0f000b673c65d4d1`  
+Harness/evidence commit: `84d855f530777267688468c5db5a57a0ae1eb414`  
+Harness/evidence tree: `17fda28f814cea2900ebc7e1de1d0530f57080d5`  
 Historical implementation checkpoint (superseded): `b9daa2200de627156c88521b6cf329cbd4706f60`  
 Branch: `feature/ownership-provenance-lifecycle`  
 Integration: `feature/mtproxyl-haproxy-nginx-inspector`  
@@ -49,8 +49,8 @@ Keep three identities distinct in all records:
 - **Acceptance source tree:** Git tree SHA:
   `568e78f6d6b80ff4344c13cfde685b400fadaf5e`.
 - **Harness/evidence commit:** use the separate clean harness checkout
-  `9c2ab602a79ed5f7b2279abdec33bf1bde29c887`, tree
-  `d7b501f184e37a15e190d1ec0f000b673c65d4d1`. This commit contains the runner,
+  `84d855f530777267688468c5db5a57a0ae1eb414`, tree
+  `17fda28f814cea2900ebc7e1de1d0530f57080d5`. This commit contains the runner,
   support, collector and adversarial tests. Its runner documentation is
   historical; the current source/harness pins and execution instructions are
   maintained in the branch's current runbook and runner guide. It is six
@@ -306,18 +306,20 @@ harness commit. Keep it separate from the acceptance source checkout:
 ~~~bash
 sudo git clone https://github.com/brusvv/server-deployment.git /opt/server-deployment-harness
 cd /opt/server-deployment-harness
-sudo git fetch --no-tags origin 9c2ab602a79ed5f7b2279abdec33bf1bde29c887
-sudo git checkout --detach 9c2ab602a79ed5f7b2279abdec33bf1bde29c887
-test "$(git rev-parse HEAD)" = 9c2ab602a79ed5f7b2279abdec33bf1bde29c887
-test "$(git rev-parse HEAD^{tree})" = d7b501f184e37a15e190d1ec0f000b673c65d4d1
+sudo git fetch --no-tags origin 84d855f530777267688468c5db5a57a0ae1eb414
+sudo git checkout --detach 84d855f530777267688468c5db5a57a0ae1eb414
+test "$(git rev-parse HEAD)" = 84d855f530777267688468c5db5a57a0ae1eb414
+test "$(git rev-parse HEAD^{tree})" = 17fda28f814cea2900ebc7e1de1d0530f57080d5
 test -z "$(git status --porcelain)"
 test -f tests/ownership-vm-preflight.py
 ~~~
 
-The preflight collector records the harness commit but does not itself enforce
-a predetermined harness SHA. Therefore, the operator/reviewer must verify the
-exact HEAD/tree above before running preflight and preserve both values with
-the evidence package.
+The preflight collector requires both `--expected-harness-commit` and
+`--expected-harness-tree`. It compares the live harness checkout's HEAD and
+tree to those exact values before creating evidence, and records both values in
+preflight.json (schema version 3). Snapshot, live run and report require the
+same pins and revalidate the checkout against them; a clean but different
+commit/tree, or a checkout changed after preflight, is rejected.
 
 Run the collector from the harness checkout, but pass the immutable
 acceptance checkout explicitly:
@@ -328,6 +330,9 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
   --expected-commit a6b79e813a57595d2e225ec280e017d64d1857eb \
   --expected-tree 568e78f6d6b80ff4344c13cfde685b400fadaf5e \
   --acceptance-repo /opt/server-deployment \
+  --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit 84d855f530777267688468c5db5a57a0ae1eb414 \
+  --expected-harness-tree 17fda28f814cea2900ebc7e1de1d0530f57080d5 \
   --evidence-dir /var/tmp/ownership-acceptance-evidence \
   --vm-id <HYPERVISOR-VM-ID> \
   --snapshot-id <POWERED-OFF-SNAPSHOT-ID> \
@@ -388,6 +393,9 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
   python3 /opt/server-deployment-harness/tests/ownership-vm-preflight.py snapshot \
   --scenario VM-01 --phase before --case primary \
   --acceptance-repo /opt/server-deployment \
+  --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit 84d855f530777267688468c5db5a57a0ae1eb414 \
+  --expected-harness-tree 17fda28f814cea2900ebc7e1de1d0530f57080d5 \
   --evidence-dir /var/tmp/ownership-acceptance-evidence
 
 # Run the scenario manually exactly as specified below. Retain the command
@@ -397,6 +405,9 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
   python3 /opt/server-deployment-harness/tests/ownership-vm-preflight.py snapshot \
   --scenario VM-01 --phase after --case primary \
   --acceptance-repo /opt/server-deployment \
+  --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit 84d855f530777267688468c5db5a57a0ae1eb414 \
+  --expected-harness-tree 17fda28f814cea2900ebc7e1de1d0530f57080d5 \
   --evidence-dir /var/tmp/ownership-acceptance-evidence
 ~~~
 
@@ -938,6 +949,8 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
   python3 tests/ownership-vm-acceptance.py run --case VM-01 \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit 84d855f530777267688468c5db5a57a0ae1eb414 \
+  --expected-harness-tree 17fda28f814cea2900ebc7e1de1d0530f57080d5 \
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --snapshot-id clean-powered-off-snapshot-01 \
   --confirm-disposable-vm I_CONFIRM_DISPOSABLE_VM
