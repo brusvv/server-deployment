@@ -126,7 +126,7 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
   --vm-identity-attested
 ~~~
 
-A successful preflight writes preflight.json and its SHA-256 sidecar under a new UUID run directory. It records source commit/tree/parents, harness commit, marker identity, machine-id hash, boot ID, effective resources, systemd identity and pristine-state observations. It does not execute any scenario.
+A successful preflight writes preflight.json and its SHA-256 sidecar under a new UUID run directory. It records source commit/tree/parents, pinned harness commit/tree, marker identity, machine-id hash, boot ID, effective resources, systemd identity and pristine-state observations. It does not execute any scenario.
 
 ## 6. Dry run and live invocation
 
