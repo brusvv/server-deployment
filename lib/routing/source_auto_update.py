@@ -923,6 +923,7 @@ def _verify_lifecycle_checkpoint_for_recovery_under_resource_locks(
             raise UpdateRecoveryRequired("original Client Whitelist disable baseline differs from the promotion journal")
         return {
             "state_sha256": actual_sha,
+            "state_record_sha256": state.get("state_sha256") if isinstance(state, dict) else None,
             "baseline_sha256": baseline_sha,
             "checkpoint": "PRE_SYNC",
         }
@@ -947,6 +948,7 @@ def _verify_lifecycle_checkpoint_for_recovery_under_resource_locks(
     ):
         return {
             "state_sha256": actual_sha,
+            "state_record_sha256": state.get("state_sha256"),
             "baseline_sha256": baseline_sha,
             "checkpoint": "POST_SYNC",
         }
@@ -2211,7 +2213,7 @@ def recover_incomplete_promotions() -> dict:
                 readback = client_whitelist_lifecycle.preview_disable()
                 if (
                     readback.get("status") != "READY"
-                    or readback.get("state_sha256") != lifecycle_before.get("state_sha256")
+                    or readback.get("state_sha256") != lifecycle_before.get("state_record_sha256")
                 ):
                     raise UpdateRecoveryRequired(
                         "post-sync ACTIVE checkpoint does not match the live Panel template read-back"
