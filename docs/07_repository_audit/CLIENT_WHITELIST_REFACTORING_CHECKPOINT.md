@@ -697,3 +697,47 @@ The Fast/static logs confirm Test manifest valid: 86 tests, 18 required coverage
 - No live Panel, real systemd service, disposable VM/VPS, production firewall, Docker or network operation was performed.
 - Backup/Restore PR #32 remains unchanged. Restore remains DISABLED / NOT ACCEPTED.
 - Independent human review and explicit merge authorization are still required before changing the candidate base or merging PR #39.
+
+
+## 20. Terminal journal cleanup-failure hardening — exact-head acceptance (2026-12-20)
+
+This section supersedes Section 19's current code/test ref and CI evidence. Earlier sections remain historical records.
+
+### 20.1 Exact refs
+
+| Ref | Exact value |
+|---|---|
+| Code/test HEAD | 55444c5f8b580e57d746ffc5a5e92a1e25b152a7 |
+| Base branch | integration/workstreams-candidate |
+| Base SHA | 849ced0305e58915f815213e5332c9dd4bb47e04 |
+| PR | #39 — OPEN / Draft / unmerged |
+| Compare at code/test HEAD | 66 ahead / 0 behind |
+
+### 20.2 Final recovery edge case found and fixed
+
+The artifact-pair journal cleanup itself can fail after a terminal phase is already durable. The generic exception path previously changed the journal to RECOVERY_REQUIRED without retaining whether the prior terminal state was COMMITTED or ROLLED_BACK. A subsequent recovery could then interpret a completed transaction as an incomplete APPLYING transaction and roll it back.
+
+The exception handler now preserves recovery_origin_phase when a cleanup or terminal journal write fails after COMMITTED or ROLLED_BACK. A retry in RECOVERY_REQUIRED with a terminal origin only removes journal/backup files after both targets match the correct terminal hashes; it never restores the other generation.
+
+Added fault-injection regressions for both phases: force _tx_cleanup to raise after matching COMMITTED and ROLLED_BACK targets; assert RECOVERY_REQUIRED retains the respective origin; then retry with cleanup restored and prove the exact terminal bytes remain unchanged while the journal is removed.
+
+### 20.3 Exact-head CI — HEAD 55444c5...
+
+All four shell workflow jobs completed SUCCESS on this exact code/test HEAD:
+
+| Trigger | Run | Job | Result |
+|---|---:|---|---|
+| Push | 50584519636 | Fast/static 156085098176 | SUCCESS |
+| Push | 50584519636 | Integration/filesystem 156085097863 | SUCCESS |
+| Pull request | 50584523825 | Fast/static 156085166330 | SUCCESS |
+| Pull request | 50584523825 | Integration/filesystem 156085166124 | SUCCESS |
+
+Fast/static confirmed the manifest remains valid at 86 tests and 18 required coverage items; Client Whitelist candidate preview/apply transaction tests passed, including terminal cleanup-failure fault injection. Both Integration/local regression suites passed.
+
+### 20.4 Remaining gates
+
+- PR #39 remains OPEN / Draft / unmerged. GitHub last reported mergeable=true; no merge or base change was performed.
+- The transaction and recovery tests use local files, injected failures and mocked Panel collaborators. They do not prove live Remnawave Panel compatibility or real systemd/VM/VPS runtime behavior.
+- No production VPS, live Panel, systemd service, firewall, Docker or network operation was performed.
+- Backup/Restore PR #32 remains unchanged. Restore remains DISABLED / NOT ACCEPTED.
+- Independent human review and explicit merge authorization are still required.
