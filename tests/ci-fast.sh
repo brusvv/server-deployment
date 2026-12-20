@@ -146,7 +146,25 @@ python3 tests/ownership-vm-runner-tests.py
 # verification; no repository files or user remotes outside CI are modified.
 HARNESS_COMMIT="$(git rev-parse --verify HEAD)"
 HARNESS_TREE="$(git rev-parse --verify 'HEAD^{tree}')"
-git remote set-url origin https://github.com/brusvv/server-deployment.git
+
+# Preserve all configured fetch URLs and restore them even if a later check
+# fails. Some local developer checkouts intentionally have no origin (or point
+# at a fork); the canonical URL is needed only during pinned-source validation.
+ORIGINAL_ORIGIN_URLS=()
+if git config --local --get-all remote.origin.url >/dev/null 2>&1; then
+  mapfile -t ORIGINAL_ORIGIN_URLS < <(git config --local --get-all remote.origin.url)
+fi
+git config --local --unset-all remote.origin.url >/dev/null 2>&1 || true
+git config --local --add remote.origin.url https://github.com/brusvv/server-deployment.git
+restore_origin_urls() {
+  git config --local --unset-all remote.origin.url >/dev/null 2>&1 || true
+  local original_url
+  for original_url in "${ORIGINAL_ORIGIN_URLS[@]}"; do
+    git config --local --add remote.origin.url "$original_url"
+  done
+}
+trap restore_origin_urls EXIT
+
 HARNESS_PINS=(
   --harness-repo "$ROOT"
   --expected-harness-commit "$HARNESS_COMMIT"
