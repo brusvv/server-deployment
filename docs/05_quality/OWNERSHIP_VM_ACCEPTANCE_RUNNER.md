@@ -74,10 +74,18 @@ OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM
 
 Use two separate clean checkouts.
 
-**Source under test:** detached at acceptance commit 992a9514e4a8bf771670d9f1e06cb8b8891bcc19, tree e3ab4e63a759bf0f20603b39c2224752c70f7013, and parents:
+**Source under test:** detached at current Ownership acceptance commit a6b79e813a57595d2e225ec280e017d64d1857eb, tree 568e78f6d6b80ff4344c13cfde685b400fadaf5e.
 
-1. e1c76d3971e952237676d6980b893cc24f9267d9
-2. 0ab33db0ecfb5f1e93c5fa43580cdeb688760b36
+- Direct parent: b86ba9b2267c0a0a55dfda28c8a198330bc04a89.
+- Parent-to-Integration comparison: 166 ahead / 0 behind.
+- Merge-base: 0ab33db0ecfb5f1e93c5fa43580cdeb688760b36.
+- Exact source-to-Integration comparison: 167 ahead / 0 behind.
+
+The source checkout and harness checkout must remain separate clean directories,
+even though the harness tools are available in the same pinned repository commit.
+The source checkout is the only code imported as the lifecycle under test. The
+harness checkout supplies the runner/support scripts and is recorded separately
+as harness_commit. Never allow the harness checkout to replace source_repo.
 
 The source origin must be exactly the credential-free URL https://github.com/brusvv/server-deployment.git.
 
