@@ -158,8 +158,12 @@ The VM ID and powered-off snapshot ID are operator-supplied. The attestation fla
 
 ~~~bash
 sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
-  python3 /opt/server-deployment-harness/tests/ownership-vm-preflight.py preflight \
-  --acceptance-repo /opt/server-deployment \
+    /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
+    --entrypoint ownership-vm-preflight.py \
+    --harness-repo /opt/server-deployment-harness \
+    --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+    --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
+    -- preflight \  --acceptance-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
   --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
   --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
@@ -180,8 +184,12 @@ A successful preflight writes preflight.json and its SHA-256 sidecar under a new
 Dry run is read-only:
 
 ~~~bash
-python3 /opt/server-deployment-harness/tests/ownership-vm-acceptance.py run \
-  --case VM-01 \
+  /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
+    --entrypoint ownership-vm-acceptance.py \
+    --harness-repo /opt/server-deployment-harness \
+    --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+    --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
+    -- run \  --case VM-01 \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
   --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
@@ -218,8 +226,12 @@ VM-04/05 use a separate child process for each existing lifecycle fault_hook. Th
 
 ~~~bash
 sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
-  python3 /opt/server-deployment-harness/tests/ownership-vm-acceptance.py run --case VM-04 \
-  --subcase after_planned --resume \
+    /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
+    --entrypoint ownership-vm-acceptance.py \
+    --harness-repo /opt/server-deployment-harness \
+    --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+    --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
+    -- run --case VM-04 \  --subcase after_planned --resume \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
   --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
@@ -257,8 +269,12 @@ VM-07 tests refusal of automatic adoption, explicit ledger initialization and ex
 After scenarios/subcases:
 
 ~~~bash
-sudo python3 /opt/server-deployment-harness/tests/ownership-vm-acceptance.py report \
-  --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
+sudo /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
+  --entrypoint ownership-vm-acceptance.py \
+  --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+  --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
+  -- report \  --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
   --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \

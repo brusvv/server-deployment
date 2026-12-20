@@ -434,8 +434,12 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
 # transcript and exit codes using the VM console/session recorder.
 
 sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
-  python3 /opt/server-deployment-harness/tests/ownership-vm-preflight.py snapshot \
-  --scenario VM-01 --phase after --case primary \
+    /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
+    --entrypoint ownership-vm-preflight.py \
+    --harness-repo /opt/server-deployment-harness \
+    --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+    --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
+    -- snapshot \  --scenario VM-01 --phase after --case primary \
   --acceptance-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
   --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
@@ -1001,8 +1005,12 @@ The live execution interface is shown for documentation only:
 
 ~~~bash
 sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
-  python3 /opt/server-deployment-harness/tests/ownership-vm-acceptance.py run --case VM-01 \
-  --source-repo /opt/server-deployment \
+    /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
+    --entrypoint ownership-vm-acceptance.py \
+    --harness-repo /opt/server-deployment-harness \
+    --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
+    --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
+    -- run --case VM-01 \  --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
   --expected-harness-commit a5a300eb8635c8d5d3cd95594fce43f322bc35f4 \
   --expected-harness-tree d9fdf7050156ca4c50bf96db24d29abe4ced8695 \
