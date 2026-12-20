@@ -212,11 +212,11 @@ restore_backup() {
 
   python3 "$SD_ROOT/lib/backup_archive.py" "$archive" "${allowed_roots[@]}" || die "$(sd_msg "Backup archive failed safety validation; nothing was restored." "Архив не прошёл проверку безопасности. Восстановление не выполнялось.")"
 
-  # Direct extraction into / is not transaction-safe: a path can change after
-  # validation and a failed extraction can leave a partially restored system.
-  # Keep restore fail-closed until staged, no-follow, journaled apply/rollback
-  # is implemented and covered by fault-injection tests.
-  die "$(sd_msg "Restore is temporarily disabled: safe staged and rollback-capable restore is not implemented. No files were changed." "Восстановление временно отключено: безопасное применение через staging с защитой от symlink и откатом ещё не реализовано. Файлы не изменены.")"
+  # The private staged/journaled Apply and rollback primitives exist, but
+  # Restore is intentionally not exposed through the production CLI yet.
+  # Keep this boundary closed until the complete transaction contract passes
+  # independent disposable-VM acceptance and a separate explicit release gate.
+  die "$(sd_msg "Restore is temporarily disabled pending separate transactional acceptance and explicit CLI enablement. No files were changed." "Восстановление временно отключено до отдельной приёмки транзакционного механизма и явного включения в CLI. Файлы не изменены.")"
 }
 
 action="${1:-create}"
