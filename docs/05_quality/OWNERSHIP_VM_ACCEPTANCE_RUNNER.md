@@ -81,19 +81,25 @@ Use two separate clean checkouts.
 - Merge-base: 0ab33db0ecfb5f1e93c5fa43580cdeb688760b36.
 - Exact source-to-Integration comparison: 167 ahead / 0 behind.
 
-Use two distinct directories, and detach both checkouts at
-`a6b79e813a57595d2e225ec280e017d64d1857eb` for this reviewed baseline.
-The two recorded identities may therefore contain the same commit SHA:
-`acceptance_commit` identifies the lifecycle source, while `harness_commit`
-identifies the separate directory from which the runner/support tools execute.
-The runner must import the lifecycle only from source_repo. Never allow the
-harness checkout or its Python path to replace source_repo.
+Use two distinct directories with separate immutable identities:
+
+- Source under test: `a6b79e813a57595d2e225ec280e017d64d1857eb`, tree `568e78f6d6b80ff4344c13cfde685b400fadaf5e`.
+- Harness/evidence checkout: `9c2ab602a79ed5f7b2279abdec33bf1bde29c887`, tree `d7b501f184e37a15e190d1ec0f000b673c65d4d1`.
+
+The harness commit is six commits after the source commit and contains only
+the runner-support/documentation changes recorded in the handoff; it must not
+replace the lifecycle source. `acceptance_commit` identifies the lifecycle
+source; `harness_commit` identifies the separate directory from which
+runner/support tools execute. The runner must import lifecycle modules only
+from source_repo. Never allow the harness checkout or its Python path to
+replace source_repo.
 
 The source and harness origins must each be exactly the credential-free URL
-https://github.com/brusvv/server-deployment.git. Both checkouts must be clean,
-must have the exact expected commit/tree identity, and must be revalidated
-before every live case. If harness-only changes are made later, review and pin
-the new harness HEAD separately; do not silently change the lifecycle source.
+https://github.com/brusvv/server-deployment.git. Both checkouts must be clean.
+Before preflight, verify the exact commit and tree for each directory using the
+pins above. The collector records the harness commit but does not enforce a
+fixed harness SHA; the operator/reviewer must verify it independently and
+retain the evidence. Revalidate both identities before every live case.
 
 ## 5. Example preflight
 
