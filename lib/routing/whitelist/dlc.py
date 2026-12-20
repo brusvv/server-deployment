@@ -976,6 +976,14 @@ def _tx_journal_read(path: Path, output: Path, sidecar: Path) -> dict[str, Any] 
     except (UnicodeError,json.JSONDecodeError) as exc: raise WhitelistArtifactRecoveryRequired(f"whitelist transaction journal is unreadable: {path}") from exc
     if not isinstance(doc,dict) or doc.get("schema_version")!=1 or doc.get("kind")!="client-whitelist-artifact-transaction" or doc.get("output_path")!=str(output) or doc.get("sidecar_path")!=str(sidecar) or doc.get("phase") not in {"PREPARED","APPLYING","COMMITTED","ROLLED_BACK","RECOVERY_REQUIRED"}:
         raise WhitelistArtifactRecoveryRequired(f"whitelist transaction journal has invalid target/schema/phase: {path}")
+    recovery_origin = doc.get("recovery_origin_phase")
+    if recovery_origin is not None and (
+        doc.get("phase") != "RECOVERY_REQUIRED"
+        or recovery_origin not in {"COMMITTED", "ROLLED_BACK"}
+    ):
+        raise WhitelistArtifactRecoveryRequired(
+            f"whitelist transaction journal has an invalid recovery origin phase: {path}"
+        )
     op=doc.get("operation_id")
     if not isinstance(op,str) or len(op)!=32 or any(ch not in "0123456789abcdef" for ch in op): raise WhitelistArtifactRecoveryRequired(f"whitelist transaction journal operation ID is invalid: {path}")
     for key,target in (("artifact",output),("sidecar",sidecar)):
