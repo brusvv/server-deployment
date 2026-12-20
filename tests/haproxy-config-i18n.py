@@ -154,6 +154,7 @@ def test_http_redirect_toggle_is_idempotent() -> None:
     assert "use_backend mtproxyl_acme if acme" in enabled
     assert enabled.count("acl acme path_beg /.well-known/acme-challenge/") == 1
     assert enabled.splitlines().count("backend mtproxyl_acme") == 1
+    assert "    # managed-by server-deployment: mtproxyl_acme\n    server acme 127.0.0.1:18080\n" in enabled
     assert "http-request set-header X-Operator keep-me" in enabled
 
     patch_http_frontend(lines, [], "127.0.0.1", "18080")
@@ -211,6 +212,54 @@ def test_http_redirect_toggle_is_idempotent() -> None:
     patch_http_frontend(foreign_backend, [], "127.0.0.1", "18080")
     assert remove_managed_acme_backend(foreign_backend, "127.0.0.1", "18080") is False
     assert "server acme 127.0.0.1:19090" in "".join(foreign_backend)
+
+    # A legacy/unmarked minimal backend is ambiguous: matching endpoint bytes
+    # are not sufficient proof that this helper owns the section.
+    unmarked_minimal = [
+        "frontend mtproxyl_http\n",
+        "    bind 0.0.0.0:80\n",
+        "    default_backend mtproxyl_web_backend\n",
+        "\n",
+        "backend mtproxyl_acme\n",
+        "    server acme 127.0.0.1:18080\n",
+    ]
+    patch_http_frontend(unmarked_minimal, [], "127.0.0.1", "18080")
+    assert remove_managed_acme_backend(unmarked_minimal, "127.0.0.1", "18080") is False
+    assert "backend mtproxyl_acme" in "".join(unmarked_minimal)
+
+    # IPv6 formatting must round-trip through create -> disable -> remove.
+    ipv6 = [
+        "frontend mtproxyl_http\n",
+        "    bind [::]:80\n",
+        "    default_backend mtproxyl_web_backend\n",
+        "\n",
+        "backend mtproxyl_web_backend\n",
+        "    server web [::1]:15080\n",
+    ]
+    patch_http_frontend(ipv6, ["panel.example.com"], "::1", "18080")
+    ensure_acme_backend(ipv6, "::1", "18080")
+    assert "server acme [::1]:18080" in "".join(ipv6)
+    patch_http_frontend(ipv6, [], "::1", "18080")
+    assert remove_managed_acme_backend(ipv6, "::1", "18080") is True
+    assert "backend mtproxyl_acme" not in "".join(ipv6)
+
+    # The all-host mode uses a different redirect form and must also cleanly
+    # disable without leaving an orphaned ACME dispatch/backend.
+    all_hosts = [
+        "frontend mtproxyl_http\n",
+        "    bind 0.0.0.0:80\n",
+        "    default_backend mtproxyl_web_backend\n",
+        "\n",
+        "backend mtproxyl_web_backend\n",
+        "    server web 127.0.0.1:15080\n",
+    ]
+    patch_http_frontend(all_hosts, ["all"], "127.0.0.1", "18080")
+    ensure_acme_backend(all_hosts, "127.0.0.1", "18080")
+    assert "http-request redirect scheme https code 301 if !acme" in "".join(all_hosts)
+    patch_http_frontend(all_hosts, [], "127.0.0.1", "18080")
+    assert remove_managed_acme_backend(all_hosts, "127.0.0.1", "18080") is True
+    assert "http-request redirect scheme https code 301 if !acme" not in "".join(all_hosts)
+    assert "use_backend mtproxyl_acme if acme" not in "".join(all_hosts)
 
 
 def main() -> None:

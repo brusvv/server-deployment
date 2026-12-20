@@ -65,6 +65,9 @@ def _operator_error(message: str) -> str:
     return "ошибка подготовки кандидатной конфигурации HAProxy: " + message
 
 
+ACME_BACKEND_OWNER_MARKER = "# managed-by server-deployment: mtproxyl_acme"
+
+
 HEADER = re.compile(r"^(?:global|defaults|frontend\s+\S+|backend\s+\S+|listen\s+\S+)\s*(?:#.*)?$")
 
 
@@ -113,6 +116,10 @@ def replace_bind(lines: list[str], section, name: str, port: str):
         lines[i] = f"{match.group(1)}{token}{match.group(3)}{newline}"
 
 
+def _format_backend_host(host: str) -> str:
+    return f"[{host}]" if ":" in host and not host.startswith("[") else host
+
+
 def replace_server(lines: list[str], section, name: str, server_name: str, host: str, port: str):
     start, end = section("backend", name)
     found = []
@@ -125,7 +132,7 @@ def replace_server(lines: list[str], section, name: str, server_name: str, host:
         raise ValueError(f"expected exactly one server {server_name} in backend {name}, found {len(found)}")
     i, match = found[0]
     newline = "\r\n" if lines[i].endswith("\r\n") else ("\n" if lines[i].endswith("\n") else "")
-    formatted_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
+    formatted_host = _format_backend_host(host)
     lines[i] = f"{match.group(1)}{formatted_host}:{port}{match.group(4)}{newline}"
 
 
@@ -258,9 +265,15 @@ def remove_managed_acme_backend(lines: list[str], host: str, port: str) -> bool:
     section = parse_sections(lines)
     start, end = section("backend", "mtproxyl_acme")
     body = lines[start + 1:end]
-    if len(body) != 1:
-        return False
-    if body[0].strip() != f"server acme {host}:{port}":
+    expected_body = [
+        ACME_BACKEND_OWNER_MARKER,
+        f"server acme {_format_backend_host(host)}:{port}",
+    ]
+    # The backend name and endpoint alone do not prove ownership: an operator
+    # may have created the same minimal section independently. Only delete the
+    # exact marker+server block emitted by this helper. Legacy/unmarked blocks
+    # are intentionally preserved for manual review.
+    if [line.strip() for line in body] != expected_body:
         return False
 
     del lines[start:end]
@@ -339,7 +352,8 @@ def ensure_acme_backend(lines: list[str], host: str, port: str):
         lines.extend([
             nl,
             f"backend mtproxyl_acme{nl}",
-            f"    server acme {host}:{port}{nl}",
+            f"    {ACME_BACKEND_OWNER_MARKER}{nl}",
+            f"    server acme {_format_backend_host(host)}:{port}{nl}",
         ])
 
 
