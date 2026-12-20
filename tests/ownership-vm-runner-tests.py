@@ -496,6 +496,7 @@ class PinnedSourceTreeImporterTests(unittest.TestCase):
             trusted_routing = b'VALUE = "TRUSTED"\n'
             malicious_routing = b'VALUE = "POISON!"\n'
             trusted_ownership = b'VALUE = "TRUSTED"\n'
+            malicious_ownership = b'VALUE = "POISON!"\n'
             main_file.write_bytes(trusted_main)
             routing_marker.write_bytes(trusted_routing)
             ownership_marker.write_bytes(trusted_ownership)
@@ -515,6 +516,7 @@ class PinnedSourceTreeImporterTests(unittest.TestCase):
             for path, trusted, malicious in (
                 (main_file, trusted_main, malicious_main),
                 (routing_marker, trusted_routing, malicious_routing),
+                (ownership_marker, trusted_ownership, malicious_ownership),
             ):
                 path.write_bytes(malicious)
                 cache = Path(importlib.util.cache_from_source(str(path)))
@@ -537,7 +539,7 @@ class PinnedSourceTreeImporterTests(unittest.TestCase):
             try:
                 importlib.invalidate_caches()
                 poisoned = importlib.import_module("routing.source_auto_update")
-                self.assertEqual(poisoned.RESULT, ("POISON!", "TRUSTED", "POISON!"))
+                self.assertEqual(poisoned.RESULT, ("POISON!", "POISON!", "POISON!"))
                 for name in tuple(sys.modules):
                     if name == "routing" or name.startswith("routing.") or name == "ownership" or name.startswith("ownership."):
                         sys.modules.pop(name, None)
