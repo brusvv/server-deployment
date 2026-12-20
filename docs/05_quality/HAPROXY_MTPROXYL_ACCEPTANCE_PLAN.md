@@ -681,3 +681,43 @@ P5 (низкоуровневый preamble probe) — только диагнос
 - PASS (operator confirmation): `Steal-Haproxy` is included in the same Internal Squads as the existing `Steal`.
 - NOT_RUN: independent Node Online/heartbeat read-back, external reachability test for :1443, Host/subscription exposure check and end-to-end client traffic.
 - NOT_ENABLED: HAProxy PROXY-protocol sending and public :443 cutover remain disabled. Keep `XRAY_SEND_PROXY=0`; do not reassign the public Host or listener before the remaining acceptance gates.
+
+
+## Consolidated readiness checkpoint — 2026-12-21
+
+This checkpoint supersedes older dated status snapshots above where they conflict. It records repository/CI evidence only; it does not claim live VPS, disposable-VM, Panel, Node, firewall, or client-traffic acceptance.
+
+### Integration baseline
+
+- Integration branch: `feature/mtproxyl-haproxy-nginx-inspector`
+- Integration HEAD at this checkpoint: `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`
+- PR #18 remains OPEN / Draft / unmerged. Fast/static and Integration/filesystem CI passed together on this exact Integration HEAD in the previously recorded runs `50677656678` and `49966670309`.
+- The historical Python UTF-8 PTY / MTProxyL `_localized_label()` regression and one-SHA CI gate are closed for this exact Integration HEAD. Documentation synchronization and runtime acceptance are separate remaining gates.
+
+### Workstream status
+
+| Workstream | Current PR / HEAD | Repository status | Remaining gate |
+|---|---|---|---|
+| Integration / MTProxyL / HAProxy | #18 / `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36` | Draft; exact-head Fast/static + Integration/filesystem PASS | Align acceptance docs; disposable-VM install/update/backup/restore/uninstall; native HAProxy/PROXY/client traffic; keep public :443 cutover separately gated |
+| Ownership lifecycle | #35 / `03045291b1ced584a681f490b3bc9fc014dc31c5` | CI PASS; PR open | Two unresolved P1 runner trust-boundary findings must be fixed and re-reviewed before VM-01…VM-08 |
+| Client Whitelist | #36 / `0f14aab239d8177e01cfad172ce9b7e2f8bd39d1` | Draft; CI PASS; no unresolved inline threads recorded | Cross-workstream transaction/recovery acceptance with Ownership |
+| Backup / Restore | #32 / `9af8d63f2e45958e5578b393584b37282468d9cb` | Draft; CI PASS | Continue adversarial audit; Restore remains DISABLED until independent acceptance |
+| Ownership + Whitelist candidate | #39 / `34f9f976865c24fc9d55ec5584d4d1b15bc8cc32` | Draft candidate; CI PASS; clean compare | Reconcile only after component PRs pass their own gates; do not merge automatically |
+| Source Intelligence | #40 / `8b9e3cf09689d26c28d9ff7f01d8a48fa4a46149` | Draft; dedicated and shell CI PASS | Adversarial review; read-only isolated layer only; no feed activation or integration yet |
+| Self-uninstall path safety | #41 / latest `093f90e3727003ecbfcddd58f79e13bba70c0c49` | Draft; prior integration PTY exposed stale fixture assumptions; updated fixture and newline handling; exact-head CI pending | Require exact-head Fast/static + Integration/filesystem PASS and adversarial review before considering P0 closed |
+
+### Active P0/P1 gates
+
+1. **P0 self-uninstall:** automatic state deletion is limited to canonical `/var/lib/server-deployment`; custom paths must fail closed. Symlink and mount-point guards must run before confirmation. PR #41 is not accepted until both CI jobs pass on one exact HEAD and the deletion-target review is complete.
+2. **P0 acceptance documentation:** this checkpoint synchronizes the three installer/HAProxy acceptance documents. Historical evidence remains historical; it is not upgraded into a live runtime PASS.
+3. **P1 Ownership runner trust:** unresolved review findings require (a) authentication of the entrypoint before its code executes, via a separately trusted launcher/verification boundary, and (b) pinned source-under-test loading that rejects bytecode and preloaded-module substitution. CI alone cannot close real-systemd behavior.
+4. **P1 lifecycle runtime:** no Ownership VM-01…VM-08 run until both P1s are fixed, exact-head CI passes, the runner is adversarially reviewed, and a separate operator authorization is given.
+5. **P1 Client Whitelist / Backup:** transaction, recovery, ownership and cross-workstream behavior remain subject to review; Backup/Restore Restore remains disabled.
+
+### VPS and cutover safety
+
+- No VPS, VM, systemd lifecycle, Docker, firewall, Remnawave Config Profile/Host, subscription, or public listener changes are authorized by this checkpoint.
+- Keep `XRAY_SEND_PROXY=0`.
+- Keep public `:443` and existing Hosts unchanged. The final HAProxy `:443` cutover remains a separate post-acceptance operation.
+- Disposable-VM acceptance must precede any VPS acceptance. A VPS run must use a separate, explicitly approved plan and maintenance window after the disposable-VM evidence is reviewed.
+- Never treat a green mocked/CI suite as proof of systemd manager behavior, external port isolation, Panel API scope enforcement, or end-to-end client traffic.
