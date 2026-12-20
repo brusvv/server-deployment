@@ -540,70 +540,312 @@ def confirm_single_node_scope(profile):
     if input(tr("Confirm this is the local VPS Node. Type LOCAL: ")).strip()!="LOCAL":
         raise WarpError(tr("Local Node confirmation failed; no profile changes were made."))
 
-def patch_profile(panel,profile,config,cfg):
-    backup_profile(profile,cfg)
-    panel_call(panel,"PATCH","/api/config-profiles",{"uuid":profile["uuid"],"config":config})
-    check=get_profile(panel,profile["uuid"])
-    if check["config"]!=config:
-        try: panel_call(panel,"PATCH","/api/config-profiles",{"uuid":profile["uuid"],"config":profile["config"]})
-        except WarpError: pass
-        raise WarpError(tr("Panel did not confirm the new config; rollback was attempted"))
+def _profile_transaction_paths(cfg, profile_uuid):
+    value = str(profile_uuid)
+    if not value or len(value) > 256 or any(ord(char) < 32 or ord(char) == 127 for char in value):
+        raise WarpError(tr("Invalid Config Profile transaction identity"))
+    digest = hashlib.sha256(value.encode("utf-8")).hexdigest()
+    directory = paths(cfg)["transactions"]
+    return directory / (digest + ".json"), directory / (digest + ".lock")
 
-def update_profile(panel,uuid,creds,cfg,mode,domains=None):
-    require_xray(cfg)
-    p=paths(cfg); managed=read_json(p["managed"],{})
-    profile=get_profile(panel,uuid); config=json.loads(json.dumps(profile["config"]))
-    record=managed.get(uuid); tag=cfg["WARP_MASQUE_TAG"]
-    outbounds=config.setdefault("outbounds",[])
-    if not isinstance(outbounds,list): raise WarpError(tr("Profile outbounds is not an array"))
-    found=[x for x in outbounds if isinstance(x,dict) and x.get("tag")==tag]
-    outbound=build_outbound(creds,cfg)
-    if found:
-        if len(found)!=1 or not record or found[0]!=record.get("outbound"):
-            raise WarpError(tr("Outbound tag {tag} already exists or was edited outside this manager", tag=tag))
-        outbounds[outbounds.index(found[0])]=outbound
+
+@contextmanager
+def profile_transaction_lock(cfg, profile_uuid):
+    journal_path, lock_path = _profile_transaction_paths(cfg, profile_uuid)
+    directory = journal_path.parent
+    if directory.is_symlink():
+        raise WarpError(tr("Unsafe WARP transaction directory; refusing profile changes"))
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if directory.is_symlink() or not directory.is_dir():
+        raise WarpError(tr("Unsafe WARP transaction directory; refusing profile changes"))
+    os.chmod(directory, 0o700)
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(lock_path, flags, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise WarpError(tr("Unsafe WARP transaction lock; refusing profile changes"))
+        os.fchmod(fd, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+def _remove_profile_transaction(path):
+    if path.is_symlink():
+        raise WarpError(tr("Unsafe WARP transaction journal; refusing to remove it"))
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        return
+    directory_fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(directory_fd)
+    finally:
+        os.close(directory_fd)
+
+
+def _persist_managed_record(cfg, profile_uuid, present, record):
+    managed_path = paths(cfg)["managed"]
+    managed = read_json(managed_path, {})
+    if not isinstance(managed, dict):
+        raise WarpError(tr("Managed WARP profile state is malformed; transaction remains pending"))
+    if present:
+        if not isinstance(record, dict):
+            raise WarpError(tr("Managed WARP transaction record is malformed; transaction remains pending"))
+        managed[profile_uuid] = record
     else:
-        if record: raise WarpError(tr("Managed outbound disappeared; inspect profile before continuing"))
+        managed.pop(profile_uuid, None)
+    save_json(managed_path, managed)
+
+
+def _recover_profile_transaction_locked(panel, profile_uuid, cfg):
+    journal_path, _ = _profile_transaction_paths(cfg, profile_uuid)
+    if journal_path.is_symlink():
+        raise WarpError(tr("Unsafe WARP transaction journal; refusing profile recovery"))
+    if not journal_path.exists():
+        return None
+    journal = read_json(journal_path, None)
+    required = {
+        "schemaVersion", "profileUuid", "operation", "phase",
+        "beforeConfig", "afterConfig", "managedBeforePresent",
+        "managedBeforeRecord", "managedAfterPresent", "managedAfterRecord",
+    }
+    if (not isinstance(journal, dict) or set(journal) != required
+            or journal.get("schemaVersion") != 1
+            or journal.get("profileUuid") != profile_uuid
+            or journal.get("operation") not in ("enable", "disable")
+            or journal.get("phase") not in ("PREPARED", "PANEL_CONFIRMED")
+            or not isinstance(journal.get("beforeConfig"), dict)
+            or not isinstance(journal.get("afterConfig"), dict)
+            or not isinstance(journal.get("managedBeforePresent"), bool)
+            or not isinstance(journal.get("managedAfterPresent"), bool)):
+        raise WarpError(tr("WARP transaction journal is malformed; manual review is required"))
+    if journal["managedBeforePresent"] and not isinstance(journal["managedBeforeRecord"], dict):
+        raise WarpError(tr("WARP transaction journal is malformed; manual review is required"))
+    if journal["managedAfterPresent"] and not isinstance(journal["managedAfterRecord"], dict):
+        raise WarpError(tr("WARP transaction journal is malformed; manual review is required"))
+
+    live = get_profile(panel, profile_uuid)
+    live_config = live.get("config")
+    if not isinstance(live_config, dict):
+        raise WarpError(tr("Unexpected Config Profile response"))
+    if live_config == journal["afterConfig"]:
+        _persist_managed_record(
+            cfg, profile_uuid, journal["managedAfterPresent"], journal["managedAfterRecord"]
+        )
+        _remove_profile_transaction(journal_path)
+        return "COMMITTED"
+    if live_config == journal["beforeConfig"]:
+        _persist_managed_record(
+            cfg, profile_uuid, journal["managedBeforePresent"], journal["managedBeforeRecord"]
+        )
+        _remove_profile_transaction(journal_path)
+        return "ABORTED"
+    raise WarpError(tr("WARP transaction is ambiguous: Panel config differs from both journal snapshots; no PATCH was sent and the journal was preserved"))
+
+
+def recover_profile_transaction(panel, profile_uuid, cfg):
+    with profile_transaction_lock(cfg, profile_uuid):
+        return _recover_profile_transaction_locked(panel, profile_uuid, cfg)
+
+
+def recover_pending_profile_transactions(panel, cfg):
+    directory = paths(cfg)["transactions"]
+    if directory.is_symlink():
+        raise WarpError(tr("Unsafe WARP transaction directory; refusing profile recovery"))
+    if not directory.exists():
+        return []
+    if not directory.is_dir():
+        raise WarpError(tr("Unsafe WARP transaction directory; refusing profile recovery"))
+    recovered = []
+    for journal_path in sorted(directory.glob("*.json")):
+        if not re.fullmatch(r"[0-9a-f]{64}\.json", journal_path.name):
+            raise WarpError(tr("Unexpected file in WARP transaction directory; manual review is required"))
+        if journal_path.is_symlink():
+            raise WarpError(tr("Unsafe WARP transaction journal; refusing profile recovery"))
+        journal = read_json(journal_path, None)
+        if not isinstance(journal, dict) or not isinstance(journal.get("profileUuid"), str):
+            raise WarpError(tr("WARP transaction journal is malformed; manual review is required"))
+        profile_uuid = journal["profileUuid"]
+        with profile_transaction_lock(cfg, profile_uuid):
+            result = _recover_profile_transaction_locked(panel, profile_uuid, cfg)
+        recovered.append((profile_uuid, result))
+    return recovered
+
+
+def patch_profile(panel, profile, config, cfg, managed_before, managed_after, operation):
+    profile_uuid = profile.get("uuid")
+    journal_path, _ = _profile_transaction_paths(cfg, profile_uuid)
+    if journal_path.exists() or journal_path.is_symlink():
+        raise WarpError(tr("A pending WARP profile transaction must be reconciled before another change"))
+    backup_profile(profile, cfg)
+    journal = {
+        "schemaVersion": 1,
+        "profileUuid": profile_uuid,
+        "operation": operation,
+        "phase": "PREPARED",
+        "beforeConfig": profile["config"],
+        "afterConfig": config,
+        "managedBeforePresent": isinstance(managed_before, dict),
+        "managedBeforeRecord": managed_before,
+        "managedAfterPresent": isinstance(managed_after, dict),
+        "managedAfterRecord": managed_after,
+    }
+    save_json(journal_path, journal)
+
+    patch_error = None
+    try:
+        panel_call(panel, "PATCH", "/api/config-profiles", {"uuid": profile_uuid, "config": config})
+    except Exception as exc:
+        # A failed HTTP response does not prove that the server left the profile
+        # unchanged; reconcile using GET rather than issuing a blind rollback.
+        patch_error = exc
+
+    check = None
+    read_error = None
+    for _attempt in range(2):
+        try:
+            check = get_profile(panel, profile_uuid)
+            break
+        except Exception as exc:
+            read_error = exc
+    if check is None:
+        raise WarpError(tr("Panel read-back is unavailable; the durable WARP transaction journal was preserved for later reconciliation")) from read_error
+
+    actual = check.get("config")
+    if actual == config:
+        journal["phase"] = "PANEL_CONFIRMED"
+        save_json(journal_path, journal)
+        try:
+            _persist_managed_record(
+                cfg, profile_uuid, journal["managedAfterPresent"], journal["managedAfterRecord"]
+            )
+        except Exception as exc:
+            raise WarpError(tr("Panel config is confirmed, but local managed state was not committed; the transaction journal was preserved")) from exc
+        _remove_profile_transaction(journal_path)
+        if patch_error is not None:
+            status("warn", tr("PATCH response failed, but read-back confirms the requested Config Profile; local ownership state was reconciled"))
+        return
+
+    if actual == profile["config"]:
+        try:
+            _persist_managed_record(
+                cfg, profile_uuid, journal["managedBeforePresent"], journal["managedBeforeRecord"]
+            )
+            _remove_profile_transaction(journal_path)
+        except Exception as exc:
+            raise WarpError(tr("Panel kept the original config, but local transaction cleanup is pending")) from exc
+        if patch_error is not None:
+            raise WarpError(tr("Panel PATCH failed and read-back confirms the original config; no remote change was committed")) from patch_error
+        raise WarpError(tr("Panel did not apply the requested Config Profile; original config remains active"))
+
+    raise WarpError(tr("Panel config differs from both transaction snapshots; journal preserved and no compensating PATCH was sent"))
+
+
+def _update_profile_locked(panel, uuid, creds, cfg, mode, domains=None):
+    require_xray(cfg)
+    _recover_profile_transaction_locked(panel, uuid, cfg)
+    p = paths(cfg)
+    managed = read_json(p["managed"], {})
+    if not isinstance(managed, dict):
+        raise WarpError(tr("Managed WARP profile state is malformed"))
+    profile = get_profile(panel, uuid)
+    config = json.loads(json.dumps(profile["config"]))
+    record = managed.get(uuid)
+    if record is not None and not isinstance(record, dict):
+        raise WarpError(tr("Managed WARP profile record is malformed"))
+    tag = cfg["WARP_MASQUE_TAG"]
+    outbounds = config.setdefault("outbounds", [])
+    if not isinstance(outbounds, list):
+        raise WarpError(tr("Profile outbounds is not an array"))
+    found = [item for item in outbounds if isinstance(item, dict) and item.get("tag") == tag]
+    outbound = build_outbound(creds, cfg)
+    if found:
+        if len(found) != 1 or not record or found[0] != record.get("outbound"):
+            raise WarpError(tr("Outbound tag {tag} already exists or was edited outside this manager", tag=tag))
+        outbounds[outbounds.index(found[0])] = outbound
+    else:
+        if record:
+            raise WarpError(tr("Managed outbound disappeared; inspect profile before continuing"))
         outbounds.append(outbound)
-    routing=config.setdefault("routing",{})
-    if not isinstance(routing,dict): raise WarpError(tr("Profile routing is not an object"))
-    rules=routing.setdefault("rules",[])
-    if not isinstance(rules,list): raise WarpError(tr("Profile routing.rules is not an array"))
-    old=record.get("rule") if record else None
+    routing = config.setdefault("routing", {})
+    if not isinstance(routing, dict):
+        raise WarpError(tr("Profile routing is not an object"))
+    rules = routing.setdefault("rules", [])
+    if not isinstance(rules, list):
+        raise WarpError(tr("Profile routing.rules is not an array"))
+    old = record.get("rule") if record else None
     if old is not None:
-        if old not in rules: raise WarpError(tr("Managed route rule was changed manually"))
+        if old not in rules:
+            raise WarpError(tr("Managed route rule was changed manually"))
         rules.remove(old)
-    rule=build_rule(mode,tag,domains)
+    rule = build_rule(mode, tag, domains)
     if rule is not None:
-        insert_before_fallback(rules,rule)
-    if any(isinstance(x,dict) and x.get("outboundTag")==tag and x!=rule for x in rules):
+        insert_before_fallback(rules, rule)
+    if any(isinstance(item, dict) and item.get("outboundTag") == tag and item != rule for item in rules):
         raise WarpError(tr("Other routing rules reference the WARP tag; resolve them manually"))
     confirm_single_node_scope(profile)
-    patch_profile(panel,profile,config,cfg)
-    managed[uuid]={"profileName":profile.get("name",""),"outbound":outbound,"rule":rule,
-                   "transport":cfg["WARP_MASQUE_TRANSPORT"],"routeMode":mode,"domains":domains or []}
-    save_json(p["managed"],managed)
+    new_record = {
+        "profileName": profile.get("name", ""),
+        "outbound": outbound,
+        "rule": rule,
+        "transport": cfg["WARP_MASQUE_TRANSPORT"],
+        "routeMode": mode,
+        "domains": domains or [],
+    }
+    patch_profile(panel, profile, config, cfg, record, new_record, "enable")
     print(tr("WARP MASQUE updated in Config Profile {name}; verify Node rollout in Panel.", name=profile.get("name")))
 
-def disable_profile(panel,uuid,cfg):
-    p=paths(cfg); managed=read_json(p["managed"],{}); record=managed.get(uuid)
-    if not record: raise WarpError(tr("Profile is not managed by this tool"))
-    profile=get_profile(panel,uuid)
+
+def update_profile(panel, uuid, creds, cfg, mode, domains=None):
+    with profile_transaction_lock(cfg, uuid):
+        return _update_profile_locked(panel, uuid, creds, cfg, mode, domains)
+
+
+def _disable_profile_locked(panel, uuid, cfg):
+    _recover_profile_transaction_locked(panel, uuid, cfg)
+    paths_cfg = paths(cfg)
+    managed = read_json(paths_cfg["managed"], {})
+    if not isinstance(managed, dict):
+        raise WarpError(tr("Managed WARP profile state is malformed"))
+    record = managed.get(uuid)
+    if not isinstance(record, dict):
+        raise WarpError(tr("Profile is not managed by this tool"))
+    profile = get_profile(panel, uuid)
     confirm_single_node_scope(profile)
-    config=json.loads(json.dumps(profile["config"])); tag=cfg["WARP_MASQUE_TAG"]
-    outbounds=config.get("outbounds",[])
-    found=[x for x in outbounds if isinstance(x,dict) and x.get("tag")==tag]
-    if len(found)!=1 or found[0]!=record.get("outbound"): raise WarpError(tr("Managed outbound missing/modified; refusing cleanup"))
+    config = json.loads(json.dumps(profile["config"]))
+    tag = cfg["WARP_MASQUE_TAG"]
+    outbounds = config.get("outbounds", [])
+    if not isinstance(outbounds, list):
+        raise WarpError(tr("Profile outbounds is not an array"))
+    found = [item for item in outbounds if isinstance(item, dict) and item.get("tag") == tag]
+    if len(found) != 1 or found[0] != record.get("outbound"):
+        raise WarpError(tr("Managed outbound missing/modified; refusing cleanup"))
     outbounds.remove(found[0])
-    routing=config.get("routing",{}); rules=routing.get("rules",[]) if isinstance(routing,dict) else []
-    old=record.get("rule")
+    routing = config.get("routing", {})
+    rules = routing.get("rules", []) if isinstance(routing, dict) else []
+    if not isinstance(rules, list):
+        raise WarpError(tr("Profile routing.rules is not an array"))
+    old = record.get("rule")
     if old is not None:
-        if old not in rules: raise WarpError(tr("Managed routing rule missing/modified; refusing cleanup"))
+        if old not in rules:
+            raise WarpError(tr("Managed routing rule missing/modified; refusing cleanup"))
         rules.remove(old)
-    if any(isinstance(x,dict) and x.get("outboundTag")==tag for x in rules):
+    if any(isinstance(item, dict) and item.get("outboundTag") == tag for item in rules):
         raise WarpError(tr("Other routing rules still reference WARP; remove them manually first"))
-    patch_profile(panel,profile,config,cfg); managed.pop(uuid,None); save_json(p["managed"],managed)
+    patch_profile(panel, profile, config, cfg, record, None, "disable")
     print(tr("WARP outbound removed. Registration credentials retained for later re-enable."))
+
+
+def disable_profile(panel, uuid, cfg):
+    with profile_transaction_lock(cfg, uuid):
+        return _disable_profile_locked(panel, uuid, cfg)
+
 
 def register_or_replace(cfg):
     p=paths(cfg); current=read_json(p["creds"],{})
@@ -621,6 +863,7 @@ def enable_flow(cfg):
     if not creds: register_or_replace(cfg); creds=read_json(p["creds"],{})
     if not creds: raise WarpError(tr("No WARP credentials available"))
     panel=get_panel(cfg); profile=select_profile(panel)
+    recover_profile_transaction(panel, profile["uuid"], cfg)
     previous=read_json(p["managed"],{}).get(profile["uuid"],{})
     cfg["WARP_MASQUE_TRANSPORT"]=previous.get("transport",cfg["WARP_MASQUE_TRANSPORT"])
     print("\n" + tr("Routing policy: 0=outbound only (default), 1=unmatched traffic, 2=selected domains"))
@@ -678,6 +921,7 @@ def managed_profile_state(panel, uuid, cfg):
 def manage_active_warp_profiles(cfg):
     """Manage a selected WARP profile; destructive actions stay inside this profile-specific submenu."""
     panel = get_panel(cfg)
+    recover_pending_profile_transactions(panel, cfg)
     uuid = managed_profile(panel, cfg)
     managed = read_json(paths(cfg)["managed"], {})
     record = managed.get(uuid) or {}
