@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/client-whitelist-transaction-lifecycle
+      - integration/workstreams-candidate-wl-reconciled
   pull_request:
     branches:
       - feature/mtproxyl-haproxy-nginx-inspector
