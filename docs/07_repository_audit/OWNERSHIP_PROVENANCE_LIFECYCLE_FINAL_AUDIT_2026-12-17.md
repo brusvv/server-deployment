@@ -406,3 +406,72 @@ fixture/static and integration CI only; it is not VM acceptance.
 - No disposable VM, VPS, production systemd, Panel, firewall, Docker or
   network operation was performed.
 - No merge, branch deletion, force-push, rebase or base change was performed.
+
+## Status refresh — all runner CLI verbs use the pinned-source bootstrap (2026-12-20)
+
+This section supersedes the earlier harness pin e629b003... and records the
+follow-up to the Codex P2 that identified ordinary .pyc loading for
+read-only list, validate and plan commands.
+
+### Current immutable identities
+
+| Role | Commit | Tree |
+|---|---|---|
+| Ownership source under test | `a6b79e813a57595d2e225ec280e017d64d1857eb` | `568e78f6d6b80ff4344c13cfde685b400fadaf5e` |
+| Separate runner/harness checkout | `1c540f2b853801126b8dc8f498fadf645fef21f8` | `660be0b15b8113a507f328ace538668b159e984e` |
+
+The harness is 83 commits ahead / 0 behind the immutable source commit. The
+source-to-harness compare changes only:
+- the preflight and acceptance runner entrypoints;
+- the shared acceptance support module;
+- runner adversarial tests and the test manifest;
+- the Fast CI caller that supplies exact checkout identity to read-only CLI
+  commands;
+- Ownership acceptance and audit documentation.
+
+No Ownership lifecycle implementation file under test changed after the
+source-under-test commit.
+
+### Safe-command .pyc P2 — addressed
+
+All supported runner verbs now pass through the pinned-source support bootstrap
+before support import: list, validate, plan, run and report. The parser
+requires explicit harness commit/tree pins for the three read-only verbs too.
+The bootstrap rejects empty or unknown direct commands before support import;
+top-level help emits a static usage line and imports no support module.
+Imported entrypoint execution remains available only to fixture tests and
+cannot use the direct CLI bootstrap.
+
+The Fast CI script derives commit/tree from the exact checkout, sets its
+ephemeral checkout origin to the canonical credential-free repository URL,
+and passes those pins to list, validate and plan. This keeps strict origin
+and clean-checkout checks enabled in CI without embedding a stale SHA.
+
+The adversarial fixture demonstrates a timestamp-valid poisoned .pyc,
+proves that ordinary import selects the poisoned module, then proves that the
+pinned bootstrap replaces a preloaded module and compiles verified source
+bytes. It now covers the five supported runner verbs, plus empty/unknown
+invocation and top-level help without support import.
+
+### Exact-head CI
+
+Ownership code/test + CI caller HEAD
+`1c540f2b853801126b8dc8f498fadf645fef21f8` passed all four shell jobs:
+
+| Trigger | Run | Fast/static | Integration/filesystem |
+|---|---:|---|---|
+| Push | [50598592663](https://github.com/brusvv/server-deployment/actions/runs/50598592663) | SUCCESS (`156128178559`) | SUCCESS (`156128178730`) |
+| Pull request | [50598597746](https://github.com/brusvv/server-deployment/actions/runs/50598597746) | SUCCESS (`156128193685`) | SUCCESS (`156128193848`) |
+
+Fast/static includes the 72-test Ownership runner fixture suite and executes
+all three documented read-only CLI commands with dynamically derived
+commit/tree pins. Integration/filesystem passed on both triggers as well.
+
+### Acceptance and merge boundary
+
+- PR #35 remains OPEN / UNMERGED, targeting Integration baseline
+  `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
+- VM-01…VM-08 remain **NOT RUN**.
+- No disposable VM, VPS, production systemd, Panel, firewall, Docker or
+  network operation was performed.
+- No merge, branch deletion, force-push, rebase or base change was performed.
