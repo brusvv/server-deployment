@@ -1022,17 +1022,86 @@ def _tx_cleanup(journal: Path, doc: dict[str, Any], output: Path, sidecar: Path)
 
 def _tx_recover_locked(output: Path, sidecar: Path, journal: Path) -> None:
     try:
-        doc=_tx_journal_read(journal,output,sidecar)
-        if doc is None: return
-        if doc["phase"]=="COMMITTED" and _tx_matches(output,doc["artifact"]["after_sha256"]) and _tx_matches(sidecar,doc["sidecar"]["after_sha256"]): _tx_cleanup(journal,doc,output,sidecar); return
-        if doc["phase"]=="ROLLED_BACK" and _tx_matches(output,doc["artifact"]["before_sha256"]) and _tx_matches(sidecar,doc["sidecar"]["before_sha256"]): _tx_cleanup(journal,doc,output,sidecar); return
-        _tx_restore(output,doc["artifact"]); _tx_restore(sidecar,doc["sidecar"]); doc["phase"]="ROLLED_BACK"; _tx_journal_write(journal,doc); _tx_cleanup(journal,doc,output,sidecar)
-    except WhitelistArtifactRecoveryRequired: raise
+        doc = _tx_journal_read(journal, output, sidecar)
+        if doc is None:
+            return
+
+        phase = doc["phase"]
+        targets = (
+            ("artifact", output),
+            ("sidecar", sidecar),
+        )
+        if phase == "COMMITTED":
+            if all(
+                _tx_matches(target, doc[key]["after_sha256"])
+                for key, target in targets
+            ):
+                _tx_cleanup(journal, doc, output, sidecar)
+                return
+            reason = (
+                "committed Client Whitelist artifact transaction no longer matches "
+                f"its published hashes; refusing to overwrite drifted files: {journal}"
+            )
+            doc["phase"] = "RECOVERY_REQUIRED"
+            doc["recovery_error"] = reason
+            _tx_journal_write(journal, doc)
+            raise WhitelistArtifactRecoveryRequired(reason)
+
+        if phase == "ROLLED_BACK":
+            if all(
+                _tx_matches(target, doc[key]["before_sha256"])
+                for key, target in targets
+            ):
+                _tx_cleanup(journal, doc, output, sidecar)
+                return
+            reason = (
+                "rolled-back Client Whitelist artifact transaction no longer matches "
+                f"its restored hashes; refusing to overwrite drifted files: {journal}"
+            )
+            doc["phase"] = "RECOVERY_REQUIRED"
+            doc["recovery_error"] = reason
+            _tx_journal_write(journal, doc)
+            raise WhitelistArtifactRecoveryRequired(reason)
+
+        # PREPARED/APPLYING may have crashed between the two atomic replaces.
+        # Each target must still be exactly at its before or after digest. Any
+        # third value is an out-of-band edit and must never be silently clobbered.
+        for key, target in targets:
+            observed = _tx_digest(_tx_read(target, "whitelist transaction target"))
+            allowed = {
+                doc[key]["before_sha256"],
+                doc[key]["after_sha256"],
+            }
+            if observed not in allowed:
+                reason = (
+                    f"whitelist transaction target drifted outside its journaled "
+                    f"before/after states ({key}); refusing automatic rollback: {target}"
+                )
+                doc["phase"] = "RECOVERY_REQUIRED"
+                doc["recovery_error"] = reason
+                _tx_journal_write(journal, doc)
+                raise WhitelistArtifactRecoveryRequired(reason)
+
+        _tx_restore(output, doc["artifact"])
+        _tx_restore(sidecar, doc["sidecar"])
+        doc["phase"] = "ROLLED_BACK"
+        doc.pop("recovery_error", None)
+        _tx_journal_write(journal, doc)
+        _tx_cleanup(journal, doc, output, sidecar)
+    except WhitelistArtifactRecoveryRequired:
+        raise
     except Exception as exc:
         try:
-            if "doc" in locals() and isinstance(doc,dict): doc["phase"]="RECOVERY_REQUIRED"; _tx_journal_write(journal,doc)
-        except Exception: pass
-        raise WhitelistArtifactRecoveryRequired(f"Client Whitelist artifact transaction needs recovery; inspect {journal}") from exc
+            if "doc" in locals() and isinstance(doc, dict):
+                doc["phase"] = "RECOVERY_REQUIRED"
+                doc["recovery_error"] = str(exc)
+                _tx_journal_write(journal, doc)
+        except Exception:
+            pass
+        raise WhitelistArtifactRecoveryRequired(
+            f"Client Whitelist artifact transaction needs recovery; inspect {journal}"
+        ) from exc
+
 
 def _tx_lock(output: Path) -> int:
     for component in (output,*output.parents):
