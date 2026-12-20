@@ -89,13 +89,13 @@ Use two distinct directories with separate immutable identities:
 - Source under test: `a6b79e813a57595d2e225ec280e017d64d1857eb`, tree `568e78f6d6b80ff4344c13cfde685b400fadaf5e`.
 - Harness/evidence checkout: `b993db3e441ece4129173a8a066e44f756f8f174`, tree `5275d82899ef65e57c1b8d62ed3b4b1a6615e375`.
 
-The harness commit is six commits after the source commit and contains only
-the runner-support/documentation changes recorded in the handoff; it must not
-replace the lifecycle source. `acceptance_commit` identifies the lifecycle
-source; `harness_commit` identifies the separate directory from which
-runner/support tools execute. The runner must import lifecycle modules only
-from source_repo. Never allow the harness checkout or its Python path to
-replace source_repo.
+The harness is a separate immutable checkout used only as the execution
+home for the pinned runner/support tools. It must not be used as the lifecycle
+source under test. `acceptance_commit` identifies the lifecycle source;
+`harness_commit` identifies the separate directory from which runner/support
+tools execute. The runner must import lifecycle modules only from
+`source_repo`. Never allow the harness checkout or its Python path to replace
+`source_repo`.
 
 The source and harness origins must each be exactly the credential-free URL
 https://github.com/brusvv/server-deployment.git. Both checkouts must be clean.
