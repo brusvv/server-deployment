@@ -220,7 +220,8 @@ def observe_file(
     try:
         descriptor = os.open(
             target,
-            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0),
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+            | getattr(os, "O_NONBLOCK", 0),
         )
     except FileNotFoundError:
         return FileFingerprint(resource_id, str(target), "absent"), None
@@ -510,7 +511,8 @@ def _read_private_candidate(path: Path) -> bytes:
     try:
         descriptor = os.open(
             path,
-            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0),
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+            | getattr(os, "O_NONBLOCK", 0),
         )
     except OSError as exc:
         raise CandidateError(f"cannot open persisted candidate {path}: {exc}") from exc
