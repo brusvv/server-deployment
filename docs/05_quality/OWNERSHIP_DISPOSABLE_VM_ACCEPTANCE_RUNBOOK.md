@@ -321,6 +321,16 @@ preflight.json (schema version 3). Snapshot, live run and report require the
 same pins and revalidate the checkout against them; a clean but different
 commit/tree, or a checkout changed after preflight, is rejected.
 
+The executing entrypoint itself must be
+`/opt/server-deployment-harness/tests/ownership-vm-preflight.py` or
+`/opt/server-deployment-harness/tests/ownership-vm-acceptance.py`, as
+appropriate. The imported `ownership_vm_acceptance_support.py` must resolve
+to `/opt/server-deployment-harness/tests/ownership_vm_acceptance_support.py`.
+Before preflight/snapshot, live run or report, the runner compares both
+executed files byte-for-byte with `git show <pinned-commit>:<path>` from the
+pinned checkout. A copied entrypoint, external `PYTHONPATH` support module,
+or content mismatch is rejected before evidence creation or live side effects.
+
 Run the collector from the harness checkout, but pass the immutable
 acceptance checkout explicitly:
 
@@ -937,8 +947,9 @@ Keep these phases separate:
 The safe development commands are:
 
 ~~~bash
+cd /opt/server-deployment-harness
 python3 tests/ownership-vm-acceptance.py list
-python3 tests/ownership-vm-acceptance.py validate --source-repo .
+python3 tests/ownership-vm-acceptance.py validate --source-repo /opt/server-deployment
 python3 tests/ownership-vm-acceptance.py plan --case VM-01
 python3 tests/ownership-vm-runner-tests.py
 ~~~
@@ -950,7 +961,7 @@ The live execution interface is shown for documentation only:
 
 ~~~bash
 sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
-  python3 tests/ownership-vm-acceptance.py run --case VM-01 \
+  python3 /opt/server-deployment-harness/tests/ownership-vm-acceptance.py run --case VM-01 \
   --source-repo /opt/server-deployment \
   --harness-repo /opt/server-deployment-harness \
   --expected-harness-commit d5d847665ca0e4af63ad836a782511dd3ecad1ad \
