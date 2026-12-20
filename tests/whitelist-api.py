@@ -135,13 +135,17 @@ def assert_fixture_provenance(root: Path, callback):
         result = callback(overrides_path, provider_config_path)
     finally:
         dlc_module.load_source_manifest = original_loader
-    assert calls == [(overrides_path, provider_config_path)], (
-        "API manifest loading and provenance verification must use the exact test fixture paths; "
+    assert calls and all(
+        pair == (overrides_path, provider_config_path) for pair in calls
+    ), (
+        "every API/lifecycle provenance read must use the exact test fixture paths; "
         f"observed {calls!r}"
     )
-    assert all("/var/lib/server-deployment" not in str(item) for item in calls[0]), (
-        "test API unexpectedly used production source configuration"
-    )
+    assert all(
+        "/var/lib/server-deployment" not in str(item)
+        for pair in calls
+        for item in pair
+    ), "test API unexpectedly used production source configuration"
     return result
 
 
