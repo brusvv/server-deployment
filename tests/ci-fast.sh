@@ -131,6 +131,7 @@ python3 tests/ownership-schema.py
 python3 tests/ownership-store.py
 bash tests/port-discovery.sh
 bash tests/ports-validation.sh
+bash tests/services-acceptance.sh
 bash tests/domain-validation.sh
 bash tests/entry-preflight.sh
 bash tests/cascade-config.sh
