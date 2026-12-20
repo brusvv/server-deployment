@@ -102,6 +102,7 @@ python3 -m py_compile \
   tests/domain-route-inspector.py \
   tests/routing-inspector-catalog.py \
   tests/source-provider.py \
+  tests/source-update-recovery-lock.py \
   tests/geoip-provider.py \
   tests/routing-core.py \
   tests/routing-source-data.py \
@@ -187,6 +188,14 @@ if [[ -n "${OWNERSHIP_TEST_ROOT:-}" && "$(id -u)" -ne 0 ]]; then
     "$(command -v python3)" tests/updater-admission-lock.py
 else
   python3 tests/updater-admission-lock.py
+fi
+# Panel recovery exercises overlapping resource flocks; run it with the same
+# privileged isolated fixture as the Ownership admission tests.
+if [[ -n "${OWNERSHIP_TEST_ROOT:-}" && "$(id -u)" -ne 0 ]]; then
+  sudo env "OWNERSHIP_TEST_ROOT=$OWNERSHIP_TEST_ROOT" \
+    "$(command -v python3)" tests/source-update-recovery-lock.py
+else
+  python3 tests/source-update-recovery-lock.py
 fi
 python3 tests/routing-core.py
 # Run domain-source regressions before the known legacy ordering assertion in
