@@ -869,7 +869,7 @@ def validate_harness_checkout(
     identity = get_git_identity(repo)
     if identity["commit"] != expected_commit or identity["tree"] != expected_tree:
         raise AcceptanceError("harness checkout HEAD/tree mismatch")
-    _validate_origin(identity["origin"], exact=False)
+    _validate_origin(identity["origin"], exact=True)
     return identity
 
 
