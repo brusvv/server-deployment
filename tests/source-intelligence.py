@@ -169,7 +169,7 @@ cr_inventory = parse_source_content(
 assert cr_inventory.records_seen == 2
 assert cr_inventory.accepted_records == 2
 assert cr_inventory.normalized_networks == (
-    "198.51.100.10/32", "198.51.100.11/32",
+    "198.51.100.10/31",
 )
 
 
