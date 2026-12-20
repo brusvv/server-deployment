@@ -209,6 +209,7 @@ updater.synchronize_active_client_templates = fake_panel_sync
 
 # Opposite caller order must still serialize through the same globally sorted
 # lock order. The parent test subprocess bounds this probe against deadlock.
+(routing / "locks").mkdir(parents=True, mode=0o700, exist_ok=True)
 lock_a = routing / "locks" / ".reverse-a.lock"
 lock_b = routing / "locks" / ".reverse-b.lock"
 with ThreadPoolExecutor(max_workers=2) as pool:
