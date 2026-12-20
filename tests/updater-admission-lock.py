@@ -384,36 +384,43 @@ updated_at: null
         self.assertTrue(marker.is_file(), f"{mode} never reached its protected body")
         self.assertIn(expected, output)
 
+    @unittest.skipUnless(os.geteuid() == 0, "public entrypoint tests require root; CI runs this suite via sudo")
     def test_public_run_update_waits_before_reading_config(self):
         self.assert_public_entrypoint_waits(
             "run_update", enabled=False, expected="SKIPPED_DISABLED"
         )
 
+    @unittest.skipUnless(os.geteuid() == 0, "public entrypoint tests require root; CI runs this suite via sudo")
     def test_public_configure_disable_waits_before_lifecycle(self):
         self.assert_public_entrypoint_waits(
             "configure", enabled=True, expected="AUTO_UPDATE_DISABLED"
         )
 
+    @unittest.skipUnless(os.geteuid() == 0, "public entrypoint tests require root; CI runs this suite via sudo")
     def test_public_initialize_ownership_ledger_waits_for_admission(self):
         self.assert_public_entrypoint_waits(
             "initialize", enabled=False, expected="OWNERSHIP_LEDGER_INITIALIZED"
         )
 
+    @unittest.skipUnless(os.geteuid() == 0, "public entrypoint tests require root; CI runs this suite via sudo")
     def test_public_recover_existing_units_waits_for_admission(self):
         self.assert_public_entrypoint_waits(
             "recover", enabled=False, expected="RECOVERED"
         )
 
+    @unittest.skipUnless(os.geteuid() == 0, "public entrypoint tests require root; CI runs this suite via sudo")
     def test_public_adopt_existing_units_waits_for_admission(self):
         self.assert_public_entrypoint_waits(
             "adopt", enabled=False, expected="ADOPTED"
         )
 
+    @unittest.skipUnless(os.geteuid() == 0, "public entrypoint tests require root; CI runs this suite via sudo")
     def test_public_approve_pending_waits_before_candidate_inspection(self):
         self.assert_public_entrypoint_waits(
             "approve", enabled=False, expected="EXPECTED_BLOCKED:"
         )
 
+    @unittest.skipUnless(os.geteuid() == 0, "public entrypoint tests require root; CI runs this suite via sudo")
     def test_public_rollback_latest_waits_before_backup_inspection(self):
         self.assert_public_entrypoint_waits(
             "rollback", enabled=False, expected="EXPECTED_BLOCKED:"
