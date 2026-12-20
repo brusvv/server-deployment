@@ -311,6 +311,32 @@ else:
 assert read_index(tampered_baseline_backup)["phase"] == "PANEL_RECOVERY_REQUIRED"
 assert panel_readback_attempts == []
 shutil.rmtree(tampered_baseline_backup)
+
+# A matching local ACTIVE checkpoint is not enough: live read-only Panel
+# verification must also pass before the source journal can become COMMITTED.
+reset_lifecycle_state()
+panel_conflict_backup = write_panel_journal("20261220T040000C")
+fake_panel_sync(
+    expected_artifact_sha256=files["client-whitelist.txt"],
+    expected_sidecar_sha256=files["client-whitelist.txt.manifest.json"],
+    panel_binding=panel_binding,
+)
+panel_conflict_state = client_whitelist_lifecycle._load_state(lifecycle_path)
+panel_conflict_reads = []
+def conflicting_panel_readback():
+    panel_conflict_reads.append(True)
+    return {"status": "CONFLICT", "state_sha256": panel_conflict_state["state_sha256"]}
+client_whitelist_lifecycle.preview_disable = conflicting_panel_readback
+try:
+    with updater.state_lock():
+        updater.recover_incomplete_promotions()
+except updater.UpdateRecoveryRequired:
+    pass
+else:
+    raise AssertionError("post-sync lifecycle checkpoint was committed despite Panel read-back conflict")
+assert read_index(panel_conflict_backup)["phase"] == "PANEL_RECOVERY_REQUIRED"
+assert panel_conflict_reads == [True]
+shutil.rmtree(panel_conflict_backup)
 client_whitelist_lifecycle.preview_disable = fake_preview_disable
 updater.synchronize_active_client_templates = fake_panel_sync
 
