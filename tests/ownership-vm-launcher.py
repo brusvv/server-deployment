@@ -112,9 +112,10 @@ def _open_regular_nofollow(path: Path) -> bytes:
                 dir_fd=fd,
             )
             info = os.fstat(next_fd)
+            sticky_tmp = info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)
             if (
                 not stat.S_ISDIR(info.st_mode) or info.st_uid != 0
-                or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+                or (info.st_mode & (stat.S_IWGRP | stat.S_IWOTH) and not sticky_tmp)
             ):
                 os.close(next_fd)
                 _blocked("harness tool directory is not root-owned and protected")

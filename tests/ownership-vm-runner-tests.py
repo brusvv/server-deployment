@@ -41,6 +41,13 @@ assert _runner_spec and _runner_spec.loader
 sys.modules[_runner_spec.name] = runner
 _runner_spec.loader.exec_module(runner)
 
+_launcher_spec = importlib.util.spec_from_file_location(
+    "ownership_vm_trusted_launcher", TESTS / "ownership-vm-launcher.py"
+)
+launcher = importlib.util.module_from_spec(_launcher_spec)
+assert _launcher_spec and _launcher_spec.loader
+_launcher_spec.loader.exec_module(launcher)
+
 
 def fake_result(name: str, *, code: int = 0, stdout: str = "", stderr: str = ""):
     return support.CommandResult((name,), code, stdout, stderr)
@@ -392,6 +399,166 @@ class HarnessBootstrapTests(unittest.TestCase):
         self.assertIn("Usage:", printer.call_args.args[0])
         self.assertIs(sys.modules.get("ownership_vm_acceptance_support"), original)
 
+
+
+class TrustedLauncherTests(unittest.TestCase):
+    def _fixture(self, root: Path):
+        tests = root / "tests"
+        tests.mkdir(parents=True)
+        (root / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")
+        entry = tests / "ownership-vm-acceptance.py"
+        support_file = tests / "ownership_vm_acceptance_support.py"
+        entry.write_text(
+            "from pathlib import Path\nPath('/tmp/ownership-launcher-sentinel').write_text('executed')\n",
+            encoding="utf-8",
+        )
+        support_file.write_text("PINNED_SUPPORT = True\n", encoding="utf-8")
+        def git(*args):
+            return subprocess.run(
+                ["/usr/bin/git", "-C", str(root), *args],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, check=True,
+            )
+        git("init", "-q")
+        git("config", "user.name", "Ownership Launcher Test")
+        git("config", "user.email", "ownership-launcher-test@example.invalid")
+        git("remote", "add", "origin", "https://github.com/brusvv/server-deployment.git")
+        git("add", ".gitignore", "tests")
+        git("commit", "-qm", "test trusted launcher")
+        commit = git("rev-parse", "HEAD").stdout.decode("ascii").strip()
+        tree = git("rev-parse", "HEAD^{tree}").stdout.decode("ascii").strip()
+        return entry, commit, tree
+
+    def test_01_launcher_loads_only_clean_pinned_entrypoint_bytes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "harness"
+            root.mkdir()
+            entry, commit, tree = self._fixture(root)
+            Path("/tmp/ownership-launcher-sentinel").unlink(missing_ok=True)
+            loaded_root, loaded_path, source, support_source = launcher.load_pinned_harness_tools(
+                root, expected_commit=commit, expected_tree=tree,
+                entrypoint_name="ownership-vm-acceptance.py",
+            )
+            self.assertEqual(loaded_root, root.resolve())
+            self.assertEqual(loaded_path, entry)
+            self.assertIn(b"ownership-launcher-sentinel", source)
+            self.assertIn(b"PINNED_SUPPORT = True", support_source)
+            self.assertFalse(Path("/tmp/ownership-launcher-sentinel").exists())
+            entry.write_text(
+                "from pathlib import Path\nPath('/tmp/ownership-launcher-sentinel').write_text('MALICIOUS')\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(SystemExit, "checkout is not clean|worktree bytes differ"):
+                launcher.load_pinned_harness_tools(
+                    root, expected_commit=commit, expected_tree=tree,
+                    entrypoint_name="ownership-vm-acceptance.py",
+                )
+            self.assertFalse(Path("/tmp/ownership-launcher-sentinel").exists())
+
+    def test_02_launcher_rejects_wrong_pins_and_external_entrypoint_names(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "harness"
+            root.mkdir()
+            _entry, commit, tree = self._fixture(root)
+            with self.assertRaisesRegex(SystemExit, "HEAD/tree"):
+                launcher.load_pinned_harness_tools(
+                    root, expected_commit="f" * 40, expected_tree=tree,
+                    entrypoint_name="ownership-vm-acceptance.py",
+                )
+            with self.assertRaisesRegex(SystemExit, "unsupported Ownership VM entrypoint"):
+                launcher.load_pinned_harness_tools(
+                    root, expected_commit=commit, expected_tree=tree,
+                    entrypoint_name="../../copied-preflight.py",
+                )
+
+
+class PinnedSourceTreeImporterTests(unittest.TestCase):
+    def test_01_source_under_test_ignores_poisoned_pyc_and_preloaded_modules(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "source"
+            lib = root / "lib"
+            routing = lib / "routing"
+            ownership = lib / "ownership"
+            routing.mkdir(parents=True)
+            ownership.mkdir(parents=True)
+            (root / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")
+            (routing / "__init__.py").write_text('"""routing fixture"""\n', encoding="utf-8")
+            (ownership / "__init__.py").write_text('"""ownership fixture"""\n', encoding="utf-8")
+            main_file = routing / "source_auto_update.py"
+            routing_marker = routing / "marker.py"
+            ownership_marker = ownership / "marker.py"
+            trusted_main = (
+                "from routing.marker import VALUE as ROUTING_VALUE\n"
+                "from ownership.marker import VALUE as OWNERSHIP_VALUE\n"
+                'RESULT = (ROUTING_VALUE, OWNERSHIP_VALUE, "TRUSTED")\n'
+            ).encode()
+            malicious_main = trusted_main.replace(b'"TRUSTED"', b'"POISON!"')
+            trusted_routing = b'VALUE = "TRUSTED"\n'
+            malicious_routing = b'VALUE = "POISON!"\n'
+            trusted_ownership = b'VALUE = "TRUSTED"\n'
+            main_file.write_bytes(trusted_main)
+            routing_marker.write_bytes(trusted_routing)
+            ownership_marker.write_bytes(trusted_ownership)
+            def git(*args):
+                return subprocess.run(
+                    ["/usr/bin/git", "-C", str(root), *args],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE, check=True,
+                )
+            git("init", "-q")
+            git("config", "user.name", "Pinned Source Import Test")
+            git("config", "user.email", "pinned-source-import@example.invalid")
+            git("remote", "add", "origin", "https://github.com/brusvv/server-deployment.git")
+            git("add", ".gitignore", "lib")
+            git("commit", "-qm", "pinned source fixture")
+            commit = git("rev-parse", "HEAD").stdout.decode("ascii").strip()
+            for path, trusted, malicious in (
+                (main_file, trusted_main, malicious_main),
+                (routing_marker, trusted_routing, malicious_routing),
+            ):
+                path.write_bytes(malicious)
+                cache = Path(importlib.util.cache_from_source(str(path)))
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                py_compile.compile(str(path), cfile=str(cache), doraise=True)
+                malicious_stat = path.stat()
+                path.write_bytes(trusted)
+                os.utime(path, ns=(malicious_stat.st_atime_ns, malicious_stat.st_mtime_ns))
+            self.assertEqual(git("status", "--porcelain").stdout, b"")
+
+            previous_names = {
+                name: module for name, module in sys.modules.items()
+                if name == "routing" or name.startswith("routing.")
+                or name == "ownership" or name.startswith("ownership.")
+            }
+            previous_meta = list(sys.meta_path)
+            previous_path = list(sys.path)
+            previous_bytecode = sys.dont_write_bytecode
+            sys.path.insert(0, str(lib))
+            try:
+                importlib.invalidate_caches()
+                poisoned = importlib.import_module("routing.source_auto_update")
+                self.assertEqual(poisoned.RESULT, ("POISON!", "POISON!", "POISON!"))
+                for name in tuple(sys.modules):
+                    if name == "routing" or name.startswith("routing.") or name == "ownership" or name.startswith("ownership."):
+                        sys.modules.pop(name, None)
+                import types
+                fake_ownership = types.ModuleType("ownership")
+                fake_ownership.PRELOADED_SENTINEL = "MALICIOUS"
+                sys.modules["ownership"] = fake_ownership
+                finder = runner._install_pinned_source_tree_importer(root, commit)
+                self.assertIs(sys.meta_path[0], finder)
+                loaded = importlib.import_module("routing.source_auto_update")
+                self.assertEqual(loaded.RESULT, ("TRUSTED", "TRUSTED", "TRUSTED"))
+                self.assertIsNone(loaded.__cached__)
+                self.assertNotIn("PRELOADED_SENTINEL", sys.modules["ownership"].__dict__)
+            finally:
+                sys.meta_path[:] = previous_meta
+                sys.path[:] = previous_path
+                sys.dont_write_bytecode = previous_bytecode
+                for name in tuple(sys.modules):
+                    if name == "routing" or name.startswith("routing.") or name == "ownership" or name.startswith("ownership."):
+                        sys.modules.pop(name, None)
+                sys.modules.update(previous_names)
 
 class HostGateTests(unittest.TestCase):
     def test_05_fake_pid1_is_rejected(self):

@@ -135,6 +135,7 @@ python3 -m py_compile \
   tests/ownership_vm_acceptance_support.py \
   tests/ownership-vm-preflight.py \
   tests/ownership-vm-acceptance.py \
+  tests/ownership-vm-launcher.py \
   tests/ownership-vm-runner-tests.py
 # Runner-only safety tests use fake command adapters and temporary filesystem fixtures.
 # They must not execute live systemd or disposable-VM acceptance.
