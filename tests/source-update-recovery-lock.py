@@ -1,0 +1,342 @@
+#!/usr/bin/env python3
+"""Bounded subprocess acceptance for source-update recovery and shared flock ordering."""
+from __future__ import annotations
+
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+CHILD = r"""
+import builtins
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import yaml
+
+repo_root = Path(sys.argv[1]).resolve()
+root = Path(sys.argv[2]).resolve()
+os.chmod(root, 0o700)
+sys.path.insert(0, str(repo_root / "lib"))
+
+import routing.source_auto_update as updater
+from routing import client_whitelist_lifecycle
+
+state = root / "state"
+routing = state / "routing"
+for directory in (
+    state,
+    routing,
+    routing / "sources",
+    routing / "zones",
+    routing / "generated",
+    routing / "backups",
+    routing / "pending",
+    state / "ownership",
+):
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(directory, 0o700)
+
+updater.STATE = state
+updater.LOCK = routing / "auto-update.lock"
+updater.CONFIG = routing / "auto-update.yaml"
+updater.RESULT = routing / "auto-update-result.json"
+updater.REPORT = routing / "auto-update-report.md"
+updater.PENDING = routing / "pending" / "source-update"
+updater.BACKUPS = routing / "backups" / "source-auto-update"
+updater.BACKUPS.mkdir(mode=0o700)
+updater.DEFAULT_PROVIDER_FILE = routing / "sources" / "domain-provider.yaml"
+updater.ZONE = routing / "zones" / "ru.zone"
+updater.IPV6_ZONE = routing / "zones" / "ru6.zone"
+updater.GENERATED = routing / "generated" / "client-whitelist.txt"
+client_whitelist_lifecycle.DEFAULT_STATE_FILE = routing / "client-whitelist-lifecycle.json"
+
+repository = "https://github.com/v2fly/domain-list-community.git"
+seed = root / "seed"
+seed.mkdir()
+subprocess.run(["git", "init", "-q", str(seed)], check=True)
+subprocess.run(["git", "-C", str(seed), "config", "user.name", "Recovery Test"], check=True)
+subprocess.run(["git", "-C", str(seed), "config", "user.email", "recovery-test@example.invalid"], check=True)
+(seed / "README.md").write_text("sealed source snapshot\n", encoding="utf-8")
+subprocess.run(["git", "-C", str(seed), "add", "README.md"], check=True)
+subprocess.run(["git", "-C", str(seed), "commit", "-q", "-m", "fixture"], check=True)
+subprocess.run(["git", "-C", str(seed), "remote", "add", "origin", repository], check=True)
+commit = subprocess.run(
+    ["git", "-C", str(seed), "rev-parse", "--verify", "HEAD"],
+    check=True, capture_output=True, text=True,
+).stdout.strip()
+
+def checkout_path(provider_id, revision, *, state_dir):
+    return Path(state_dir) / "routing" / "sources" / "providers" / f"{provider_id}-{revision[:12]}"
+
+updater.checkout_path = checkout_path
+new_checkout = checkout_path("v2fly", commit, state_dir=state)
+new_checkout.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+shutil.copytree(seed, new_checkout)
+
+provider = {
+    "schema_version": 1,
+    "provider_id": "v2fly",
+    "repository": repository,
+    "ref": "refs/heads/master",
+    "commit": commit,
+    "tags": ["youtube", "google"],
+}
+provider_raw = yaml.safe_dump(provider, allow_unicode=True, sort_keys=False).encode("utf-8")
+lifecycle_raw = b'{"fixture":"ACTIVE"}\n'
+lifecycle_path = client_whitelist_lifecycle.DEFAULT_STATE_FILE
+lifecycle_path.write_bytes(lifecycle_raw)
+lifecycle_sha = hashlib.sha256(lifecycle_raw).hexdigest()
+panel_binding = {
+    "schema_version": 1,
+    "lifecycle_status": "ACTIVE",
+    "lifecycle_state_sha256": lifecycle_sha,
+    "delivery_fingerprint": "e" * 64,
+    "plan_sha256": "f" * 64,
+    "formats": ["singbox", "xray"],
+}
+client_whitelist_lifecycle.status = lambda path=lifecycle_path: {"status": "ACTIVE"}
+
+payloads = {
+    "provider.yaml": provider_raw,
+    "ru.zone": b"ipv4-zone-fixture\n",
+    "ru6.zone": b"ipv6-zone-fixture\n",
+    "client-whitelist.txt": b"domain:example.org\n",
+    "client-whitelist.txt.manifest.json": b'{"artifact":"fixture"}\n',
+}
+targets = {
+    "provider.yaml": updater.DEFAULT_PROVIDER_FILE,
+    "ru.zone": updater.ZONE,
+    "ru6.zone": updater.IPV6_ZONE,
+    "client-whitelist.txt": updater.GENERATED,
+    "client-whitelist.txt.manifest.json": Path(str(updater.GENERATED) + ".manifest.json"),
+}
+for name, raw in payloads.items():
+    targets[name].parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    targets[name].write_bytes(raw)
+files = {name: hashlib.sha256(raw).hexdigest() for name, raw in payloads.items()}
+
+manifest_payload = {
+    "schema_version": 2,
+    "kind": "server-deployment-routing-source-update-candidate",
+    "checked_at": "2026-12-20T04:00:00+00:00",
+    "provider_id": provider["provider_id"],
+    "repository": provider["repository"],
+    "ref": provider["ref"],
+    "commit": commit,
+    "files": files,
+    "checkout_origin": repository,
+    "checkout_head": commit,
+    "checkout_clean": True,
+    "panel_binding": panel_binding,
+}
+bundle_sha = hashlib.sha256(updater._canonical_bundle_bytes(manifest_payload)).hexdigest()
+manifest = {**manifest_payload, "bundle_sha256": bundle_sha}
+old_commit = "1" * 40
+old_checkout = checkout_path("v2fly", old_commit, state_dir=state)
+
+def write_panel_journal(name, phase="LOCAL_COMMITTED_PANEL_PENDING"):
+    backup = updater.BACKUPS / name
+    backup.mkdir(mode=0o700)
+    (backup / updater.BUNDLE_MANIFEST_NAME).write_text(
+        json.dumps(manifest, sort_keys=True), encoding="utf-8"
+    )
+    (backup / "candidate-provider.yaml").write_bytes(provider_raw)
+    index = {
+        "schema_version": 5,
+        "phase": phase,
+        "created_at": "2026-12-20T04:00:00+00:00",
+        "files_existed": {name: True for name in payloads},
+        "previous_sha256": {name: "0" * 64 for name in payloads},
+        "previous_modes": {name: 0o600 for name in payloads},
+        "previous_checkout": str(old_checkout),
+        "new_checkout": str(new_checkout),
+        "previous_checkout_existed": False,
+        "new_checkout_existed_before": False,
+        "previous_checkout_moved": False,
+        "new_checkout_installed": True,
+        "previous_provider_id": "v2fly",
+        "previous_commit": old_commit,
+        "new_provider_id": "v2fly",
+        "new_commit": commit,
+        "promoted_sha256": dict(files),
+        "candidate_bundle_sha256": bundle_sha,
+        "candidate_artifact_sha256": files["client-whitelist.txt"],
+        "candidate_sidecar_sha256": files["client-whitelist.txt.manifest.json"],
+        "panel_binding": panel_binding,
+        "candidate_directory": str(root / "candidate"),
+        "published_targets": list(payloads),
+    }
+    (backup / "backup-index.json").write_text(json.dumps(index), encoding="utf-8")
+    return backup
+
+def read_index(backup):
+    return json.loads((backup / "backup-index.json").read_text(encoding="utf-8"))
+
+def fake_panel_sync(**kwargs):
+    expected = {
+        "expected_artifact_sha256": files["client-whitelist.txt"],
+        "expected_sidecar_sha256": files["client-whitelist.txt.manifest.json"],
+        "panel_binding": panel_binding,
+    }
+    assert kwargs == expected, kwargs
+    # This models the real action/lifecycle layer acquiring the exact same
+    # resource lock set. It must succeed because recovery has released it.
+    with updater.ordered_lock_lease(
+        updater._managed_resource_lock_paths(old_checkout, new_checkout)
+    ):
+        pass
+    return {
+        "mode": "SYNCHRONIZED",
+        "status": "ACTIVE",
+        "panel_changed": True,
+        "changed_templates": 2,
+        "plan_sha256": panel_binding["plan_sha256"],
+        "delivery_fingerprint": panel_binding["delivery_fingerprint"],
+        "lifecycle_state_sha256": panel_binding["lifecycle_state_sha256"],
+    }
+
+updater.synchronize_active_client_templates = fake_panel_sync
+
+# A payload changed after promotion must prevent any retrying Panel call.
+tampered_backup = write_panel_journal("20261220T040001Z")
+updater.ZONE.write_bytes(payloads["ru.zone"] + b"tampered")
+try:
+    with updater.state_lock():
+        updater.recover_incomplete_promotions()
+except updater.UpdateRecoveryRequired:
+    pass
+else:
+    raise AssertionError("tampered source payload passed Panel recovery validation")
+assert read_index(tampered_backup)["phase"] == "PANEL_RECOVERY_REQUIRED"
+assert updater.ZONE.read_bytes() == payloads["ru.zone"] + b"tampered"
+
+# Restore the exact bytes, then prove Panel recovery can reacquire the same
+# resource flock set without a nested-flock deadlock.
+updater.ZONE.write_bytes(payloads["ru.zone"])
+with updater.state_lock():
+    recovered = updater.recover_incomplete_promotions()
+assert read_index(tampered_backup)["phase"] == "COMMITTED"
+assert {"backup": str(tampered_backup), "phase": "COMMITTED"} in recovered["recovered"]
+
+# If a resource changes while the Panel transaction runs, the post-sync
+# reacquisition must refuse COMMITTED and retain a recovery marker.
+drift_backup = write_panel_journal("20261220T040002Z")
+def sync_then_drift(**kwargs):
+    result = fake_panel_sync(**kwargs)
+    updater.IPV6_ZONE.write_bytes(payloads["ru6.zone"] + b"drift")
+    return result
+updater.synchronize_active_client_templates = sync_then_drift
+try:
+    with updater.state_lock():
+        updater.recover_incomplete_promotions()
+except updater.UpdateRecoveryRequired:
+    pass
+else:
+    raise AssertionError("post-Panel active source drift was incorrectly committed")
+assert read_index(drift_backup)["phase"] == "PANEL_RECOVERY_REQUIRED"
+
+# Restore the payload so subsequent public entrypoint tests can retry cleanly.
+updater.IPV6_ZONE.write_bytes(payloads["ru6.zone"])
+updater.synchronize_active_client_templates = fake_panel_sync
+
+# Exercise the real public scheduled entrypoint. Its ACTIVE ownership gate
+# must run before recovery; a pending candidate then stops source/network IO.
+class FakeOwnershipLifecycle:
+    def __init__(self, store, systemd_dir=None):
+        self.store = store
+    def verify_active(self, specs):
+        assert len(specs) == 2
+        ownership_gate.append(True)
+ownership_gate = []
+updater.SystemdUnitLifecycle = FakeOwnershipLifecycle
+updater.CONFIG.write_text(
+    "schema_version: 1\nenabled: true\nschedule: weekly\nupdated_at: null\n",
+    encoding="utf-8",
+)
+os.chmod(updater.CONFIG, 0o600)
+updater.PENDING.mkdir(parents=True, mode=0o700)
+scheduled_backup = write_panel_journal("20261220T040003Z")
+scheduled = updater.run_update(scheduled=True)
+assert scheduled["mode"] == "REVIEW_ALREADY_PENDING", scheduled
+assert ownership_gate == [True]
+assert read_index(scheduled_backup)["phase"] == "COMMITTED"
+
+class TTYProxy:
+    def __init__(self, stream):
+        self.stream = stream
+    def isatty(self):
+        return True
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+# approve_pending must enter recovery under the admission lock before it
+# refuses the deliberately absent pending candidate.
+updater.PENDING = root / "missing-approve" / "source-update"
+approve_backup = write_panel_journal("20261220T040004Z")
+old_stdin, old_stdout = sys.stdin, sys.stdout
+sys.stdin, sys.stdout = TTYProxy(sys.stdin), TTYProxy(sys.stdout)
+try:
+    try:
+        updater.approve_pending()
+    except updater.UpdateError as exc:
+        assert "no safe pending source candidate" in str(exc)
+    else:
+        raise AssertionError("approve_pending accepted an absent candidate")
+finally:
+    sys.stdin, sys.stdout = old_stdin, old_stdout
+assert read_index(approve_backup)["phase"] == "COMMITTED"
+
+# rollback_latest must also release recovery resource locks before returning
+# to its own TTY confirmation flow. Declining keeps the backup untouched.
+rollback_backup = write_panel_journal("20991231T235959Z")
+old_stdin, old_stdout = sys.stdin, sys.stdout
+old_input = builtins.input
+sys.stdin, sys.stdout = TTYProxy(sys.stdin), TTYProxy(sys.stdout)
+builtins.input = lambda _prompt="": "NO"
+try:
+    rolled = updater.rollback_latest()
+finally:
+    builtins.input = old_input
+    sys.stdin, sys.stdout = old_stdin, old_stdout
+assert rolled["mode"] == "CANCELLED"
+assert read_index(rollback_backup)["phase"] == "COMMITTED"
+
+print("Source-update recovery bundle integrity, post-sync CAS, and public-entrypoint lock tests passed.")
+"""
+
+
+def main() -> int:
+    with tempfile.TemporaryDirectory(prefix="source-update-recovery-") as directory:
+        root = Path(directory)
+        process = subprocess.Popen(
+            [sys.executable, "-c", CHILD, str(Path(__file__).resolve().parents[1]), str(root)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            stdout, stderr = process.communicate(timeout=15)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            stdout, stderr = process.communicate(timeout=3)
+            raise AssertionError(
+                "source-update recovery child deadlocked or exceeded 15 seconds; "
+                f"stdout={stdout!r}; stderr={stderr!r}"
+            )
+        if process.returncode != 0:
+            raise AssertionError(
+                f"source-update recovery child failed ({process.returncode}); "
+                f"stdout={stdout!r}; stderr={stderr!r}"
+            )
+        print(stdout, end="")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
