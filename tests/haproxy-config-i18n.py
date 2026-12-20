@@ -139,6 +139,7 @@ def test_http_redirect_toggle_is_idempotent() -> None:
         "frontend mtproxyl_http\n",
         "    bind 0.0.0.0:80\n",
         "    http-request set-header X-Operator keep-me\n",
+        "    http-request redirect location https://operator.example/ if !acme\n",
         "    default_backend mtproxyl_web_backend\n",
         "\n",
         "backend mtproxyl_web_backend\n",
@@ -200,12 +201,12 @@ def test_http_redirect_toggle_is_idempotent() -> None:
 
     # A minimal-looking backend with a different endpoint is not ours to delete.
     foreign_backend = [
-        "frontend mtproxyl_http\\n",
-        "    bind 0.0.0.0:80\\n",
-        "    default_backend mtproxyl_web_backend\\n",
-        "\\n",
-        "backend mtproxyl_acme\\n",
-        "    server acme 127.0.0.1:19090\\n",
+        "frontend mtproxyl_http\n",
+        "    bind 0.0.0.0:80\n",
+        "    default_backend mtproxyl_web_backend\n",
+        "\n",
+        "backend mtproxyl_acme\n",
+        "    server acme 127.0.0.1:19090\n",
     ]
     patch_http_frontend(foreign_backend, [], "127.0.0.1", "18080")
     assert remove_managed_acme_backend(foreign_backend, "127.0.0.1", "18080") is False

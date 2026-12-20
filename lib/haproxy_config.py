@@ -260,7 +260,7 @@ def remove_managed_acme_backend(lines: list[str], host: str, port: str) -> bool:
     body = lines[start + 1:end]
     if len(body) != 1:
         return False
-    if not re.fullmatch(r"\s*server\s+acme\s+\S+:\d+\s*(?:\r?\n)?", body[0]):
+    if body[0].strip() != f"server acme {host}:{port}":
         return False
 
     del lines[start:end]
@@ -284,7 +284,7 @@ def patch_http_frontend(lines: list[str], redirect_domains: list[str], acme_host
     kept = []
     for line in block:
         stripped = line.strip()
-        if re.match(r"^acl\s+acme\b", stripped):
+        if stripped == "acl acme path_beg /.well-known/acme-challenge/":
             continue
         # Remove rules emitted by this patcher and the equivalent known_http_host
         # form that was applied manually during the server-side rollout.
@@ -298,7 +298,9 @@ def patch_http_frontend(lines: list[str], redirect_domains: list[str], acme_host
             continue
         # Replace the legacy single-host redirect and strict non-ACME reject
         # previously used by MTProxyL and the first manual integration.
-        if re.match(r"^http-request\s+redirect\b.*\s+if\s+!acme\b", stripped):
+        # Remove only the exact legacy redirect emitted by the former helper.
+        # Unknown redirects may be operator-owned and must be preserved.
+        if stripped == "http-request redirect scheme https code 301 if !acme":
             continue
         if re.match(r"^http-request\s+reject\s+if\s+!acme$", stripped):
             continue
