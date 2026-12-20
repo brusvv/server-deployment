@@ -2148,6 +2148,7 @@ def recover_incomplete_promotions() -> dict:
             known_failure = (
                 sync.get("status") == "ACTIVE"
                 and sync.get("panel_changed") is False
+                and lifecycle_after == "UNCHANGED"
             )
             next_phase = "PANEL_SYNC_FAILED" if known_failure else "PANEL_RECOVERY_REQUIRED"
             _write_index_phase(
