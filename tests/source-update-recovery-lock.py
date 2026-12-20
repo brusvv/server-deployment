@@ -29,7 +29,7 @@ os.chmod(root, 0o700)
 sys.path.insert(0, str(repo_root / "lib"))
 
 import routing.source_auto_update as updater
-from routing import client_whitelist_lifecycle
+from routing import client_whitelist_lifecycle, protection_manager
 from routing.whitelist import api as whitelist_api
 
 state = root / "state"
@@ -259,6 +259,27 @@ updater.synchronize_active_client_templates = fake_panel_sync
 forward_paths = updater._managed_resource_lock_paths(old_checkout, new_checkout)
 reverse_paths = updater._managed_resource_lock_paths(new_checkout, old_checkout)
 assert forward_paths == reverse_paths
+
+# The updater and Client Whitelist writer must name the same shared resources,
+# not merely use independently sorted lock lists.
+override_path = updater.DEFAULT_PROVIDER_FILE.parent / "client-whitelist-overrides.yaml"
+client_context = {
+    "source.provider_path": str(updater.DEFAULT_PROVIDER_FILE),
+    "source.override_path": str(override_path),
+    "dlc.checkout_path": str(new_checkout),
+    "artifact.path": str(updater.GENERATED),
+    "ru_zone.lock_path": str(routing / "locks" / ".ru-zone.lock"),
+    "ru_zone.ipv6_lock_path": str(routing / "locks" / ".ru6-zone.lock"),
+    "lifecycle.state_path": str(lifecycle_path),
+}
+client_locks = set(protection_manager._client_whitelist_lock_paths(client_context))
+old_checkout_lock = old_checkout.parent / ("." + old_checkout.name + ".lock")
+assert client_locks == set(forward_paths) - {old_checkout_lock}, (
+    "Client Whitelist and source updater resource lock sets diverged",
+    sorted(map(str, client_locks)),
+    sorted(map(str, set(forward_paths) - {old_checkout_lock})),
+)
+
 with ThreadPoolExecutor(max_workers=2) as pool:
     barrier = threading.Barrier(2)
     def acquire_reverse(paths):
