@@ -273,7 +273,7 @@ stage_title() {
   system) sd_msg "System preparation" "Подготовка системы" ;;
   remnawave) sd_msg "Remnawave installation" "Установка Remnawave" ;;
   api) sd_msg "Remnawave API authorization" "Авторизация Remnawave API" ;;
-  adapter) sd_msg "Network adapter" "Сетевой адаптер" ;;
+  adapter) sd_msg "Network adapter guidance (NOT_CONFIGURED)" "Инструкция по сетевому адаптеру (NOT_CONFIGURED)" ;;
   proxy-stack) sd_msg "MTProxyL + HAProxy ingress" "Входящий прокси MTProxyL + HAProxy" ;;
   mtproxyl) sd_msg "MTProxyL" "MTProxyL" ;;
   haproxy) sd_msg "HAProxy" "HAProxy" ;;
