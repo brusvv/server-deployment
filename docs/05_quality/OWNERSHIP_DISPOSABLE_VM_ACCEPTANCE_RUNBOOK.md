@@ -46,14 +46,18 @@ Keep three identities distinct in all records:
   `a6b79e813a57595d2e225ec280e017d64d1857eb`.
 - **Acceptance source tree:** Git tree SHA:
   `568e78f6d6b80ff4344c13cfde685b400fadaf5e`.
-- **Harness/evidence commit:** the later Ownership-branch commit containing
-  the preflight collector, VM Acceptance Runner, support primitives, local
-  adversarial tests and documentation. It is not the source under test and
-  must not replace the detached acceptance checkout.
+- **Harness/evidence commit:** for this reviewed runner baseline, use
+  `a6b79e813a57595d2e225ec280e017d64d1857eb` in a second, separate clean
+  checkout. The source and harness directories are distinct even though their
+  commit SHA is currently the same. Record the value independently as
+  `harness_commit`; never run lifecycle imports from the harness directory.
 
-The merge commit's first-parent source tree and the final merge tree are
-different because Integration content is included. The exact merge commit and
-tree above therefore both must be recorded; do not infer one from the other.
+The current acceptance source is a single-parent commit, not a merge commit.
+Record its direct parent and tree independently. The parent-to-Integration
+comparison and exact merge-base above prove the Integration ancestry; do not
+infer a source tree or parent list from a branch name. If the harness changes
+after this baseline review, re-pin and validate the harness identity separately
+without changing the source-under-test commit.
 
 ## 1. Purpose and acceptance boundary
 
