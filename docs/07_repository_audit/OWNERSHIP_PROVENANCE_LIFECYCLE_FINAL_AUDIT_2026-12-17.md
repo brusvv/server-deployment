@@ -331,3 +331,78 @@ The adversarial tests run only in fixtures; no real systemctl, VM acceptance or 
 - VM-01…VM-08 remain **NOT RUN**.
 - No disposable VM, VPS, production systemd, Panel, firewall, Docker or network operation was performed.
 - No merge, base change, rebase, force-push or branch deletion was performed.
+
+
+## Status refresh — PYC-safe pinned harness and direct-execution guard (2026-12-20)
+
+This section supersedes earlier harness pins and manually checked execution notes above.
+
+### Immutable acceptance identities
+
+| Role | Commit | Tree |
+|---|---|---|
+| Ownership source under test | `a6b79e813a57595d2e225ec280e017d64d1857eb` | `568e78f6d6b80ff4344c13cfde685b400fadaf5e` |
+| Separate VM runner/harness checkout | `e629b00338f77e27dffd83b47947034865cf67ab` | `f7cc3d372c7d6a198b5e49d73a78d48f81667561` |
+| Exact code/test HEAD with PYC regression | `5a66bcd2d35c745492cbdff87abe00c03088b41` (superseded by `e629b003...` bootstrap-guard correction) | See current PR ref |
+
+The harness is 66 commits ahead / 0 behind the immutable source commit. The
+compare reports only these changed files: the two runner entrypoints, support
+module, adversarial runner tests, test manifest, and the four Ownership
+acceptance/audit documents. No Ownership lifecycle implementation file under
+test changed after the source-under-test commit.
+
+### PYC bootstrap and direct-execution boundary
+
+The prior review identified a timestamp-valid poisoned `.pyc` risk: CPython
+could execute cached support-module bytecode even while the adjacent source file
+matched the pinned harness. Both protected entrypoints now perform the pinned
+bootstrap before importing the support module:
+
+- Protected commands require direct execution as `__main__`; imported or
+  cached entrypoint execution is rejected using the entrypoint's own globals.
+- The bootstrap validates the absolute, private, clean harness checkout, exact
+  commit/tree, canonical credential-free origin and trusted `/usr/bin/git`.
+- It reads the executing entrypoint and support source through no-follow,
+  inode-stable, current-owner, no-hardlink bounded reads and compares each byte
+  with `git show <pinned-commit>:<path>`.
+- It replaces any preloaded `sys.modules["ownership_vm_acceptance_support"]`
+  object and executes only `compile(verified_source_bytes, ...)`; the import
+  statement that follows resolves to that freshly compiled trusted module.
+- There is no longer an optional caller-supplied `entrypoint_globals` override;
+  the guard uses only `globals()` from the actual entrypoint.
+
+The adversarial fixture creates malicious support source of the same byte
+length as the pinned source, compiles a timestamp-based `.pyc`, restores the
+trusted source while preserving its mtime, and confirms that ordinary import
+executes the poisoned bytecode. It then leaves that malicious module registered
+in `sys.modules`, calls the pinned bootstrap, and verifies that the module is
+replaced with the trusted source implementation, with no cached bytecode path
+and the exact pinned commit/tree/source digest recorded.
+
+### Exact-head CI
+
+Code/test HEAD `e629b00338f77e27dffd83b47947034865cf67ab` passed all four
+required shell jobs:
+
+| Trigger | Run | Fast/static | Integration/filesystem |
+|---|---:|---|---|
+| Push | [50596743270](https://github.com/brusvv/server-deployment/actions/runs/50596743270) | SUCCESS (`156122560031`) | SUCCESS (`156122559756`) |
+| Pull request | [50596748045](https://github.com/brusvv/server-deployment/actions/runs/50596748045) | SUCCESS (`156122577437`) | SUCCESS (`156122577294`) |
+
+The first PYC fixture attempt exposed an absent `__cached__` attribute in the
+test's dynamically imported module; the fixture now patches it with
+`create=True`. The current exact-head jobs above passed after that correction
+and after removal of the optional namespace override. This is GitHub Actions
+fixture/static and integration CI only; it is not VM acceptance.
+
+### Acceptance boundary
+
+- PR #35 remains OPEN / UNMERGED, targeting Integration
+  `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
+- The VM harness pin is now `e629b00338f77e27dffd83b47947034865cf67ab` /
+  tree `f7cc3d372c7d6a198b5e49d73a78d48f81667561`; the runbook and Runner
+  Guide use this exact pair.
+- VM-01…VM-08 remain **NOT RUN**.
+- No disposable VM, VPS, production systemd, Panel, firewall, Docker or
+  network operation was performed.
+- No merge, branch deletion, force-push, rebase or base change was performed.
