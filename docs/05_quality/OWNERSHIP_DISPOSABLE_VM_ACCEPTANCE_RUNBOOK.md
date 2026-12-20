@@ -1,18 +1,21 @@
 # Ownership disposable-VM acceptance runbook
 
-Status: PREPARED — VM execution NOT_RUN  
-Acceptance execution baseline (immutable source commit selected for this VM run): `a6b79e813a57595d2e225ec280e017d64d1857eb`  
-Acceptance source tree: `568e78f6d6b80ff4344c13cfde685b400fadaf5e`  
-Direct parent: `b86ba9b2267c0a0a55dfda28c8a198330bc04a89`  
-Integration merge-base: `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`  
-Ownership source commit selected at baseline review: `a6b79e813a57595d2e225ec280e017d64d1857eb`  
-Harness/evidence commit: `10c28d3dda79dbf309ac93e0094ebf31d17253a9`  
-Harness/evidence tree: `22f66fdf384df8079dd1e68a1e9a80ef8376a836`  
-Historical implementation checkpoint (superseded): `b9daa2200de627156c88521b6cf329cbd4706f60`  
-Branch: `feature/ownership-provenance-lifecycle`  
-Integration: `feature/mtproxyl-haproxy-nginx-inspector`  
-PR: #35 — OPEN / not merged  
-Scope: the exact Routing Sources systemd service/timer pilot only
+## Status and immutable baseline
+
+- **Status:** PREPARED — VM execution NOT_RUN
+- **Acceptance execution commit:** `a6b79e813a57595d2e225ec280e017d64d1857eb`
+- **Acceptance source tree:** `568e78f6d6b80ff4344c13cfde685b400fadaf5e`
+- **Direct parent:** `b86ba9b2267c0a0a55dfda28c8a198330bc04a89`
+- **Integration merge-base:** `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`
+- **Ownership source commit:** `a6b79e813a57595d2e225ec280e017d64d1857eb`
+- **Harness/evidence commit:** `10c28d3dda79dbf309ac93e0094ebf31d17253a9`
+- **Harness/evidence tree:** `22f66fdf384df8079dd1e68a1e9a80ef8376a836`
+- **Historical implementation checkpoint (superseded):** `b9daa2200de627156c88521b6cf329cbd4706f60`
+- **Source branch:** `feature/ownership-provenance-lifecycle`
+- **Integration branch:** `feature/mtproxyl-haproxy-nginx-inspector`
+- **PR #35:** OPEN / not merged
+- **Scope:** exact Routing Sources systemd service/timer pilot only
+
 
 ## 0. Immutable acceptance baseline and provenance
 
