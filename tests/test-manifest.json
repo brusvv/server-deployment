@@ -960,6 +960,21 @@
       "notes": "Checks both source SHA-256 values, explicit archive-vs-guide reconciliation (33/35/9 baseline vs 34/41/18 target), exact 16/8 server Guard data, curated list byte parity, DLC recursion and mandatory RU-zone overlap validation, and atomic private output plus provenance sidecar."
     },
     {
+      "id": "source-update-recovery-lock",
+      "path": "tests/source-update-recovery-lock.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3",
+        "git",
+        "PyYAML",
+        "root_for_flock_acceptance"
+      ],
+      "notes": "Bounded subprocess fixture exercises sealed source-bundle recovery, rejects active payload drift before Panel retry and after Panel sync, and proves public scheduled/approve/rollback recovery paths can reacquire the shared resource flock set without nested-flock deadlock. No live Panel, systemd or network calls."
+    },
+    {
       "id": "routing-source-provider",
       "path": "tests/source-provider.py",
       "area": "routing",
