@@ -723,7 +723,8 @@ def _preview_source_candidate_panel(candidate: Path) -> dict:
             state_file=client_protection.DEFAULT_CLIENT_WHITELIST_STATE,
             host_state_file=client_protection.DEFAULT_HOST_INSPECTOR_STATE,
             selectors_file=client_protection.DEFAULT_SELECTORS_FILE,
-            sidecar_file=sidecar,
+            # Provenance remains bound by expected_candidate_sidecar_sha256; sidecar_file is the separate managed Sing-box state.
+            sidecar_file=client_protection.DEFAULT_SIDECAR_FILE,
             expected_candidate_artifact_sha256=artifact_fp.sha256,
             expected_candidate_sidecar_sha256=sidecar_fp.sha256,
             enforce_current_sources=False,
@@ -736,7 +737,8 @@ def _preview_source_candidate_panel(candidate: Path) -> dict:
             client_whitelist_state_file=client_protection.DEFAULT_CLIENT_WHITELIST_STATE,
             host_inspector_state_file=client_protection.DEFAULT_HOST_INSPECTOR_STATE,
             selectors_file=client_protection.DEFAULT_SELECTORS_FILE,
-            sidecar_file=sidecar,
+            # Provenance remains bound by expected_candidate_sidecar_sha256; sidecar_file is the separate managed Sing-box state.
+            sidecar_file=client_protection.DEFAULT_SIDECAR_FILE,
             expected_candidate_artifact_sha256=artifact_fp.sha256,
             expected_candidate_sidecar_sha256=sidecar_fp.sha256,
             enforce_current_sources=False,
