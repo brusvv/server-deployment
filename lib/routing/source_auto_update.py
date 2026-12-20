@@ -783,7 +783,32 @@ def _verify_source_candidate_panel_binding(candidate: Path, bundle: dict) -> Non
         )
 
 
-def _verify_lifecycle_binding_under_resource_locks(panel_binding: dict) -> None:
+def _lifecycle_disable_baseline_sha256(state: dict) -> str:
+    """Fingerprint only the first pre-Whitelist restore baseline, not mutable active fields."""
+    records = state.get("templates")
+    if not isinstance(records, list):
+        raise UpdateRecoveryRequired("Client Whitelist lifecycle has no valid template baseline")
+    immutable_records = []
+    for record in records:
+        if not isinstance(record, dict):
+            raise UpdateRecoveryRequired("Client Whitelist lifecycle template baseline is malformed")
+        keys = (
+            "format", "template_type", "name", "uuid", "field",
+            "original_payload", "original_sha256",
+        )
+        if any(key not in record for key in keys):
+            raise UpdateRecoveryRequired("Client Whitelist lifecycle template baseline is incomplete")
+        immutable_records.append({key: record[key] for key in keys})
+    baseline = {
+        "created_at": state.get("created_at"),
+        "baseline_sidecar": state.get("baseline_sidecar"),
+        "baseline_sidecar_existed": state.get("baseline_sidecar_existed"),
+        "templates": immutable_records,
+    }
+    return hashlib.sha256(_canonical_bundle_bytes(baseline)).hexdigest()
+
+
+def _verify_lifecycle_binding_under_resource_locks(panel_binding: dict) -> dict:
     from routing import client_whitelist_lifecycle
 
     state_path = Path(client_whitelist_lifecycle.DEFAULT_STATE_FILE)
@@ -792,13 +817,66 @@ def _verify_lifecycle_binding_under_resource_locks(panel_binding: dict) -> None:
         state_path,
         max_bytes=1024 * 1024,
     )
-    status = client_whitelist_lifecycle.status(state_path).get("status", "UNKNOWN")
+    state = client_whitelist_lifecycle._load_state(state_path)
+    status = state.get("status") if isinstance(state, dict) else "OFF"
     actual_sha = fingerprint.sha256 if fingerprint.state == "present" else None
     if (
         status != panel_binding.get("lifecycle_status")
         or actual_sha != panel_binding.get("lifecycle_state_sha256")
     ):
         raise UpdateError("Client Whitelist lifecycle state changed while source promotion was acquiring locks")
+    baseline_sha = (
+        _lifecycle_disable_baseline_sha256(state)
+        if status == "ACTIVE" and isinstance(state, dict)
+        else None
+    )
+    return {"state_sha256": actual_sha, "baseline_sha256": baseline_sha}
+
+
+def _verify_lifecycle_after_panel_sync_under_resource_locks(
+    panel_binding: dict,
+    before: dict,
+    index: dict,
+) -> str:
+    """Verify a completed lifecycle transition without demanding its old state SHA.
+
+    A successful enable_or_update deliberately writes a new lifecycle checkpoint.
+    The original candidate SHA is a precondition for entering the Panel call, not
+    the expected post-commit SHA. The immutable disable baseline must nevertheless
+    remain byte-for-byte equivalent at the semantic-field level.
+    """
+    from routing import client_whitelist_lifecycle
+
+    state_path = Path(client_whitelist_lifecycle.DEFAULT_STATE_FILE)
+    fingerprint, _raw = observe_file(
+        "source-update-lifecycle-state",
+        state_path,
+        max_bytes=1024 * 1024,
+    )
+    state = client_whitelist_lifecycle._load_state(state_path)
+    status = state.get("status") if isinstance(state, dict) else "OFF"
+    actual_sha = fingerprint.sha256 if fingerprint.state == "present" else None
+
+    if panel_binding.get("lifecycle_status") == "OFF":
+        if status != "OFF" or actual_sha != before.get("state_sha256"):
+            raise UpdateRecoveryRequired("OFF Client Whitelist lifecycle changed during source recovery")
+        return "UNCHANGED"
+
+    if status == "ACTIVE" and actual_sha == before.get("state_sha256"):
+        return "UNCHANGED"
+    if status != "ACTIVE" or not isinstance(state, dict) or not actual_sha:
+        raise UpdateRecoveryRequired("Client Whitelist lifecycle is not verifiably ACTIVE after Panel synchronization")
+    if (
+        state.get("artifact_sha256") != index.get("candidate_artifact_sha256")
+        or state.get("delivery_fingerprint") != panel_binding.get("delivery_fingerprint")
+        or state.get("plan_sha256") != panel_binding.get("plan_sha256")
+        or state.get("formats") != panel_binding.get("formats")
+        or _lifecycle_disable_baseline_sha256(state) != before.get("baseline_sha256")
+    ):
+        raise UpdateRecoveryRequired(
+            "post-sync lifecycle does not match the sealed artifact/plan or changed the original disable baseline"
+        )
+    return "UPDATED"
 
 
 def _canonical_bundle_bytes(document: dict) -> bytes:
@@ -1953,6 +2031,7 @@ def recover_incomplete_promotions() -> dict:
 
             try:
                 _verify_panel_recovery_bundle(backup, index, new_checkout)
+                lifecycle_before = _verify_lifecycle_binding_under_resource_locks(index["panel_binding"])
             except Exception as exc:
                 try:
                     _write_index_phase(
@@ -1998,7 +2077,11 @@ def recover_incomplete_promotions() -> dict:
                 )
             try:
                 _verify_panel_recovery_bundle(backup, latest, new_checkout)
-                _verify_lifecycle_binding_under_resource_locks(latest["panel_binding"])
+                lifecycle_after = _verify_lifecycle_after_panel_sync_under_resource_locks(
+                    latest["panel_binding"],
+                    lifecycle_before,
+                    latest,
+                )
             except Exception as exc:
                 try:
                     _write_index_phase(
@@ -2015,6 +2098,19 @@ def recover_incomplete_promotions() -> dict:
 
             if sync.get("mode") in {"SYNCHRONIZED", "SKIPPED_INACTIVE"}:
                 panel_binding = latest.get("panel_binding", {})
+                if (
+                    (panel_binding.get("lifecycle_status") == "ACTIVE" and lifecycle_after != "UPDATED")
+                    or (panel_binding.get("lifecycle_status") == "OFF" and lifecycle_after != "UNCHANGED")
+                ):
+                    _write_index_phase(
+                        backup,
+                        latest,
+                        "PANEL_RECOVERY_REQUIRED",
+                        recovery_error="Panel reported success without the expected durable lifecycle checkpoint",
+                    )
+                    raise UpdateRecoveryRequired(
+                        f"Panel reported success without the expected durable lifecycle checkpoint; inspect {backup}"
+                    )
                 if (
                     panel_binding.get("lifecycle_status") == "ACTIVE"
                     and sync.get("mode") == "SYNCHRONIZED"
