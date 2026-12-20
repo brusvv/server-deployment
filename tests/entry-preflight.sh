@@ -52,7 +52,8 @@ if ! SD_ROOT="$fixture" SD_MODE=check SD_DRY_RUN=0 \
   echo "Entry validation should pass without application domains." >&2
   exit 1
 fi
-grep -Fq "Validation completed" "$tmp/entry-validation.out"
+grep -Fq "Diagnostic checks completed. This is not strict service acceptance or runtime acceptance" "$tmp/entry-validation.out"
+! grep -Fq "Validation completed" "$tmp/entry-validation.out"
 
 # The same missing-domain fixture must still fail closed for the regular profile.
 if SD_ROOT="$fixture" SD_MODE=check SD_DRY_RUN=0 \
