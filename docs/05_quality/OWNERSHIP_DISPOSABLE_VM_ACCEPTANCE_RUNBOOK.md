@@ -51,9 +51,11 @@ Keep three identities distinct in all records:
 - **Harness/evidence commit:** use the separate clean harness checkout
   `9c2ab602a79ed5f7b2279abdec33bf1bde29c887`, tree
   `d7b501f184e37a15e190d1ec0f000b673c65d4d1`. This commit contains the runner,
-  support, collector, adversarial tests and the synchronized runbook/guide.
-  It is six documentation/harness-only commits after the source-under-test
-  commit; the lifecycle source itself is still imported only from the detached
+  support, collector and adversarial tests. Its runner documentation is
+  historical; the current source/harness pins and execution instructions are
+  maintained in the branch's current runbook and runner guide. It is six
+  harness/documentation-only commits after the source-under-test commit; the
+  lifecycle source itself is still imported only from the detached
   source checkout at `a6b79e813a57595d2e225ec280e017d64d1857eb`. Record
   `harness_commit` independently and never import the lifecycle under test
   from the harness directory.
