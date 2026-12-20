@@ -152,10 +152,10 @@ HARNESS_TREE="$(git rev-parse --verify 'HEAD^{tree}')"
 # at a fork); the canonical URL is needed only during pinned-source validation.
 ORIGINAL_ORIGIN_URLS=()
 if git config --local --get-all remote.origin.url >/dev/null 2>&1; then
-  mapfile -t ORIGINAL_ORIGIN_URLS < <(git config --local --get-all remote.origin.url)
+  while IFS= read -r original_url; do
+    ORIGINAL_ORIGIN_URLS+=("$original_url")
+  done < <(git config --local --get-all remote.origin.url)
 fi
-git config --local --unset-all remote.origin.url >/dev/null 2>&1 || true
-git config --local --add remote.origin.url https://github.com/brusvv/server-deployment.git
 restore_origin_urls() {
   git config --local --unset-all remote.origin.url >/dev/null 2>&1 || true
   local original_url
@@ -164,6 +164,8 @@ restore_origin_urls() {
   done
 }
 trap restore_origin_urls EXIT
+git config --local --unset-all remote.origin.url >/dev/null 2>&1 || true
+git config --local --add remote.origin.url https://github.com/brusvv/server-deployment.git
 
 HARNESS_PINS=(
   --harness-repo "$ROOT"
