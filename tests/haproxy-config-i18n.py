@@ -153,7 +153,7 @@ def test_http_redirect_toggle_is_idempotent() -> None:
     assert "http-request redirect scheme https code 301 if sd_http_redirect_hosts !acme" in enabled
     assert "use_backend mtproxyl_acme if acme" in enabled
     assert enabled.count("acl acme path_beg /.well-known/acme-challenge/") == 1
-    assert enabled.count("backend mtproxyl_acme") == 1
+    assert enabled.splitlines().count("backend mtproxyl_acme") == 1
     assert "http-request set-header X-Operator keep-me" in enabled
 
     patch_http_frontend(lines, [], "127.0.0.1", "18080")
@@ -182,7 +182,7 @@ def test_http_redirect_toggle_is_idempotent() -> None:
     assert reenabled.count("acl sd_http_redirect_hosts") == 1
     assert reenabled.count("http-request redirect scheme https code 301 if sd_http_redirect_hosts !acme") == 1
     assert reenabled.count("use_backend mtproxyl_acme if acme") == 1
-    assert reenabled.count("backend mtproxyl_acme") == 1
+    assert reenabled.splitlines().count("backend mtproxyl_acme") == 1
 
     # A user-expanded ACME backend is not deleted when disable is requested.
     custom = [
