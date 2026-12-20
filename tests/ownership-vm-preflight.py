@@ -33,10 +33,23 @@ def _bootstrap_pinned_support_module(
     __pycache__ bytecode cannot run before the trust-boundary checks.
     """
     command_argv = list(sys.argv[1:] if argv is None else argv)
-    if not command_argv or command_argv[0] not in protected_commands:
-        return
     namespace = globals()
-    if namespace.get("__name__") != "__main__" or namespace.get("__cached__") is not None or namespace.get("__spec__") is not None:
+    if namespace.get("__name__") != "__main__":
+        return
+    if namespace.get("__cached__") is not None or namespace.get("__spec__") is not None:
+        raise SystemExit("BLOCKED: protected VM commands must execute the pinned source entrypoint directly, not imported or cached bytecode")
+    if not command_argv:
+        raise SystemExit("BLOCKED: an explicit command and pinned harness identity are required")
+    if command_argv[0] in {"-h", "--help"}:
+        command_list = ", ".join(sorted(protected_commands))
+        print(
+            f"Usage: {Path(__file__).name} {{{command_list}}} "
+            "--harness-repo PATH --expected-harness-commit SHA --expected-harness-tree SHA"
+        )
+        raise SystemExit(0)
+    if command_argv[0] not in protected_commands:
+        command_list = ", ".join(sorted(protected_commands))
+        raise SystemExit(f"BLOCKED: unsupported command; choose one of: {command_list}")
         raise SystemExit("BLOCKED: protected VM commands must execute the pinned source entrypoint directly, not imported or cached bytecode")
 
     pin_parser = argparse.ArgumentParser(add_help=False)
