@@ -702,3 +702,55 @@ This checkpoint supersedes older dated status snapshots above where they conflic
 - Keep public `:443` and existing Hosts unchanged. The final HAProxy `:443` cutover remains a separate post-acceptance operation.
 - Disposable-VM acceptance must precede any VPS acceptance. A VPS run must use a separate, explicitly approved plan and maintenance window after the disposable-VM evidence is reviewed.
 - Never treat a green mocked/CI suite as proof of systemd manager behavior, external port isolation, Panel API scope enforcement, or end-to-end client traffic.
+
+
+## Consolidated architectural readiness checkpoint — 2026-12-21 (current PR/CI evidence)
+
+This checkpoint supersedes earlier dated status entries where they conflict. It records GitHub repository, static review, and CI evidence only. It does **not** claim disposable-VM, VPS, live Panel API, live Node, firewall, or end-to-end client-traffic acceptance.
+
+### Integration baseline
+
+- Integration branch: \`feature/mtproxyl-haproxy-nginx-inspector\`
+- Integration HEAD before this documentation-only checkpoint: \`bd7e1519049b4ef703b68be26b1781bfd5450130\`
+- PR #18 remains OPEN / Draft / unmerged.
+- Fast/static and Integration/filesystem CI passed together on the immediately previous Integration HEAD \`bd7e1519049b4ef703b68be26b1781bfd5450130\` (push run \`50684468922\`).
+- Historical Python UTF-8 PTY / MTProxyL \`_localized_label()\` regression and one-SHA CI gate remain closed for the corresponding Integration code. This documentation refresh does not claim that public listener cutover or runtime acceptance has occurred.
+
+### Workstream status
+
+| Workstream | Current PR / HEAD | Repository / review status | Exact remaining gate |
+|---|---|---|---|
+| Integration / MTProxyL / HAProxy | #18 / \`bd7e1519049b4ef703b68be26b1781bfd5450130\` before this docs update | Draft; latest pre-doc Integration CI PASS | Disposable-VM RU/EN install/update/backup/restore/uninstall; native HAProxy and PROXY sender/receiver; Node heartbeat; actual client traffic; explicit public :443 cutover approval |
+| Ownership lifecycle + VM Runner | #35 / \`9c4b5df1ba567b93e64fe2a443ae86a90a765fa2\` | Ready for review; Fast/static + Integration/filesystem PASS on push and PR; all inline review threads resolved | VM-01…VM-08 NOT_RUN. Runner pin: \`4b8a33a2436a1d46d0f5b7beac7958ba3fa333c8\` / tree \`5f3f461eba96efd541d35b921a10354190103a12\`. Before execution: separate user authorization and verified disposable Ubuntu 24.04 VM. |
+| Client Whitelist transactional lifecycle | #36 / \`708154cdb12e7249480d4ebd2105948ea337dc65\` | Draft; Fast/static + Integration/filesystem and dedicated Candidate regressions PASS on both push and PR; no unresolved inline threads | Cross-workstream transaction/recovery acceptance with Ownership; no live Panel operation claimed |
+| Ownership + Client Whitelist candidate | #39 / \`34f9f976865c24fc9d55ec5584d4d1b15bc8cc32\` | Draft; shell + Candidate workflows PASS on push and PR; post-sync recovery P1 review thread resolved | Final reconciliation after component PR acceptance; no merge performed |
+| Backup / Restore transaction lifecycle | #32 / \`9af8d63f2e45958e5578b393584b37282468d9cb\` | Draft; CI PASS; no unresolved inline review threads | Further adversarial review and isolated acceptance. Restore remains explicitly DISABLED and is not imported by the CLI/menu/action registry. |
+| Source Intelligence quality layer | #40 / \`e5129a74e43b798cc0d063a63c61faf3786c5b5d\` | Draft; dedicated Source Intelligence workflow PASS on PR; Fast/static + Integration/filesystem PASS on push and PR; no unresolved inline threads | Remains read-only. No feed fetching, scheduled refresh, persistence, policy activation, or Whitelist/Server Guard integration is enabled. |
+| Self-uninstall deletion boundary | #41 / \`3684280d8d8489b7e2c7b96273570395272e\` | Draft; Fast/static + Integration/filesystem PASS on push and PR | Disposable-VM uninstall acceptance only after the complete lifecycle safety gate. No production uninstall is authorized. |
+
+### Ownership Runner trust gates — static acceptance
+
+The two previously blocking P1 findings on PR #35 were fixed and the review threads resolved after exact-head CI and code review:
+
+1. Entrypoint execution is now performed by a separately installed root-owned launcher. It verifies the clean canonical harness checkout, pinned HEAD/tree, entrypoint/support file paths and bytes before compiling/executing the entrypoint. The runbook no longer directs operators to invoke the mutable entrypoint scripts directly.
+2. Source-under-test loading installs a dedicated importer for the \`routing\` and \`ownership\` namespaces. It purges preloaded modules, rejects worktree/source byte mismatch against the pinned Git object, compiles the verified Git source bytes directly and does not consult \`.pyc\` caches. Adversarial fixtures cover timestamp-valid poisoned caches and preloaded module substitution.
+
+These are static trust-boundary and fixture results only. They do not prove the real systemd PID 1 state machine or replace VM-01…VM-08. The separate VM run remains NOT_RUN until the user authorizes it.
+
+### Client Whitelist adversarial hardening
+
+PR #36 now opens candidate inputs and persisted candidates with \`O_NONBLOCK\` in addition to \`O_NOFOLLOW\`/close-on-exec flags. The regression creates FIFO fixtures for both paths and requires an immediate fail-closed CandidateError under a subprocess timeout. Exact-head Candidate and main CI workflows are green on \`708154c…\`.
+
+### Backup / Restore safety boundary
+
+- Backup creation, journal reconciliation and archive validation remain enabled subject to the existing plan/digest and explicit TTY confirmation gates.
+- Restore Apply remains disabled in \`modules/07-backup.sh\`; the UI/action registry does not expose the Restore executor.
+- The executor and publication primitives remain disconnected from the production CLI/menu. Its tests are offline/disposable fixtures, not a live Restore acceptance.
+- Do not enable Restore until the separate transaction, restart-recovery, rollback and hostile-filesystem acceptance plan is completed and reviewed.
+
+### VPS and cutover safety
+
+- No VPS, VM, systemd lifecycle, Docker, firewall, Remnawave Config Profile/Host, subscription, or public listener changes were performed by this checkpoint.
+- Keep \`XRAY_SEND_PROXY=0\`.
+- Keep existing public \`:443\` listener and Remnawave Hosts unchanged.
+- Complete and review disposable-VM evidence before any VPS test. The requested later VPS test must use a separate runbook, explicit maintenance window, pre-change snapshot/backup, operator-confirmed rollback path and a final go/no-go decision. CI green is not runtime proof.
