@@ -109,6 +109,10 @@ elif mode == "configure":
 
 elif mode == "initialize":
     updater._require_typed_tty_confirmation = lambda expected, prompt: (mark("confirmation") or True)
+    def fake_initialize_store(state_dir):
+        mark("ownership_store_initialize")
+        return object()
+    updater.initialize_empty_ownership_store = fake_initialize_store
     result = updater.initialize_ownership_ledger()
     print(result["mode"])
 
@@ -126,6 +130,10 @@ elif mode == "recover":
 
 elif mode == "adopt":
     updater._require_typed_tty_confirmation = lambda expected, prompt: (mark("confirmation") or True)
+    def fake_initialize_store(state_dir):
+        mark("ownership_store_initialize")
+        return object()
+    updater.initialize_empty_ownership_store = fake_initialize_store
     class FakeLifecycle:
         def __init__(self, store, systemd_dir=None):
             pass
