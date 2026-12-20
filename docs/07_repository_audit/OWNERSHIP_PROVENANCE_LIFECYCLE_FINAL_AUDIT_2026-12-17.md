@@ -1,0 +1,164 @@
+# Ownership / Provenance / Lifecycle — Adversarial Audit
+
+Date: 2026-12-17 (source audit); checkpoint refreshed: 2026-12-18
+Repository: `brusvv/server-deployment`
+Branch: `feature/ownership-provenance-lifecycle`
+Audited implementation HEAD: `b9daa2200de627156c88521b6cf329cbd4706f60`
+Current integration branch HEAD: `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36` (common merge base: `0d428205b37b871e3d1f9123e79a1e9f105a2596`)
+PR: #35
+
+## Scope
+
+Independent adversarial review of the existing Routing Sources systemd pilot only:
+
+- `server-deployment-routing-sources.service`
+- `server-deployment-routing-sources.timer`
+- creator path `lib/routing/source_auto_update.py::configure()`
+
+No additional resource type was introduced. No Client Whitelist or Backup/Restore implementation was changed during this audit.
+
+## Audit result
+
+The pilot uses create-only unit publication, no-follow directory/file opens, root-owned non-writable path traversal, regular-file and single-link checks, exact mode/content checks, stable metadata read-back, systemd property read-back, CAS ledger updates, and an operation lock spanning each lifecycle operation.
+
+### Invariants reviewed
+
+1. **ACTIVE requires independent read-back.** Activation persists file/systemd observations while records remain PLANNED, then enables the timer and performs a second read-back before committing ACTIVE. Schema validation rejects ACTIVE records without evidence; runtime verification compares the complete stable-evidence set.
+2. **Systemd command success is not accepted as state evidence.** Enable checks ActiveState=active and UnitFileState=enabled. Disable now checks ActiveState=inactive and UnitFileState=disabled.
+3. **Fragment substitution.** Read-back opens the exact file without following symlinks, checks owner/mode/link count and metadata, reads exact expected bytes, checks systemd FragmentPath, and reopens the fragment after systemd read-back to detect replacement during the verification window.
+4. **Parent path and file substitution.** Directory components are opened descriptor-relative with O_NOFOLLOW; writable path components are rejected. File reads reject symlinks, non-regular files and hardlinks.
+5. **Service/timer consistency.** The service ExecStart is compared with the planned command; the timer calendar must contain exactly one expected expression and Unit must name the exact service.
+6. **Stale manager state and drop-ins.** Both units require systemd NeedDaemonReload=no and DropInPaths to be present and empty. This prevents adopting a fragment whose on-disk bytes have been restored but whose effective manager state has not been reloaded.
+7. **Partial create and restart.** PLANNED records precede side effects. A retry without explicit recovery is rejected. Missing files that have prior read-back evidence or ADOPTED provenance are not recreated implicitly.
+8. **Process interruption.** Tests terminate a child process abruptly at each of nine lifecycle boundaries and verify the resulting ledger/recovery path.
+9. **Drift after ACTIVE.** Scheduled admission re-reads both resources and compares stable evidence; mismatch is persisted as RECOVERY_REQUIRED and execution is blocked.
+10. **Recovery.** Enable and disable recovery have separate exact typed confirmations. Recovery checks the journaled identity and does not delete resources.
+11. **Adoption.** Adoption is never automatic; exact typed confirmation, canonical attestation UUID, exact expected fragment identity and independent systemd/file read-back are required. Provenance is written before ACTIVE. Existing ledger records prevent repeat adoption.
+12. **Concurrency.** Lifecycle operations use a dedicated nonblocking flock held across each full lifecycle transition. Scheduled refresh jobs are serialized by the updater state lock. The scheduled ownership check is an admission gate; disabling a timer does not cancel a service process already started by systemd and already past that gate.
+
+## Defect found and corrected in this audit
+
+The original disable and disable-recovery paths treated `systemctl disable --now` plus `ActiveState=inactive|failed` as sufficient. They did not read back `UnitFileState`, so a successful command could have been reported as DISABLED while the timer remained enabled. The original read-back also omitted `NeedDaemonReload`, allowing a restored on-disk fragment to coexist with stale effective systemd manager state.
+
+Correction:
+- both disable paths now request `UnitFileState`;
+- success requires exactly `ActiveState=inactive` and `UnitFileState=disabled`;
+- any mismatch is treated as uncertain and persisted as RECOVERY_REQUIRED;
+- a regression test simulates systemctl returning success while UnitFileState remains enabled, verifies both normal disable and disable recovery fail closed, then verifies explicit recovery succeeds after the read-back changes to disabled.
+
+## Adoption review
+
+- No discovery path adopts resources.
+- `initialize-ownership-ledger` and `adopt-existing-units` are separate interactive commands.
+- Adoption uses exact typed confirmation and a canonical UUID attestation.
+- It does not create, overwrite, enable, disable or delete unit files.
+- Existing records prevent repeat adoption.
+- If interrupted after the PLANNED adoption journal write, the record remains recoverable only through explicit recovery.
+- Recovery is only available for resources already recorded by the ownership operation; it does not turn an unrecorded resource into an owned resource.
+
+## Test manifest review
+
+The validator uses a closed `EVIDENCE_LEVELS` allowlist. The additional value `local_filesystem_and_fault_injection` is not a wildcard and exactly matches the existing GeoIP test entry `routing-geoip-provider` in the integration branch's manifest. The GeoIP suite exercises local filesystem fixtures and injected transaction/crash failures.
+
+The existing `ownership-ledger-store` manifest entry remains `local_filesystem_and_permissions`; its manifest metadata was not changed. The new evidence value does not claim that the ownership suite has live-systemd evidence. No `tests/test-manifest.json` edit was made.
+
+## Changes in source_auto_update.py attributable to Ownership
+
+The Ownership integration in this shared file is limited to:
+- importing the systemd lifecycle and ledger initialization/opening helpers;
+- generating the exact service/timer specs used as typed resource identity;
+- providing the lifecycle factory and injecting the existing `systemctl` adapter;
+- adding explicit initialize-ledger, adopt-existing-units and recover-existing-units operator flows with TTY confirmation;
+- routing `configure()` enable/disable through the lifecycle API and persisting the enabled config only through the lifecycle callback;
+- calling `verify_active()` before a scheduled refresh.
+
+Client Whitelist source generation, candidate preparation/promotion, Panel template synchronization and rollback logic were not rewritten as part of this audit. No additional edit to `source_auto_update.py` was made during this audit because it is shared with the Client Whitelist workstream.
+
+## Remaining limitations
+
+- No disposable-VM test against a real systemd daemon has been run. CI uses local filesystem fixtures and a controlled systemctl adapter.
+- The pilot proves resource identity and scheduler state, not successful routing-source refresh or application-level health.
+- The scheduled ownership check is a point-in-time admission gate. A service process already launched by systemd and past the gate is not cancelled by a concurrent timer disable; this matches systemd's in-flight service semantics.
+- A schedule change for an owned timer is deliberately rejected until a dedicated transactional reconfiguration operation exists.
+- No uninstall or resource deletion path exists.
+- No other resource type or creator path is covered by this pilot.
+
+## Safety confirmation
+
+No production VPS, systemd daemon, Panel, firewall, Docker or live network state was changed. No unmanaged resource was deleted, overwritten or automatically adopted. `modules/09-uninstall-components.sh` remains unchanged and fail-closed. Client Whitelist and Backup/Restore were not modified.
+
+
+## Follow-up P2 review findings — 2026-12-17
+
+### Activation compensation
+
+The activation path sets `timer_enable_attempted = True` immediately before `systemctl enable --now` and tracks enabled-config publication separately. Any exception after the timer-enable attempt—including a failed/ambiguous command result or an exception at `after_enable` before `persist_enabled()` is attempted—enters compensating systemd disable and disabled-config persistence. Compensation is not accepted from command exit status: independent checks require timer `ActiveState=inactive`, `UnitFileState=disabled`, the config verifier to confirm `enabled=false`, and a fresh full file/systemd read-back with unchanged service/timer fragment identities and stable evidence. Recovery observations are saved with `RECOVERY_REQUIRED`; the original activation error is retained, and any compensation error is appended. The creator and explicit ENABLE recovery supply disabled-config persistence and an independent config verifier. Explicit DISABLE recovery is the restart path for an interrupted activation; no resources are removed.
+
+Fault injection covers post-publication failures, systemd read-back failure, ACTIVE-ledger commit failure, a successful disable exit code with the timer still enabled, secondary compensation failures, and process termination between publication, systemd disable, disabled-config persistence and independent read-back.
+
+### ACTIVE menu schedule actions
+
+The ACTIVE Routing Sources menu displays the current daily/weekly cadence as read-only and exposes only status, disable, run-now, report, approve and rollback. Its old schedule-change entries and handlers are absent. OFF retains its existing enable choices; UNKNOWN remains status/report only. PTY regressions exercise the old ACTIVE choice numbers and verify they map only to safe actions or invalid input, never to schedule reconfiguration.
+
+
+## Checkpoint refresh — 2026-12-18
+
+### Exact-head evidence
+
+Implementation/source/test HEAD reviewed: `b9daa2200de627156c88521b6cf329cbd4706f60`.
+
+Push shell workflow:
+- Run `50185900661`
+- Fast/static job `154770873160`: SUCCESS
+- Integration/filesystem job `154770872387`: SUCCESS
+
+PR #35 shell workflow:
+- Run `50185911400`
+- Fast/static job `154770807756`: SUCCESS
+- Integration/filesystem job `154770807052`: SUCCESS
+
+All three PR #35 review threads are resolved:
+- `PRRT_kwDOVxCxgM7FV0E1` — resolved;
+- `PRRT_kwDOVxCxgM7FV0E9` — resolved;
+- `PRRT_kwDOVxCxgM7FXled` — resolved (outdated, but explicitly resolved after evidence reply).
+
+The Fast/static CI correction on this HEAD keeps the trusted fixture root at `root:root 0700` under `/var/lib`, elevates only `tests/source-provider.py`, creates its isolated mock systemd directory, and returns complete systemctl property read-back from the test adapter. The ordinary suite remains runner-owned. No security assertion was removed or relaxed.
+
+### Current integration comparison
+
+Current integration branch ref: `feature/mtproxyl-haproxy-nginx-inspector` at `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
+
+Ownership branch comparison:
+- common merge base: `0d428205b37b871e3d1f9123e79a1e9f105a2596`;
+- Ownership: 112 commits ahead and 4 commits behind the live integration branch;
+- the four integration-only commits are `88cfeb5715ee11b492db3ade0251b06ec45017bc`, `de386fd8536f4b2b0975f9f269bd52c0b4fb34ae`, `c62173c4e4ce70651a20fae749868cfa503e04c0` and `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`. They correct/index the test-manifest evidence-level mismatch and update its audit/roadmap documentation.
+- PR #35 base branch name remains unchanged. The PR metadata still reports base snapshot `762ad4eff77e848574586807f0e0071542355ddf`, while the live integration branch ref has advanced to `0ab33db...`. No PR base change, merge, rebase or branch synchronization was performed in this checkpoint.
+
+### Client Whitelist compatibility comparison
+
+WL HEAD reviewed: `219fd0831afbeaf77cd25fc7e03a406a8db0f567`, PR #36, still open.
+
+- WL is 211 commits ahead of, and 0 behind, current integration; its merge base is current integration HEAD `0ab33db...`.
+- Ownership and WL share historical merge base `0d428205...` and are divergent.
+- Blob comparison at the two exact heads:
+
+| Path | Ownership HEAD | WL HEAD |
+|---|---|---|
+| `lib/ownership/schema.py` | `688ae6646e7d4625da624444389e34013c261b45` | `5b91c34cfcc1ef3a00da77a92d9315a2df49c859` |
+| `lib/ownership/store.py` | `ff540cddd4d8799ff54772d4540a68283a303c59` | same blob |
+| `lib/ownership/systemd_lifecycle.py` | `1668b3d2281e27155ebc22dd7b4782ac8a2daa2f` | absent |
+| `tests/ownership-store.py` | `d61cab87f68c4b5239b48175c1bdc91033ea8970` | `72575dd709ee9930e0f65af479852e1d86aefe8c` |
+| `lib/routing/source_auto_update.py` | `8a73d069859f4dd256f4b723c39f09bcc1b5cb3e` | `93bda632c6fead7ca5971e81570e8d62e8d623de` |
+| `tests/source-provider.py` | `a1c8b863d51cde828cf24f3cb36406e95daa7da7` | `1d96793ad52bc0d94ef76127a988bfad06dd52b5` |
+
+The WL HEAD does not yet include `lib/ownership/systemd_lifecycle.py`. Its current `source_auto_update.py::configure()` directly publishes the service and timer with the generic `atomic()` writer and calls systemctl, rather than delegating to the Ownership lifecycle. Therefore branch-level CI success is not evidence that the current WL HEAD is compatible with Ownership. That implementation must be semantically reconciled after the Ownership integration baseline is available; neither full shared file is an acceptable merge winner.
+
+Required Client Whitelist invariants are recorded in the architecture contract and in the integration checklist below. In particular, do not overwrite or delete the owned systemd fragments from WL source promotion, retain the scheduled ownership admission gate before updater mutation, keep Ownership state distinct from Client Whitelist state, and preserve the WL candidate/Panel journal and deterministic resource-lock protocol.
+
+### Disposable-VM acceptance
+
+A dedicated procedure is now available at [OWNERSHIP_DISPOSABLE_VM_ACCEPTANCE_RUNBOOK.md](../05_quality/OWNERSHIP_DISPOSABLE_VM_ACCEPTANCE_RUNBOOK.md).
+
+Status: **PREPARED / NOT_RUN**. The existing `tests/ownership-store.py` suite already exercises the lifecycle's transaction/crash hooks using a controlled systemctl adapter. The runbook reuses those existing hook points with the real lifecycle factory and real systemd in an isolated VM; no duplicate repository test harness was added.
+
+Ownership remains **implementation- and CI-verified, but not fully accepted** until the disposable-VM evidence package passes and is reviewed. No production host was touched.

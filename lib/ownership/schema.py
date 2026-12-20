@@ -19,7 +19,7 @@ OWNERSHIP_METHODS = {"CREATED", "ADOPTED"}
 
 _IDENTIFIER_RE = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
 _PROVIDER_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
-_UNIT_RE = re.compile(r"^[A-Za-z0-9_.@:-]+\.service$")
+_UNIT_RE = re.compile(r"^[A-Za-z0-9_.@:-]+\.(?:service|timer)$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _RFC3339_UTC_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$")
 _SECRET_KEY_RE = re.compile(r"(?:token|password|passwd|secret|private.?key|credential)", re.I)
@@ -88,11 +88,27 @@ def _identity(resource_type: str, value: Any, installation_id: str, path: str) -
         raise OwnershipError(f"{path} must be an object")
 
     if resource_type == "systemd_unit":
-        _keys(value, {"unit_name", "fragment_path", "fragment_sha256", "exec_start_sha256"}, set(), path)
-        _text(value["unit_name"], f"{path}.unit_name", pattern=_UNIT_RE, max_length=255)
+        legacy_keys = {"unit_name", "fragment_path", "fragment_sha256", "exec_start_sha256"}
+        typed_keys = {"unit_name", "fragment_path", "fragment_sha256", "directive_name", "directive_sha256"}
+        if set(value) == legacy_keys:
+            # Preserve schema-v1 service records written before timer support.
+            _keys(value, legacy_keys, set(), path)
+            unit_name = _text(value["unit_name"], f"{path}.unit_name", pattern=_UNIT_RE, max_length=255)
+            if not unit_name.endswith(".service"):
+                raise OwnershipError(f"{path}.unit_name legacy identity is valid only for service units")
+            _absolute_path(value["fragment_path"], f"{path}.fragment_path")
+            _digest(value["fragment_sha256"], f"{path}.fragment_sha256")
+            _digest(value["exec_start_sha256"], f"{path}.exec_start_sha256")
+            return
+        _keys(value, typed_keys, set(), path)
+        unit_name = _text(value["unit_name"], f"{path}.unit_name", pattern=_UNIT_RE, max_length=255)
         _absolute_path(value["fragment_path"], f"{path}.fragment_path")
         _digest(value["fragment_sha256"], f"{path}.fragment_sha256")
-        _digest(value["exec_start_sha256"], f"{path}.exec_start_sha256")
+        directive_name = _text(value["directive_name"], f"{path}.directive_name", max_length=32)
+        expected_directive = "ExecStart" if unit_name.endswith(".service") else "OnCalendar" if unit_name.endswith(".timer") else None
+        if directive_name != expected_directive:
+            raise OwnershipError(f"{path}.directive_name does not match the systemd unit type")
+        _digest(value["directive_sha256"], f"{path}.directive_sha256")
         return
 
     if resource_type == "compose_project":
@@ -215,8 +231,10 @@ def validate_ledger(document: Any) -> dict[str, Any]:
         evidence = record["evidence"]
         if not isinstance(evidence, list):
             raise OwnershipError(f"{path}.evidence must be an array")
-        if lifecycle != "PLANNED" and not evidence:
-            raise OwnershipError(f"{path}.evidence must not be empty for non-PLANNED resources")
+        if lifecycle == "ACTIVE" and not evidence:
+            raise OwnershipError(f"{path}.evidence must not be empty for ACTIVE resources")
+        # RECOVERY_REQUIRED may be recorded before the first read-back after
+        # an interrupted create or a process crash. ACTIVE may never omit it.
         for evidence_index, item in enumerate(evidence):
             evidence_path = f"{path}.evidence[{evidence_index}]"
             if not isinstance(item, dict):

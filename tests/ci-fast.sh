@@ -32,6 +32,7 @@ python3 -m py_compile \
   lib/ownership/__init__.py \
   lib/ownership/schema.py \
   lib/ownership/store.py \
+  lib/ownership/systemd_lifecycle.py \
   tests/configuration-contract.py \
   lib/backup_archive.py \
   lib/haproxy_config.py \
@@ -129,6 +130,18 @@ python3 tests/backup-archive-validation.py
 python3 tests/configuration-contract.py
 python3 tests/ownership-schema.py
 python3 tests/ownership-store.py
+# Compile all runner/collector/test entrypoints without executing live commands.
+python3 -m py_compile \
+  tests/ownership_vm_acceptance_support.py \
+  tests/ownership-vm-preflight.py \
+  tests/ownership-vm-acceptance.py \
+  tests/ownership-vm-runner-tests.py
+# Runner-only safety tests use fake command adapters and temporary filesystem fixtures.
+# They must not execute live systemd or disposable-VM acceptance.
+python3 tests/ownership-vm-runner-tests.py
+python3 tests/ownership-vm-acceptance.py list >/dev/null
+python3 tests/ownership-vm-acceptance.py validate --source-repo "$ROOT"
+python3 tests/ownership-vm-acceptance.py plan --case VM-01 >/dev/null
 bash tests/port-discovery.sh
 bash tests/ports-validation.sh
 bash tests/domain-validation.sh
@@ -156,9 +169,25 @@ python3 tests/remnawave-api.py
 python3 tests/haproxy-xray-inbound.py
 python3 tests/domain-route-inspector.py
 python3 tests/routing-inspector-catalog.py
-python3 tests/source-provider.py
+# This test exercises the root-owned Ownership/systemd fixture prepared by CI.
+# Keep that fixture at root:root 0700 and elevate only this test; the rest of
+# the fast/static suite continues to run as the ordinary runner user.
+if [[ -n "${OWNERSHIP_TEST_ROOT:-}" && "$(id -u)" -ne 0 ]]; then
+  sudo env "OWNERSHIP_TEST_ROOT=$OWNERSHIP_TEST_ROOT" \
+    "$(command -v python3)" tests/source-provider.py
+else
+  python3 tests/source-provider.py
+fi
 python3 tests/geoip-provider.py
 python3 tests/source-auto-update-i18n.py
+# Public updater entrypoint regressions exercise root-only APIs against temporary state;
+# their systemd collaborators are fake, so no host units or services are touched.
+if [[ -n "${OWNERSHIP_TEST_ROOT:-}" && "$(id -u)" -ne 0 ]]; then
+  sudo env "OWNERSHIP_TEST_ROOT=$OWNERSHIP_TEST_ROOT" \
+    "$(command -v python3)" tests/updater-admission-lock.py
+else
+  python3 tests/updater-admission-lock.py
+fi
 python3 tests/routing-core.py
 # Run domain-source regressions before the known legacy ordering assertion in
 # routing-source-data.py so failures in that older test cannot mask this suite.
