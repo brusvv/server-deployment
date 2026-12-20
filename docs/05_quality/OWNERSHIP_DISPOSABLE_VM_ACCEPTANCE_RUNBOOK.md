@@ -959,14 +959,22 @@ The safe development commands are:
 
 ~~~bash
 cd /opt/server-deployment-harness
-python3 tests/ownership-vm-acceptance.py list
-python3 tests/ownership-vm-acceptance.py validate --source-repo /opt/server-deployment
-python3 tests/ownership-vm-acceptance.py plan --case VM-01
+python3 tests/ownership-vm-acceptance.py list \
+  --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit e629b00338f77e27dffd83b47947034865cf67ab \
+  --expected-harness-tree f7cc3d372c7d6a198b5e49d73a78d48f81667561
+python3 tests/ownership-vm-acceptance.py validate --source-repo /opt/server-deployment \
+  --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit e629b00338f77e27dffd83b47947034865cf67ab \
+  --expected-harness-tree f7cc3d372c7d6a198b5e49d73a78d48f81667561
+python3 tests/ownership-vm-acceptance.py plan --case VM-01 \
+  --harness-repo /opt/server-deployment-harness \
+  --expected-harness-commit e629b00338f77e27dffd83b47947034865cf67ab \
+  --expected-harness-tree f7cc3d372c7d6a198b5e49d73a78d48f81667561
 python3 tests/ownership-vm-runner-tests.py
 ~~~
 
-The three first commands are read-only planning/static checks. The final
-command is a local fixture suite and does not invoke real systemctl.
+The three first commands are read-only planning/static checks, but they still use the same pinned-source bootstrap because they import the support module. Each therefore requires the reviewed harness commit/tree pins. The final command is a local fixture suite and does not invoke real systemctl.
 
 The live execution interface is shown for documentation only:
 
