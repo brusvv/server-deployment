@@ -159,6 +159,75 @@ class GitBaselineTests(unittest.TestCase):
                     expected_tree="b" * 40,
                 )
 
+
+    def test_06_executed_entrypoint_and_imported_support_must_match_pinned_tree(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "harness"
+            tests = root / "tests"
+            tests.mkdir(parents=True)
+            entrypoint = tests / "ownership-vm-preflight.py"
+            support_file = tests / "ownership_vm_acceptance_support.py"
+            entrypoint.write_text("pinned entrypoint\\n", encoding="utf-8")
+            support_file.write_text("pinned support module\\n", encoding="utf-8")
+            tracked = {
+                "tests/ownership-vm-preflight.py": "pinned entrypoint\\n",
+                "tests/ownership_vm_acceptance_support.py": "pinned support module\\n",
+            }
+            identity = {
+                "root": str(root), "commit": "a" * 40, "tree": "b" * 40,
+                "parents": [], "origin": "https://github.com/brusvv/server-deployment.git",
+                "clean": True,
+            }
+            def fake_git_show(name, args, **_kwargs):
+                self.assertEqual(name, "git")
+                spec = args[-1]
+                _commit, relative = spec.split(":", 1)
+                return fake_result("git", stdout=tracked[relative])
+
+            with mock.patch.object(support, "get_git_identity", return_value=identity), \\
+                 mock.patch.object(support, "__file__", str(support_file)), \\
+                 mock.patch.object(support, "run_fixed", side_effect=fake_git_show):
+                accepted = support.validate_executed_harness_tools(
+                    root,
+                    entrypoint_path=entrypoint,
+                    expected_commit="a" * 40,
+                    expected_tree="b" * 40,
+                )
+            self.assertEqual(accepted["executed_entrypoint"], "tests/ownership-vm-preflight.py")
+            self.assertEqual(accepted["imported_support_module"], "tests/ownership_vm_acceptance_support.py")
+
+            copied_entrypoint = Path(temporary) / "copied-preflight.py"
+            copied_entrypoint.write_text(tracked["tests/ownership-vm-preflight.py"], encoding="utf-8")
+            with mock.patch.object(support, "get_git_identity", return_value=identity), \\
+                 mock.patch.object(support, "__file__", str(support_file)), \\
+                 mock.patch.object(support, "run_fixed", side_effect=fake_git_show):
+                with self.assertRaisesRegex(support.AcceptanceError, "entrypoint is outside"):
+                    support.validate_executed_harness_tools(
+                        root, entrypoint_path=copied_entrypoint,
+                        expected_commit="a" * 40, expected_tree="b" * 40,
+                    )
+
+            copied_support = Path(temporary) / "copied-support.py"
+            copied_support.write_text(tracked["tests/ownership_vm_acceptance_support.py"], encoding="utf-8")
+            with mock.patch.object(support, "get_git_identity", return_value=identity), \\
+                 mock.patch.object(support, "__file__", str(copied_support)), \\
+                 mock.patch.object(support, "run_fixed", side_effect=fake_git_show):
+                with self.assertRaisesRegex(support.AcceptanceError, "support module is outside"):
+                    support.validate_executed_harness_tools(
+                        root, entrypoint_path=entrypoint,
+                        expected_commit="a" * 40, expected_tree="b" * 40,
+                    )
+
+            entrypoint.write_text("modified copied entrypoint\\n", encoding="utf-8")
+            with mock.patch.object(support, "get_git_identity", return_value=identity), \\
+                 mock.patch.object(support, "__file__", str(support_file)), \\
+                 mock.patch.object(support, "run_fixed", side_effect=fake_git_show):
+                with self.assertRaisesRegex(support.AcceptanceError, "bytes differ from the pinned commit"):
+                    support.validate_executed_harness_tools(
+                        root, entrypoint_path=entrypoint,
+                        expected_commit="a" * 40, expected_tree="b" * 40,
+                    )
+
 class HostGateTests(unittest.TestCase):
     def test_05_fake_pid1_is_rejected(self):
         with mock.patch.object(support, "run_fixed", return_value=fake_result("ps", stdout="python\n")):
