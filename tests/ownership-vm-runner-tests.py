@@ -339,14 +339,14 @@ class HarnessBootstrapTests(unittest.TestCase):
         ):
             source = path.read_text(encoding="utf-8")
             definition_start = source.index("def _bootstrap_pinned_support_module(")
-            call_start = source.index("\\n_bootstrap_pinned_support_module(", definition_start)
+            call_start = source.index("\n_bootstrap_pinned_support_module(", definition_start)
             support_import = source.index("from ownership_vm_acceptance_support import")
             direct_compile = source.index("exec(compile(support_source", definition_start)
             self.assertLess(definition_start, call_start)
             self.assertLess(call_start, support_import)
             self.assertLess(direct_compile, call_start)
             self.assertIn("sys.modules[module_name] = module", source[definition_start:call_start])
-            self.assertIn("globals().get(\"__cached__\") is not None", source[definition_start:call_start])
+            self.assertIn('namespace.get("__cached__") is not None', source[definition_start:call_start])
             definitions.append(source[definition_start:call_start])
         self.assertEqual(definitions[0], definitions[1])
 
