@@ -537,6 +537,38 @@ with tempfile.TemporaryDirectory() as temp:
 
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
+    drift = b"operator edit after rollback\n"
+    (
+        output, sidecar_path, journal, _document,
+        before_artifact, before_sidecar, _after_artifact, _after_sidecar,
+    ) = write_transaction_fixture(
+        root,
+        operation_id="d" * 32,
+        phase="ROLLED_BACK",
+        current_artifact=drift,
+        current_sidecar=b"previous sidecar bytes\n",
+    )
+    try:
+        whitelist_dlc.recover_expansion_transaction(output)
+    except whitelist_dlc.WhitelistArtifactRecoveryRequired as exc:
+        assert "rolled-back" in str(exc)
+    else:
+        raise AssertionError("ROLLED_BACK recovery overwrote a post-rollback operator edit")
+    assert output.read_bytes() == drift
+    recovered_doc = json.loads(journal.read_text(encoding="utf-8"))
+    assert recovered_doc["phase"] == "RECOVERY_REQUIRED"
+    assert recovered_doc["recovery_origin_phase"] == "ROLLED_BACK"
+
+    # Restoring the exact rollback generation permits journal cleanup only.
+    output.write_bytes(before_artifact)
+    sidecar_path.write_bytes(before_sidecar)
+    whitelist_dlc.recover_expansion_transaction(output)
+    assert output.read_bytes() == before_artifact
+    assert sidecar_path.read_bytes() == before_sidecar
+    assert not journal.exists()
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
     drift = b"unrelated edit during an incomplete transaction\n"
     (
         output, sidecar_path, journal, _document,
