@@ -249,7 +249,7 @@ def _bootstrap_pinned_support_module(
 
 
 _bootstrap_pinned_support_module(
-    protected_commands={"run", "report"},
+    protected_commands={"list", "validate", "plan", "run", "report"},
     default_harness_repo=Path(__file__).resolve().parents[1],
 )
 
@@ -1956,14 +1956,31 @@ def plan_case(case: str) -> None:
     }, indent=2))
 
 
+def _add_harness_pin_arguments(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        "--harness-repo", type=Path, default=Path(__file__).resolve().parents[1],
+    )
+    command.add_argument(
+        "--expected-harness-commit", required=True,
+        help="reviewed full Git commit SHA for the harness checkout",
+    )
+    command.add_argument(
+        "--expected-harness-tree", required=True,
+        help="reviewed full Git tree SHA for the harness checkout",
+    )
+
+
 def make_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("list", help="list scenarios (read-only)")
+    list_command = sub.add_parser("list", help="list scenarios (read-only)")
+    _add_harness_pin_arguments(list_command)
     validate = sub.add_parser("validate", help="static validation of source contracts (read-only)")
     validate.add_argument("--source-repo", type=Path, default=DEFAULT_SOURCE_REPO)
+    _add_harness_pin_arguments(validate)
     plan = sub.add_parser("plan", help="show planned side effects (read-only)")
     plan.add_argument("--case", choices=tuple(CASES), required=True)
+    _add_harness_pin_arguments(plan)
 
     run = sub.add_parser("run", help="execute one scenario only on a confirmed disposable VM")
     run.add_argument("--case", choices=tuple(CASES), required=True)
