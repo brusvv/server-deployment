@@ -589,26 +589,71 @@ def _remove_profile_transaction(path):
         os.close(directory_fd)
 
 
+@contextmanager
+def _managed_state_lock(cfg):
+    state_dir = paths(cfg)["state"]
+    if state_dir.is_symlink():
+        raise WarpError(tr("Unsafe WARP state directory; refusing managed-state changes"))
+    state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if state_dir.is_symlink() or not state_dir.is_dir():
+        raise WarpError(tr("Unsafe WARP state directory; refusing managed-state changes"))
+    os.chmod(state_dir, 0o700)
+    lock_path = state_dir / "managed-profiles.lock"
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(lock_path, flags, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise WarpError(tr("Unsafe managed-state lock; refusing profile changes"))
+        os.fchmod(fd, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
 def _persist_managed_record(cfg, profile_uuid, present, record):
     managed_path = paths(cfg)["managed"]
-    managed = read_json(managed_path, {})
-    if not isinstance(managed, dict):
-        raise WarpError(tr("Managed WARP profile state is malformed; transaction remains pending"))
-    if present:
-        if not isinstance(record, dict):
-            raise WarpError(tr("Managed WARP transaction record is malformed; transaction remains pending"))
-        managed[profile_uuid] = record
-    else:
-        managed.pop(profile_uuid, None)
-    save_json(managed_path, managed)
+    with _managed_state_lock(cfg):
+        if managed_path.is_symlink():
+            raise WarpError(tr("Unsafe managed WARP state file; transaction remains pending"))
+        managed = read_json(managed_path, {})
+        if not isinstance(managed, dict):
+            raise WarpError(tr("Managed WARP profile state is malformed; transaction remains pending"))
+        if present:
+            if not isinstance(record, dict):
+                raise WarpError(tr("Managed WARP transaction record is malformed; transaction remains pending"))
+            managed[profile_uuid] = record
+        else:
+            managed.pop(profile_uuid, None)
+        if not managed:
+            try:
+                managed_path.unlink()
+            except FileNotFoundError:
+                pass
+            else:
+                directory_fd = os.open(managed_path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+            return
+        save_json(managed_path, managed)
 
 
 def _recover_profile_transaction_locked(panel, profile_uuid, cfg):
     journal_path, _ = _profile_transaction_paths(cfg, profile_uuid)
     if journal_path.is_symlink():
         raise WarpError(tr("Unsafe WARP transaction journal; refusing profile recovery"))
-    if not journal_path.exists():
+    try:
+        journal_info = journal_path.lstat()
+    except FileNotFoundError:
         return None
+    if not stat.S_ISREG(journal_info.st_mode) or journal_info.st_nlink != 1:
+        raise WarpError(tr("Unsafe WARP transaction journal; refusing profile recovery"))
     journal = read_json(journal_path, None)
     required = {
         "schemaVersion", "profileUuid", "operation", "phase",
@@ -672,6 +717,9 @@ def recover_pending_profile_transactions(panel, cfg):
         if not isinstance(journal, dict) or not isinstance(journal.get("profileUuid"), str):
             raise WarpError(tr("WARP transaction journal is malformed; manual review is required"))
         profile_uuid = journal["profileUuid"]
+        expected_path, _ = _profile_transaction_paths(cfg, profile_uuid)
+        if expected_path != journal_path:
+            raise WarpError(tr("WARP transaction journal identity does not match its filename"))
         with profile_transaction_lock(cfg, profile_uuid):
             result = _recover_profile_transaction_locked(panel, profile_uuid, cfg)
         recovered.append((profile_uuid, result))
