@@ -864,7 +864,7 @@ This checkpoint supersedes earlier workstream HEAD and CI tables in this documen
 
 | Workstream | PR / exact code HEAD | Exact-head CI and review evidence | Remaining acceptance |
 |---|---|---|---|
-| Integration / MTProxyL / HAProxy | #18 / b7d3584e67990411b2c114f34aef7af4e2d249f0 | Draft, open and unmerged. Push shell 50692650931 PASS; PR shell 50692656411 PASS; PR Remnawave migration fixtures 50692656415 PASS. Both Fast/static and Integration/filesystem passed on push and PR. | Disposable-VM RU/EN install/update/backup/restore/uninstall; native HAProxy and PROXY sender/receiver; Node heartbeat; actual client traffic; explicit public :443 cutover approval. |
+| Integration / MTProxyL / HAProxy | #18 / `e1cbb9fbfb109845b86a5d29adae6f7cbfb4a0a4` | Draft, open and unmerged. Push shell 50699255284 PASS; PR shell 50699260526 PASS; Remnawave migration fixtures 50699260611 PASS. Fast/static and Integration/filesystem pass on push and PR. Base is `feature/sni-cutover-manager-design`; review the base diff before integration. | Disposable-VM RU/EN install/update/backup/restore/uninstall; effective Nginx include-context; live Panel API and WARP; real HAProxy parse/reload and traffic; Node heartbeat; explicit public :443 cutover approval. |
 | Ownership lifecycle + VM Runner | #35 / d6aaa9e5a54b754d30d537cda5c9c8f33e966c98 | Push shell 50689324449 PASS; PR shell 50689329307 PASS; 11 review threads, 0 unresolved. | VM-01…VM-08 remain NOT_RUN. Runner pin: 4b8a33a2436a1d46d0f5b7beac7958ba3fa333c8 / tree 5f3f461eba96efd541d35b921a10354190103a12. Separate user authorization and verified disposable Ubuntu 24.04 VM are still required. |
 | Client Whitelist | #36 / 708154cdb12e7249480d4ebd2105948ea337dc65 | Push/PR shell 50687699586 / 50687704853 PASS; push/PR candidate tests 50687699572 / 50687704832 PASS; 0 unresolved threads. | Cross-workstream transaction/recovery acceptance with Ownership; no live Panel operation claimed. |
 | Ownership + Client Whitelist candidate | #39 / 36274d560d04f95c98cd6dc6e85aff9207d6f21e | Push/PR shell 50690462348 / 50690575293 PASS; push/PR candidate tests 50690462323 / 50690575315 PASS; 1 thread, 0 unresolved. | Remains an unmerged candidate on its separate candidate base; it does not replace the Integration branch. |
@@ -891,3 +891,40 @@ This checkpoint supersedes earlier workstream HEAD and CI tables in this documen
 5. The VPS test has NOT_RUN. No VPS or VM operation was performed by this checkpoint.
 
 No PR was merged. No production systemd lifecycle, Docker, firewall, Remnawave Config Profile/Host, subscription, or public listener was changed. Keep XRAY_SEND_PROXY=0; keep the current public :443 listener and Remnawave Hosts unchanged. CI PASS is not runtime proof or authorization for production changes.
+
+## Current source and runtime checkpoint — 2026-12-21 (supersedes earlier PR #18 snapshots)
+
+| PR | Branch | Exact HEAD | Status |
+|---|---|---|---|
+| #18 | `feature/mtproxyl-haproxy-nginx-inspector` | `e1cbb9fbfb109845b86a5d29adae6f7cbfb4a0a4` | OPEN / Draft / unmerged |
+| #35 | `feature/ownership-provenance-lifecycle` | `d6aaa9e5a54b754d30d537cda5c9c8f33e966c98` | OPEN / unmerged |
+| #36 | `feature/client-whitelist-transaction-lifecycle` | `708154cdb12e7249480d4ebd2105948ea337dc65` | OPEN / Draft / unmerged |
+| #39 | `integration/workstreams-candidate-wl-reconciled` | `36274d560d04f95c98cd6dc6e85aff9207d6f21e` | OPEN / Draft / unmerged |
+| #32 | `feature/backup-restore-transaction-lifecycle` | `d93e8e2fae4c5bc8136ed8130afa7d5c8d19c4f0` | OPEN / Draft / unmerged |
+| #40 | `feature/source-intelligence-quality-layer` | `3189e9c725e639284c1a50fc22fb17868749ec40` | OPEN / Draft / unmerged |
+| #41 | `fix/p0-uninstall-state-path-boundary` | `3b44648b8abfbe08d9ddc8d23308b4ca7f8c42cc` | OPEN / Draft / unmerged |
+
+PR #18 exact-head CI evidence:
+- Push run `50699255284`: Fast/static PASS; Integration/filesystem PASS.
+- Pull-request run `50699260526`: Fast/static PASS; Integration/filesystem PASS.
+- Remnawave user migration fixtures `50699260611`: PASS.
+- Review threads: 0 unresolved at this checkpoint.
+- PR #18 remains Draft and unmerged. Its current base is `feature/sni-cutover-manager-design`, not `feature/mtproxyl-haproxy-nginx-inspector`. Review the base diff before integration; do not silently change the base.
+
+Source-level disposition:
+- **AUD-01:** the direct adapter helper reports `NOT_CONFIGURED` and exits with status 10; it is not presented as completed network configuration. Standard install profiles do not include this manual adapter stage. Operator configuration and runtime evidence remain pending.
+- **AUD-02:** ordinary validation is explicitly diagnostic. An opt-in strict service gate requires an explicit `SD_REQUIRED_SERVICES` list and fails closed for empty, malformed, missing or inactive systemd/Docker targets. Stub regressions pass; actual service acceptance remains environment-specific and pending.
+- **AUD-12/AUD-13:** WARP profile mutation journals before Panel PATCH, performs bounded read-back/reconciliation, serializes per-profile and shared managed-state writes, and preserves ambiguous transactions without blind compensating PATCH. Mocked regressions pass; disposable live Panel acceptance remains pending.
+- **AUD-15:** clearing redirect domains removes only helper-owned HAProxy redirect/ACME rules. Backend deletion/edit requires the explicit ownership marker and exact managed server shape; legacy/unmarked or foreign backend sections are preserved. IPv6 and enable/disable/re-enable regressions pass; real HAProxy parse/reload/runtime acceptance remains pending.
+- **AUD-16:** a missing MTProto default route produces a controlled failure without traceback/IndexError or candidate publication; regression passes Fast/static CI.
+- **AUD-19:** the pinned eGamesAPI menu rejects Caddy in this managed workflow before initial install and before either destructive reinstall path. Nginx remains the only supported managed backend. Patcher/unit/TTY source fixtures pass; no real eGamesAPI install/reinstall was executed.
+- **Still OPEN/PENDING P1:** AUD-03 (application-level restore proof), AUD-06 (fully reproducible Latest/Pinned/Custom dependency selection), AUD-10 (effective Nginx include/hardening acceptance), AUD-11 (disposable live Panel API token acceptance), AUD-14 (Node rollout proof), AUD-18 (partial eGamesAPI install resume/recovery).
+- **Still open/review P2:** AUD-04, AUD-05, AUD-07, AUD-08, AUD-09 and AUD-17. AUD-07 is a threat-model/review question, not a confirmed vulnerability; AUD-17 still needs failure-injection tests.
+
+Runtime and safety boundary:
+- Ownership VM-01…VM-08 have NOT been run. No disposable VM acceptance, VPS operation, maintenance-window action, live Remnawave Panel mutation, eGamesAPI install/reinstall, Nginx/HAProxy reload, or production uninstall was performed.
+- No public listener `:443`, existing Remnawave Host or Config Profile, firewall/nftables rule, working subscription, or client configuration was changed.
+- `XRAY_SEND_PROXY=0` remains required. Restore Apply remains DISABLED.
+- CI proves source/static/mock/filesystem regressions only. It is not proof of systemd, live Panel, Node rollout, real HAProxy traffic, or production runtime correctness.
+
+Still required before operational acceptance: disposable Ubuntu 24.04 VM, separate before/after observations and rollback evidence; pinned eGamesAPI Nginx install/reinstall; effective Nginx include-context check; live Remnawave Panel token and WARP profile tests; Node rollout/heartbeat and actual client traffic; HAProxy configuration parse/reload and redirect lifecycle. VM-01…VM-08 have not been run.

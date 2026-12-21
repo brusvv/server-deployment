@@ -156,7 +156,7 @@
 | Пока не запущен | UI-001 | — | — | OPEN |
 
 
-## Installer audit findings — AUD-01–AUD-14
+## Installer audit findings — AUD-01–AUD-19
 
 The consolidated source-review record is maintained in [INSTALLER_AUDIT_FINDINGS.md](INSTALLER_AUDIT_FINDINGS.md). It includes evidence boundaries, required follow-up and the proposed Latest/Pinned/Custom dependency version policy.
 
@@ -164,8 +164,8 @@ The following items remain open for implementation or acceptance; they are not c
 
 | ID | Priority | Summary | Status |
 |---|---|---|---|
-| AUD-01 | P1 | Network adapter is a manual hand-off but can appear as a successful mandatory stage | OPEN |
-| AUD-02 | P1 | Final validation may pass with required services inactive/missing | OPEN |
+| AUD-01 | P1 | Network adapter direct stage is a manual hand-off | SOURCE FIXED — reports NOT_CONFIGURED / exit 10; operator and runtime evidence pending |
+| AUD-02 | P1 | Default validation is diagnostic; explicit strict service acceptance is opt-in | SOURCE GATE IMPLEMENTED — stub regressions PASS; runtime acceptance pending |
 | AUD-03 | P1 | Backup is configuration/file-only; restore is not full application recovery | OPEN |
 | AUD-04 | P2 | Cascade A is host preparation, not Entry Node deployment | DOCUMENTATION / SCOPE FOLLOW-UP |
 | AUD-05 | P2 | Optional HAProxy skip must remain distinct from PASS | OPEN |
@@ -175,13 +175,50 @@ The following items remain open for implementation or acceptance; they are not c
 | AUD-09 | P2 | MTProxyL installer is operator-supplied hand-off | OPEN |
 | AUD-10 | P1 | Verify Nginx hardening directive against effective include context | ACCEPTANCE REQUIRED |
 | AUD-11 | P1 | Verify API token creation against a disposable live Remnawave Panel | ACCEPTANCE REQUIRED |
-| AUD-12 | P1 | WARP profile PATCH/read-back failure may leave ambiguous remote state | OPEN |
-| AUD-13 | P1 | WARP local managed state may fail after remote Panel mutation | OPEN |
+| AUD-12 | P1 | WARP Panel mutation needs durable pre-PATCH journal and ambiguous-state reconciliation | SOURCE JOURNAL / RECOVERY IMPLEMENTED — mocked regressions PASS; live Panel pending |
+| AUD-13 | P1 | WARP local managed-state commit can fail after remote Panel mutation | SOURCE JOURNAL / RECOVERY IMPLEMENTED — mocked persistence-failure regression PASS; live Panel pending |
 | AUD-14 | P1 | Panel profile update does not prove Node rollout | ACCEPTANCE REQUIRED |
-| AUD-15 | P1 | Clearing HTTP_REDIRECT_DOMAINS leaves previously generated HAProxy redirect/ACME rules in place | OPEN |
-| AUD-16 | P2 | HAProxy patcher can raise uncaught IndexError if expected default backend is absent | OPEN |
+| AUD-15 | P1 | Clearing HTTP_REDIRECT_DOMAINS previously left stale HAProxy redirect/ACME rules | SOURCE FIXED — ownership-marker cleanup and toggle regressions PASS; HAProxy runtime pending |
+| AUD-16 | P2 | HAProxy patcher previously raised uncaught IndexError when the MTProto default route was absent | SOURCE FIXED — controlled-failure regression PASS |
 
 | AUD-17 | P2 | Cloudflare device registration can be orphaned after a partial failure before local credentials are committed | OPEN — confirmed source sequence; failure-injection tests required |
+| AUD-18 | P1 | Safe resume/recovery after partial eGamesAPI installation is not proven | OPEN — resume/recovery state machine and failure-injection tests required |
+| AUD-19 | P1 | Caddy selected in eGamesAPI conflicts with the Nginx-specific managed post-install path | SOURCE FIXED — Caddy rejected before install/reinstall; real eGamesAPI runtime acceptance pending |
 
 
 These entries are tracked in the consolidated audit document to avoid duplicating implementation detail here. Close an item only after its required regression or acceptance evidence is attached to the exact source SHA.
+
+## Consolidated checkpoint — 2026-12-21 (supersedes earlier Integration #18 snapshots)
+
+| PR | Branch | Exact HEAD | Status |
+|---|---|---|---|
+| #18 | `feature/mtproxyl-haproxy-nginx-inspector` | `e1cbb9fbfb109845b86a5d29adae6f7cbfb4a0a4` | OPEN / Draft / unmerged |
+| #35 | `feature/ownership-provenance-lifecycle` | `d6aaa9e5a54b754d30d537cda5c9c8f33e966c98` | OPEN / unmerged |
+| #36 | `feature/client-whitelist-transaction-lifecycle` | `708154cdb12e7249480d4ebd2105948ea337dc65` | OPEN / Draft / unmerged |
+| #39 | `integration/workstreams-candidate-wl-reconciled` | `36274d560d04f95c98cd6dc6e85aff9207d6f21e` | OPEN / Draft / unmerged |
+| #32 | `feature/backup-restore-transaction-lifecycle` | `d93e8e2fae4c5bc8136ed8130afa7d5c8d19c4f0` | OPEN / Draft / unmerged |
+| #40 | `feature/source-intelligence-quality-layer` | `3189e9c725e639284c1a50fc22fb17868749ec40` | OPEN / Draft / unmerged |
+| #41 | `fix/p0-uninstall-state-path-boundary` | `3b44648b8abfbe08d9ddc8d23308b4ca7f8c42cc` | OPEN / Draft / unmerged |
+
+PR #18 exact-head CI evidence:
+- Push run `50699255284`: Fast/static PASS; Integration/filesystem PASS.
+- Pull-request run `50699260526`: Fast/static PASS; Integration/filesystem PASS.
+- Remnawave user migration fixtures `50699260611`: PASS.
+- Review threads: 0 unresolved at this checkpoint.
+- PR #18 remains Draft and unmerged. Its current base is `feature/sni-cutover-manager-design`, not `feature/mtproxyl-haproxy-nginx-inspector`. Review the base diff before integration; do not silently change the base.
+
+Source-level disposition:
+- **AUD-01:** the direct adapter helper reports `NOT_CONFIGURED` and exits with status 10; it is not presented as completed network configuration. Standard install profiles do not include this manual adapter stage. Operator configuration and runtime evidence remain pending.
+- **AUD-02:** ordinary validation is explicitly diagnostic. An opt-in strict service gate requires an explicit `SD_REQUIRED_SERVICES` list and fails closed for empty, malformed, missing or inactive systemd/Docker targets. Stub regressions pass; actual service acceptance remains environment-specific and pending.
+- **AUD-12/AUD-13:** WARP profile mutation journals before Panel PATCH, performs bounded read-back/reconciliation, serializes per-profile and shared managed-state writes, and preserves ambiguous transactions without blind compensating PATCH. Mocked regressions pass; disposable live Panel acceptance remains pending.
+- **AUD-15:** clearing redirect domains removes only helper-owned HAProxy redirect/ACME rules. Backend deletion/edit requires the explicit ownership marker and exact managed server shape; legacy/unmarked or foreign backend sections are preserved. IPv6 and enable/disable/re-enable regressions pass; real HAProxy parse/reload/runtime acceptance remains pending.
+- **AUD-16:** a missing MTProto default route produces a controlled failure without traceback/IndexError or candidate publication; regression passes Fast/static CI.
+- **AUD-19:** the pinned eGamesAPI menu rejects Caddy in this managed workflow before initial install and before either destructive reinstall path. Nginx remains the only supported managed backend. Patcher/unit/TTY source fixtures pass; no real eGamesAPI install/reinstall was executed.
+- **Still OPEN/PENDING P1:** AUD-03 (application-level restore proof), AUD-06 (fully reproducible Latest/Pinned/Custom dependency selection), AUD-10 (effective Nginx include/hardening acceptance), AUD-11 (disposable live Panel API token acceptance), AUD-14 (Node rollout proof), AUD-18 (partial eGamesAPI install resume/recovery).
+- **Still open/review P2:** AUD-04, AUD-05, AUD-07, AUD-08, AUD-09 and AUD-17. AUD-07 is a threat-model/review question, not a confirmed vulnerability; AUD-17 still needs failure-injection tests.
+
+Runtime and safety boundary:
+- Ownership VM-01…VM-08 have NOT been run. No disposable VM acceptance, VPS operation, maintenance-window action, live Remnawave Panel mutation, eGamesAPI install/reinstall, Nginx/HAProxy reload, or production uninstall was performed.
+- No public listener `:443`, existing Remnawave Host or Config Profile, firewall/nftables rule, working subscription, or client configuration was changed.
+- `XRAY_SEND_PROXY=0` remains required. Restore Apply remains DISABLED.
+- CI proves source/static/mock/filesystem regressions only. It is not proof of systemd, live Panel, Node rollout, real HAProxy traffic, or production runtime correctness.

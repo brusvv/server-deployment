@@ -6,7 +6,7 @@
 
 ## Purpose and scope
 
-This record consolidates the installer audit findings AUD-01–AUD-14 and the requested version-selection policy. It is an active audit record for the target branch, not a claim that the defects have been fixed.
+This record consolidates the installer audit findings AUD-01–AUD-19 and the requested version-selection policy. It is an active audit record for the target branch, not a claim that the defects have been fixed.
 
 The installation paths under review are:
 
@@ -19,8 +19,8 @@ The installation paths under review are:
 
 | ID | Priority | Area | Finding / risk | Required follow-up |
 |---|---|---|---|---|
-| AUD-01 | P1 | Network adapter | The adapter stage is guidance/manual hand-off, not automatic Remnawave inbound/profile configuration, yet it is declared mandatory and can exit successfully. This can be mistaken for completed configuration. | Rename/classify as guided hand-off; require explicit acknowledgement or report NOT_CONFIGURED. Add behavioral test. |
-| AUD-02 | P1 | Final validation | Missing/inactive Xray and HAProxy services are warnings in the current validation path; a successful stage exit does not prove required services are operational. | Separate diagnostic validation from strict acceptance. Define required services per selected profile and fail strict acceptance when unavailable. |
+| AUD-01 | P1 | Network adapter | The adapter helper is a manual hand-off, not automatic Remnawave inbound/profile configuration. The direct stage now reports `NOT_CONFIGURED` and exits 10; standard profiles do not include it as a required stage. | Keep UI/status truthful; operator must perform network configuration separately. Runtime evidence remains pending. |
+| AUD-02 | P1 | Final validation | Default validation is diagnostic. A separate strict mode requires an explicit `SD_REQUIRED_SERVICES` list and fails closed for missing/inactive targets. | Keep required services explicit for each acceptance run. Stub regressions pass; real systemd/Docker service acceptance remains pending. |
 | AUD-03 | P1 | Backup/restore | Project archive is a configuration/file archive, not a full VPS backup. It excludes Docker volumes/database data, Let's Encrypt state and firewall state. Restore extracts files and does not restore application data or prove service recovery; extraction failure may leave a partial restore. | Name and document the scope accurately. Add fault-injection tests and recovery/rollback strategy; never imply DB/volume restoration. |
 | AUD-04 | P2 | Cascade A | Cascade A currently performs host preparation only; it does not install/register an Entry Node or create A→B bridge routing. | Keep menu and documentation explicit that this is preparation, not a completed Entry deployment. |
 | AUD-05 | P2 | HAProxy | Optional prerequisite/check paths can skip without representing the distinction between SKIPPED and PASS clearly enough. | Make result classification explicit in stage summary and tests. |
@@ -30,15 +30,15 @@ The installation paths under review are:
 | AUD-09 | P2 | MTProxyL | The stage is a hand-off to an operator-supplied local installer, not a versioned downloader/installer managed by this repository. | Make provenance/version explicit; consider optional verified download flow with checksum/signature policy. |
 | AUD-10 | P1 / review | Nginx hardening | The helper prepends `server_tokens off;` to the managed config file and relies on in-container `nginx -t`. Validity depends on where this file is included in the effective Nginx context. Rollback is attempted on validation/reload failure. | Inspect the exact generated Nginx include graph for the pinned eGamesAPI version and test against a real container config. |
 | AUD-11 | P1 / acceptance | WARP Panel API token | The manager logs in as an administrator, checks JWT role, creates a full-scope token and stores it mode 0600. Unit tests mock this API sequence; live compatibility of endpoint, request schema, scopes and expiry has not been established. | Validate against disposable Panel versions; minimize scopes if API supports it; verify token lifecycle and revocation. |
-| AUD-12 | P1 | WARP profile transaction | If PATCH succeeds but the subsequent GET/read-back fails due to a transient API error, the current path can exit before attempting rollback. | Treat the update as a transaction with a pre-recorded recovery state; attempt bounded read-back/reconciliation and rollback on ambiguous outcome. |
-| AUD-13 | P1 | WARP local state | Panel mutation occurs before the local managed-profile record is saved. A local write failure can leave a Panel change that the manager cannot recognize as managed on the next run. | Persist a pending operation/journal before PATCH; commit local state only after read-back; add recovery for interrupted operations. |
+| AUD-12 | P1 | WARP profile transaction | A durable per-profile journal is written before PATCH; bounded read-back reconciles exact before/after snapshots. Ambiguous remote state retains the journal and sends no blind compensating PATCH. | Mocked failure/recovery regressions pass. Live Panel API behavior, token/role compatibility and crash recovery remain pending. |
+| AUD-13 | P1 | WARP local state | Local managed state is committed only after read-back; per-profile and shared-state locks serialize writes. Persistence failures retain the journal for recovery. | Mocked local write-failure/recovery regressions pass. Live Panel and host-filesystem crash acceptance remain pending. |
 | AUD-14 | P1 / acceptance | WARP rollout | A successful Config Profile read-back confirms the Panel profile, not successful rollout/application on the attached Node. | Add explicit post-update Node rollout/status verification; otherwise report PANEL_UPDATED / NODE_ROLLOUT_UNVERIFIED, not complete. |
 
 Priority labels indicate audit urgency, not proof of exploitability. “Review” and “acceptance” labels are deliberate where source review alone cannot establish runtime failure.
 
 
-| AUD-15 | P1 | HAProxy redirect disable | When `HTTP_REDIRECT_DOMAINS` becomes empty, `patch_http_frontend()` returns immediately. Previously generated redirect/ACME rules are therefore left in the active candidate instead of being removed. Clearing the setting does not disable redirects that were enabled earlier. | Make empty configuration actively remove only the adapter-managed redirect/ACME rules and remove the now-unused managed ACME backend when safe. Add enable → disable → re-enable idempotence tests. |
-| AUD-16 | P2 | HAProxy parser error handling | When Remnawave SNI domains are non-empty but the expected `default_backend mtproxyl_mtproto` line is absent, `patch()` can index `default[0]` without validating that exactly one match exists. This can raise an uncaught `IndexError` rather than a controlled validation error. | Validate exactly one expected default route before indexing; add malformed-fixture regression. |
+| AUD-15 | P1 | HAProxy redirect disable | Empty `HTTP_REDIRECT_DOMAINS` removes helper-owned redirect/ACME dispatch rules. Backend edits/removal require an explicit ownership marker and exact managed server shape; foreign/unmarked sections are preserved. | Source regressions and exact-head CI pass. Real HAProxy parse/reload and foreign-config runtime acceptance remain pending. |
+| AUD-16 | P2 | HAProxy parser error handling | Missing MTProto default route now returns a controlled failure without traceback/IndexError or candidate publication. | Malformed-config regression is registered in Fast/static CI and passes on the current Integration head. |
 
 ## AUD-06 — dependency version policy
 
@@ -106,7 +106,7 @@ Never store credentials, API tokens, private keys or secret environment values i
 ## Evidence and status
 
 - This document records static source-review findings and planned acceptance work.
-- It does not claim that AUD-01–AUD-14 are fixed.
+- It does not claim that AUD-01–AUD-19 are fixed.
 - It does not claim that a live Panel API, Cloudflare registration, real MTProxyL install, HAProxy reload, Nginx container or VPS installation was exercised during this documentation update.
 - CI PASS must be attached to the exact commit and workflow run; it is not live acceptance.
 
@@ -147,12 +147,9 @@ This is an operational lifecycle defect, not evidence of credential disclosure o
 
 ### Consolidated status
 
-The findings register contains **18 open items: 11 P1 and 7 P2**. Priority is audit/engineering urgency, not a claim that every item is exploitable or has been reproduced at runtime.
+The source-level register now separates six P1 items still open for implementation/acceptance (AUD-03, AUD-06, AUD-10, AUD-11, AUD-14, AUD-18) from six P1 items with source fixes implemented but runtime evidence pending (AUD-01, AUD-02, AUD-12, AUD-13, AUD-15, AUD-19). P2 items still open/review: AUD-04, AUD-05, AUD-07, AUD-08, AUD-09 and AUD-17. AUD-16 has a source fix and regression.
 
-- **P1:** AUD-01, AUD-02, AUD-03, AUD-06, AUD-10, AUD-11, AUD-12, AUD-13, AUD-14, AUD-15, AUD-18.
-- **P2:** AUD-04, AUD-05, AUD-07, AUD-08, AUD-09, AUD-16, AUD-17.
-
-AUD-07 remains a threat-model/review question, not a confirmed vulnerability. AUD-10, AUD-11 and AUD-14 include explicit runtime acceptance gaps. AUD-17 is confirmed from source operation ordering but still needs failure-injection tests. AUD-18 is a confirmed recovery/resume gap in the installer workflow.
+AUD-07 remains a threat-model/review question, not a confirmed vulnerability. AUD-10/11/14 require explicit runtime evidence. AUD-17 still needs failure-injection tests; AUD-18 remains an unresolved recovery/resume gap.
 
 ### AUD-18 — eGamesAPI partial-install recovery is unsafe/incomplete
 
@@ -365,3 +362,27 @@ These observations **refine AUD-18 and do not create a new finding ID**. The con
 
 No separate finding was added for spinner exit-status handling or the Caddy background Compose behavior because this review has not demonstrated an independent false-success outcome. Keep those as targeted acceptance cases.
 
+## Source-level disposition update — 2026-12-21
+
+PR #18 exact-head CI evidence:
+- Push run `50699255284`: Fast/static PASS; Integration/filesystem PASS.
+- Pull-request run `50699260526`: Fast/static PASS; Integration/filesystem PASS.
+- Remnawave user migration fixtures `50699260611`: PASS.
+- Review threads: 0 unresolved at this checkpoint.
+- PR #18 remains Draft and unmerged. Its current base is `feature/sni-cutover-manager-design`, not `feature/mtproxyl-haproxy-nginx-inspector`. Review the base diff before integration; do not silently change the base.
+
+Source-level disposition:
+- **AUD-01:** the direct adapter helper reports `NOT_CONFIGURED` and exits with status 10; it is not presented as completed network configuration. Standard install profiles do not include this manual adapter stage. Operator configuration and runtime evidence remain pending.
+- **AUD-02:** ordinary validation is explicitly diagnostic. An opt-in strict service gate requires an explicit `SD_REQUIRED_SERVICES` list and fails closed for empty, malformed, missing or inactive systemd/Docker targets. Stub regressions pass; actual service acceptance remains environment-specific and pending.
+- **AUD-12/AUD-13:** WARP profile mutation journals before Panel PATCH, performs bounded read-back/reconciliation, serializes per-profile and shared managed-state writes, and preserves ambiguous transactions without blind compensating PATCH. Mocked regressions pass; disposable live Panel acceptance remains pending.
+- **AUD-15:** clearing redirect domains removes only helper-owned HAProxy redirect/ACME rules. Backend deletion/edit requires the explicit ownership marker and exact managed server shape; legacy/unmarked or foreign backend sections are preserved. IPv6 and enable/disable/re-enable regressions pass; real HAProxy parse/reload/runtime acceptance remains pending.
+- **AUD-16:** a missing MTProto default route produces a controlled failure without traceback/IndexError or candidate publication; regression passes Fast/static CI.
+- **AUD-19:** the pinned eGamesAPI menu rejects Caddy in this managed workflow before initial install and before either destructive reinstall path. Nginx remains the only supported managed backend. Patcher/unit/TTY source fixtures pass; no real eGamesAPI install/reinstall was executed.
+- **Still OPEN/PENDING P1:** AUD-03 (application-level restore proof), AUD-06 (fully reproducible Latest/Pinned/Custom dependency selection), AUD-10 (effective Nginx include/hardening acceptance), AUD-11 (disposable live Panel API token acceptance), AUD-14 (Node rollout proof), AUD-18 (partial eGamesAPI install resume/recovery).
+- **Still open/review P2:** AUD-04, AUD-05, AUD-07, AUD-08, AUD-09 and AUD-17. AUD-07 is a threat-model/review question, not a confirmed vulnerability; AUD-17 still needs failure-injection tests.
+
+Runtime and safety boundary:
+- Ownership VM-01…VM-08 have NOT been run. No disposable VM acceptance, VPS operation, maintenance-window action, live Remnawave Panel mutation, eGamesAPI install/reinstall, Nginx/HAProxy reload, or production uninstall was performed.
+- No public listener `:443`, existing Remnawave Host or Config Profile, firewall/nftables rule, working subscription, or client configuration was changed.
+- `XRAY_SEND_PROXY=0` remains required. Restore Apply remains DISABLED.
+- CI proves source/static/mock/filesystem regressions only. It is not proof of systemd, live Panel, Node rollout, real HAProxy traffic, or production runtime correctness.
