@@ -162,12 +162,13 @@ python3 tests/haproxy-xray-inbound.py
 python3 tests/domain-route-inspector.py
 python3 tests/routing-inspector-catalog.py
 python3 tests/source-provider.py
-# Panel recovery tests use isolated local fixtures and real flock only.
-if [[ -n "${OWNERSHIP_TEST_ROOT:-}" && "$(id -u)" -ne 0 ]]; then
-  sudo env "OWNERSHIP_TEST_ROOT=$OWNERSHIP_TEST_ROOT" \
-    "$(command -v python3)" tests/source-update-recovery-lock.py
-else
+# This subprocess suite uses only its own temporary state, but needs root
+# to exercise real flock behavior across distinct file descriptors. Never
+# silently accept a non-root skip in required CI.
+if [[ "$(id -u)" -eq 0 ]]; then
   python3 tests/source-update-recovery-lock.py
+else
+  sudo -n "$(command -v python3)" tests/source-update-recovery-lock.py
 fi
 python3 tests/geoip-provider.py
 python3 tests/source-auto-update-i18n.py
