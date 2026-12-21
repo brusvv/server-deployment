@@ -358,6 +358,26 @@ shift
 [ -n "${TEST_MOUNTPOINT_TARGET:-}" ] && [ "$1" = "$TEST_MOUNTPOINT_TARGET" ]
 """,
     )
+    write_executable(
+        shims / "findmnt",
+        """#!/bin/sh
+if [ "${TEST_FINDMNT_FAIL:-0}" = "1" ]; then
+  exit 1
+fi
+target=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--target" ]; then
+    shift
+    target="${1:-}"
+  fi
+  shift
+done
+printf '/\n'
+if [ -n "${TEST_FINDMNT_NESTED_TARGET:-}" ] && [ "$target" = "${TEST_FINDMNT_ROOT:-}" ]; then
+  printf '%s\n' "$TEST_FINDMNT_NESTED_TARGET"
+fi
+""",
+    )
     return project, shims, rm_log
 
 
@@ -369,6 +389,9 @@ def run_self_case(
     language: str,
     payload: bytes,
     mountpoint_target: str = "",
+    findmnt_root: str = "",
+    nested_mount_target: str = "",
+    findmnt_fail: bool = False,
 ) -> tuple[str, int]:
     env = {
         "SD_ROOT": str(root),
@@ -376,6 +399,9 @@ def run_self_case(
         "PATH": str(shims) + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
         "TEST_RM_LOG": str(rm_log),
         "TEST_MOUNTPOINT_TARGET": mountpoint_target,
+        "TEST_FINDMNT_ROOT": findmnt_root,
+        "TEST_FINDMNT_NESTED_TARGET": nested_mount_target,
+        "TEST_FINDMNT_FAIL": "1" if findmnt_fail else "0",
     }
     return run_pty(SELF_SCRIPT, payload, env)
 
@@ -418,6 +444,32 @@ def test_self_removal() -> None:
             assert "refusing to remove a mount point" in rendered, rendered
             assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
             assert state.exists() and project.exists(), rendered
+
+            # Same-filesystem bind mount nested below the project root must be
+            # rejected; rm --one-file-system alone is not sufficient.
+            rm_log.unlink(missing_ok=True)
+            rendered, code = run_self_case(
+                test_root, shims, rm_log, state, "en", b"DELETE\n",
+                findmnt_root="/opt/server-deployment",
+                nested_mount_target="/opt/server-deployment/mounted-state",
+            )
+            if owns_canonical_path:
+                assert code == 1, (code, rendered)
+                assert "nested mount point detected" in rendered, rendered
+                assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
+                assert state.exists() and project.exists(), rendered
+
+            # Unknown mount inventory is not interpreted as an empty mount tree.
+            rm_log.unlink(missing_ok=True)
+            rendered, code = run_self_case(
+                test_root, shims, rm_log, state, "en", b"DELETE\n",
+                findmnt_fail=True,
+            )
+            if owns_canonical_path:
+                assert code == 1, (code, rendered)
+                assert "unable to enumerate nested mounts" in rendered, rendered
+                assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
+                assert state.exists() and project.exists(), rendered
 
             for language in ("ru", "ru_RU", "en"):
                 for label, payload in (("enter", b"\n"), ("wrong-case", b"delete\n"), ("wrong-word", b"REMOVE\n")):

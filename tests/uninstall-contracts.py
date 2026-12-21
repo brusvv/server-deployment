@@ -31,5 +31,9 @@ assert '[[ "$STATE_DIR" == "/var/lib/server-deployment" ]]' in self_remove
 assert 'refusing automatic removal of non-canonical STATE_DIR' in self_remove
 assert '[[ ! -L "$protected_path" ]]' in self_remove
 assert 'mountpoint -q -- "$protected_path"' in self_remove
+assert 'findmnt --kernel=mountinfo --submounts --noheadings --raw --output TARGET --target "$removal_root"' in self_remove
+assert self_remove.count('verify_removal_paths || exit 1') == 2
+assert 'nested mount point detected below removal root' in self_remove
+assert 'unable to enumerate nested mounts below' in self_remove
 assert 'for protected_path in /var /var/lib /var/lib/server-deployment /var/log /var/log/server-deployment /opt /opt/server-deployment;' in self_remove
 print("Uninstall source contracts passed.")
