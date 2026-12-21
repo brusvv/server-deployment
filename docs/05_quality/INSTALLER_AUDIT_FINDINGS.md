@@ -371,7 +371,7 @@ PR #18 exact-head CI evidence:
 - Pull-request run `50699260526`: Fast/static PASS; Integration/filesystem PASS.
 - Remnawave user migration fixtures `50699260611`: PASS.
 - Review threads: 0 unresolved at this checkpoint.
-- PR #18 remains Draft and unmerged. Its current base is `feature/sni-cutover-manager-design`, not `feature/mtproxyl-haproxy-nginx-inspector`. Review the base diff before integration; do not silently change the base.
+- PR #18 remains Draft and unmerged. Its base `feature/sni-cutover-manager-design` is intentional: the feature is stacked as #16 (`feature/mtproxyl-runtime-inspector`) → #17 (`feature/sni-cutover-manager-design`) → #18 (`feature/mtproxyl-haproxy-nginx-inspector`). Keep this dependency order. Downstream workstream PRs #32, #34, #35, #36, #40 and #41 separately target the #18 branch.
 
 Source-level disposition:
 - **AUD-01:** the direct adapter helper reports `NOT_CONFIGURED` and exits with status 10; it is not presented as completed network configuration. Standard install profiles do not include this manual adapter stage. Operator configuration and runtime evidence remain pending.
@@ -396,7 +396,7 @@ PR #18 exact-head CI evidence:
 - Pull-request run `50701481478`: Fast/static PASS; Integration/filesystem PASS.
 - Remnawave user migration fixtures run `50701481489`: PASS.
 - Review threads: 0 unresolved at this checkpoint.
-- PR #18 remains Draft and unmerged. Its current base is `feature/sni-cutover-manager-design`, not `feature/mtproxyl-haproxy-nginx-inspector`; inspect this base diff before integration. No automatic base change was made.
+- PR #18 remains Draft and unmerged. Its base `feature/sni-cutover-manager-design` is intentional: the feature is stacked as #16 (`feature/mtproxyl-runtime-inspector`) → #17 (`feature/sni-cutover-manager-design`) → #18 (`feature/mtproxyl-haproxy-nginx-inspector`). Keep this dependency order. Downstream workstream PRs #32, #34, #35, #36, #40 and #41 separately target the #18 branch.
 
 **AUD-18 — mitigation implemented; finding remains OPEN for safe recovery.** The new read-only `egamesapi_install_state_check` gate runs before full-profile replay and before the direct eGamesAPI stage. It inspects the three pinned Compose roots (`/opt/remnawave`, `/opt/remnanode`, `/opt/subscription`), all Docker containers including stopped ones (`docker ps -a`), and matching persistent volume names. Any found state, or an unavailable/incomplete Docker inventory, returns `RECOVERY_REQUIRED` (exit 20) before upstream Git retrieval/installer execution. It does not stop containers, remove directories/volumes, change Compose files, or mutate Panel objects.
   
@@ -417,7 +417,7 @@ PR #18 exact-head CI evidence:
 - Pull-request shell run `50702557970`: Fast/static PASS; Integration/filesystem PASS.
 - Remnawave user migration fixtures run `50702558047`: PASS.
 - Review threads: 0 unresolved at this checkpoint.
-- PR #18 remains Draft and unmerged. Base remains `feature/sni-cutover-manager-design`, not the intended integration branch `feature/mtproxyl-haproxy-nginx-inspector`; inspect this base diff before integration. No automatic base change was made.
+- PR #18 remains Draft and unmerged. Its base `feature/sni-cutover-manager-design` is intentional: the feature is stacked as #16 (`feature/mtproxyl-runtime-inspector`) → #17 (`feature/sni-cutover-manager-design`) → #18 (`feature/mtproxyl-haproxy-nginx-inspector`). Keep this dependency order. Downstream workstream PRs #32, #34, #35, #36, #40 and #41 separately target the #18 branch.
 
 **AUD-18 — mitigation implemented; finding remains OPEN for safe recovery.** The read-only `egamesapi_install_state_check` gate runs before full-profile replay and before the direct eGamesAPI stage. It inspects the three pinned Compose roots (`/opt/remnawave`, `/opt/remnanode`, `/opt/subscription`), all Docker containers including stopped ones (`docker ps -a`), and matching persistent volume names. Existing state, a symlinked root, or an unavailable/incomplete Docker container or volume inventory returns `RECOVERY_REQUIRED` (exit 20) before upstream Git retrieval/installer execution. It performs no cleanup, restart, compose, volume deletion, or Panel mutation.
 
@@ -438,7 +438,7 @@ PR #32 exact-head CI evidence:
 - Pull-request shell run `50705853440`: Fast/static PASS; Integration/filesystem PASS.
 - Review threads: 0 unresolved.
 - PR #32 remains Draft and unmerged, based on `feature/mtproxyl-haproxy-nginx-inspector`.
-- PR #18 remains Draft and unmerged; its base remains `feature/sni-cutover-manager-design`, not the intended integration branch. Inspect that base diff before integration; no automatic base change was made.
+- PR #18 remains Draft and unmerged. Its base `feature/sni-cutover-manager-design` is intentional: the feature is stacked as #16 (`feature/mtproxyl-runtime-inspector`) → #17 (`feature/sni-cutover-manager-design`) → #18 (`feature/mtproxyl-haproxy-nginx-inspector`). Keep this dependency order. Downstream workstream PRs #32, #34, #35, #36, #40 and #41 separately target the #18 branch.
 
 **AUD-03 disposition remains OPEN.** PR #32 adds source-level recovery hardening for the Backup operation journal: published staging artifacts are opened via a pinned directory/file descriptor with `O_NOFOLLOW|O_NONBLOCK`; the file must be regular, owned and have an expected link count; a post-publication two-link crash window is accepted only when staging and final archive are the same device/inode. SHA-256 is streamed in 1 MiB chunks with a 1 GiB cap and before/after `fstat` signature comparison. Staging is removed using directory-relative operations only after the open FD and named entry still match the recorded signature. Unsafe, oversized, symlink, FIFO or digest-mismatched staging remains untouched and the operation is recorded as `ambiguous`, not `verified`.
 
@@ -459,7 +459,7 @@ PR #18 exact-head CI evidence:
 - Pull-request shell run `50706653341`: Fast/static PASS; Integration/filesystem PASS.
 - Remnawave user migration fixtures run `50706653365`: PASS.
 - Review threads: 0 unresolved.
-- PR #18 remains Draft and unmerged. Its current base is `feature/sni-cutover-manager-design`, not `feature/mtproxyl-haproxy-nginx-inspector`; inspect this base diff before integration. No automatic base change was made.
+- PR #18 remains Draft and unmerged. Its base `feature/sni-cutover-manager-design` is intentional: the feature is stacked as #16 (`feature/mtproxyl-runtime-inspector`) → #17 (`feature/sni-cutover-manager-design`) → #18 (`feature/mtproxyl-haproxy-nginx-inspector`). Keep this dependency order. Downstream workstream PRs #32, #34, #35, #36, #40 and #41 separately target the #18 branch.
 
 PR #32 exact-head CI evidence:
 - Push shell run `50705848894`: Fast/static PASS; Integration/filesystem PASS.
@@ -472,3 +472,26 @@ PR #32 exact-head CI evidence:
 No image tags, apt package versions, production Compose files or live running containers were changed. Full AUD-06 closure still requires an explicit policy for Latest/Pinned/Custom per component, trusted version resolution, digest pinning, a durable pre-install dependency manifest and verification that the installed container image digests match that manifest.
 
 **AUD-03 remains OPEN.** PR #32 adds a descriptor-bound, bounded staging journal recovery hash: `O_NOFOLLOW|O_NONBLOCK`, regular-file/owner/link checks, 1 MiB streaming SHA-256 chunks, 1 GiB cap, before/after `fstat` comparison, hard-link identity verification after publication, and directory-relative unlink of the verified operation-owned staging name. Symlink/FIFO/oversized/mismatched staging is preserved and recorded `ambiguous`, not `verified`. Tests cover those paths and the legitimate hard-link crash window. This does not restore databases, Docker volumes, Let's Encrypt state, firewall or full VPS/application state. Restore Apply stays DISABLED.
+
+## Stacked branch topology correction — 2026-12-21
+
+| PR | Branch | HEAD | Base / dependency |
+|---|---|---|---|
+| #15 | `feature/installer-menu-routing-protection` | `a8160a6cad32c0be38f8a25b2965937a29a8c05b` | `feature/domain-route-inspector-mvp` |
+| #16 | `feature/mtproxyl-runtime-inspector` | `b014783a6cf30150281cc76b1a72763a675d6d95` | `feature/domain-route-inspector-mvp` |
+| #17 | `feature/sni-cutover-manager-design` | `b61e1bb9a67c2b5613df1110e8aaa9437b0dbc8d` | `feature/mtproxyl-runtime-inspector` |
+| #18 | `feature/mtproxyl-haproxy-nginx-inspector` | `d9cd137351f4fb629947441eaedacd55ac1b2005` | `feature/sni-cutover-manager-design` (intentional stack) |
+| #32 | `feature/backup-restore-transaction-lifecycle` | `f78bc6f49686c584c66ddb65289bc0ecb738ce62` | #18 branch |
+| #34 | `docs/parallel-agent-handoff-2026-12-17` | `5b660eac42ff623437da9f4b08906f872b2a2c74` | #18 branch |
+| #35 | `feature/ownership-provenance-lifecycle` | `d6aaa9e5a54b754d30d537cda5c9c8f33e966c98` | #18 branch |
+| #36 | `feature/client-whitelist-transaction-lifecycle` | `708154cdb12e7249480d4ebd2105948ea337dc65` | #18 branch |
+| #40 | `feature/source-intelligence-quality-layer` | `3189e9c725e639284c1a50fc22fb17868749ec40` | #18 branch |
+| #41 | `fix/p0-uninstall-state-path-boundary` | `3b44648b8abfbe08d9ddc8d23308b4ca7f8c42cc` | #18 branch |
+
+Exact #18 HEAD CI evidence (`d9cd137351f4fb629947441eaedacd55ac1b2005`):
+- Push shell run `50707113069`: Fast/static PASS; Integration/filesystem PASS.
+- Pull-request shell run `50707119030`: Fast/static PASS; Integration/filesystem PASS.
+- Remnawave migration API fixtures `50707119091`: PASS.
+- PR #18 is OPEN / Draft / unmerged; review threads: 0 unresolved.
+
+Git ancestry confirms the feature stack is linear and up to date at each dependency edge: #16 is based on the domain-route-inspector branch; #17 is based on #16's branch; #18 is based on #17's branch and contains its full ancestry. This is intentional stacked-PR structure, not a base mismatch. The separate `integration/workstreams-candidate` line is an alternate candidate branch based on the earlier shared base; preserve it while PRs #38 and #39 remain open.
