@@ -1043,6 +1043,30 @@ def apply_nft_guard_disable(
 
     backup = _backup_disable_state(Path(backup_dir), before)
     temp_dir = Path(state_dir) / "routing" / "staging"
+
+    # The backup write creates a window in which another administrator or
+    # process can replace the same-named table. Re-read immediately before
+    # deletion and require the exact original table content and ownership.
+    # allow_foreign_table=True is inspection-only here: a foreign replacement
+    # must be observed and rejected, never treated as an owned deletion target.
+    if before.table_exists:
+        before_delete = inspect_nft_state(
+            nft_bin=nft_bin,
+            rules_file=rules_path,
+            hook_file=hook_path,
+            runner=runner,
+            allow_foreign_table=True,
+        )
+        if (
+            not before_delete.table_exists
+            or not before_delete.table_owned
+            or before_delete.table_text != before.table_text
+        ):
+            raise NftGuardError(
+                "live nftables table changed after disable backup; refusing to delete the table. "
+                f"Recovery snapshot: {backup}"
+            )
+
     try:
         if before.table_exists:
             _run(runner, [nft_bin, "delete", "table", TABLE_FAMILY, TABLE_NAME])

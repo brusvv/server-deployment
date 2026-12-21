@@ -816,4 +816,49 @@ with tempfile.TemporaryDirectory() as temp:
         nft_bin=DEFAULT_NFT_BIN, rules_file=rules, hook_file=hook, runner=fake,
     )["status"] == "RECOVERY_REQUIRED"
 
+
+
+# A same-named foreign table substituted after the disable backup is created
+# must be detected by the immediate pre-delete read-back; nft delete is never run.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone = root / "ru.zone"
+    write_zone(zone)
+    fake = FakeNft()
+    rules = root / "etc" / "nftables.d" / "ru-guard.nft"
+    hook = root / "etc" / "network" / "if-up.d" / "ru-guard"
+    apply_nft_guard(
+        zone, confirmed=True, nft_bin=DEFAULT_NFT_BIN, rules_file=rules,
+        hook_file=hook, backup_dir=root / "backups", state_dir=root / "state", runner=fake,
+    )
+    foreign = (
+        "table inet rw-guard {\\n"
+        '  comment "external-owner replacement after backup"\\n'
+        "  chain input { type filter hook input priority 0; policy accept; }\\n"
+        "}\\n"
+    )
+    original_backup = nft_guard_cli._backup_disable_state
+
+    def replace_table_after_backup(directory, state):
+        result = original_backup(directory, state)
+        fake.table_text = foreign
+        return result
+
+    try:
+        with patch("routing.nft_guard._backup_disable_state", side_effect=replace_table_after_backup):
+            apply_nft_guard_disable(
+                confirmed=True, nft_bin=DEFAULT_NFT_BIN, rules_file=rules,
+                hook_file=hook, backup_dir=root / "backups",
+                state_dir=root / "state", runner=fake,
+            )
+    except NftGuardError as exc:
+        assert "changed after disable backup" in str(exc)
+    else:
+        raise AssertionError("disable deleted a foreign same-named table substituted after backup")
+    assert fake.table_text == foreign
+    assert not any(
+        command[1:] == ["delete", "table", TABLE_FAMILY, TABLE_NAME]
+        for command in fake.commands
+    )
+
 print("Transactional nftables RU Guard tests passed.")
