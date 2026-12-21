@@ -159,6 +159,6 @@ class SourceSpec:
                 not isinstance(self.revision, str)
                 or not self.revision
                 or len(self.revision) > 256
-                or any(ord(ch) < 32 or ord(ch) == 127 for ch in self.revision)
+                or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in self.revision)
             ):
                 raise SourceContractError("revision must be a printable string up to 256 characters")

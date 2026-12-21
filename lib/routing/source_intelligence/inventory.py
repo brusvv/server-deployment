@@ -116,7 +116,7 @@ def parse_source_content(
         not isinstance(revision, str)
         or not revision
         or len(revision) > 256
-        or any(ord(ch) < 32 or ord(ch) == 127 for ch in revision)
+        or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in revision)
     ):
         raise SourceInventoryError("source_revision must be a printable string up to 256 characters")
 

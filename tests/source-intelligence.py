@@ -40,6 +40,7 @@ def make_spec(
     *,
     source_format: str = "ip",
     policy: str = "deny",
+    revision: str | None = None,
     limits: SourceLimits | None = None,
     quality: QualityRules | None = None,
 ) -> SourceSpec:
@@ -50,6 +51,7 @@ def make_spec(
         format=source_format,
         policy=policy,
         required=False,
+        revision=revision,
         limits=limits or SourceLimits(),
         quality=quality or QualityRules(),
     )
@@ -142,12 +144,24 @@ else:
 # the rejected source line into the report.
 ip_spec = make_spec()
 ip_payload = b"# fixture\n198.51.100.1\n198.51.100.1\nnot-an-ip\n2001:db8::1\n"
-try:
-    parse_source_content(ip_spec, b"198.51.100.1", NOW, source_revision="bad" + chr(127) + "revision")
-except SourceInventoryError:
-    pass
-else:
-    raise AssertionError("DEL control character in source revision was accepted")
+for control_code, label in (
+    (127, "DEL"),
+    (128, "C1 start"),
+    (159, "C1 end"),
+):
+    invalid_revision = "bad" + chr(control_code) + "revision"
+    try:
+        make_spec(revision=invalid_revision)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(f"{label} control character in manifest revision was accepted")
+    try:
+        parse_source_content(ip_spec, b"198.51.100.1", NOW, source_revision=invalid_revision)
+    except SourceInventoryError:
+        pass
+    else:
+        raise AssertionError(f"{label} control character in source revision was accepted")
 
 inventory = parse_source_content(ip_spec, ip_payload, NOW - timedelta(minutes=5))
 assert inventory.records_seen == 4
