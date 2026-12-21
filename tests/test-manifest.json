@@ -1081,7 +1081,7 @@
       "area": "backup",
       "lifecycle": "active",
       "suite": "integration",
-      "evidence_level": "local_filesystem_and_adversarial_fixtures",
+      "evidence_level": "local_fixture",
       "requires": [
         "python3",
         "Linux dir_fd/O_NOFOLLOW"
@@ -1094,7 +1094,7 @@
       "area": "backup",
       "lifecycle": "active",
       "suite": "integration",
-      "evidence_level": "local_filesystem_and_fault_injection",
+      "evidence_level": "local_fixture_and_fault_injection",
       "requires": [
         "python3",
         "Linux dir_fd/O_NOFOLLOW"
@@ -1107,7 +1107,7 @@
       "area": "backup",
       "lifecycle": "active",
       "suite": "integration",
-      "evidence_level": "local_filesystem_and_adversarial_fixtures",
+      "evidence_level": "local_fixture_and_fault_injection",
       "requires": [
         "python3",
         "Linux dir_fd/O_NOFOLLOW"
@@ -1120,7 +1120,7 @@
       "area": "backup",
       "lifecycle": "active",
       "suite": "integration",
-      "evidence_level": "local_filesystem_and_fault_injection",
+      "evidence_level": "local_fixture_and_fault_injection",
       "requires": [
         "python3",
         "Linux dir_fd/O_NOFOLLOW"
@@ -1133,7 +1133,7 @@
       "area": "backup",
       "lifecycle": "active",
       "suite": "integration",
-      "evidence_level": "local_filesystem_and_fault_injection",
+      "evidence_level": "local_fixture_and_fault_injection",
       "requires": [
         "python3",
         "Linux dir_fd/O_NOFOLLOW",
@@ -1147,7 +1147,7 @@
       "area": "backup",
       "lifecycle": "active",
       "suite": "integration",
-      "evidence_level": "local_filesystem_and_adversarial_fixtures",
+      "evidence_level": "local_fixture_and_fault_injection",
       "requires": [
         "python3",
         "Linux dir_fd/O_NOFOLLOW"
@@ -1160,7 +1160,7 @@
       "area": "backup",
       "lifecycle": "active",
       "suite": "integration",
-      "evidence_level": "local_filesystem_subprocess_crash_and_fault_injection",
+      "evidence_level": "local_fixture_and_subprocess",
       "requires": [
         "python3",
         "Linux dir_fd/O_NOFOLLOW",
