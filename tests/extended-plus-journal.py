@@ -94,13 +94,14 @@ with tempfile.TemporaryDirectory() as temp:
     try:
         journal.status(link)
     except journal.JournalError as exc:
-        assert "symlink" in str(exc)
+        assert "symlink" in str(exc) or "cannot safely open" in str(exc)
     else:
         raise AssertionError("journal symlink was followed")
 
 with tempfile.TemporaryDirectory() as temp:
     path = Path(temp) / "journal.json"
     path.write_text(json.dumps({"schema_version": 9, "runs": []}), encoding="utf-8")
+    os.chmod(path, 0o600)
     try:
         journal.status(path)
     except journal.JournalError as exc:
@@ -199,5 +200,109 @@ with tempfile.TemporaryDirectory() as temp:
     assert journal.status(path)["runs"][-1]["status"] == "RECOVERY_REQUIRED"
     failed = journal.update(path, run_id, "resolve-recovery", "Verified no component apply began.")
     assert failed["status"] == "FAILED"
+
+
+
+# Descriptor-relative journal storage rejects non-regular and multiply-linked objects.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "fifo-journal.json"
+    os.mkfifo(path, 0o600)
+    try:
+        journal.status(path)
+    except journal.JournalError as exc:
+        assert "regular file" in str(exc)
+    else:
+        raise AssertionError("FIFO journal was accepted")
+
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "hardlinked-journal.json"
+    path.write_text(json.dumps({"schema_version": 1, "runs": []}), encoding="utf-8")
+    os.chmod(path, 0o600)
+    os.link(path, Path(temp) / "journal-peer")
+    try:
+        journal.status(path)
+    except journal.JournalError as exc:
+        assert "single-link" in str(exc)
+    else:
+        raise AssertionError("hard-linked journal was accepted")
+
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "fifo-lock.json"
+    lock_path = Path(str(path) + ".lock")
+    os.mkfifo(lock_path, 0o600)
+    try:
+        journal.begin(path, "FIFO lock")
+    except journal.JournalError as exc:
+        assert "lock" in str(exc)
+    else:
+        raise AssertionError("FIFO lock was accepted")
+
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "hardlinked-lock.json"
+    lock_path = Path(str(path) + ".lock")
+    lock_path.write_text("", encoding="utf-8")
+    os.chmod(lock_path, 0o600)
+    os.link(lock_path, Path(temp) / "lock-peer")
+    try:
+        journal.begin(path, "hard-linked lock")
+    except journal.JournalError as exc:
+        assert "single-link" in str(exc)
+    else:
+        raise AssertionError("hard-linked lock was accepted")
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    real = root / "real"
+    real.mkdir(mode=0o700)
+    alias = root / "alias"
+    alias.symlink_to(real, target_is_directory=True)
+    try:
+        journal.begin(alias / "journal.json", "symlink parent")
+    except journal.JournalError as exc:
+        assert "safely open" in str(exc) or "symlink" in str(exc)
+    else:
+        raise AssertionError("symlink journal parent was accepted")
+
+# Replacing the journal pathname after the read snapshot fails the content/inode CAS.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal-cas.json"
+    run_id = journal.begin(path, "journal CAS")
+    with journal._locked(path) as directory_fd:
+        snapshot, revision = journal._read_at(directory_fd, path.name)
+        replacement = Path(temp) / "replacement.json"
+        replacement.write_text(json.dumps({"schema_version": 1, "runs": []}), encoding="utf-8")
+        os.chmod(replacement, 0o600)
+        os.replace(replacement, path)
+        try:
+            journal._write_at(directory_fd, path, snapshot, revision)
+        except journal.JournalError as exc:
+            assert "changed during write" in str(exc)
+        else:
+            raise AssertionError("replaced journal pathname passed revision CAS")
+
+# Replacing the parent with a symlink during the unlocked callback window is detected.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    parent = root / "state"
+    parent.mkdir(mode=0o700)
+    path = parent / "journal.json"
+    run_id = journal.begin(path, "parent CAS")
+    moved = root / "state-original"
+    other = root / "other"
+    other.mkdir(mode=0o700)
+
+    def replace_parent(_data):
+        parent.rename(moved)
+        parent.symlink_to(other, target_is_directory=True)
+        return "interrupted"
+
+    try:
+        journal._mutate(path, replace_parent)
+    except journal.JournalError as exc:
+        assert "parent" in str(exc) or "safely open" in str(exc)
+    else:
+        raise AssertionError("substituted journal parent passed descriptor identity check")
+    assert not (other / "journal.json").exists()
+    assert (moved / "journal.json").is_file()
 
 print("Extended+ execution journal tests passed.")
