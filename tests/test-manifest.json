@@ -1074,6 +1074,18 @@
         "git"
       ],
       "notes": "Plan-bound routing.dlc.prepare lifecycle: secure read-only resolution, same-bytes local manifest parsing/fingerprinting while preserving dirty-source observation, independent Generation/DLC apply locks, exact-SHA and fast-forward guards (including shallow snapshot deepening), rollback/cleanup recovery outcomes, orchestration PARTIAL semantics and local Git fault-injection fixtures."
+    },
+    {
+      "id": "dependency-lock-producer",
+      "path": "tests/dependency-lock-producer.py",
+      "area": "dependencies",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_filesystem_and_permissions",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Aggregates already-resolved OCI/Git/archive/APT records into one canonical lock. Tests duplicate/invalid input, path and link boundaries, create-only and SHA-256 CAS, flock serialization, failed-rename cleanup and post-rename directory-fsync uncertainty. Fixture-only; no upstream resolution, Compose rewrite or host mutation."
     }
   ],
   "required_coverage": [

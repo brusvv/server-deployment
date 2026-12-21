@@ -141,6 +141,11 @@ def _open_parent_directory(path: str | os.PathLike[str]) -> tuple[int, str]:
         if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
             _fail("parent directory must not be group/world writable")
         return directory_fd, name
+    except OSError as exc:
+        os.close(directory_fd)
+        raise DependencyLockProducerError(
+            f"parent directory path cannot be opened safely: {type(exc).__name__}"
+        ) from exc
     except Exception:
         os.close(directory_fd)
         raise
@@ -401,9 +406,17 @@ def publish_lock(
 
         temp_named = os.stat(temp_name, dir_fd=directory_fd, follow_symlinks=False)
         temp_after = os.fstat(temp_fd)
+        identity_before = (
+            temp_info.st_dev, temp_info.st_ino, temp_info.st_uid,
+            stat.S_IMODE(temp_info.st_mode), temp_info.st_nlink,
+        )
+        identity_after = (
+            temp_after.st_dev, temp_after.st_ino, temp_after.st_uid,
+            stat.S_IMODE(temp_after.st_mode), temp_after.st_nlink,
+        )
         if (
             (temp_named.st_dev, temp_named.st_ino) != (temp_after.st_dev, temp_after.st_ino)
-            or _stat_signature(temp_info) != _stat_signature(temp_after)
+            or identity_before != identity_after
         ):
             _fail("temporary lock identity changed before publication")
 
