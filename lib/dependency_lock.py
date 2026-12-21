@@ -265,39 +265,140 @@ def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def load_lock_file(path: str | os.PathLike[str]) -> dict[str, Any]:
-    """Read a bounded regular file without following a final-component symlink."""
-    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+def _metadata_signature(info: os.stat_result) -> tuple[int, ...]:
+    return (
+        info.st_dev,
+        info.st_ino,
+        info.st_mode,
+        info.st_nlink,
+        info.st_uid,
+        info.st_gid,
+        info.st_size,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+    )
+
+
+def _open_parent_directory(path: str | os.PathLike[str]) -> tuple[int, str]:
+    """Pin each parent component without following symbolic links."""
+    raw = os.fspath(path)
+    if not isinstance(raw, str) or not raw:
+        _fail("dependency lock path must be a non-empty text path")
+    absolute = os.path.abspath(raw)
+    if absolute == "/":
+        _fail("dependency lock path must include a filename")
+
+    parts = absolute.split("/")
+    name = parts[-1]
+    if not name or name in {".", ".."}:
+        _fail("dependency lock path must include a regular-file name")
+
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
+    directory_fd = -1
     try:
-        fd = os.open(os.fspath(path), flags)
+        directory_fd = os.open("/", flags)
+        for component in parts[1:-1]:
+            next_fd = os.open(component, flags, dir_fd=directory_fd)
+            os.close(directory_fd)
+            directory_fd = next_fd
+
+        info = os.fstat(directory_fd)
+        if not stat.S_ISDIR(info.st_mode):
+            _fail("dependency lock parent must be a directory")
+        if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            _fail("dependency lock parent must not be group/world writable")
+        return directory_fd, name
+    except DependencyLockError:
+        if directory_fd >= 0:
+            os.close(directory_fd)
+        raise
     except OSError as exc:
-        raise DependencyLockError(f"cannot safely open dependency lock: {exc}") from exc
+        if directory_fd >= 0:
+            os.close(directory_fd)
+        raise DependencyLockError(
+            f"dependency lock parent path cannot be opened without symlinks: {type(exc).__name__}"
+        ) from exc
+
+
+def _read_lock_bytes(path: str | os.PathLike[str]) -> bytes:
+    directory_fd, name = _open_parent_directory(path)
+    file_fd = -1
     try:
-        metadata = os.fstat(fd)
-        if not stat.S_ISREG(metadata.st_mode):
+        flags = (
+            os.O_RDONLY
+            | getattr(os, "O_CLOEXEC", 0)
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0)
+        )
+        file_fd = os.open(name, flags, dir_fd=directory_fd)
+        before = os.fstat(file_fd)
+        if not stat.S_ISREG(before.st_mode):
             _fail("dependency lock must be a regular file")
-        if metadata.st_size > MAX_LOCK_BYTES:
+        if before.st_nlink != 1:
+            _fail("dependency lock must have exactly one hard link")
+        if before.st_uid != os.geteuid():
+            _fail("dependency lock must be owned by the effective user")
+        if before.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            _fail("dependency lock must not be group/world writable")
+        if before.st_size < 0 or before.st_size > MAX_LOCK_BYTES:
             _fail(f"dependency lock exceeds {MAX_LOCK_BYTES} bytes")
+
         chunks: list[bytes] = []
         total = 0
         while True:
-            chunk = os.read(fd, min(65536, MAX_LOCK_BYTES + 1 - total))
+            chunk = os.read(file_fd, min(65536, MAX_LOCK_BYTES - total + 1))
             if not chunk:
                 break
-            chunks.append(chunk)
             total += len(chunk)
             if total > MAX_LOCK_BYTES:
                 _fail(f"dependency lock exceeds {MAX_LOCK_BYTES} bytes")
-        raw = b"".join(chunks)
-    finally:
-        os.close(fd)
+            chunks.append(chunk)
 
+        after = os.fstat(file_fd)
+        named = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+        if _metadata_signature(before) != _metadata_signature(after):
+            _fail("dependency lock changed while being read")
+        if (
+            not stat.S_ISREG(named.st_mode)
+            or named.st_nlink != 1
+            or (named.st_dev, named.st_ino) != (after.st_dev, after.st_ino)
+        ):
+            _fail("dependency lock directory entry changed while being read")
+        return b"".join(chunks)
+    except DependencyLockError:
+        raise
+    except OSError as exc:
+        raise DependencyLockError(
+            f"cannot safely read dependency lock: {type(exc).__name__}"
+        ) from exc
+    finally:
+        if file_fd >= 0:
+            os.close(file_fd)
+        os.close(directory_fd)
+
+
+def load_lock_file_with_bytes(
+    path: str | os.PathLike[str],
+) -> tuple[dict[str, Any], bytes]:
+    """Read, validate and return both the stable document and exact source bytes."""
+    raw = _read_lock_bytes(path)
     try:
         text = raw.decode("utf-8", errors="strict")
         document = json.loads(text, object_pairs_hook=_reject_duplicate_keys)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise DependencyLockError(f"dependency lock is not valid UTF-8 JSON: {exc}") from exc
-    return validate_lock(document)
+    return validate_lock(document), raw
+
+
+def load_lock_file(path: str | os.PathLike[str]) -> dict[str, Any]:
+    """Read a bounded private regular file without following path symlinks."""
+    document, _raw = load_lock_file_with_bytes(path)
+    return document
 
 
 def canonical_bytes(document: dict[str, Any]) -> bytes:

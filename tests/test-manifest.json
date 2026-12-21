@@ -1086,6 +1086,18 @@
         "python3"
       ],
       "notes": "Aggregates already-resolved OCI/Git/archive/APT records into one canonical lock. Tests duplicate/invalid input, path and link boundaries, create-only and SHA-256 CAS, flock serialization, failed-rename cleanup and post-rename directory-fsync uncertainty. Fixture-only; no upstream resolution, Compose rewrite or host mutation."
+    },
+    {
+      "id": "dependency-lock-compose-gate",
+      "path": "tests/dependency-lock-gate.py",
+      "area": "dependencies",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Read-only pre-install check of rendered Compose JSON against canonical digest-bound OCI lock entries and explicit host platform. Rejects mutable/unlisted images, build contexts, duplicate JSON keys and platform mismatch. Fixture-only; does not resolve/pin, rewrite Compose or pull/start containers."
     }
   ],
   "required_coverage": [

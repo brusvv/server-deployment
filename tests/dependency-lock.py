@@ -9,6 +9,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
@@ -242,6 +243,58 @@ class DependencyLockContractTests(unittest.TestCase):
             path.write_bytes(b" " * (MAX_LOCK_BYTES + 1))
             with self.assertRaisesRegex(DependencyLockError, "exceeds"):
                 load_lock_file(path)
+
+
+    def test_parent_symlink_hardlink_and_writable_lock_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            target = root / "lock.json"
+            target.write_bytes(canonical_bytes(valid_lock()))
+            os.chmod(target, 0o600)
+
+            alias = root / "alias"
+            alias.symlink_to(root, target_is_directory=True)
+            with self.assertRaisesRegex(DependencyLockError, "without symlinks"):
+                load_lock_file(alias / "lock.json")
+
+            linked = root / "linked.json"
+            os.link(target, linked)
+            with self.assertRaisesRegex(DependencyLockError, "exactly one hard link"):
+                load_lock_file(linked)
+
+            linked.unlink()
+            os.chmod(target, 0o660)
+            with self.assertRaisesRegex(DependencyLockError, "group/world writable"):
+                load_lock_file(target)
+
+    def test_directory_entry_replacement_during_read_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            path = root / "lock.json"
+            replacement = root / "replacement.json"
+            payload = canonical_bytes(valid_lock())
+            path.write_bytes(payload)
+            replacement.write_bytes(payload)
+            os.chmod(path, 0o600)
+            os.chmod(replacement, 0o600)
+
+            real_read = os.read
+            swapped = False
+
+            def replace_name_after_read(fd: int, size: int) -> bytes:
+                nonlocal swapped
+                data = real_read(fd, size)
+                if data and not swapped:
+                    os.replace(replacement, path)
+                    swapped = True
+                return data
+
+            with mock.patch.object(os, "read", side_effect=replace_name_after_read):
+                with self.assertRaisesRegex(DependencyLockError, "directory entry changed"):
+                    load_lock_file(path)
+            self.assertTrue(swapped)
+            self.assertEqual(load_lock_file(path), valid_lock())
+
 
 
 if __name__ == "__main__":
