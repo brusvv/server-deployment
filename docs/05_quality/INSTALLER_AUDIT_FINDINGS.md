@@ -365,3 +365,22 @@ These observations **refine AUD-18 and do not create a new finding ID**. The con
 
 No separate finding was added for spinner exit-status handling or the Caddy background Compose behavior because this review has not demonstrated an independent false-success outcome. Keep those as targeted acceptance cases.
 
+### Backup/Restore source hardening follow-up — 2026-12-21
+
+**Branch / PR:** `feature/backup-restore-transaction-lifecycle` / #32  
+**Exact implementation HEAD before this documentation commit:** `f78bc6f49686c584c66ddb65289bc0ecb738ce62`
+
+The backup operation journal's published-staging reconciliation previously read the entire staging archive with `Path.read_bytes()`, then unlinked by pathname after a separate path check. The recovery path now:
+
+- opens the backup directory through a no-follow directory descriptor and requires effective-user ownership with private `0700` access;
+- opens the staging entry relative to that directory FD with `O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC`;
+- accepts only regular owned files with one link, except the expected hard-link publication window where the second link is proven to be the verified final archive inode;
+- checks the regular archive size against 1 GiB before hashing and calculates SHA-256 in 1 MiB chunks through the pinned FD;
+- compares device, inode, mode, owner/group, link count, size and timestamps before/after streaming and before unlink;
+- writes a terminal `verified` event only after the staging artifact has been reconciled; symlink, FIFO, oversized, mismatched or otherwise ambiguous staging is preserved and recorded as `ambiguous`.
+
+The journal regression suite covers interrupted staging cleanup, valid hard-link publication recovery, sparse oversized staging, symlink/FIFO replacements, digest mismatch, and a group/world-accessible backup directory. It verifies the unsafe artifact remains untouched until the directory is restored to `0700`.
+
+**Exact-head CI:** push run `50707412971` and pull-request run `50707418230` both PASS for Fast/static and Integration/filesystem.
+
+**Scope not changed:** Backup is still an application/configuration file archive; Docker volumes, database data, Let's Encrypt state and firewall state are not included. Restore Apply remains disabled. There is still no transactional extraction/rollback, DB/volume restore, application quiescence or post-restore health gate. **AUD-03 remains P1 / OPEN.** No VPS or live filesystem restore was performed.

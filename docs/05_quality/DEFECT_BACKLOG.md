@@ -166,7 +166,7 @@ The following items remain open for implementation or acceptance; they are not c
 |---|---|---|---|
 | AUD-01 | P1 | Network adapter is a manual hand-off but can appear as a successful mandatory stage | OPEN |
 | AUD-02 | P1 | Final validation may pass with required services inactive/missing | OPEN |
-| AUD-03 | P1 | Backup is configuration/file-only; restore is not full application recovery | OPEN |
+| AUD-03 | P1 | Backup is configuration/file-only; restore is not full application recovery | SOURCE HARDENING IMPLEMENTED — bounded descriptor-bound staging reconciliation and private backup directory guard; application-level recovery remains OPEN |
 | AUD-04 | P2 | Cascade A is host preparation, not Entry Node deployment | DOCUMENTATION / SCOPE FOLLOW-UP |
 | AUD-05 | P2 | Optional HAProxy skip must remain distinct from PASS | OPEN |
 | AUD-06 | P1 | Dependency selection and reproducibility: Latest/Pinned/Custom | DESIGN RECORDED; IMPLEMENTATION OPEN |
