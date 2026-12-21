@@ -1074,6 +1074,21 @@
         "git"
       ],
       "notes": "Plan-bound routing.dlc.prepare lifecycle: secure read-only resolution, same-bytes local manifest parsing/fingerprinting while preserving dirty-source observation, independent Generation/DLC apply locks, exact-SHA and fast-forward guards (including shallow snapshot deepening), rollback/cleanup recovery outcomes, orchestration PARTIAL semantics and local Git fault-injection fixtures."
+    },
+    {
+      "id": "source-update-recovery-lock",
+      "path": "tests/source-update-recovery-lock.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3",
+        "git",
+        "PyYAML",
+        "root_for_flock_acceptance"
+      ],
+      "notes": "Bounded subprocess fixture exercises sealed source-bundle recovery, rejects active payload and immutable lifecycle-baseline drift, recovers a crash after a durable post-sync ACTIVE checkpoint without repeating Panel mutation after read-only template verification, preserves PANEL_RECOVERY_REQUIRED when live template read-back conflicts, and proves approve/rollback recovery paths can reacquire the shared resource flock set without nested-flock deadlock. Panel and systemd collaborators are fixtures; no live Panel, systemd or network calls."
     }
   ],
   "required_coverage": [
@@ -1202,21 +1217,6 @@
       "priority": "P1",
       "evidence_level": "local_fixture_and_fault_injection",
       "description": "Mocked nft table/file transaction, validation, backup, read-back and rollback; live nft -c / nft -f acceptance on target distro, persistence after reboot and real routed/local packet tests remain required."
-    },
-    {
-      "id": "source-update-recovery-lock",
-      "path": "tests/source-update-recovery-lock.py",
-      "area": "routing",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "local_fixture_and_subprocess",
-      "requires": [
-        "python3",
-        "git",
-        "PyYAML",
-        "root_for_flock_acceptance"
-      ],
-      "notes": "Bounded subprocess fixture exercises sealed source-bundle recovery, rejects active payload and immutable lifecycle-baseline drift, recovers a crash after a durable post-sync ACTIVE checkpoint without repeating Panel mutation after read-only template verification, preserves PANEL_RECOVERY_REQUIRED when live template read-back conflicts, and proves approve/rollback recovery paths can reacquire the shared resource flock set without nested-flock deadlock. Panel and systemd collaborators are fixtures; no live Panel, systemd or network calls."
     },
     {
       "id": "acceptance-dependency-lock-preinstall",
