@@ -308,10 +308,21 @@ and [GitHub self-hosted runner requirements]
 Do not invoke either Python entrypoint directly. Python executes module-level code before an entrypoint can validate itself. Install the separately reviewed launcher from the clean pinned harness checkout with root ownership and mode 0755, then use the isolated interpreter shown below:
 
 ~~~bash
+set -euo pipefail
 cd /opt/server-deployment-harness
-git status --porcelain
-test "$(git rev-parse HEAD)" = 4b8a33a2436a1d46d0f5b7beac7958ba3fa333c8
-test "$(git rev-parse HEAD^{tree})" = 5f3f461eba96efd541d35b921a10354190103a12
+HARNESS_COMMIT=4b8a33a2436a1d46d0f5b7beac7958ba3fa333c8
+HARNESS_TREE=5f3f461eba96efd541d35b921a10354190103a12
+test "$(git rev-parse --show-toplevel)" = /opt/server-deployment-harness
+test -z "$(git status --porcelain --untracked-files=all)" || {
+  echo 'ERROR: harness checkout is dirty; refusing to install the trusted launcher.' >&2
+  exit 1
+}
+test "$(git rev-parse HEAD)" = "$HARNESS_COMMIT"
+test "$(git rev-parse HEAD^{tree})" = "$HARNESS_TREE"
+git show "$HARNESS_COMMIT:tests/ownership-vm-launcher.py" | cmp -s - tests/ownership-vm-launcher.py || {
+  echo 'ERROR: launcher bytes differ from the pinned Git object; refusing installation.' >&2
+  exit 1
+}
 sudo install -D -o root -g root -m 0755 tests/ownership-vm-launcher.py /usr/local/libexec/server-deployment/ownership-vm-launcher.py
 sudo stat -c '%U:%G %a %n' /usr/local/libexec/server-deployment/ownership-vm-launcher.py
 ~~~
