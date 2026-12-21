@@ -63,6 +63,13 @@ python3 -m py_compile \
   lib/routing/protection_manager.py \
   lib/routing/domain_sources.py \
   lib/routing/source_auto_update.py \
+  lib/routing/source_intelligence/__init__.py \
+  lib/routing/source_intelligence/contracts.py \
+  lib/routing/source_intelligence/manifest.py \
+  lib/routing/source_intelligence/inventory.py \
+  lib/routing/source_intelligence/quality.py \
+  lib/routing/source_intelligence/snapshot.py \
+  tests/source-intelligence.py \
   scripts/update-dlc-pin.py \
   scripts/mtproxyl_release_discovery.py \
   scripts/mtproxyl_compatibility.py \
@@ -157,6 +164,7 @@ python3 tests/haproxy-xray-inbound.py
 python3 tests/domain-route-inspector.py
 python3 tests/routing-inspector-catalog.py
 python3 tests/source-provider.py
+python3 tests/source-intelligence.py
 python3 tests/geoip-provider.py
 python3 tests/source-auto-update-i18n.py
 python3 tests/routing-core.py
