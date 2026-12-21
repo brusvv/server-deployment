@@ -396,10 +396,9 @@ def run_self_case(
     nested_mount_target: str = "",
     findmnt_fail: bool = False,
     findmnt_empty: bool = False,
-    sd_root_override: str | None = None,
 ) -> tuple[str, int]:
     env = {
-        "SD_ROOT": str(root) if sd_root_override is None else sd_root_override,
+        "SD_ROOT": str(root),
         "SD_LANGUAGE": language,
         "PATH": str(shims) + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
         "TEST_RM_LOG": str(rm_log),
@@ -419,7 +418,7 @@ def test_untrusted_sd_root_is_rejected_before_source() -> None:
         (evil_root / "lib").mkdir(parents=True)
         marker = base / "sourced-marker"
         (evil_root / "lib" / "common.sh").write_text(
-            'printf "sourced\\n" >> "$TEST_EVIL_COMMON_SOURCE_MARKER"\\n',
+            'printf "sourced\\n" >> "$TEST_EVIL_COMMON_SOURCE_MARKER"\n',
             encoding="utf-8",
         )
         shims = base / "shims"
