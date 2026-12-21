@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import subprocess
+import stat
 import sys
 import tarfile
 import tempfile
