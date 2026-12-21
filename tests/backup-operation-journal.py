@@ -385,7 +385,7 @@ def main() -> None:
         append(state, op3, "started", archive3)
         append(state, op3, "published", archive3)
         result = reconcile(state, backup, source, ok=False)
-        assert "ambiguous=1" in result.stdout, result.stdout
+        assert [e for e in read_events(state) if e["operation_id"] == op3][-1]["event"] == "ambiguous"
         assert archive3.read_bytes() == b"do not delete", "ambiguous published archive was deleted"
 
         # Per-resource journal records bind the before object, its parent,
