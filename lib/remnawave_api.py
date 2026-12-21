@@ -1162,6 +1162,13 @@ def get_config_profile(
         raise RemnawaveAPIError(
             "Panel API response is incompatible; expected profile name and config object"
         )
+    # ConfigProfileDto exposes two different arrays: top-level `inbounds`
+    # contains normalized inbound metadata, while `config.inbounds` contains
+    # the raw Xray config consumed by the readiness inspector.
+    if not isinstance(result.get("inbounds"), list):
+        raise RemnawaveAPIError(
+            "Panel API response is incompatible; expected top-level inbounds metadata list"
+        )
     if not isinstance(config.get("inbounds"), list):
         raise RemnawaveAPIError(
             "Panel API response is incompatible; expected config.inbounds list"
