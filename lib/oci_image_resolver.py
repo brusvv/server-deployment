@@ -93,6 +93,26 @@ def _fail(message: str) -> None:
     raise OCIResolutionError(message)
 
 
+DOCKER_CDN_HOSTS = {"cdn.docker.io", "production.cloudflare.docker.com"}
+
+
+def _call_fetcher(
+    fetcher: Fetcher,
+    url: str,
+    headers: Mapping[str, str],
+    context: str,
+) -> tuple[int, Mapping[str, str], bytes]:
+    try:
+        result = fetcher(url, headers)
+    except OCIResolutionError:
+        raise
+    except Exception as exc:  # injected fetchers and test doubles must fail closed
+        raise OCIResolutionError(f"{context}: request failed: {type(exc).__name__}") from exc
+    if not isinstance(result, tuple) or len(result) != 3:
+        _fail(f"{context}: fetcher returned an invalid response")
+    return result
+
+
 def _request(
     fetcher: Fetcher,
     url: str,
@@ -100,13 +120,39 @@ def _request(
     *,
     context: str,
     max_bytes: int = MAX_HTTP_BODY,
+    allow_docker_cdn_redirect: bool = False,
 ) -> tuple[Mapping[str, str], bytes]:
-    try:
-        status, response_headers, body = fetcher(url, headers)
-    except OCIResolutionError:
-        raise
-    except Exception as exc:  # injected fetchers and test doubles must fail closed
-        raise OCIResolutionError(f"{context}: request failed: {type(exc).__name__}") from exc
+    status, response_headers, body = _call_fetcher(fetcher, url, headers, context)
+    if type(status) is int and status in {301, 302, 303, 307, 308}:
+        if not allow_docker_cdn_redirect or status not in {302, 307, 308}:
+            _fail(f"{context}: HTTPS endpoint {urllib.parse.urlsplit(url).netloc} returned status {status}")
+        location = _header(response_headers, "Location") if isinstance(response_headers, Mapping) else None
+        if not isinstance(location, str) or not location or len(location) > 4096:
+            _fail(f"{context}: blob redirect has no valid Location")
+        try:
+            target = urllib.parse.urlsplit(location)
+            target_port = target.port
+        except ValueError:
+            _fail(f"{context}: blob redirect Location is malformed")
+        if (
+            target.scheme != "https"
+            or target.hostname not in DOCKER_CDN_HOSTS
+            or target.username is not None
+            or target.password is not None
+            or target.fragment
+            or target_port not in {None, 443}
+            or not target.path.startswith("/")
+        ):
+            _fail(f"{context}: blob redirect target is outside the approved Docker Hub CDN allowlist")
+        # Never forward the registry bearer token or any caller-supplied headers
+        # to the CDN. The content is trusted only after its descriptor digest is
+        # recomputed below.
+        status, response_headers, body = _call_fetcher(
+            fetcher,
+            location,
+            {"Accept": "application/octet-stream"},
+            context=f"{context} CDN redirect",
+        )
 
     if type(status) is not int or status != 200:
         host = urllib.parse.urlsplit(url).netloc
@@ -174,7 +220,7 @@ def _parse_reference(reference: str) -> tuple[str, str]:
     parts = reference.split("/")
     if parts[0] == "docker.io":
         parts = parts[1:]
-    elif "." in parts[0] or parts[0] == "localhost":
+    elif len(parts) > 1 and ("." in parts[0] or ":" in parts[0] or parts[0] == "localhost"):
         _fail("only Docker Hub references are supported by this resolver")
 
     if not parts or not parts[-1]:
@@ -243,6 +289,7 @@ def _validate_config(
         {"Authorization": f"Bearer {token}", "Accept": "application/octet-stream"},
         context=f"{context} config blob",
         max_bytes=MAX_CONFIG_BODY,
+        allow_docker_cdn_redirect=True,
     )
     if len(body) != size:
         _fail(f"{context}: image config size differs from its descriptor")
