@@ -182,7 +182,7 @@ The following items remain open for implementation or acceptance; they are not c
 | AUD-16 | P2 | HAProxy patcher previously raised uncaught IndexError when the MTProto default route was absent | SOURCE FIXED — controlled-failure regression PASS |
 
 | AUD-17 | P2 | Cloudflare device registration can be orphaned after a partial failure before local credentials are committed | OPEN — confirmed source sequence; failure-injection tests required |
-| AUD-18 | P1 | Safe resume/recovery after partial eGamesAPI installation is not proven | OPEN — resume/recovery state machine and failure-injection tests required |
+| AUD-18 | P1 | Safe resume/recovery after partial eGamesAPI installation is not proven | SOURCE MITIGATION IMPLEMENTED — unsafe re-entry blocks with RECOVERY_REQUIRED/exit 20; automatic resume and VM interruption matrix remain OPEN |
 | AUD-19 | P1 | Caddy selected in eGamesAPI conflicts with the Nginx-specific managed post-install path | SOURCE FIXED — Caddy rejected before install/reinstall; real eGamesAPI runtime acceptance pending |
 
 
@@ -192,7 +192,7 @@ These entries are tracked in the consolidated audit document to avoid duplicatin
 
 | PR | Branch | Exact HEAD | Status |
 |---|---|---|---|
-| #18 | `feature/mtproxyl-haproxy-nginx-inspector` | `e1cbb9fbfb109845b86a5d29adae6f7cbfb4a0a4` | OPEN / Draft / unmerged |
+| #18 | `feature/mtproxyl-haproxy-nginx-inspector` | `8ecb9f35fc74547826b6741372d6f82e48b83868` | OPEN / Draft / unmerged |
 | #35 | `feature/ownership-provenance-lifecycle` | `d6aaa9e5a54b754d30d537cda5c9c8f33e966c98` | OPEN / unmerged |
 | #36 | `feature/client-whitelist-transaction-lifecycle` | `708154cdb12e7249480d4ebd2105948ea337dc65` | OPEN / Draft / unmerged |
 | #39 | `integration/workstreams-candidate-wl-reconciled` | `36274d560d04f95c98cd6dc6e85aff9207d6f21e` | OPEN / Draft / unmerged |
@@ -201,9 +201,9 @@ These entries are tracked in the consolidated audit document to avoid duplicatin
 | #41 | `fix/p0-uninstall-state-path-boundary` | `3b44648b8abfbe08d9ddc8d23308b4ca7f8c42cc` | OPEN / Draft / unmerged |
 
 PR #18 exact-head CI evidence:
-- Push run `50699255284`: Fast/static PASS; Integration/filesystem PASS.
-- Pull-request run `50699260526`: Fast/static PASS; Integration/filesystem PASS.
-- Remnawave user migration fixtures `50699260611`: PASS.
+- Push run `50701475747`: Fast/static PASS; Integration/filesystem PASS.
+- Pull-request run `50701481478`: Fast/static PASS; Integration/filesystem PASS.
+- Remnawave user migration fixtures `50701481489`: PASS.
 - Review threads: 0 unresolved at this checkpoint.
 - PR #18 remains Draft and unmerged. Its current base is `feature/sni-cutover-manager-design`, not `feature/mtproxyl-haproxy-nginx-inspector`. Review the base diff before integration; do not silently change the base.
 
@@ -214,7 +214,7 @@ Source-level disposition:
 - **AUD-15:** clearing redirect domains removes only helper-owned HAProxy redirect/ACME rules. Backend deletion/edit requires the explicit ownership marker and exact managed server shape; legacy/unmarked or foreign backend sections are preserved. IPv6 and enable/disable/re-enable regressions pass; real HAProxy parse/reload/runtime acceptance remains pending.
 - **AUD-16:** a missing MTProto default route produces a controlled failure without traceback/IndexError or candidate publication; regression passes Fast/static CI.
 - **AUD-19:** the pinned eGamesAPI menu rejects Caddy in this managed workflow before initial install and before either destructive reinstall path. Nginx remains the only supported managed backend. Patcher/unit/TTY source fixtures pass; no real eGamesAPI install/reinstall was executed.
-- **Still OPEN/PENDING P1:** AUD-03 (application-level restore proof), AUD-06 (fully reproducible Latest/Pinned/Custom dependency selection), AUD-10 (effective Nginx include/hardening acceptance), AUD-11 (disposable live Panel API token acceptance), AUD-14 (Node rollout proof), AUD-18 (partial eGamesAPI install resume/recovery).
+- **Still OPEN/PENDING P1:** AUD-03 (application-level restore proof), AUD-06 (fully reproducible Latest/Pinned/Custom dependency selection), AUD-10 (effective Nginx include/hardening acceptance), AUD-11 (disposable live Panel API token acceptance), AUD-14 (Node rollout proof), AUD-18 (automatic resume and full partial-install recovery matrix; unsafe retry is source-mitigated).
 - **Still open/review P2:** AUD-04, AUD-05, AUD-07, AUD-08, AUD-09 and AUD-17. AUD-07 is a threat-model/review question, not a confirmed vulnerability; AUD-17 still needs failure-injection tests.
 
 Runtime and safety boundary:
@@ -222,3 +222,47 @@ Runtime and safety boundary:
 - No public listener `:443`, existing Remnawave Host or Config Profile, firewall/nftables rule, working subscription, or client configuration was changed.
 - `XRAY_SEND_PROXY=0` remains required. Restore Apply remains DISABLED.
 - CI proves source/static/mock/filesystem regressions only. It is not proof of systemd, live Panel, Node rollout, real HAProxy traffic, or production runtime correctness.
+
+## Consolidated follow-up checkpoint — 2026-12-21 (AUD-18 re-entry mitigation)
+
+## Consolidated follow-up checkpoint — 2026-12-21 (AUD-18 re-entry mitigation; exact #18 HEAD)
+
+| PR | Branch | Exact HEAD | Status |
+|---|---|---|---|
+| #18 | `feature/mtproxyl-haproxy-nginx-inspector` | `8ecb9f35fc74547826b6741372d6f82e48b83868` | OPEN / Draft / unmerged |
+| #35 | `feature/ownership-provenance-lifecycle` | `d6aaa9e5a54b754d30d537cda5c9c8f33e966c98` | OPEN / unmerged |
+| #36 | `feature/client-whitelist-transaction-lifecycle` | `708154cdb12e7249480d4ebd2105948ea337dc65` | OPEN / Draft / unmerged |
+| #39 | `integration/workstreams-candidate-wl-reconciled` | `36274d560d04f95c98cd6dc6e85aff9207d6f21e` | OPEN / Draft / unmerged |
+| #32 | `feature/backup-restore-transaction-lifecycle` | `d93e8e2fae4c5bc8136ed8130afa7d5c8d19c4f0` | OPEN / Draft / unmerged |
+| #40 | `feature/source-intelligence-quality-layer` | `3189e9c725e639284c1a50fc22fb17868749ec40` | OPEN / Draft / unmerged |
+| #41 | `fix/p0-uninstall-state-path-boundary` | `3b44648b8abfbe08d9ddc8d23308b4ca7f8c42cc` | OPEN / Draft / unmerged |
+
+PR #18 exact-head CI evidence:
+- Push run `50701475747`: Fast/static PASS; Integration/filesystem PASS.
+- Pull-request run `50701481478`: Fast/static PASS; Integration/filesystem PASS.
+- Remnawave user migration fixtures run `50701481489`: PASS.
+- Review threads: 0 unresolved at this checkpoint.
+- PR #18 remains Draft and unmerged. Its current base is `feature/sni-cutover-manager-design`, not `feature/mtproxyl-haproxy-nginx-inspector`; inspect this base diff before integration. No automatic base change was made.
+
+**AUD-18 — mitigation implemented; finding remains OPEN for safe recovery.** The new read-only `egamesapi_install_state_check` gate runs before full-profile replay and before the direct eGamesAPI stage. It inspects the three pinned Compose roots (`/opt/remnawave`, `/opt/remnanode`, `/opt/subscription`), all Docker containers including stopped ones (`docker ps -a`), and matching persistent volume names. Any found state, or an unavailable/incomplete Docker inventory, returns `RECOVERY_REQUIRED` (exit 20) before upstream Git retrieval/installer execution. It does not stop containers, remove directories/volumes, change Compose files, or mutate Panel objects.
+  
+Fast/static and PTY regressions cover clean state, partial Compose directory with sentinel preservation, stopped containers, retained DB volume, Docker daemon unavailable and container inventory failure; PTY checks prove no upstream fetch or post-install action occurs when blocked. Exact-head CI is green above.
+  
+**Not implemented:** automatic resume, phase journal for the upstream eGamesAPI installer, idempotent Panel object reconciliation, or destructive recovery. Those remain OPEN and require fault injection after Compose startup, database initialization, Panel registration, Node creation and post-install hardening, plus disposable Ubuntu 24.04 VM evidence. Do not select upstream Reinstall as an automatic recovery path.
+
+Source-level disposition:
+- **AUD-01:** direct adapter helper reports `NOT_CONFIGURED` and exits 10; it is not presented as completed network configuration. Operator and runtime evidence remain pending.
+- **AUD-02:** ordinary validation is diagnostic; explicit strict service acceptance requires `SD_REQUIRED_SERVICES` and fails closed for missing/inactive systemd/Docker targets. Stub regressions pass; actual service acceptance remains pending.
+- **AUD-12/AUD-13:** WARP profile mutation journals before Panel PATCH, performs bounded read-back/reconciliation, serializes per-profile/shared managed-state writes and preserves ambiguous transactions without blind compensating PATCH. Mocked regressions pass; live Panel acceptance pending.
+- **AUD-15:** HAProxy redirect cleanup removes only helper-owned redirect/ACME rules; backend edits/removal require an explicit ownership marker and exact managed shape. Legacy/foreign sections are preserved. IPv6 and toggle regressions pass; real HAProxy parse/reload pending.
+- **AUD-16:** missing MTProto default route produces controlled failure without traceback/IndexError or candidate publication; regression passes Fast/static.
+- **AUD-19:** pinned eGamesAPI menu rejects Caddy before managed installation and destructive reinstall paths. No live install/reinstall was executed.
+- **AUD-18:** unsafe retries after partial eGamesAPI setup are now blocked before upstream installer execution. The fresh-install-only gate is source-mitigated; automatic safe resume/recovery and VM phase-interruption acceptance remain OPEN.
+- **Still OPEN/PENDING P1:** AUD-03 application-level restore proof; AUD-06 fully reproducible Latest/Pinned/Custom dependency selection; AUD-10 effective Nginx include/hardening acceptance; AUD-11 disposable live Panel API token acceptance; AUD-14 Node rollout proof; AUD-18 automatic resume and full recovery matrix.
+- **Still open/review P2:** AUD-04, AUD-05, AUD-07, AUD-08, AUD-09 and AUD-17. AUD-07 remains a threat-model question, not a confirmed vulnerability; AUD-17 still needs failure-injection tests.
+
+Runtime and safety boundary:
+- Ownership VM-01…VM-08 have NOT been run. No disposable VM acceptance, VPS operation, maintenance-window action, live Remnawave Panel mutation, eGamesAPI install/reinstall, Nginx/HAProxy reload or production uninstall was performed.
+- No public listener `:443`, existing Remnawave Host or Config Profile, firewall/nftables rule, working subscription or client configuration was changed.
+- `XRAY_SEND_PROXY=0` remains required. Restore Apply remains DISABLED.
+- CI proves source/static/mock/filesystem regressions only. It is not proof of systemd, live Panel, Node rollout, real HAProxy traffic or production runtime correctness.

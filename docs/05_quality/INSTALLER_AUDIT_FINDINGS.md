@@ -156,15 +156,17 @@ AUD-07 remains a threat-model/review question, not a confirmed vulnerability. AU
 | Field | Value |
 |---|---|
 | Priority | P1 |
-| Status | OPEN — confirmed by source review |
+| Status | SOURCE MITIGATION IMPLEMENTED — unsafe re-entry is blocked; full safe resume/recovery remains OPEN |
 | Area | eGamesAPI install/re-run |
 | Upstream | `eGamesAPI/remnawave-reverse-proxy` commit `93e6631aae5f7bff28eadfc45faab43150cc22c6`, version `3.8.4` |
-| Local evidence | `modules/02-remnawave.sh` at reviewed HEAD `608c0b2d4f5f9b3cbbfad7ee7118afb2915b8ded` |
-| Acceptance gap | No disposable-VM test covering interruption at each install phase and safe resume |
+| Local evidence | `lib/egamesapi-install-state.sh`, `install.sh`, `modules/02-remnawave.sh` at exact #18 HEAD `8ecb9f35fc74547826b6741372d6f82e48b83868` |
+| Acceptance gap | Automatic resume/state machine and disposable-VM interruption matrix are not implemented; only fail-closed re-entry protection is source-tested |
 
-The project invokes the upstream initial installation path. The upstream script has a separate reinstall flow that removes existing Compose resources/volumes and installation directories before reinstalling. The project orchestrator does not provide a resumable state machine for a partially completed eGamesAPI deployment. Re-running the full profile can repeat earlier stages and then hit upstream “already running” guards; choosing upstream reinstall is destructive because its cleanup includes Compose volumes and installed directories.
+The project invokes the upstream initial installation path. The pinned upstream script's ordinary guard checks only running containers, so stopped containers are invisible; its separate reinstall flow invokes `docker compose down -v --rmi all --remove-orphans` and removes the Compose directories. Before this mitigation, re-running the full profile could repeat earlier stages and then hit upstream “already running” guards; choosing upstream reinstall could destroy database volumes and installed directories. The orchestrator now blocks re-entry before the full profile's backup/system/Remnawave stages and again inside the direct eGamesAPI module. It checks the three pinned Compose roots, `docker ps -a` and Docker volume inventory. Any evidence or inability to query the inventory yields `RECOVERY_REQUIRED` (exit 20) before upstream Git checkout/installer execution. This is a conservative safety gate, not a resumable state machine.
 
-**Required correction:** implement explicit install-state detection and a documented resume/recovery decision. Never silently choose upstream destructive reinstall. Before any destructive recovery, inventory and back up the exact data that will be removed, show the operator the impact, and require a separate confirmation. Add fault-injection tests for interruption after directory creation, Compose startup, database initialization, Panel registration, Node creation and post-install hardening. Verify that resume does not create duplicate Panel objects or destroy database volumes.
+**Implemented mitigation:** the read-only fresh-install guard fails closed on existing/partial Compose roots, stopped/running containers, known data volumes, and unknown Docker inventory. It performs no cleanup, restart, compose, volume or Panel mutation. Fast/static and PTY fixtures cover clean state, partial directory preservation, stopped container, retained DB volume, unavailable Docker daemon and failed inventory; blocked paths prove that upstream Git retrieval and post-install checks do not run.
+
+**Still required to close AUD-18:** implement an explicit, phase-aware resume/recovery state machine or a separately approved/manual recovery flow. Before any destructive recovery, inventory and back up exact data, show operator impact and require separate confirmation. Add VM fault injection after directory creation, Compose startup, DB initialization, Panel registration, Node creation and post-install hardening. Verify no duplicate Panel objects, volume loss, or signal-handling corruption. Automatic resume remains unimplemented.
 
 ### eGamesAPI pin and prefill review
 
@@ -177,7 +179,7 @@ The following properties were verified in source:
 5. The child installer runs with its output directed to `/dev/tty`, not the run log. A non-zero child status is propagated and post-install checks are skipped.
 6. The post-install sequence runs the container audit and then Nginx hardening only after the external installer returns success.
 
-**Test coverage already present:** `tests/egamesapi-prefill.py` covers the expected patch, variable mapping, and refusal when a patch anchor has changed. `tests/egamesapi-tty-handoff.py` uses fake Git, Docker, checks and installer in a PTY; it covers success, child exit-code propagation, operator decline before Git retrieval, and headless refusal.
+**Test coverage already present:** `tests/egamesapi-install-state.sh` covers clean inventory, partial Compose path with sentinel preservation, stopped containers, a remaining database volume, Docker daemon unavailable and container inventory failure. `tests/egamesapi-tty-handoff.py` additionally proves the real stage gate blocks before fake upstream Git retrieval and post-install checks. Existing prefill/TTY tests continue covering version/anchor validation, prefilled domains, operator decline, headless refusal and installer exit propagation. All are fixtures; no real Docker or Panel is touched.
 
 **Remaining test gaps, not confirmed production defects:** prefill tests do not currently exercise a write failure between the two text replacements, filesystem attribute preservation, malformed encodings, or a wider matrix of missing/ambiguous checkout files. The TTY test uses a fake upstream installer and does not execute the pinned upstream installer or real Docker stack. The exact upstream commit is pinned, but generated Compose still contains mutable image tags (including `remnawave/backend:3`, `remnawave/subscription-page:latest`, and `remnawave/node:latest`); dynamic installer/dependency behavior is not covered by the Git pin. This is part of AUD-06, not a duplicate finding.
 
@@ -386,3 +388,24 @@ Runtime and safety boundary:
 - No public listener `:443`, existing Remnawave Host or Config Profile, firewall/nftables rule, working subscription, or client configuration was changed.
 - `XRAY_SEND_PROXY=0` remains required. Restore Apply remains DISABLED.
 - CI proves source/static/mock/filesystem regressions only. It is not proof of systemd, live Panel, Node rollout, real HAProxy traffic, or production runtime correctness.
+
+## Follow-up — AUD-18 source mitigation and exact #18 verification — 2026-12-21
+
+PR #18 exact-head CI evidence:
+- Push run `50701475747`: Fast/static PASS; Integration/filesystem PASS.
+- Pull-request run `50701481478`: Fast/static PASS; Integration/filesystem PASS.
+- Remnawave user migration fixtures run `50701481489`: PASS.
+- Review threads: 0 unresolved at this checkpoint.
+- PR #18 remains Draft and unmerged. Its current base is `feature/sni-cutover-manager-design`, not `feature/mtproxyl-haproxy-nginx-inspector`; inspect this base diff before integration. No automatic base change was made.
+
+**AUD-18 — mitigation implemented; finding remains OPEN for safe recovery.** The new read-only `egamesapi_install_state_check` gate runs before full-profile replay and before the direct eGamesAPI stage. It inspects the three pinned Compose roots (`/opt/remnawave`, `/opt/remnanode`, `/opt/subscription`), all Docker containers including stopped ones (`docker ps -a`), and matching persistent volume names. Any found state, or an unavailable/incomplete Docker inventory, returns `RECOVERY_REQUIRED` (exit 20) before upstream Git retrieval/installer execution. It does not stop containers, remove directories/volumes, change Compose files, or mutate Panel objects.
+  
+Fast/static and PTY regressions cover clean state, partial Compose directory with sentinel preservation, stopped containers, retained DB volume, Docker daemon unavailable and container inventory failure; PTY checks prove no upstream fetch or post-install action occurs when blocked. Exact-head CI is green above.
+  
+**Not implemented:** automatic resume, phase journal for the upstream eGamesAPI installer, idempotent Panel object reconciliation, or destructive recovery. Those remain OPEN and require fault injection after Compose startup, database initialization, Panel registration, Node creation and post-install hardening, plus disposable Ubuntu 24.04 VM evidence. Do not select upstream Reinstall as an automatic recovery path.
+
+Runtime and safety boundary:
+- Ownership VM-01…VM-08 have NOT been run. No disposable VM acceptance, VPS operation, maintenance-window action, live Remnawave Panel mutation, eGamesAPI install/reinstall, Nginx/HAProxy reload or production uninstall was performed.
+- No public listener `:443`, existing Remnawave Host or Config Profile, firewall/nftables rule, working subscription or client configuration was changed.
+- `XRAY_SEND_PROXY=0` remains required. Restore Apply remains DISABLED.
+- CI proves source/static/mock/filesystem regressions only. It is not proof of systemd, live Panel, Node rollout, real HAProxy traffic or production runtime correctness.
