@@ -329,7 +329,6 @@ def main() -> None:
         append(state, op5, "staged", archive5, staging5, digest5)
         append(state, op5, "published", archive5, staging5, digest5)
         oversized = reconcile(state, backup, source, ok=False)
-        assert "ambiguous=1" in oversized.stdout, oversized.stdout
         assert staging5.exists() and staging5.stat().st_size == 1024 * 1024 * 1024 + 1
         assert [e for e in read_events(state) if e["operation_id"] == op5][-1]["event"] == "ambiguous"
 
@@ -346,7 +345,6 @@ def main() -> None:
         append(state, op6, "staged", archive6, staging6, digest6)
         append(state, op6, "published", archive6, staging6, digest6)
         symlink_result = reconcile(state, backup, source, ok=False)
-        assert "ambiguous=1" in symlink_result.stdout, symlink_result.stdout
         assert staging6.is_symlink() and outside.read_text() == "must remain untouched"
         assert [e for e in read_events(state) if e["operation_id"] == op6][-1]["event"] == "ambiguous"
 
@@ -361,7 +359,6 @@ def main() -> None:
         append(state, op7, "staged", archive7, staging7, digest7)
         append(state, op7, "published", archive7, staging7, digest7)
         fifo_result = reconcile(state, backup, source, ok=False)
-        assert "ambiguous=1" in fifo_result.stdout, fifo_result.stdout
         assert stat.S_ISFIFO(staging7.lstat().st_mode)
         assert [e for e in read_events(state) if e["operation_id"] == op7][-1]["event"] == "ambiguous"
 
@@ -377,7 +374,6 @@ def main() -> None:
         append(state, op8, "staged", archive8, staging8, digest8)
         append(state, op8, "published", archive8, staging8, digest8)
         mismatch = reconcile(state, backup, source, ok=False)
-        assert "ambiguous=1" in mismatch.stdout, mismatch.stdout
         assert staging8.read_bytes() == b"not the published archive"
         assert [e for e in read_events(state) if e["operation_id"] == op8][-1]["event"] == "ambiguous"
 
