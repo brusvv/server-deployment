@@ -300,6 +300,69 @@ def main() -> None:
         assert events[-1]["event"] == "verified", events
         assert archive2.exists(), "recovery must preserve a published archive"
 
+        # A crash after hard-link publication leaves final archive and staging
+        # names on the same inode. Recovery verifies that binding before unlink.
+        op4 = "4" * 32
+        archive4 = backup / "server-deployment-hardlink-recovered.tar.gz"
+        archive4.write_bytes(archive2.read_bytes())
+        digest4 = hashlib.sha256(archive4.read_bytes()).hexdigest()
+        staging4 = backup / f".sd-backup-{op4}.tmp"
+        os.link(archive4, staging4)
+        assert archive4.stat().st_ino == staging4.stat().st_ino
+        append(state, op4, "started", archive4)
+        append(state, op4, "staged", archive4, staging4, digest4)
+        append(state, op4, "published", archive4, staging4, digest4)
+        reconcile(state, backup, source)
+        assert archive4.exists() and not staging4.exists()
+        assert [e for e in read_events(state) if e["operation_id"] == op4][-1]["event"] == "verified"
+
+        # Oversized staging is rejected from fstat before any content is read;
+        # use a sparse file to exercise the size gate without allocating 1 GiB.
+        op5 = "5" * 32
+        archive5 = backup / "server-deployment-oversized-staging.tar.gz"
+        archive5.write_bytes(archive2.read_bytes())
+        digest5 = hashlib.sha256(archive5.read_bytes()).hexdigest()
+        staging5 = backup / f".sd-backup-{op5}.tmp"
+        with staging5.open("wb") as stream:
+            stream.truncate(1024 * 1024 * 1024 + 1)
+        append(state, op5, "started", archive5)
+        append(state, op5, "staged", archive5, staging5, digest5)
+        append(state, op5, "published", archive5, staging5, digest5)
+        oversized = reconcile(state, backup, source, ok=False)
+        assert "exceeds the safe archive size limit" in oversized.stderr, oversized.stderr
+        assert staging5.exists() and staging5.stat().st_size == 1024 * 1024 * 1024 + 1
+
+        # A symlinked staging pathname is never followed during recovery.
+        op6 = "6" * 32
+        archive6 = backup / "server-deployment-symlink-staging.tar.gz"
+        archive6.write_bytes(archive2.read_bytes())
+        digest6 = hashlib.sha256(archive6.read_bytes()).hexdigest()
+        outside = base / "outside-staging-target"
+        outside.write_text("must remain untouched")
+        staging6 = backup / f".sd-backup-{op6}.tmp"
+        staging6.symlink_to(outside)
+        append(state, op6, "started", archive6)
+        append(state, op6, "staged", archive6, staging6, digest6)
+        append(state, op6, "published", archive6, staging6, digest6)
+        symlink_result = reconcile(state, backup, source, ok=False)
+        assert "cannot safely open owned staging artifact" in symlink_result.stderr
+        assert staging6.is_symlink() and outside.read_text() == "must remain untouched"
+
+        # O_NONBLOCK must make a FIFO staging replacement fail immediately.
+        op7 = "7" * 32
+        archive7 = backup / "server-deployment-fifo-staging.tar.gz"
+        archive7.write_bytes(archive2.read_bytes())
+        digest7 = hashlib.sha256(archive7.read_bytes()).hexdigest()
+        staging7 = backup / f".sd-backup-{op7}.tmp"
+        os.mkfifo(staging7, 0o600)
+        append(state, op7, "started", archive7)
+        append(state, op7, "staged", archive7, staging7, digest7)
+        append(state, op7, "published", archive7, staging7, digest7)
+        fifo_result = reconcile(state, backup, source, ok=False)
+        assert "not a regular owned file" in fifo_result.stderr
+        assert stat.S_ISFIFO(staging7.lstat().st_mode)
+
+
         # An archive without a matching recorded digest is ambiguous and preserved.
         op3 = "3" * 32
         archive3 = backup / "server-deployment-ambiguous.tar.gz"

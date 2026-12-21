@@ -43,6 +43,8 @@ RESTORE_INPUTS_RE = re.compile(r"^\.sd-restore-inputs-([0-9a-f]{32})$")
 RESTORE_BLOB_RE = re.compile(r"^resource-[0-9]{6}\.blob$")
 MAX_JOURNAL_BYTES = 64 * 1024 * 1024
 MAX_LINE_BYTES = 1024 * 1024
+MAX_STAGING_ARCHIVE_BYTES = 1024 * 1024 * 1024
+STAGING_HASH_CHUNK_BYTES = 1024 * 1024
 
 
 class JournalError(RuntimeError):
@@ -956,17 +958,145 @@ def _read_records(state: Path) -> list[dict[str, Any]]:
     return records
 
 
-def _safe_owned_staging(raw: str, backup_dir: Path, operation_id: str) -> Path | None:
+def _staging_signature(st: os.stat_result) -> tuple[int, ...]:
+    return (
+        st.st_dev, st.st_ino, st.st_mode, st.st_uid, st.st_gid,
+        st.st_nlink, st.st_size, st.st_mtime_ns, st.st_ctime_ns,
+    )
+
+
+def _safe_owned_staging(
+    raw: str,
+    backup_dir: Path,
+    operation_id: str,
+    *,
+    published_archive_name: str | None = None,
+    max_size: int | None = MAX_STAGING_ARCHIVE_BYTES,
+) -> tuple[Path, int, int, tuple[int, ...]] | None:
+    """Open one operation-owned staging file without following its pathname.
+
+    Returns (path, directory_fd, file_fd, stat_signature). The directory and
+    file descriptors remain open until the caller closes them. A link count of
+    two is accepted only when the second link is the verified final archive;
+    this is the expected crash window after hard-link publication.
+    """
     path = Path(raw)
     if not path.is_absolute() or path.parent != backup_dir or path.name != f".sd-backup-{operation_id}.tmp":
         raise JournalError(f"refusing to touch unowned staging path: {raw}")
+
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    dir_flags |= getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
-        st = path.lstat()
+        directory_fd = os.open(backup_dir, dir_flags)
+    except OSError as exc:
+        raise JournalError(f"cannot safely open backup directory for staging recovery: {exc}") from exc
+
+    file_fd = -1
+    try:
+        directory_st = os.fstat(directory_fd)
+        if not stat.S_ISDIR(directory_st.st_mode) or directory_st.st_uid != os.geteuid():
+            raise JournalError("backup directory is not an owned directory")
+
+        file_flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
+        file_flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        try:
+            file_fd = os.open(path.name, file_flags, dir_fd=directory_fd)
+        except FileNotFoundError:
+            os.close(directory_fd)
+            return None
+        except OSError as exc:
+            raise JournalError(f"cannot safely open owned staging artifact {raw}: {exc}") from exc
+
+        st = os.fstat(file_fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid():
+            raise JournalError(f"staging artifact is not a regular owned file: {raw}")
+        if st.st_nlink == 2:
+            if not published_archive_name:
+                raise JournalError(f"staging artifact has an unexpected hard link: {raw}")
+            try:
+                published = os.stat(published_archive_name, dir_fd=directory_fd, follow_symlinks=False)
+            except OSError as exc:
+                raise JournalError(f"cannot verify staging hard-link peer for {raw}: {exc}") from exc
+            if (
+                not stat.S_ISREG(published.st_mode)
+                or published.st_dev != st.st_dev
+                or published.st_ino != st.st_ino
+                or published.st_nlink != st.st_nlink
+            ):
+                raise JournalError(f"staging hard link is not bound to the published archive: {raw}")
+        elif st.st_nlink != 1:
+            raise JournalError(f"staging artifact has an unexpected link count: {raw}")
+
+        if max_size is not None and (st.st_size < 0 or st.st_size > max_size):
+            raise JournalError(
+                f"staging artifact exceeds the safe archive size limit: {st.st_size} > {max_size}"
+            )
+        return path, directory_fd, file_fd, _staging_signature(st)
+    except Exception:
+        if file_fd >= 0:
+            os.close(file_fd)
+        os.close(directory_fd)
+        raise
+
+
+def _hash_staging_fd(file_fd: int, expected_signature: tuple[int, ...]) -> str:
+    """Hash a pinned staging FD in bounded chunks and reject concurrent changes."""
+    before = os.fstat(file_fd)
+    if _staging_signature(before) != expected_signature:
+        raise JournalError("staging artifact changed before its digest could be checked")
+    if not stat.S_ISREG(before.st_mode) or before.st_size > MAX_STAGING_ARCHIVE_BYTES:
+        raise JournalError("staging artifact is not a bounded regular archive file")
+
+    digest = hashlib.sha256()
+    total = 0
+    try:
+        os.lseek(file_fd, 0, os.SEEK_SET)
+        while True:
+            chunk = os.read(file_fd, STAGING_HASH_CHUNK_BYTES)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_STAGING_ARCHIVE_BYTES:
+                raise JournalError("staging artifact expanded beyond the safe archive size limit")
+            digest.update(chunk)
+    except OSError as exc:
+        raise JournalError(f"cannot read pinned staging artifact: {exc}") from exc
+
+    after = os.fstat(file_fd)
+    if _staging_signature(after) != expected_signature or total != before.st_size:
+        raise JournalError("staging artifact changed while its digest was being checked")
+    return digest.hexdigest()
+
+
+def _unlink_owned_staging(
+    path: Path,
+    directory_fd: int,
+    file_fd: int,
+    expected_signature: tuple[int, ...],
+) -> None:
+    """Unlink only the same directory entry and file object that were opened."""
+    opened = os.fstat(file_fd)
+    try:
+        named = os.stat(path.name, dir_fd=directory_fd, follow_symlinks=False)
     except FileNotFoundError:
-        return None
-    if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid():
-        raise JournalError(f"staging artifact is not a regular owned file: {raw}")
-    return path
+        return
+    except OSError as exc:
+        raise JournalError(f"cannot re-check owned staging name before unlink: {exc}") from exc
+    if _staging_signature(opened) != expected_signature or _staging_signature(named) != expected_signature:
+        raise JournalError("staging pathname no longer names the verified opened file")
+    try:
+        os.unlink(path.name, dir_fd=directory_fd)
+        os.fsync(directory_fd)
+    except OSError as exc:
+        raise JournalError(f"cannot unlink verified staging artifact: {exc}") from exc
+
+
+def _close_owned_staging(item: tuple[Path, int, int, tuple[int, ...]]) -> None:
+    _path, directory_fd, file_fd, _signature = item
+    try:
+        os.close(file_fd)
+    finally:
+        os.close(directory_fd)
 
 
 def _validate_archive(validator: str, archive: Path, roots: list[str]) -> bool:
@@ -1043,30 +1173,36 @@ def reconcile(args: argparse.Namespace) -> int:
             })
             if valid:
                 if staging_raw:
-                    staging = _safe_owned_staging(staging_raw, backup_dir, operation_id)
-                    if staging is not None:
-                        stage_hash = hashlib.sha256(staging.read_bytes()).hexdigest()
-                        if stage_hash == expected_sha:
-                            staging.unlink()
-                            dir_fd = os.open(backup_dir, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-                            try:
-                                os.fsync(dir_fd)
-                            finally:
-                                os.close(dir_fd)
+                    staging_item = _safe_owned_staging(
+                        staging_raw, backup_dir, operation_id,
+                        published_archive_name=archive.name,
+                    )
+                    if staging_item is not None:
+                        staging_path, directory_fd, file_fd, signature = staging_item
+                        try:
+                            stage_hash = _hash_staging_fd(file_fd, signature)
+                            if stage_hash == expected_sha:
+                                _unlink_owned_staging(staging_path, directory_fd, file_fd, signature)
+                            else:
+                                # Keep an unexpected staging object for manual review.
+                                ambiguous += 1
+                        finally:
+                            _close_owned_staging(staging_item)
                 recovered += 1
             else:
                 ambiguous += 1
             continue
 
         if staging_raw:
-            staging = _safe_owned_staging(staging_raw, backup_dir, operation_id)
-            if staging is not None:
-                staging.unlink()
-                dir_fd = os.open(backup_dir, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+            staging_item = _safe_owned_staging(
+                staging_raw, backup_dir, operation_id, max_size=None,
+            )
+            if staging_item is not None:
+                staging_path, directory_fd, file_fd, signature = staging_item
                 try:
-                    os.fsync(dir_fd)
+                    _unlink_owned_staging(staging_path, directory_fd, file_fd, signature)
                 finally:
-                    os.close(dir_fd)
+                    _close_owned_staging(staging_item)
         _append(state, {
             "schema": 1, "operation_id": operation_id, "event": "interrupted",
             "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
