@@ -19,6 +19,7 @@ case "${1:-}" in
   volume)
     [[ "${2:-}" == "ls" ]] || exit 2
     printf '%s\n' "${FAKE_DOCKER_VOLUMES:-}"
+    [[ "${FAKE_DOCKER_VOLUME_STATUS:-0}" == "0" ]] || exit 1
     ;;
   *)
     exit 2
@@ -43,6 +44,17 @@ set -e
 [[ "$status" -eq 20 ]]
 grep -Fq "path:$TEMP/partial-panel" "$TEMP/path.out"
 [[ "$(cat "$TEMP/partial-panel/.env")" == "preserve-me" ]]
+
+# A symlinked component directory is evidence too; the target is never opened
+# or modified by the guard.
+mkdir -p "$TEMP/real-state"
+ln -s "$TEMP/real-state" "$TEMP/partial-link"
+set +e
+egamesapi_install_state_check_paths "$TEMP/partial-link" "$TEMP/empty-state/node" "$TEMP/empty-state/subscription" >"$TEMP/symlink.out" 2>&1
+status=$?
+set -e
+[[ "$status" -eq 20 ]]
+grep -Fq "path:$TEMP/partial-link" "$TEMP/symlink.out"
 
 # Stopped containers are included by docker ps -a and block a retry.
 FAKE_DOCKER_CONTAINERS="remnawave-db" \
@@ -87,5 +99,23 @@ status=$?
 set -e
 [[ "$status" -eq 20 ]]
 grep -Fq "Docker container inventory failed" "$TEMP/inventory.out"
+
+# Failure to enumerate Docker volumes is UNKNOWN and must fail closed.
+cat >"$TEMP/bin/docker" <<'BROKEN_VOLUME'
+#!/usr/bin/env bash
+case "${1:-}" in
+  info) exit 0 ;;
+  ps) exit 0 ;;
+  volume) exit 1 ;;
+  *) exit 2 ;;
+esac
+BROKEN_VOLUME
+chmod 0755 "$TEMP/bin/docker"
+set +e
+egamesapi_install_state_check_paths "$TEMP/empty-state/panel" >"$TEMP/volume-inventory.out" 2>&1
+status=$?
+set -e
+[[ "$status" -eq 20 ]]
+grep -Fq "Docker volume inventory failed" "$TEMP/volume-inventory.out"
 
 echo "eGamesAPI installation-state guard tests passed."

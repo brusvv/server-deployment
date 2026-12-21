@@ -223,8 +223,6 @@ Runtime and safety boundary:
 - `XRAY_SEND_PROXY=0` remains required. Restore Apply remains DISABLED.
 - CI proves source/static/mock/filesystem regressions only. It is not proof of systemd, live Panel, Node rollout, real HAProxy traffic, or production runtime correctness.
 
-## Consolidated follow-up checkpoint — 2026-12-21 (AUD-18 re-entry mitigation)
-
 ## Consolidated follow-up checkpoint — 2026-12-21 (AUD-18 re-entry mitigation; exact #18 HEAD)
 
 | PR | Branch | Exact HEAD | Status |

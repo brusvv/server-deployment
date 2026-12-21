@@ -153,6 +153,7 @@ case "${1:-}" in
   volume)
     [[ "${2:-}" == "ls" ]] || exit 2
     printf '%s\n' "${FAKE_DOCKER_VOLUMES:-}"
+    [[ "${FAKE_DOCKER_VOLUME_STATUS:-0}" == "0" ]] || exit 1
     ;;
   *)
     exit 2
@@ -232,6 +233,15 @@ def main():
         assert volume_status == 20, volume_output
         assert "volume:remnawave_db_data" in volume_output, volume_output
         assert not git_log.exists(), "upstream source retrieval started despite an existing data volume"
+
+# A failed volume inventory is UNKNOWN and blocks before upstream retrieval.
+env["FAKE_DOCKER_INFO_STATUS"] = "0"
+env["FAKE_DOCKER_VOLUME_STATUS"] = "1"
+volume_inventory_status, volume_inventory_output = run_pty(module, env)
+assert volume_inventory_status == 20, volume_inventory_output
+assert "Docker volume inventory failed" in volume_inventory_output, volume_inventory_output
+assert not git_log.exists(), "upstream source retrieval started after volume inventory failed"
+env["FAKE_DOCKER_VOLUME_STATUS"] = "0"
 
         # An unavailable daemon is UNKNOWN, not a clean host. Fail closed.
         env["FAKE_DOCKER_VOLUMES"] = ""
