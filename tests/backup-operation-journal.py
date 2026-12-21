@@ -389,6 +389,29 @@ def main() -> None:
         assert [e for e in read_events(state) if e["operation_id"] == op3][-1]["event"] == "ambiguous"
         assert archive3.read_bytes() == b"do not delete", "ambiguous published archive was deleted"
 
+        # Recovery refuses a backup directory accessible to group/other users.
+        # The operation journal and staging file remain untouched until the
+        # directory is returned to private 0700 permissions.
+        unsafe_state = base / "unsafe-backup-state"
+        unsafe_backup = base / "unsafe-backup-dir"
+        unsafe_state.mkdir(mode=0o700)
+        unsafe_backup.mkdir(mode=0o700)
+        run("prepare", "--state-dir", str(unsafe_state))
+        unsafe_op = "c" * 32
+        unsafe_archive = unsafe_backup / "server-deployment-unsafe-directory.tar.gz"
+        unsafe_staging = unsafe_backup / f".sd-backup-{unsafe_op}.tmp"
+        append(unsafe_state, unsafe_op, "started", unsafe_archive)
+        append(unsafe_state, unsafe_op, "staging", unsafe_archive, unsafe_staging)
+        unsafe_staging.write_bytes(b"keep until directory is private")
+        os.chmod(unsafe_backup, 0o755)
+        unsafe_result = reconcile(unsafe_state, unsafe_backup, ok=False)
+        assert unsafe_staging.read_bytes() == b"keep until directory is private"
+        assert read_events(unsafe_state)[-1]["event"] == "staging"
+        os.chmod(unsafe_backup, 0o700)
+        reconcile(unsafe_state, unsafe_backup)
+        assert not unsafe_staging.exists()
+        assert read_events(unsafe_state)[-1]["event"] == "interrupted"
+
         # Per-resource journal records bind the before object, its parent,
         # expected replacement inode, independent read-back and rollback peer.
         resource_op = "f" * 32

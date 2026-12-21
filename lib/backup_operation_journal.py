@@ -994,8 +994,14 @@ def _safe_owned_staging(
     file_fd = -1
     try:
         directory_st = os.fstat(directory_fd)
-        if not stat.S_ISDIR(directory_st.st_mode) or directory_st.st_uid != os.geteuid():
-            raise JournalError("backup directory is not an owned directory")
+        directory_mode = stat.S_IMODE(directory_st.st_mode)
+        if (
+            not stat.S_ISDIR(directory_st.st_mode)
+            or directory_st.st_uid != os.geteuid()
+            or directory_mode & 0o077
+            or directory_mode & 0o700 != 0o700
+        ):
+            raise JournalError("backup directory must be owned by the effective user and have private 0700 access")
 
         file_flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
         file_flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
