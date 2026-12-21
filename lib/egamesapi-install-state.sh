@@ -6,7 +6,7 @@ _egamesapi_state_error() {
   printf 'ERROR: %s\n' "$*" >&2
 }
 
-egamesapi_install_state_check() {
+egamesapi_install_state_check_paths() {
   local -a component_dirs=()
   local -a evidence=()
   local path container volume containers volumes
@@ -85,4 +85,10 @@ egamesapi_install_state_check() {
   fi
 
   return 0
+}
+
+# Production entry point always uses the canonical eGamesAPI component roots.
+# The separate *_paths function is the explicit fixture seam used by tests.
+egamesapi_install_state_check() {
+  egamesapi_install_state_check_paths /opt/remnawave /opt/remnanode /opt/subscription
 }
