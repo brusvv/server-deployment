@@ -177,3 +177,51 @@ PR #38 remains OPEN / Draft and points to the exact same #36 head SHA
 to the #36 top-level PR conversation. It remains a candidate-only tracker,
 not an integration route, and must stay open until the fixes are present and
 verified on #36; then it can be closed as superseded.
+
+
+---
+
+## Follow-up fix stack — live refresh 2026-12-21
+
+### PR #57 — sidecar/provenance correction
+
+- Branch: `fix/client-whitelist-managed-sidecar-binding-2026-12-21`
+- HEAD: `4cc4081e2472b3c632f07a77be5e74a2334bef39`
+- Base: PR #36 feature head `2795c095ce6ae061c79ef18a08bfc7325957887a`.
+- The managed Sing-box sidecar now supplies `sidecar_file` for Response Rules
+  and explicit all-five preview. The candidate provenance manifest remains
+  separately bound by `expected_candidate_sidecar_sha256`.
+- Exact push and PR Fast/static + Integration/filesystem jobs passed.
+- Codex review completed with no findings on this exact head.
+
+### PR #58 — recovery lock release and checkpoint CAS
+
+- Branch: `fix/client-whitelist-recovery-lock-cas-2026-12-21`
+- Current HEAD: `11a9f90f309f01214a23a9317ae0f0665a71a6f7`.
+- Stacked on PR #57.
+- Recovery validates the sealed bundle and lifecycle checkpoint under ordered
+  resource locks, releases overlapping flocks for public Panel lifecycle
+  synchronization, reacquires the locks, and requires exact equality of the
+  original phase, candidate bundle digest, Panel binding and the original
+  disable-baseline field presence/value before COMMITTED.
+- New promotions persist the immutable original disable-baseline digest;
+  legacy v5 journals without it are limited to exact PRE_SYNC recovery.
+- Root-only bounded subprocess suite now actually runs in CI via `sudo -n`;
+  a non-root invocation exits nonzero rather than silently skipping.
+- Added fault injection for changed journal phase and changed baseline while
+  resource locks are released.
+- Exact PR and Push CI on current head: Fast/static and Integration/filesystem
+  SUCCESS. Manifest validation: 84 tests / 20 coverage items. The Fast/static
+  log records successful completion of the recovery bundle/post-sync CAS/
+  public-entrypoint lock suite.
+- A prior Codex review on `d8dcc07` found a P2 journal comparison gap. It was
+  addressed on `11a9f90`; independent review of the current head remains
+  pending.
+- PR remains Draft/unmerged.
+
+### Disposition
+
+Do not merge #36 or #39 yet. Do not close #38 until #57/#58 are integrated
+into #36 and the candidate tracker can be retired. All nine joint scenarios
+remain BLOCKED / NOT RUN. The #58 Panel/systemd proof is fixture-only.
+
