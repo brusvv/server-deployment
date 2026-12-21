@@ -922,5 +922,3 @@ def _recheck_parent_path(
             raise RestoreRecoveryInspectionError(f"{label} was replaced during recovery inspection")
     finally:
         os.close(reopened)
-
-
