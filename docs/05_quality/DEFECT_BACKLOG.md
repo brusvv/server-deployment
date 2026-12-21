@@ -449,3 +449,26 @@ OCI resolver source support is Docker Hub public repositories only. Integration 
 - The helper is staged in a private mode-0700 per-invocation directory. Before execution, `lib/backup-restore-source-pin.py` requires exactly one original `SCRIPT_REPO_URL=.../main/backup-restore.sh` anchor and atomically rewrites it to the same immutable commit. Missing, duplicate or drifted anchors, symlinks, hard links, unsafe ownership/modes, size overflow or read-back mismatch fail closed; the shell removes the staged helper and does not execute it.
 - Added offline adversarial tests and repaired the TTY fixture's missing source-config/function anchors without weakening strict patch-anchor counts. Restore Apply remains DISABLED / NOT ACCEPTED.
 - AUD-06 remains OPEN/P1: OCI digest resolution/rendering across Compose variants, APT snapshots, Telemt artifacts, installer admission/wiring and post-install image/package read-back remain outstanding.
+
+
+## Agent 0 execution checkpoint — 2026-12-21 (exact GitHub state)
+
+Canonical integration HEAD: 965f1ac85db5618b41597a2e427c2531779d9e7a. The branch-consolidation wave integrated PRs #47, #48, #43, #50, #51, #52 and #53 with exact-head and post-merge Fast/static + Integration/filesystem success. Their merge commits and run IDs are recorded in BRANCH_CONSOLIDATION_AND_EXECUTION_PLAN_2026-12-21.md.
+
+### P0 disposition
+
+- Uninstall bootstrap boundary: IMPLEMENTED / CI_GREEN via #47; not runtime accepted.
+- Component removal / resource ownership: OPEN P0; #35 remains blocked, VM-01…VM-08 NOT RUN.
+- Restore Apply: DISABLED / NOT ACCEPTED; expected-inode CAS, independent durable journal witness, descriptor-relative apply, rollback/recovery and disposable-VM hard-reset acceptance remain blockers.
+- No production VPS or VM test was performed.
+
+### P1 disposition
+
+- AUD-06: OPEN P1. Source milestones are integrated: OCI duplicate-key rejection, common dependency lock producer, read-only Source Intelligence, read-only Compose lock gate, eGamesAPI and transitive Backup/Restore helper pins. Still open: full digest resolution/rendering for all Compose variants, installer gate wiring, Git/archive/APT acquisition and APT snapshots, Telemt artifacts, and post-install RepoDigest/package provenance read-back.
+- Client Whitelist: OPEN; PR #36 remains Draft and separate from canonical. Preserve all nine joint Ownership/Whitelist scenarios; #38/#39 remain candidate only.
+- Remnawave API/installer recovery: preserve the prior token provisioning / consumer-assertion retry and unattended CI prompt issue as OPEN until fixed and exact-head tested.
+
+### P2 and remaining architecture
+
+- Keep P2 entries already present in this backlog unchanged: source-provider scope, HAProxy parser limitations, MTProxyL operator hand-off, and archive/race review items remain open where their existing rows say so.
+- Continue roadmap phases for routing control plane, ingress convergence, shared dispatcher/CLI/TUI, fault injection and release readiness. Do not downgrade any existing P0/P1/P2 entry during consolidation.

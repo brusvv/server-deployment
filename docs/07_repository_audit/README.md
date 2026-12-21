@@ -32,6 +32,9 @@ This folder is the canonical home for the repository-wide audit. The existing fo
 
 14. [GeoIP transaction path-race audit](GEOIP_PATH_RACE_AUDIT.md) — operation inventory, parent-component TOCTOU findings, dirfd implementation decision and required substitution tests.
 
+18. [Branch consolidation and roadmap execution plan — 2026-12-21](BRANCH_CONSOLIDATION_AND_EXECUTION_PLAN_2026-12-21.md) — live merge/CI evidence, branch disposition, safety gates and next implementation order.
+19. [Parallel agent handoff — 2026-12-17](PARALLEL_AGENT_HANDOFF_2026-12-17.md) — historical handoff retained with an authoritative 2026-12-21 update for Ownership, Client Whitelist and Backup/Restore.
+
 ## Current checkpoint
 
 The initial repository audit below remains anchored to its historical baseline
