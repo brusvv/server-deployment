@@ -1584,3 +1584,103 @@ The corrected HEAD push shell, PR shell and migration/API workflows are pending/
 - Migration/API: [49966569554](https://github.com/brusvv/server-deployment/actions/runs/49966569554).
 
 The previous accepted implementation HEAD `762ad4eff77e848574586807f0e0071542355ddf` remains fully green. Do not mark the corrected metadata HEAD accepted until its own exact-HEAD runs pass.
+
+
+## 48. Current architecture checkpoint — 2026-12-21 (exact GitHub state)
+
+This section supersedes the older static PR table and the earlier continuation
+ordering where those items have since been completed. It does not rewrite
+historical estimates or claim runtime acceptance that has not happened.
+
+### Resolved source-level P0 items
+
+- GeoIP descriptor-relative transaction migration is complete and integrated
+  (see section 46). Both public apply and recovery hold one pinned
+  `GeoIPTransactionFS` context and lock across observations, journal I/O,
+  publication, rollback, recovery and bounded orphan cleanup. The earlier
+  section 45 P0 item to finish GeoIP migration is historical. GeoIP remains a
+  private cache backend with `runtime_active: false`; do not wire it into
+  Xray/Panel or enable runtime use as part of this source-only acceptance.
+- The self-uninstall canonical state-path deletion boundary is fixed and
+  merged in PR #41. This proves source-level path bounds, not a live uninstall.
+- Backup/Restore source hardening is merged in PR #32, but the operation's
+  complete host-recovery scope is not proven. The CLI keeps Restore disabled;
+  do not expose Apply/Recovery or enable the feature before separate
+  disposable-VM hard-reset acceptance and a reviewed recovery threat model.
+- Ownership remains a P0 safety gate. PR #35 is deliberately unmerged. The
+  separate VM runner has 75 passing local adversarial tests and exact pinned
+  source/harness provenance; VM-01…VM-08 are NOT RUN. Only a separate explicit
+  user decision can authorize its disposable-VM execution.
+
+### AUD-06 — dependency lock source milestone
+
+PR #43 (`5f347151110b0028d9f98362ad23ac3efa3bd701`) hardens the OCI resolver
+against duplicate JSON object keys at any nesting level. PR #44 final
+docs-corrected HEAD `32c23b1854af05016c0a44ffa1554bca4bc3f96b` adds a common
+producer for already-resolved immutable dependency records. It sorts and
+validates OCI/Git/archive/APT entries, checks platform architecture
+consistency, creates canonical bytes and publishes with create-only defaults
+or SHA-256 compare-and-swap updates. Writers use a private flock, bounded
+no-follow reads, mode-0600 staging, file and directory fsync, atomic same-
+directory rename and read-back verification. A post-rename durability or
+read-back ambiguity is reported as PUBLICATION_UNCERTAIN; published evidence
+is preserved for reconciliation.
+
+Exact-HEAD push and PR Fast/static + Integration/filesystem workflows pass for
+both #43 and #44. This remains a source-only milestone, not complete
+reproducibility: OCI resolution is still Docker Hub public-only/read-only;
+no actual image digest was fabricated. APT snapshot/index acquisition,
+dedicated Git/ref/archive/APT resolvers, Telemt pinning, subsequent eGamesAPI
+self-update control, all Compose-variant lock production, pre-install gate,
+digest-bound Compose rendering, post-install RepoDigest/package read-back and
+installation-provenance/backup persistence remain open. No production Compose
+file was modified.
+
+### Active P1 order
+
+1. **Client Whitelist acceptance and integration.** Review #36 WL-01..WL-04
+   against all concurrency/fault/Panel outcome gates; #36 remains Draft.
+   Preserve #39's unique post-sync `source-update-recovery-lock.py` tests.
+   Do not merge candidate #38 (currently not mergeable) or promote #39 without
+   an exact-base comparison and acceptance evidence.
+2. **AUD-06 resolver-to-installer lifecycle.** Implement real immutable
+   Git/archive/APT resolution and APT snapshots; produce complete lock bundles
+   for every supported Compose variant; connect a read-only pre-install gate;
+   only then design digest-bound Compose migration/rollback and post-install
+   RepoDigest/package read-back. Keep #43/#44 Draft until separately reviewed.
+3. **Backup/Restore acceptance.** Keep Restore Apply disabled. Build and
+   adversarially validate the disposable-VM hard-reset matrix, including DB,
+   volumes, Let's Encrypt and interrupted rollback. Repository tests are not
+   VM acceptance.
+4. **Ingress and Panel integrations.** Complete Nginx effective include
+   inspection, HAProxy parse/reload and real SNI/ACME/WEB evidence, live
+   disposable Panel API token and WARP mutation/recovery acceptance, plus
+   proof of Node rollout after profile changes.
+5. **eGamesAPI installation recovery.** Keep the unsafe re-entry gate;
+   implement a phase-aware resume only with fault injection after Compose,
+   database, Panel registration, Node creation and post-install hardening.
+6. **Ownership completion.** Keep PR #35 separate and unmerged, preserve
+   explicit adoption evidence, finish provenance integration for all creation
+   paths, and run the pinned VM runner only after the separate user decision.
+
+### P2 and P3 convergence
+
+Do not start broad menu/dispatcher rewrites to improve coverage percentages.
+Continue typed action contracts, CLI/TUI result convergence, task-oriented
+navigation and configuration-source consolidation after each resource's
+mutation/recovery lifecycle is accepted. Keep UI-001/UI-003 open until their
+regression-pending status is cleared.
+
+### Readiness accounting and acceptance boundary
+
+The last weighted engineering estimate recorded in section 46 was 52% with
+48–56% uncertainty. This checkpoint does not recompute the 12-direction
+weighting; the new source milestones do not close integration or runtime
+acceptance, so that historical percentage must not be presented as a fresh
+2026-12-21 estimate. Potential readiness is likewise not recalculated here.
+Use exact test evidence and acceptance gates rather than commit counts.
+
+No disposable VM, production VPS, live Panel, real ingress traffic, full
+Restore Apply, destructive uninstall or firewall mutation was performed.
+The only permitted next runtime step is the separately authorized disposable
+VM process after the specific runner and all static/fixture gates are accepted.

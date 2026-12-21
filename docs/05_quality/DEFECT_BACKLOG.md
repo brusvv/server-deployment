@@ -441,3 +441,131 @@ A common immutable dependency-lock schema and read-only validator are now added 
 This is a contract/validator milestone, not an end-to-end dependency resolver. The initial pinned eGamesAPI hand-off now verifies the exact upstream commit and Git tree and rejects missing bundled language/module files instead of falling back to mutable main. The later upstream self-update lifecycle remains separate and can still follow its configured source branch. A read-only Docker Hub OCI resolver now emits verified platform-specific lock entries from mocked-tested manifest/index/config metadata; it never pulls images or rewrites Compose. No live lock was fabricated because actual image digests, APT snapshot/index hashes and Telemt artifact digests were not collected. Remnawave Compose digest resolution/rewrite, Telemt immutable artifact pinning, APT snapshot binding, atomic lock production and post-install read-back remain OPEN. AUD-06 remains P1.
 
 OCI resolver source support is Docker Hub public repositories only. Integration across all Compose variants, multi-registry credentials, atomic full-lock generation, digest-bound Compose rendering and post-install RepoDigest verification remain PENDING; AUD-06 remains P1.
+
+
+## Current Agent 0 checkpoint — 2026-12-21 (exact GitHub state)
+
+This checkpoint supersedes the older PR/branch status tables above. Earlier
+snapshots remain historical evidence and are not rewritten retroactively.
+
+### Active PR and branch state
+
+| PR | Branch / purpose | Exact HEAD | Current state |
+|---|---|---|---|
+| #18 | `feature/mtproxyl-haproxy-nginx-inspector` — integration | `f86896a2bec9b007b677082a3578b5ee781ccdf5` | OPEN / Draft / unmerged |
+| #35 | `feature/ownership-provenance-lifecycle` — Ownership | `3533f5ab105ebcdd0d7653ebb16518632c08088b` | OPEN / unmerged; do not merge |
+| #36 | `feature/client-whitelist-transaction-lifecycle` — Client Whitelist | `82c062bdc35197426816cd843d7b53b84f565881` | OPEN / Draft / unmerged |
+| #32 | Backup / Restore source hardening | `8c496d86d9729ebd71566e9b6fbc287398f86f95` | CLOSED / MERGED; no reintegration |
+| #38 | `integration/workstreams-candidate` — Client Whitelist candidate | `82c062bdc35197426816cd843d7b53b84f565881` | OPEN / not mergeable; keep isolated |
+| #39 | `integration/workstreams-candidate-wl-reconciled` — Ownership + WL candidate | `36274d560d04f95c98cd6dc6e85aff9207d6f21e` | OPEN / Draft; preserve unique recovery regression |
+| #40 | `feature/source-intelligence-quality-layer` | `417afee1e534fae3642c7f20e3ddfc3517557bba` | OPEN / Draft / unmerged |
+| #41 | self-uninstall state-path boundary | `1b7418f02d36f3a3b166b530f89df1595db2cf99` | CLOSED / MERGED |
+| #43 | AUD-06 OCI duplicate-key rejection | `5f347151110b0028d9f98362ad23ac3efa3bd701` | OPEN / Draft / unmerged |
+| #44 | AUD-06 common dependency-lock producer | `32c23b1854af05016c0a44ffa1554bca4bc3f96b` | OPEN / Draft / unmerged |
+
+Do not merge #35, #36, #38, #39, #40, #43 or #44 as a side effect of this
+checkpoint. PR #18 remains Draft. PR #32 is already merged. No branch was
+deleted. PR #39 contains the unique `tests/source-update-recovery-lock.py`
+regression coverage; retain it during any future candidate reconciliation.
+
+### Exact-HEAD repository CI evidence
+
+- Ownership #35 docs/provenance refresh at `3533f5ab105ebcdd0d7653ebb16518632c08088b`:
+  Push run [50723965415](https://github.com/brusvv/server-deployment/actions/runs/50723965415)
+  and PR run [50723972696](https://github.com/brusvv/server-deployment/actions/runs/50723972696):
+  Fast/static and Integration/filesystem **PASS**.
+- Client Whitelist #36 at `82c062bdc35197426816cd843d7b53b84f565881`:
+  candidate regressions run 50721677103 and shell checks run 50721677105:
+  **PASS**. These checks do not replace the remaining integration/runtime
+  acceptance gates.
+- OCI parser hardening #43 at `5f347151110b0028d9f98362ad23ac3efa3bd701`:
+  Push run [50723592292](https://github.com/brusvv/server-deployment/actions/runs/50723592292)
+  and PR run [50723596268](https://github.com/brusvv/server-deployment/actions/runs/50723596268):
+  Fast/static and Integration/filesystem **PASS**.
+- Common lock producer #44 at final docs-corrected HEAD
+  `32c23b1854af05016c0a44ffa1554bca4bc3f96b`:
+  Push run [50724951875](https://github.com/brusvv/server-deployment/actions/runs/50724951875)
+  and PR run [50724961158](https://github.com/brusvv/server-deployment/actions/runs/50724961158):
+  Fast/static and Integration/filesystem **PASS**.
+- #40 Source Intelligence source/fast tests were green at the inspected
+  `417afee1e534fae3642c7f20e3ddfc3517557bba` checkpoint. This is a read-only
+  quality layer, not a control-plane apply path.
+
+### P0 — current disposition
+
+- **Ownership / provenance remains OPEN.** PR #35 is deliberately unmerged.
+  The runner's pinned source-under-test is
+  `a6b79e813a57595d2e225ec280e017d64d1857eb`; the separate harness is
+  `4b8a33a2436a1d46d0f5b7beac7958ba3fa333c8`, exact source-to-harness compare
+  98 ahead / 0 behind. The current Integration branch is diverged from that
+  immutable source pin; the runbook records the current compare and historical
+  merge-base explicitly. All 75 local adversarial runner tests pass, but
+  VM-01…VM-08 are **NOT RUN**. No disposable VM execution is authorized by CI.
+- **GeoIP FD lifecycle is source-complete and integrated.** Both public
+  apply/recovery entry points use a retained descriptor-relative
+  `GeoIPTransactionFS` context for lock, observations, backup/stage, journal,
+  publication, rollback, recovery and orphan cleanup. The implementation is
+  integrated; it remains private cache-only with `runtime_active: false`.
+  No Xray Resource Directory publication, Panel mutation or service reload is
+  included. The old P0 GeoIP migration item is historical, not an open task.
+- **Self-uninstall deletion boundary is source-hardened and merged** by #41.
+  Its canonical state-path protections have source regressions; no live
+  production uninstall has been executed.
+- **Restore Apply remains DISABLED.** The CLI safety regression confirms that
+  a restore attempt returns the disabled message and leaves the target file
+  unchanged. The executor's implementation and mocked fault tests are not
+  whole-application recovery proof.
+- Preserve fail-closed handling for ambiguous ownership, interrupted
+  transactions and uncertain stage/backup/journal evidence. Do not enable
+  destructive component removal or Restore Apply without their separately
+  required acceptance gates.
+
+### P1 — current disposition
+
+- **Client Whitelist:** #36 WL-01..WL-04 source work and candidate regressions
+  are present; PR remains Draft. Full plan/lease/read-back/Panel-sync outcome
+  and concurrent/fault acceptance must be reviewed before integration.
+  Candidate #38 is not mergeable; #39 remains a separate reconciled candidate.
+- **AUD-06 Dependency Reproducibility:** #43 rejects duplicate JSON keys in
+  OCI registry documents; #44 aggregates already-resolved OCI/Git/archive/APT
+  entries, binds OCI architecture and APT architecture to the lock platform,
+  and publishes the canonical lock with create-only/SHA-256 CAS, flock,
+  atomic rename, fsync and read-back. The producer does not resolve mutable
+  upstreams and does not invent digests. Actual APT snapshots, all Compose
+  image digests, Telemt pinning, later eGamesAPI self-update policy,
+  complete Compose-variant lock generation, installer pre-install enforcement,
+  digest-bound Compose rendering, post-install RepoDigest/package read-back
+  and provenance/backup persistence remain OPEN.
+- **AUD-03 Backup/Restore:** source hardening is merged via #32. Full DB,
+  application data, Docker volumes, Let's Encrypt and VPS restore/recovery
+  have not passed disposable-VM acceptance; Restore remains disabled.
+- **AUD-10/11/14:** effective Nginx include/hardening, disposable live Panel
+  API-token acceptance and actual Node rollout proof remain pending.
+- **AUD-18:** unsafe re-entry is source-blocked with RECOVERY_REQUIRED; safe
+  automatic resume, complete failure-phase recovery and VM interruption
+  acceptance remain open.
+- **AUD-01/02/12/13/15/16/19:** source gates/mitigations or mocked regressions
+  exist as described in the earlier register; corresponding runtime
+  acceptance (adapter configuration, strict service health, live Panel
+  mutation/read-back, HAProxy reload/traffic, real eGamesAPI install/reinstall)
+  is still separate and pending where applicable.
+
+### P2 and UI register
+
+- AUD-04/05/07/08/09/17 remain documentation, scope, parser, review or
+  failure-injection follow-ups as marked in the historical register. AUD-07
+  remains a threat-model review question, not a confirmed vulnerability.
+- UI-001 and UI-003 are marked FIX IMPLEMENTED — REGRESSION PENDING; do not
+  close them until the required regression evidence is attached. UI-002 was
+  not confirmed as a defect.
+- Continue CLI/TUI/dispatcher convergence only after the backend action
+  lifecycles have the required plan/confirm/revalidate/apply/read-back/recovery
+  evidence.
+
+### Runtime and safety boundary
+
+No production VPS mutation, live Panel API mutation, live eGamesAPI
+install/reinstall, HAProxy/Nginx reload, production uninstall, firewall change,
+or disposable VM acceptance was performed in this checkpoint. CI is
+repository/source/mock/filesystem evidence only. Ownership VM-01…VM-08 remain
+NOT RUN. `XRAY_SEND_PROXY=0` remains required. Restore Apply stays DISABLED.
