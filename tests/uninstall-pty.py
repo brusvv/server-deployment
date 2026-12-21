@@ -539,7 +539,7 @@ def test_self_removal() -> None:
 
         if owns_canonical_path:
             privileged(["/bin/mkdir", "-p", str(CANONICAL_PROJECT)])
-            privileged(["/bin/cp", "-a", str(project) + "/.", str(CANONICAL_PROJECT)])
+            privileged(["/bin/cp", "-r", str(project) + "/.", str(CANONICAL_PROJECT)])
             project = CANONICAL_PROJECT
             test_root = CANONICAL_PROJECT
         else:
@@ -560,13 +560,17 @@ def test_self_removal() -> None:
 
             # Custom state paths must fail closed before prompting or deletion.
             custom_config = test_root / "config" / "services.env"
-            custom_config.write_text(f"STATE_DIR={shlex.quote(str(state))}\n", encoding="utf-8")
+            custom_override = base / "services-custom.env"
+            custom_override.write_text(f"STATE_DIR={shlex.quote(str(state))}\n", encoding="utf-8")
+            privileged(["/bin/cp", str(custom_override), str(custom_config)])
             rendered, code = run_self_case(test_root, shims, rm_log, state, "en", b"DELETE\n")
             assert code == 1, (code, rendered)
             assert "non-canonical STATE_DIR" in rendered, rendered
             assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
             assert state.exists() and project.exists(), rendered
-            custom_config.write_text("STATE_DIR=/var/lib/server-deployment\n", encoding="utf-8")
+            default_override = base / "services-default.env"
+            default_override.write_text("STATE_DIR=/var/lib/server-deployment\n", encoding="utf-8")
+            privileged(["/bin/cp", str(default_override), str(custom_config)])
 
             # Simulate a mount point without touching the host mount table.
             rm_log.unlink(missing_ok=True)
