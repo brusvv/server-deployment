@@ -382,7 +382,7 @@
       "area": "egamesapi",
       "lifecycle": "active",
       "suite": "fast",
-      "evidence_level": "mocked_docker_and_local_filesystem",
+      "evidence_level": "mocked_docker_and_filesystem",
       "requires": [
         "bash"
       ],
