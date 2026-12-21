@@ -560,3 +560,74 @@ process, their temporary branches can be retired after dependency checks.
 The same applies to #59 after it is accepted into #15's feature workstream.
 Do not delete any branch while its stacked PR is open or any downstream PR
 uses it as a base.
+
+
+---
+
+## Latest live refresh — 2026-12-22 00:16 Europe/Berlin
+
+This inventory supersedes earlier counts above.
+
+- Canonical Integration remains `feature/mtproxyl-haproxy-nginx-inspector` at
+  `48d59b01c1640e86852a7fdb495a927ea38b38b5`.
+- Current remote branch count: **18**.
+- Current open PRs: **9** — #15, #35, #36, #38, #39, #56, #57, #58, #59.
+- Current integration code has not been changed by this inventory update.
+
+### Three safe branch-deletion candidates
+
+Each candidate was compared against the exact canonical SHA above and checked
+against every PR head/base (all states):
+
+| Branch | Current SHA | Ahead / behind canonical | PR references | Disposition |
+|---|---|---:|---|---|
+| `feature/mtproxyl-runtime-inspector` | `b014783a6cf30150281cc76b1a72763a675d6d95` | 0 / 2240 | #16 head and #17 base; both CLOSED, unmerged | Safe to delete |
+| `feature/sni-cutover-manager-design` | `b61e1bb9a67c2b5613df1110e8aaa9437b0dbc8d` | 0 / 2239 | #17 head and #18 base; both CLOSED, unmerged | Safe to delete |
+| `integration/ownership-client-whitelist-reconciliation-2026-12-21` | `f86896a2bec9b007b677082a3578b5ee781ccdf5` | 0 / 60 | No PR head/base references in all-state search | Safe to delete |
+
+No unique commits or changed files are present in any of these three branches.
+The GitHub connector available to this session exposes branch create/update
+and GET operations but no branch/ref deletion operation. Therefore these are
+**verified deletion candidates, not deleted refs**. Do not emulate deletion by
+force-updating a ref or deleting commits.
+
+### Branches that must remain
+
+- #15/#59 chain: `feature/domain-route-inspector-mvp`,
+  `feature/installer-menu-routing-protection`,
+  `fix/config-profile-inspector-nested-inbounds-2026-12-21`.
+- Ownership: `feature/ownership-provenance-lifecycle`.
+- Client Whitelist core/candidates: `feature/client-whitelist-transaction-lifecycle`,
+  `integration/workstreams-candidate`,
+  `integration/workstreams-candidate-wl-reconciled`,
+  `feature/client-whitelist-all-input-plan`.
+- Stacked WL fixes: `fix/client-whitelist-managed-sidecar-binding-2026-12-21`,
+  `fix/client-whitelist-recovery-lock-cas-2026-12-21`.
+- #56 docs head: `docs/post-branch-cleanup-checkpoint-2026-12-21`.
+- Unique unfinished feature work: `feature/remnawave-user-migration`
+  (88 ahead / 2519 behind / 8 changed paths) and
+  `fix/warp-local-panel-api` (22 ahead / 3776 behind / 15 changed paths).
+- Canonical Integration and `main`.
+
+### Latest stacked Client Whitelist fix status
+
+- #57 remains OPEN / Draft at
+  `4cc4081e2472b3c632f07a77be5e74a2334bef39`; Push and PR Fast/static +
+  Integration/filesystem checks succeeded.
+- #58 remains OPEN / Draft at
+  `11a9f90f309f01214a23a9317ae0f0665a71a6f7`; Push and PR workflows succeeded.
+  The independent P2 review finding about post-unlock journal CAS was fixed:
+  recovery now compares the original pending phase, baseline-field presence,
+  and exact baseline digest after reacquiring locks. A regression mutates each
+  field during the unlocked window. Its review thread is RESOLVED.
+- #59 is newly OPEN / Draft at
+  `8069db29dc927d0d36fbe2c755460eac2464a1dc`, based on #15's
+  `feature/installer-menu-routing-protection`; it fixes Config Profile
+  `config.inbounds` response-shape handling. Keep both its head and #15 base.
+- #57/#58 fix only the two known Client Whitelist P1s. #36 remains unmerged
+  until full review and all nine joint acceptance scenarios pass.
+- Nine joint Ownership + Client Whitelist scenarios remain BLOCKED / NOT RUN.
+  Ownership VM-01…VM-08 remain NOT RUN. Restore Apply remains
+  DISABLED / NOT ACCEPTED.
+
+CI_GREEN is not RUNTIME_ACCEPTED and neither is RELEASE_READY.
