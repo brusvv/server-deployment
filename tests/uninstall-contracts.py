@@ -35,5 +35,6 @@ assert 'findmnt --kernel=mountinfo --submounts --noheadings --raw --output TARGE
 assert self_remove.count('verify_removal_paths || exit 1') == 2
 assert 'nested mount point detected below removal root' in self_remove
 assert 'unable to enumerate nested mounts below' in self_remove
+assert 'mount inventory returned no targets below' in self_remove
 assert 'for protected_path in /var /var/lib /var/lib/server-deployment /var/log /var/log/server-deployment /opt /opt/server-deployment;' in self_remove
 print("Uninstall source contracts passed.")

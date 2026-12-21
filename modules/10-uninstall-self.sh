@@ -54,6 +54,10 @@ verify_removal_paths() {
       printf '%s\n' "$(_sd_msg "ERROR: unable to enumerate nested mounts below $removal_root; refusing automatic removal." "ОШИБКА: не удалось проверить вложенные точки монтирования под $removal_root; автоматическое удаление запрещено.")" >&2
       return 1
     fi
+    if [[ -z "$mount_targets" ]]; then
+      printf '%s\n' "$(_sd_msg "ERROR: mount inventory returned no targets below $removal_root; refusing automatic removal." "ОШИБКА: проверка точек монтирования не вернула ни одного пути под $removal_root; автоматическое удаление запрещено.")" >&2
+      return 1
+    fi
     while IFS= read -r mount_target; do
       [[ -n "$mount_target" ]] || continue
       case "$mount_target" in

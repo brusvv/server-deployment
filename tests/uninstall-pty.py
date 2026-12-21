@@ -364,6 +364,9 @@ shift
 if [ "${TEST_FINDMNT_FAIL:-0}" = "1" ]; then
   exit 1
 fi
+if [ "$TEST_FINDMNT_EMPTY" = "1" ]; then
+  exit 0
+fi
 target=""
 while [ "$#" -gt 0 ]; do
   if [ "$1" = "--target" ]; then
@@ -392,6 +395,7 @@ def run_self_case(
     findmnt_root: str = "",
     nested_mount_target: str = "",
     findmnt_fail: bool = False,
+    findmnt_empty: bool = False,
 ) -> tuple[str, int]:
     env = {
         "SD_ROOT": str(root),
@@ -402,6 +406,7 @@ def run_self_case(
         "TEST_FINDMNT_ROOT": findmnt_root,
         "TEST_FINDMNT_NESTED_TARGET": nested_mount_target,
         "TEST_FINDMNT_FAIL": "1" if findmnt_fail else "0",
+        "TEST_FINDMNT_EMPTY": "1" if findmnt_empty else "0",
     }
     return run_pty(SELF_SCRIPT, payload, env)
 
@@ -468,6 +473,19 @@ def test_self_removal() -> None:
             if owns_canonical_path:
                 assert code == 1, (code, rendered)
                 assert "unable to enumerate nested mounts" in rendered, rendered
+                assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
+                assert state.exists() and project.exists(), rendered
+
+            # A successful findmnt exit with no TARGET rows is still an
+            # incomplete inventory and must fail closed before any rm call.
+            rm_log.unlink(missing_ok=True)
+            rendered, code = run_self_case(
+                test_root, shims, rm_log, state, "en", b"DELETE\n",
+                findmnt_empty=True,
+            )
+            if owns_canonical_path:
+                assert code == 1, (code, rendered)
+                assert "mount inventory returned no targets" in rendered, rendered
                 assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
                 assert state.exists() and project.exists(), rendered
 
