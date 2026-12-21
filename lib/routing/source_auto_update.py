@@ -1632,9 +1632,6 @@ def attach_template_sync(result: dict) -> dict:
 
 
 def run_update(scheduled: bool = False) -> dict:
-    settings = read_config()
-    if scheduled and not settings["enabled"]:
-        return {"mode": "SKIPPED_DISABLED", "panel_changed": False, "firewall_changed": False}
     if os.geteuid() != 0:
         raise UpdateError("run as root")
     LOCK.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -1643,6 +1640,12 @@ def run_update(scheduled: bool = False) -> dict:
     with LOCK.open("a+") as lock:
         os.chmod(LOCK, 0o600)
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        # Read the scheduler flag only after admission. A scheduled process
+        # that waited behind Disable must observe the committed disabled state,
+        # not a stale enabled=True value captured before acquiring this lock.
+        settings = read_config()
+        if scheduled and not settings["enabled"]:
+            return {"mode": "SKIPPED_DISABLED", "panel_changed": False, "firewall_changed": False}
         recover_incomplete_promotions()
         if PENDING.exists():
             result = {"mode": "REVIEW_ALREADY_PENDING", "pending_candidate": str(PENDING),

@@ -44,6 +44,9 @@ jobs:
       - name: Run source provider transaction regressions
         run: python3 tests/source-provider.py
 
+      - name: Run scheduled updater admission race regression
+        run: python3 tests/updater-config-admission-race.py
+
       - name: Run domain source and override regressions
         run: python3 tests/domain-sources.py
 
