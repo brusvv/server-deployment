@@ -448,3 +448,15 @@ CI_GREEN is not RUNTIME_ACCEPTED and neither is RELEASE_READY.
 ### PR #15 blob-level reconciliation detail — 2026-12-21
 
 A recursive Git tree comparison was made for the old PR base, current PR head and canonical Integration. It found 53 changed paths: 15 new paths absent from canonical; 5 modified paths whose old-base blob still exactly matches canonical; and 33 shared modified paths whose PR-head blob differs from canonical. No changed path is byte-identical between the PR head and canonical. The 33 shared paths need explicit three-way reconciliation; the 15 additions need dependency/review checks; even the 5 base-stable files need semantic review. The exact ref tuple and findings are recorded in the PR #15 conversation. This rules out a wholesale file copy or direct merge.
+
+
+### PR #15 additional adversarial findings — 2026-12-21
+
+These findings were added to the PR #15 review conversation after inspecting the exact branch source and existing canonical contracts:
+
+1. **Config Profile response shape (P1):** new `get_config_profile()` expects top-level `inbounds`, but canonical `server_guard._get_profile()` and its FakePanel fixture use `{uuid, name, config}` with inbound data nested under `config.inbounds`. The new helper rejects the accepted Panel response shape. Reuse/factor the existing GET contract and validate nested inbounds.
+2. **Legacy nftables disable backup (P1):** `inspect_nft_state()` accepts the exact unmarked legacy table/rules form as owned, but `_load_disable_backup()` requires `OWNER_PREFIX`. A Disable backup created from recognized legacy state cannot be restored. Add legacy snapshot support or migrate with explicit identity evidence and test legacy -> disable -> restore.
+3. **Live nftables deletion race (P1):** Disable re-reads `latest` before backup, then later deletes `inet rw-guard` unconditionally. A same-named external replacement during backup creation can be deleted. Add lifecycle serialization plus immediate live-table ownership/content revalidation before delete; treat ambiguous state as recovery-required.
+4. **Extended+ journal storage boundary (P2):** path-based symlink checks, `fchmod` without `fstat` type/owner/link checks, pathname reads and replace do not meet the existing descriptor-relative resource-store contract. Use pinned directory FDs, no-follow reads, fstat owner/type/link-count validation, bounded read, descriptor-relative publication/fsync, and adversarial race fixtures.
+
+No source changes have been made to #15. All added regressions are fixture-only; no VM/VPS or live firewall/systemd validation is authorized by these comments.
