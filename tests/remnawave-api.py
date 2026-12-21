@@ -546,13 +546,24 @@ with tempfile.TemporaryDirectory() as temp:
             return {"response": {"configProfiles": []}}
         raise AssertionError((url, method))
 
-    replacement = api.configure_api(
-        API_URL,
-        state,
-        http_json_fn=auth_then_reissue,
-        input_fn=lambda prompt: "admin",
-        password_fn=lambda prompt: "password",
-    )
+    def confirm_expired_token(prompt):
+        lowered = prompt.lower()
+        if "replace" in lowered or "замен" in lowered:
+            return "y"
+        return "admin"
+
+    class _TestTTY(io.StringIO):
+        def isatty(self):
+            return True
+
+    with patch.object(api.sys, "stdin", _TestTTY()), patch.object(api.sys, "stdout", _TestTTY()):
+        replacement = api.configure_api(
+            API_URL,
+            state,
+            http_json_fn=auth_then_reissue,
+            input_fn=confirm_expired_token,
+            password_fn=lambda prompt: "password",
+        )
     assert replacement["token"] == "replacement-token"
     assert any(item[0].endswith("/api/auth/login") for item in calls)
 
@@ -694,6 +705,93 @@ not_tty_out = io.StringIO()
 with patch.object(api.sys, "stdin", not_tty_in), patch.object(api.sys, "stdout", not_tty_out):
     assert api.initial_setup(Path("/tmp/unused-remnawave-api.json")) == 10
 
+
+# Existing malformed or scope-inconsistent token state must preserve its
+# primary diagnostic and must not be reinterpreted as an absent token.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "api.json"
+    malformed = b'{"tokenSource":"server-deployment","token":'
+    state.write_bytes(malformed)
+    os.chmod(state, 0o600)
+    try:
+        api.initial_setup(state)
+    except api.RemnawaveAPIError as exc:
+        assert "Cannot read Remnawave API state" in str(exc)
+    else:
+        raise AssertionError("initial setup swallowed a corrupt shared-token state")
+    assert state.read_bytes() == malformed
+
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "api.json"
+    invalid_shared = {
+        "url": API_URL,
+        "token": "preserve-this-token",
+        "tokenSource": "server-deployment",
+        "consumers": list(api.SHARED_TOKEN_CONSUMERS),
+        "scopes": ["config-profiles:list"],
+    }
+    api.save_config(invalid_shared, state)
+    original = state.read_bytes()
+    try:
+        api.initial_setup(state)
+    except api.RemnawaveAPIError as exc:
+        assert "scopes" in str(exc)
+    else:
+        raise AssertionError("initial setup replaced a shared token with invalid scopes")
+    assert state.read_bytes() == original
+
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "api.json"
+    legacy_token = {
+        "url": API_URL,
+        "token": "valid-legacy-config-token",
+        "tokenSource": "server-deployment",
+        "consumers": ["config-profiles"],
+        "scopes": EXPECTED_SCOPES,
+    }
+    api.save_config(legacy_token, state)
+    original = state.read_bytes()
+    output = io.StringIO()
+    with patch.object(api.sys, "stdin", io.StringIO()), patch.object(api.sys, "stdout", output):
+        assert api.initial_setup(state) == 10
+    assert state.read_bytes() == original
+    assert "explicit confirmation" in output.getvalue()
+
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "api.json"
+    expired = {
+        "url": API_URL,
+        "token": "expired-token",
+        "tokenSource": "server-deployment",
+        "consumers": ["config-profiles"],
+        "scopes": EXPECTED_SCOPES,
+    }
+    api.save_config(expired, state)
+    original = state.read_bytes()
+    calls = []
+
+    def rejected_without_consent(url, method, headers, body=None):
+        calls.append((url, method, body))
+        if url.endswith("/api/config-profiles"):
+            raise api.RemnawaveAuthError("HTTP 401")
+        raise AssertionError((url, method))
+
+    class _TestTTY(io.StringIO):
+        def isatty(self):
+            return True
+
+    with patch.object(api.sys, "stdin", _TestTTY()), patch.object(api.sys, "stdout", _TestTTY()):
+        try:
+            api.configure_api(
+                API_URL, state, http_json_fn=rejected_without_consent,
+                input_fn=lambda _prompt: "n",
+            )
+        except api.RemnawaveAPIError as exc:
+            assert "declined" in str(exc)
+        else:
+            raise AssertionError("replacement token was minted without consent")
+    assert state.read_bytes() == original
+    assert not any(url.endswith("/api/tokens") and method == "POST" for url, method, _ in calls)
 
 # Route Inspector requires only Node/Profile list scopes. Profile detail and
 # user listing are included only when the Panel advertises their exact GET scopes.

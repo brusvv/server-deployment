@@ -866,24 +866,48 @@ def configure_api(
         url = entered or default_url
     normalized_url, local = normalize_api_url(url)
     refresh_candidate: tuple[Path, dict] | None = None
+    rejected_saved_candidates: list[tuple[Path, dict]] = []
 
     for candidate_path, candidate in candidates:
         if candidate.get("url") != normalized_url or not candidate.get("token"):
             continue
-        try:
+
+        # A previous per-feature token may legitimately cover only a subset
+        # of the requested shared consumers. Validate its own stored contract
+        # before treating it as a migration candidate. Corrupt scope metadata
+        # must never be silently discarded in favour of a newly minted token.
+        stored_consumers = candidate.get("consumers") or ["config-profiles"]
+        if not isinstance(stored_consumers, list):
+            raise RemnawaveAPIError(
+                f"Stored managed API token consumer metadata is invalid in {candidate_path}; refusing replacement"
+            )
+        stored_consumers = tuple(dict.fromkeys(stored_consumers))
+        _assert_token_consumers(candidate, stored_consumers)
+        candidate_covers_request = set(consumers).issubset(set(stored_consumers))
+        validation_consumers = consumers if candidate_covers_request else stored_consumers
+        if candidate_covers_request:
             _assert_token_consumers(candidate, consumers)
-        except RemnawaveAPIError:
-            continue
+
         try:
             validate_panel_token(
                 candidate,
-                consumers=consumers,
+                consumers=validation_consumers,
                 api_call_fn=api_call_fn,
                 http_json_fn=http_json_fn,
             )
         except RemnawaveAuthError:
-            print(_operator_text("Saved Server Deployment API token was rejected; requesting a replacement.", "Сохранённый API-токен Server Deployment отклонён; запрашивается замена."))
+            rejected_saved_candidates.append((candidate_path, candidate))
+            print(_operator_text(
+                "A saved Server Deployment API token was rejected by the Panel; replacement requires explicit confirmation.",
+                "Panel отклонил сохранённый API-токен Server Deployment; замена требует явного подтверждения.",
+            ))
             continue
+
+        # A valid old token that does not cover the requested consumer set is
+        # retained as a migration input; minting a shared token is intentional.
+        if not candidate_covers_request:
+            continue
+
         candidate_scopes = set(candidate.get("scopes") or [])
         can_enrich_profile = bool(
             candidate_scopes.intersection({
@@ -905,6 +929,26 @@ def configure_api(
             _delete_legacy_file(candidate_path)
             print(_operator_text("Migrated managed Remnawave API credentials to shared storage.", "Управляемые учётные данные API Remnawave перенесены в общее хранилище."))
         return candidate
+
+    if rejected_saved_candidates:
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            raise RemnawaveAPIError(
+                "A saved Server Deployment API token was rejected by the Panel; "
+                "refusing to mint a replacement without interactive confirmation"
+            )
+        try:
+            answer = input_fn(_operator_text(
+                "A saved Server Deployment API token was rejected by the Panel. Create a replacement token now? [y/N]: ",
+                "Panel отклонил сохранённый API-токен Server Deployment. Создать токен на замену сейчас? [y/N]: ",
+            )).strip().lower()
+        except (UnicodeDecodeError, EOFError):
+            raise RemnawaveAPIError(
+                "Saved API token replacement was not confirmed; no new token was created"
+            ) from None
+        if answer not in ("y", "yes", "д", "да"):
+            raise RemnawaveAPIError(
+                "Saved API token replacement was declined; no new token was created"
+            )
 
     token, token_uuid, admin_access_token, scopes = create_api_token(
         normalized_url,
@@ -1137,15 +1181,32 @@ def report_status(state_file: Path | str = DEFAULT_STATE_FILE) -> int:
 
 def initial_setup(state_file: Path | str = DEFAULT_STATE_FILE) -> int:
     # The eGamesAPI install hook may have already provisioned the shared token
-    # using the one-time ADMIN JWT in the same Panel install session.
-    try:
-        configured = read_config(state_file)
-        _assert_token_consumers(configured, SHARED_TOKEN_CONSUMERS)
-    except RemnawaveAPIError:
-        configured = {}
-    if configured.get("tokenSource") == "server-deployment" and configured.get("token"):
-        print(_operator_text("Shared Server Deployment API token is already configured; reusing it.", "Общий API-токен Server Deployment уже настроен; используется существующий."))
-        return 0
+    # using the one-time ADMIN JWT in the same Panel install session. Read and
+    # validate existing state without converting failures into "not configured".
+    configured = read_config(state_file)
+    if configured:
+        if configured.get("tokenSource") != "server-deployment":
+            raise RemnawaveAPIError(
+                f"Refusing to overwrite unmanaged credentials in {state_file}"
+            )
+        stored_consumers = configured.get("consumers") or ["config-profiles"]
+        if not isinstance(stored_consumers, list):
+            raise RemnawaveAPIError(
+                f"Stored managed API token consumer metadata is invalid in {state_file}"
+            )
+        _assert_token_consumers(configured, stored_consumers)
+        if not configured.get("token"):
+            raise RemnawaveAPIError(
+                f"Stored managed API token is incomplete in {state_file}; refusing replacement"
+            )
+        if set(stored_consumers) == set(SHARED_TOKEN_CONSUMERS):
+            _assert_token_consumers(configured, SHARED_TOKEN_CONSUMERS)
+            print(_operator_text("Shared Server Deployment API token is already configured; reusing it.", "Общий API-токен Server Deployment уже настроен; используется существующий."))
+            return 0
+        print(_operator_text(
+            "A valid legacy Server Deployment token is stored for a subset of consumers; explicit confirmation is required to create the shared token.",
+            "Сохранён действующий старый токен Server Deployment для части потребителей; для создания общего токена требуется явное подтверждение.",
+        ))
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         print(_operator_text("Remnawave API setup skipped: an interactive terminal is required.", "Настройка API Remnawave пропущена: требуется интерактивный терминал."))
         return 10
