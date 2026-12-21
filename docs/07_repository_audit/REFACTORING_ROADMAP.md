@@ -1696,3 +1696,15 @@ and Integration/filesystem push and PR workflows pass (runs 50726278629,
 50726285016, 50726278624 and 50726285005). PR remains Draft/unmerged. This
 does not satisfy combined Ownership/Whitelist reconciliation, Panel outcome
 or disposable runtime acceptance.
+
+### 48A. Post-checkpoint AUD-06 Compose gate — 2026-12-21
+
+PR #46 is a Draft stacked on PR #44, exact HEAD `7c0a333ac05a1670e7b877b47e4e521640ff3307`. Push run 50747722960 and PR run 50747730287 both pass Fast/static and Integration/filesystem. It adds a read-only gate for already-rendered Compose JSON and a hardened lock reader. The gate checks canonical lock bytes, exact repository@sha256 OCI references for all rendered services, actual `/etc/os-release` + runtime CPU platform identity, and rejects mutable/unlisted references, build contexts, duplicate JSON object keys and explicit platform mismatch. It does not modify Compose, resolve upstream mutable tags, call Docker, or wire into install.sh.
+
+AUD-06 remains OPEN/P1. Installer wiring is intentionally not attempted until the producer, immutable resolution of every selected component, all Compose-variant coverage and rollback semantics are independently accepted. Remaining work: actual OCI digests for every supported Compose variant; digest-bound rendering and rollback; APT repository snapshots/index hashes/exact versions; Git and release archive resolvers; Telemt pinning; later eGamesAPI self-update control; post-install RepoDigest/package read-back; and lock/provenance/backup persistence. PR #46 must not be merged separately from PR #44.
+
+### 48B. PR #41 merge and self-uninstall boundary confirmation — 2026-12-21
+
+PR #41 final head `1b7418f02d36f3a3b166b530f89df1595db2cf99` was merged as `9d94b3dfb820ef47e011e4508e7dc8cacfd12303`; the current integration branch is 226 commits ahead of that merge and 0 behind. Push/PR shell checks on the final PR head passed (50708984111, 50708988805). The self-removal path now restricts automatic deletion to canonical project/state roots, validates mount inventory and nested mounts, rechecks before removal, and requires interactive exact confirmation. This is source/CI evidence, not a live uninstall. Component removal remains disabled because exclusive resource ownership is not established.
+
+PR #35 stays unmerged; VM-01…VM-08 remain NOT_RUN. PR #36 stays Draft pending its complete acceptance gates. PR #18 stays Draft. Restore Apply remains disabled. No production VPS or disposable VM was used.

@@ -119,3 +119,17 @@ The active restore path validates the archive and then stops with an explicit te
 For source HEAD `f61fa08107d8d865b66ab2ea0a8abd8fa034ab2d`, the latest Fast/static and Integration/filesystem jobs passed in [run 49181267754](https://github.com/brusvv/server-deployment/actions/runs/49181267754); a second pair passed in [run 49181264061](https://github.com/brusvv/server-deployment/actions/runs/49181264061). This confirms the branch CI suites at that source HEAD, not transactional restore correctness or live runtime acceptance.
 
 Restore remains disabled until Batch C provides staged no-follow apply, durable journaling, rollback and recovery tests on a disposable VM. The component remover likewise remains disabled until ownership can be proven.
+
+## Post-merge status update — 2026-12-21
+
+### Self-uninstall path boundary (PR #41)
+
+PR #41 is CLOSED / MERGED at final head `1b7418f02d36f3a3b166b530f89df1595db2cf99`, merge commit `9d94b3dfb820ef47e011e4508e7dc8cacfd12303`. The merge commit is an ancestor of current integration HEAD `f86896a2bec9b007b677082a3578b5ee781ccdf5`. Final-head push and PR checks passed in runs 50708984111 and 50708988805.
+
+The self-removal entrypoint now permits automatic deletion only for `/opt/server-deployment` and `/var/lib/server-deployment`; it blocks custom STATE_DIR, symlink and mount paths, requires mountpoint/findmnt, enumerates nested mounts below all recursive deletion roots, fails closed if mount inventory is unavailable or empty, requires interactive exact `DELETE`, and re-runs path/mount checks after confirmation. The action explicitly preserves backups and does not stop installed services or clean Docker resources. This is source-level and CI evidence only; live destructive uninstall has not been run.
+
+The separate component-removal entrypoint remains disabled before any side effect because exclusive resource ownership cannot yet be proven. Therefore PR #41 closes the canonical self-removal path boundary item, not the broader Ownership P0 or all uninstall acceptance.
+
+### Restore and runtime
+
+Batch C (transactional staged restore) remains unimplemented; Restore Apply remains DISABLED. No disposable-VM restore, live uninstall, or production VPS mutation was performed. Do not remove the restore-disable guard until a bounded no-follow apply, durable journal, interruption/recovery tests and separate disposable-VM acceptance pass.
