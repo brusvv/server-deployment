@@ -72,6 +72,38 @@ def evaluate(document: dict | None = None, raw: bytes | None = None, **host) -> 
 
 
 class DependencyLockComposeGateTests(unittest.TestCase):
+    def test_host_platform_is_detected_from_os_release_and_machine(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "os-release"
+            path.write_text(
+                'NAME="Ubuntu Server"\nID=ubuntu\nVERSION_ID="24.04"\nPRETTY_NAME="Ubuntu 24.04 LTS"\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                gate.detect_host_platform(path, machine="x86_64"),
+                {"distribution": "ubuntu", "release": "24.04", "architecture": "amd64"},
+            )
+            self.assertEqual(
+                gate.detect_host_platform(path, machine="aarch64"),
+                {"distribution": "ubuntu", "release": "24.04", "architecture": "arm64"},
+            )
+
+    def test_host_platform_rejects_duplicate_or_unsupported_identity(self) -> None:
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "os-release"
+            path.write_text("ID=ubuntu\nID=debian\nVERSION_ID=24.04\n", encoding="utf-8")
+            with self.assertRaisesRegex(gate.DependencyLockGateError, "duplicate ID"):
+                gate.detect_host_platform(path, machine="x86_64")
+            path.write_text("ID=ubuntu\nVERSION_ID=24.04\n", encoding="utf-8")
+            with self.assertRaisesRegex(gate.DependencyLockGateError, "unsupported host machine"):
+                gate.detect_host_platform(path, machine="mips64")
+
     def test_digest_bound_compose_images_match_the_lock(self) -> None:
         result = evaluate()
         self.assertEqual(result["status"], "READY")

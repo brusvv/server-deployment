@@ -5,8 +5,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import platform
 import re
+import shlex
+import stat
 import sys
+from pathlib import Path
 from typing import Any
 
 from dependency_lock import (
@@ -52,14 +57,117 @@ def _parse_compose(raw: bytes) -> dict[str, Any]:
     return value
 
 
+def detect_host_platform(
+    os_release_path: str | os.PathLike[str] = "/etc/os-release",
+    *,
+    machine: str | None = None,
+) -> dict[str, str]:
+    """Read the actual OS identity and normalize the host CPU architecture."""
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = -1
+    try:
+        fd = os.open(os.fspath(os_release_path), flags)
+        before = os.fstat(fd)
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or before.st_size < 0
+            or before.st_size > 64 * 1024
+            or before.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+        ):
+            _fail("/etc/os-release must resolve to a bounded, non-writable regular file")
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = os.read(fd, min(8192, 64 * 1024 - total + 1))
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > 64 * 1024:
+                _fail("/etc/os-release exceeds the 64 KiB limit")
+            chunks.append(chunk)
+        after = os.fstat(fd)
+        before_sig = (
+            before.st_dev, before.st_ino, before.st_mode, before.st_size,
+            before.st_mtime_ns, before.st_ctime_ns,
+        )
+        after_sig = (
+            after.st_dev, after.st_ino, after.st_mode, after.st_size,
+            after.st_mtime_ns, after.st_ctime_ns,
+        )
+        if before_sig != after_sig:
+            _fail("/etc/os-release changed while being read")
+    except DependencyLockGateError:
+        raise
+    except OSError as exc:
+        raise DependencyLockGateError(
+            f"cannot read host OS identity: {type(exc).__name__}"
+        ) from exc
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+    try:
+        lines = b"".join(chunks).decode("utf-8", errors="strict").splitlines()
+    except UnicodeDecodeError as exc:
+        raise DependencyLockGateError("/etc/os-release is not valid UTF-8") from exc
+
+    values: dict[str, str] = {}
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        key, separator, raw_value = line.partition("=")
+        if not separator:
+            _fail("/etc/os-release contains a malformed assignment")
+        if key not in {"ID", "VERSION_ID"}:
+            continue
+        if key in values:
+            _fail(f"/etc/os-release contains duplicate {key}")
+        try:
+            parsed = shlex.split(raw_value, comments=False, posix=True)
+        except ValueError as exc:
+            raise DependencyLockGateError(f"/etc/os-release has malformed {key}") from exc
+        if len(parsed) != 1 or not parsed[0]:
+            _fail(f"/etc/os-release has an empty or ambiguous {key}")
+        values[key] = parsed[0]
+
+    distribution = values.get("ID", "")
+    release = values.get("VERSION_ID", "")
+    if (
+        re.fullmatch(r"[a-z0-9]+", distribution) is None
+        or not release
+        or len(release) > 64
+        or not release.isprintable()
+        or release != release.strip()
+    ):
+        _fail("/etc/os-release must provide canonical ID and VERSION_ID values")
+
+    observed_machine = machine if machine is not None else platform.machine()
+    architecture_aliases = {
+        "x86_64": "amd64",
+        "amd64": "amd64",
+        "aarch64": "arm64",
+        "arm64": "arm64",
+    }
+    architecture = architecture_aliases.get(observed_machine.lower())
+    if architecture is None:
+        _fail(f"unsupported host machine architecture: {observed_machine!r}")
+
+    return {
+        "distribution": distribution,
+        "release": release,
+        "architecture": architecture,
+    }
+
+
 def validate_compose_binding(
     lock_document: dict[str, Any],
     lock_raw: bytes,
     compose_raw: bytes,
     *,
-    host_distribution: str,
-    host_release: str,
-    host_architecture: str,
+    host_distribution: str | None = None,
+    host_release: str | None = None,
+    host_architecture: str | None = None,
 ) -> dict[str, Any]:
     """Require every rendered service image to match an immutable lock entry."""
     try:
@@ -77,21 +185,27 @@ def validate_compose_binding(
         "release": platform["release"],
         "architecture": platform["architecture"],
     }
-    supplied_host = {
-        "distribution": host_distribution,
-        "release": host_release,
-        "architecture": host_architecture,
-    }
-    if any(
-        not isinstance(value, str) or not value or value != value.strip()
-        for value in supplied_host.values()
-    ):
-        _fail("host platform values must be non-empty, unpadded strings")
-    if (
-        host_distribution != host_distribution.lower()
-        or host_architecture != host_architecture.lower()
-    ):
-        _fail("host distribution and architecture must use canonical lower-case identifiers")
+    supplied_values = (host_distribution, host_release, host_architecture)
+    if all(value is None for value in supplied_values):
+        supplied_host = detect_host_platform()
+    elif any(value is None for value in supplied_values):
+        _fail("host platform test override must supply distribution, release and architecture together")
+    else:
+        supplied_host = {
+            "distribution": host_distribution,
+            "release": host_release,
+            "architecture": host_architecture,
+        }
+        if any(
+            not isinstance(value, str) or not value or value != value.strip()
+            for value in supplied_host.values()
+        ):
+            _fail("host platform values must be non-empty, unpadded strings")
+        if (
+            host_distribution != host_distribution.lower()
+            or host_architecture != host_architecture.lower()
+        ):
+            _fail("host distribution and architecture must use canonical lower-case identifiers")
     if supplied_host != expected_host:
         _fail("host distribution/release/architecture do not match the dependency lock platform")
 
@@ -160,9 +274,6 @@ def main(argv: list[str] | None = None) -> int:
         description="Fail-closed, read-only gate for rendered Compose image digest binding."
     )
     parser.add_argument("--lock", required=True, help="canonical dependency lock file")
-    parser.add_argument("--host-distribution", required=True)
-    parser.add_argument("--host-release", required=True)
-    parser.add_argument("--host-architecture", required=True)
     args = parser.parse_args(argv)
 
     try:
@@ -172,9 +283,6 @@ def main(argv: list[str] | None = None) -> int:
             lock_document,
             lock_raw,
             compose_raw,
-            host_distribution=args.host_distribution,
-            host_release=args.host_release,
-            host_architecture=args.host_architecture,
         )
     except (DependencyLockError, DependencyLockGateError) as exc:
         print(f"DEPENDENCY LOCK GATE BLOCKED: {exc}", file=sys.stderr)
