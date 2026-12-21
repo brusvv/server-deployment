@@ -168,3 +168,12 @@ head; do not infer that #36 is fixed.
    artifact-pair recovery.
 4. Run all nine joint scenarios on the same exact head. Candidate CI, shell
    CI, and mock Panel tests must be reported separately from runtime acceptance.
+
+
+### #38 tracking status
+
+PR #38 remains OPEN / Draft and points to the exact same #36 head SHA
+`2795c095ce6ae061c79ef18a08bfc7325957887a`. Its two P1 findings are copied
+to the #36 top-level PR conversation. It remains a candidate-only tracker,
+not an integration route, and must stay open until the fixes are present and
+verified on #36; then it can be closed as superseded.
