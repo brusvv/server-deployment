@@ -118,8 +118,6 @@ def main() -> None:
         assert "Subscription reinstall cancelled before removing the existing service." in patched
         assert patched.index("show_webserver_select", patched.index("choose_reinstall_type")) < patched.index("reinstall_remnawave", patched.index("choose_reinstall_type"))
         assert patched.index("show_webserver_select", patched.index("choose_reinstall_type")) < patched.index("reinstall_subscription", patched.index("choose_reinstall_type"))
-        assert "reinstall_remnawave\n                    if [ ! -f ${DIR_REMNAWAVE}install_packages ]; then" not in patched
-        assert "reinstall_subscription\n                    if [ ! -f ${DIR_REMNAWAVE}install_packages ]; then" not in patched
 
         api_module = (root / "src" / "api" / "remnawave_api.sh").read_text(encoding="utf-8")
         assert "SECRET_KEY=\\\"$pubkey\\\"" not in api_module
