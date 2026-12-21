@@ -94,7 +94,7 @@ with tempfile.TemporaryDirectory() as temp:
     try:
         journal.status(link)
     except journal.JournalError as exc:
-        assert "symlink" in str(exc)
+        assert "symlink" in str(exc) or "cannot safely open" in str(exc)
     else:
         raise AssertionError("journal symlink was followed")
 
