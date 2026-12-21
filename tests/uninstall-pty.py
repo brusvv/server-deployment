@@ -15,6 +15,7 @@ import select
 import shlex
 import shutil
 import subprocess
+import stat
 import tempfile
 import time
 
@@ -408,7 +409,138 @@ def run_self_case(
         "TEST_FINDMNT_FAIL": "1" if findmnt_fail else "0",
         "TEST_FINDMNT_EMPTY": "1" if findmnt_empty else "0",
     }
-    return run_pty(SELF_SCRIPT, payload, env)
+    script_text = SELF_SCRIPT.read_text(encoding="utf-8")
+    for command in ("mountpoint", "findmnt", "rm"):
+        script_text = script_text.replace(
+            f"/usr/bin/{command}",
+            str(shims / command),
+        )
+    test_script = shims.parent / "uninstall-self-test.sh"
+    test_script.write_text(script_text, encoding="utf-8")
+    test_script.chmod(0o755)
+    return run_pty(test_script, payload, env)
+
+
+def has_trusted_opt_parent() -> bool:
+    try:
+        info = os.lstat("/opt")
+    except OSError:
+        return False
+    return (
+        stat.S_ISDIR(info.st_mode)
+        and info.st_uid == 0
+        and (info.st_mode & 0o022) == 0
+    )
+
+
+def test_untrusted_sd_root_is_rejected_before_source() -> None:
+    with tempfile.TemporaryDirectory(prefix="uninstall-untrusted-root-") as tmp:
+        base = pathlib.Path(tmp)
+        evil_root = base / "evil-project"
+        (evil_root / "lib").mkdir(parents=True)
+        marker = base / "sourced-marker"
+        (evil_root / "lib" / "common.sh").write_text(
+            'printf "sourced\\n" >> "$TEST_EVIL_COMMON_SOURCE_MARKER"\n',
+            encoding="utf-8",
+        )
+        shims = base / "shims"
+        shims.mkdir()
+        rm_log = base / "rm.log"
+        env = {
+            "SD_ROOT": str(evil_root),
+            "SD_LANGUAGE": "en",
+            "PATH": str(shims) + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
+            "TEST_RM_LOG": str(rm_log),
+            "TEST_EVIL_COMMON_SOURCE_MARKER": str(marker),
+        }
+        rendered, code = run_pty(SELF_SCRIPT, b"", env)
+        assert code != 0, (code, rendered)
+        assert "non-default project path before loading project code" in rendered, rendered
+        assert not marker.exists(), "attacker-controlled common.sh executed before the path gate"
+        assert not rm_log.exists(), "untrusted SD_ROOT reached an rm side effect"
+
+        # A symlink at the textual canonical path must also be rejected before
+        # the helper beneath that symlink can execute.
+        if pathlib.Path("/opt").is_dir() and not os.path.lexists(CANONICAL_PROJECT):
+            privileged(["/bin/ln", "-s", str(evil_root), str(CANONICAL_PROJECT)])
+            try:
+                symlink_env = dict(env)
+                symlink_env["SD_ROOT"] = str(CANONICAL_PROJECT)
+                rendered, code = run_pty(SELF_SCRIPT, b"", symlink_env)
+                assert code != 0, (code, rendered)
+                assert "symlinked bootstrap path" in rendered, rendered
+                assert not marker.exists(), "common.sh beneath canonical symlink executed"
+                assert not rm_log.exists(), "canonical symlink reached an rm side effect"
+            finally:
+                if os.path.islink(CANONICAL_PROJECT):
+                    privileged(["/bin/rm", "-f", str(CANONICAL_PROJECT)])
+
+
+def test_unsafe_bootstrap_permissions_rejected_before_source() -> None:
+    # Never replace or inspect an existing project installation.
+    if not has_trusted_opt_parent() or os.path.lexists(CANONICAL_PROJECT):
+        return
+
+    with tempfile.TemporaryDirectory(prefix="uninstall-unsafe-bootstrap-") as tmp:
+        base = pathlib.Path(tmp)
+        evil_root = base / "evil-project"
+        (evil_root / "lib").mkdir(parents=True)
+        marker = base / "sourced-marker"
+        common = evil_root / "lib" / "common.sh"
+        common.write_text(
+            'printf "sourced\\n" >> "$TEST_EVIL_COMMON_SOURCE_MARKER"\n',
+            encoding="utf-8",
+        )
+        shims = base / "shims"
+        shims.mkdir()
+        rm_log = base / "rm.log"
+        env = {
+            "SD_ROOT": str(CANONICAL_PROJECT),
+            "SD_LANGUAGE": "en",
+            "PATH": str(shims) + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
+            "TEST_RM_LOG": str(rm_log),
+            "TEST_EVIL_COMMON_SOURCE_MARKER": str(marker),
+        }
+
+        privileged(["/bin/mkdir", "-p", str(CANONICAL_PROJECT / "lib"), str(CANONICAL_PROJECT / "config")])
+        try:
+            privileged(["/bin/cp", str(common), str(CANONICAL_PROJECT / "lib" / "common.sh")])
+            privileged(["/bin/chmod", "0777", str(CANONICAL_PROJECT)])
+            rendered, code = run_pty(SELF_SCRIPT, b"", env)
+            assert code != 0, (code, rendered)
+            assert "untrusted owner/permissions" in rendered, rendered
+            assert not marker.exists(), "world-writable project root allowed common.sh to execute"
+            assert not rm_log.exists(), "unsafe bootstrap root reached rm"
+
+            privileged(["/bin/chmod", "0755", str(CANONICAL_PROJECT)])
+            privileged(["/bin/chmod", "0777", str(CANONICAL_PROJECT / "lib")])
+            rendered, code = run_pty(SELF_SCRIPT, b"", env)
+            assert code != 0, (code, rendered)
+            assert "untrusted owner/permissions" in rendered, rendered
+            assert not marker.exists(), "group/world-writable lib directory allowed common.sh to execute"
+
+            privileged(["/bin/chmod", "0755", str(CANONICAL_PROJECT / "lib")])
+            privileged(["/bin/chmod", "0666", str(CANONICAL_PROJECT / "lib" / "common.sh")])
+            rendered, code = run_pty(SELF_SCRIPT, b"", env)
+            assert code != 0, (code, rendered)
+            assert "untrusted owner/permissions" in rendered, rendered
+            assert not marker.exists(), "writable common.sh was sourced"
+
+            # A symlinked services.env is rejected before common.sh is sourced.
+            privileged(["/bin/chmod", "0644", str(CANONICAL_PROJECT / "lib" / "common.sh")])
+            services_target = base / "services.env"
+            services_target.write_text(
+                'printf "services sourced\\n" >> "$TEST_EVIL_COMMON_SOURCE_MARKER"\n',
+                encoding="utf-8",
+            )
+            privileged(["/bin/ln", "-s", str(services_target), str(CANONICAL_PROJECT / "config" / "services.env")])
+            rendered, code = run_pty(SELF_SCRIPT, b"", env)
+            assert code != 0, (code, rendered)
+            assert "symlinked bootstrap path" in rendered, rendered
+            assert not marker.exists(), "services.env symlink or common.sh was sourced"
+            assert not rm_log.exists(), "symlinked services.env reached rm"
+        finally:
+            privileged(["/bin/rm", "-rf", str(CANONICAL_PROJECT)])
 
 
 def test_self_removal() -> None:
@@ -416,28 +548,56 @@ def test_self_removal() -> None:
         base = pathlib.Path(tmp)
         project, shims, rm_log = make_self_fixture(base)
         state = base / "state"
-        owns_canonical_path = not os.path.lexists(CANONICAL_PROJECT)
+        owns_canonical_path = has_trusted_opt_parent() and not os.path.lexists(CANONICAL_PROJECT)
 
         if owns_canonical_path:
             privileged(["/bin/mkdir", "-p", str(CANONICAL_PROJECT)])
-            privileged(["/bin/cp", "-a", str(project) + "/.", str(CANONICAL_PROJECT)])
+            privileged(["/bin/cp", "-r", str(project) + "/.", str(CANONICAL_PROJECT)])
             project = CANONICAL_PROJECT
             test_root = CANONICAL_PROJECT
         else:
-            # Never touch an existing installation. Exercise the fail-closed
-            # non-default-root guard using only the disposable fixture.
+            # Never create or mutate the canonical root if its parent is not
+            # root-owned and protected, or if an installation already exists.
             test_root = project
 
         try:
+            if not owns_canonical_path:
+                if os.path.lexists(CANONICAL_PROJECT):
+                    # An existing installation is never touched. Only exercise
+                    # the non-canonical SD_ROOT early refusal.
+                    rendered, code = run_self_case(test_root, shims, rm_log, state, "en", b"DELETE\n")
+                    assert code == 1, (code, rendered)
+                    assert "non-default project path before loading project code" in rendered, rendered
+                else:
+                    # On hosted runners /opt can be owned by the runner account.
+                    # The privileged entrypoint must refuse that parent before
+                    # reading any project-controlled helper.
+                    env = {
+                        "SD_ROOT": str(CANONICAL_PROJECT),
+                        "SD_LANGUAGE": "en",
+                        "PATH": str(shims) + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
+                        "TEST_RM_LOG": str(rm_log),
+                    }
+                    rendered, code = run_pty(SELF_SCRIPT, b"DELETE\n", env)
+                    assert code == 1, (code, rendered)
+                    assert "untrusted owner/permissions: /opt" in rendered, rendered
+                assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
+                assert project.exists() and state.exists(), rendered
+                return
+
             # Custom state paths must fail closed before prompting or deletion.
             custom_config = test_root / "config" / "services.env"
-            custom_config.write_text(f"STATE_DIR={shlex.quote(str(state))}\n", encoding="utf-8")
+            custom_override = base / "services-custom.env"
+            custom_override.write_text(f"STATE_DIR={shlex.quote(str(state))}\n", encoding="utf-8")
+            privileged(["/bin/cp", str(custom_override), str(custom_config)])
             rendered, code = run_self_case(test_root, shims, rm_log, state, "en", b"DELETE\n")
             assert code == 1, (code, rendered)
             assert "non-canonical STATE_DIR" in rendered, rendered
             assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
             assert state.exists() and project.exists(), rendered
-            custom_config.write_text("STATE_DIR=/var/lib/server-deployment\n", encoding="utf-8")
+            default_override = base / "services-default.env"
+            default_override.write_text("STATE_DIR=/var/lib/server-deployment\n", encoding="utf-8")
+            privileged(["/bin/cp", str(default_override), str(custom_config)])
 
             # Simulate a mount point without touching the host mount table.
             rm_log.unlink(missing_ok=True)
@@ -458,11 +618,10 @@ def test_self_removal() -> None:
                 findmnt_root="/opt/server-deployment",
                 nested_mount_target="/opt/server-deployment/mounted-state",
             )
-            if owns_canonical_path:
-                assert code == 1, (code, rendered)
-                assert "nested mount point detected" in rendered, rendered
-                assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
-                assert state.exists() and project.exists(), rendered
+            assert code == 1, (code, rendered)
+            assert "nested mount point detected" in rendered, rendered
+            assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
+            assert state.exists() and project.exists(), rendered
 
             # Unknown mount inventory is not interpreted as an empty mount tree.
             rm_log.unlink(missing_ok=True)
@@ -470,24 +629,21 @@ def test_self_removal() -> None:
                 test_root, shims, rm_log, state, "en", b"DELETE\n",
                 findmnt_fail=True,
             )
-            if owns_canonical_path:
-                assert code == 1, (code, rendered)
-                assert "unable to enumerate nested mounts" in rendered, rendered
-                assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
-                assert state.exists() and project.exists(), rendered
+            assert code == 1, (code, rendered)
+            assert "unable to enumerate nested mounts" in rendered, rendered
+            assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
+            assert state.exists() and project.exists(), rendered
 
-            # A successful findmnt exit with no TARGET rows is still an
-            # incomplete inventory and must fail closed before any rm call.
+            # An empty successful query is still an incomplete inventory.
             rm_log.unlink(missing_ok=True)
             rendered, code = run_self_case(
                 test_root, shims, rm_log, state, "en", b"DELETE\n",
                 findmnt_empty=True,
             )
-            if owns_canonical_path:
-                assert code == 1, (code, rendered)
-                assert "mount inventory returned no targets" in rendered, rendered
-                assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
-                assert state.exists() and project.exists(), rendered
+            assert code == 1, (code, rendered)
+            assert "mount inventory returned no targets" in rendered, rendered
+            assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
+            assert state.exists() and project.exists(), rendered
 
             for language in ("ru", "ru_RU", "en"):
                 for label, payload in (("enter", b"\n"), ("wrong-case", b"delete\n"), ("wrong-word", b"REMOVE\n")):
@@ -499,27 +655,17 @@ def test_self_removal() -> None:
                     assert state.exists(), (language, label)
                     assert project.exists(), (language, label)
 
-                # On a clean runner, use a temporary symlink at the canonical
-                # path and intercept rm. On a host with a pre-existing install,
-                # a correctly typed phrase must still be stopped by the
-                # non-default-root guard and must not invoke rm.
                 rm_log.unlink(missing_ok=True)
                 rendered, code = run_self_case(test_root, shims, rm_log, state, language, b"DELETE\n")
-                if owns_canonical_path:
-                    assert code == 0, (language, code, rendered)
-                    calls = rm_log.read_text(encoding="utf-8").splitlines()
-                    assert len(calls) == 2, calls
-                    assert calls[0] == f"-rf --one-file-system -- {CANONICAL_PROJECT}", calls
-                    assert "/var/log/server-deployment" in calls[1], calls
-                    assert "/var/lib/server-deployment" in calls[1], calls
-                    assert "/var/backups/server-deployment" not in "\n".join(calls), calls
-                    assert "Backups in /var/backups/server-deployment were preserved" in rendered or "Резервные копии в /var/backups/server-deployment сохранены" in rendered, rendered
-                    assert project.exists() and state.exists(), "rm shim must prevent real deletion"
-                else:
-                    assert code == 1, (language, code, rendered)
-                    assert "non-default project path" in rendered or "нестандартный каталог проекта" in rendered, rendered
-                    assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
-                    assert project.exists() and state.exists(), rendered
+                assert code == 0, (language, code, rendered)
+                calls = rm_log.read_text(encoding="utf-8").splitlines()
+                assert len(calls) == 2, calls
+                assert calls[0] == f"-rf --one-file-system -- {CANONICAL_PROJECT}", calls
+                assert "/var/log/server-deployment" in calls[1], calls
+                assert "/var/lib/server-deployment" in calls[1], calls
+                assert "/var/backups/server-deployment" not in "\n".join(calls), calls
+                assert "Backups in /var/backups/server-deployment were preserved" in rendered or "Резервные копии в /var/backups/server-deployment сохранены" in rendered, rendered
+                assert project.exists() and state.exists(), "rm shim must prevent real deletion"
         finally:
             if owns_canonical_path and os.path.isdir(CANONICAL_PROJECT) and not os.path.islink(CANONICAL_PROJECT):
                 privileged(["/bin/rm", "-rf", str(CANONICAL_PROJECT)])
@@ -540,6 +686,8 @@ def test_component_removal_fails_closed_without_ownership() -> None:
 
 def main() -> None:
     test_component_removal_fails_closed_without_ownership()
+    test_untrusted_sd_root_is_rejected_before_source()
+    test_unsafe_bootstrap_permissions_rejected_before_source()
     test_self_removal()
     print("Destructive uninstall PTY safety tests passed.")
 
