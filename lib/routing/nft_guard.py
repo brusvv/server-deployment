@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import argparse
 import base64
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -59,6 +59,7 @@ class NftState:
     hook_file_exists: bool
     hook_file_bytes: bytes | None
     hook_file_mode: int | None
+    table_handle: int | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -230,6 +231,41 @@ def _list_tables(
     return tables
 
 
+def _list_table_handle(
+    nft_bin: str,
+    family: str,
+    name: str,
+    *,
+    runner: Callable[..., Any] = subprocess.run,
+) -> int:
+    """Return the kernel handle for one named table; fail closed if unavailable."""
+    result = _run(runner, [nft_bin, "-j", "-a", "list", "tables"])
+    try:
+        document = json.loads(result.stdout)
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise NftGuardError("nft returned invalid JSON for handle-aware list tables") from exc
+    entries = document.get("nftables") if isinstance(document, dict) else None
+    if not isinstance(entries, list):
+        raise NftGuardError("nft handle-aware list tables JSON has an unexpected shape")
+
+    matches = [
+        item["table"]
+        for item in entries
+        if isinstance(item, dict)
+        and isinstance(item.get("table"), dict)
+        and item["table"].get("family") == family
+        and item["table"].get("name") == name
+    ]
+    if len(matches) != 1:
+        raise NftGuardError(
+            f"nft handle-aware list tables returned {len(matches)} entries for {family} {name}"
+        )
+    handle = matches[0].get("handle")
+    if not isinstance(handle, int) or isinstance(handle, bool) or handle < 1:
+        raise NftGuardError(f"nft returned an invalid table handle for {family} {name}")
+    return handle
+
+
 def _looks_like_legacy_ru_guard(table_text: str) -> bool:
     """Recognize only the narrow table shape emitted by the original gen_ru_guard.py."""
     required = (
@@ -293,12 +329,18 @@ def inspect_nft_state(
     hook_file: str | Path = DEFAULT_HOOK_FILE,
     runner: Callable[..., Any] = subprocess.run,
     allow_foreign_table: bool = False,
+    include_table_handle: bool = False,
 ) -> NftState:
     tables = _list_tables(nft_bin, runner=runner)
     exists = (TABLE_FAMILY, TABLE_NAME) in tables
     table_text: str | None = None
+    table_handle: int | None = None
     owned = False
     if exists:
+        if include_table_handle:
+            table_handle = _list_table_handle(
+                nft_bin, TABLE_FAMILY, TABLE_NAME, runner=runner
+            )
         result = _run(
             runner,
             [nft_bin, "-s", "list", "table", TABLE_FAMILY, TABLE_NAME],
@@ -340,6 +382,7 @@ def inspect_nft_state(
         hook_file_mode=(
             stat.S_IMODE(hook_path.stat().st_mode) if hook_bytes is not None else None
         ),
+        table_handle=table_handle,
     )
 
 
@@ -1019,6 +1062,7 @@ def apply_nft_guard_disable(
         rules_file=rules_path,
         hook_file=hook_path,
         runner=runner,
+        include_table_handle=True,
     )
     if not (before.table_exists or before.rules_file_exists or before.hook_file_exists):
         return {
@@ -1037,15 +1081,50 @@ def apply_nft_guard_disable(
         rules_file=rules_path,
         hook_file=hook_path,
         runner=runner,
+        include_table_handle=True,
     )
-    if latest != before:
+    if latest != before or latest.table_handle != before.table_handle:
         raise NftGuardError("nftables table or persistence files changed before disable; no changes were made")
 
     backup = _backup_disable_state(Path(backup_dir), before)
     temp_dir = Path(state_dir) / "routing" / "staging"
+
+    # The backup write creates a window in which another administrator or
+    # process can replace the same-named table. Re-read immediately before
+    # deletion and require the exact original table content and ownership.
+    # allow_foreign_table=True is inspection-only here: a foreign replacement
+    # must be observed and rejected, never treated as an owned deletion target.
+    if before.table_exists:
+        before_delete = inspect_nft_state(
+            nft_bin=nft_bin,
+            rules_file=rules_path,
+            hook_file=hook_path,
+            runner=runner,
+            allow_foreign_table=True,
+            include_table_handle=True,
+        )
+        if (
+            not before_delete.table_exists
+            or not before_delete.table_owned
+            or before_delete.table_text != before.table_text
+            or before_delete.table_handle != before.table_handle
+        ):
+            raise NftGuardError(
+                "live nftables table changed after disable backup; refusing to delete the table. "
+                f"Recovery snapshot: {backup}"
+            )
+
     try:
         if before.table_exists:
-            _run(runner, [nft_bin, "delete", "table", TABLE_FAMILY, TABLE_NAME])
+            if before.table_handle is None:
+                raise NftGuardError("pre-disable nftables table handle is missing; refusing name-based deletion")
+            # Delete the exact kernel object observed above. If another process
+            # replaces the same-named table after inspection, the new object has
+            # a different handle and is not affected by this command.
+            _run(
+                runner,
+                [nft_bin, "delete", "table", TABLE_FAMILY, "handle", str(before.table_handle)],
+            )
         if before.rules_file_exists:
             if before.rules_file_bytes is None or before.rules_file_mode is None:
                 raise NftGuardError("pre-disable RU Guard rules file snapshot is incomplete")

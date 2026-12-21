@@ -84,6 +84,8 @@ def write_zone(path: Path, count: int = 1100) -> None:
 class FakeNft:
     def __init__(self):
         self.table_text: str | None = None
+        self.table_handle: int | None = None
+        self.next_table_handle = 100
         self.commands: list[list[str]] = []
         self.fail_check = False
         self.fail_after_apply = False
@@ -97,6 +99,16 @@ class FakeNft:
     def __call__(self, command, **kwargs):
         self.commands.append(list(command))
         args = command[1:]
+
+        if args == ["-j", "-a", "list", "tables"]:
+            tables = []
+            if self.table_text is not None:
+                if self.table_handle is None:
+                    self.table_handle = self.next_table_handle
+                    self.next_table_handle += 1
+                tables.append({"table": {"family": TABLE_FAMILY, "name": TABLE_NAME, "handle": self.table_handle}})
+            tables.append({"table": {"family": "inet", "name": "operator-table", "handle": 7}})
+            return self._result(json.dumps({"nftables": tables}))
 
         if args == ["-j", "list", "tables"]:
             tables = []
@@ -118,10 +130,21 @@ class FakeNft:
                 self.external_edit_on_readback = False
             return self._result(self.table_text)
 
+        if len(args) == 5 and args[:4] == ["delete", "table", TABLE_FAMILY, "handle"]:
+            requested_handle = int(args[4])
+            if self.table_text is None or self.table_handle != requested_handle:
+                return self._result(stderr="No such table handle", code=1)
+            if self.fail_restore and self.apply_count:
+                return self._result(stderr="simulated external restore conflict", code=1)
+            self.table_text = None
+            self.table_handle = None
+            return self._result()
+
         if args == ["delete", "table", TABLE_FAMILY, TABLE_NAME]:
             if self.fail_restore and self.apply_count:
                 return self._result(stderr="simulated external restore conflict", code=1)
             self.table_text = None
+            self.table_handle = None
             return self._result()
 
         if len(args) == 3 and args[0] == "-c" and args[1] == "-f":
@@ -137,8 +160,12 @@ class FakeNft:
             self.apply_count += 1
             if batch.startswith("delete table inet rw-guard\n"):
                 self.table_text = None
+                self.table_handle = None
                 batch = batch[len("delete table inet rw-guard\n"):]
             if batch.lstrip().startswith("table inet rw-guard"):
+                if self.table_text is None:
+                    self.table_handle = self.next_table_handle
+                    self.next_table_handle += 1
                 self.table_text = batch
             elif batch.strip() == "":
                 return self._result(stderr="empty table batch", code=1)
@@ -815,5 +842,99 @@ with tempfile.TemporaryDirectory() as temp:
     assert status_nft_guard(
         nft_bin=DEFAULT_NFT_BIN, rules_file=rules, hook_file=hook, runner=fake,
     )["status"] == "RECOVERY_REQUIRED"
+
+
+
+# A same-named foreign table substituted after the disable backup is created
+# must be detected by the immediate pre-delete read-back; nft delete is never run.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone = root / "ru.zone"
+    write_zone(zone)
+    fake = FakeNft()
+    rules = root / "etc" / "nftables.d" / "ru-guard.nft"
+    hook = root / "etc" / "network" / "if-up.d" / "ru-guard"
+    apply_nft_guard(
+        zone, confirmed=True, nft_bin=DEFAULT_NFT_BIN, rules_file=rules,
+        hook_file=hook, backup_dir=root / "backups", state_dir=root / "state", runner=fake,
+    )
+    foreign = (
+        "table inet rw-guard {\\n"
+        '  comment "external-owner replacement after backup"\\n'
+        "  chain input { type filter hook input priority 0; policy accept; }\\n"
+        "}\\n"
+    )
+    original_backup = nft_guard_cli._backup_disable_state
+
+    def replace_table_after_backup(directory, state):
+        result = original_backup(directory, state)
+        fake.table_text = foreign
+        fake.table_handle = (fake.table_handle or 100) + 1
+        return result
+
+    try:
+        with patch("routing.nft_guard._backup_disable_state", side_effect=replace_table_after_backup):
+            apply_nft_guard_disable(
+                confirmed=True, nft_bin=DEFAULT_NFT_BIN, rules_file=rules,
+                hook_file=hook, backup_dir=root / "backups",
+                state_dir=root / "state", runner=fake,
+            )
+    except NftGuardError as exc:
+        assert "changed after disable backup" in str(exc)
+    else:
+        raise AssertionError("disable deleted a foreign same-named table substituted after backup")
+    assert fake.table_text == foreign
+    assert not any(
+        command[1:] == ["delete", "table", TABLE_FAMILY, TABLE_NAME]
+        or (len(command) >= 5 and command[1:4] == ["delete", "table", TABLE_FAMILY])
+        for command in fake.commands
+    )
+
+
+
+# A replacement between the final inspection and delete is protected by the
+# kernel table handle: delete-by-old-handle cannot delete the replacement.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone = root / "ru.zone"
+    write_zone(zone)
+    fake = FakeNft()
+    rules = root / "etc" / "nftables.d" / "ru-guard.nft"
+    hook = root / "etc" / "network" / "if-up.d" / "ru-guard"
+    apply_nft_guard(
+        zone, confirmed=True, nft_bin=DEFAULT_NFT_BIN, rules_file=rules,
+        hook_file=hook, backup_dir=root / "backups", state_dir=root / "state", runner=fake,
+    )
+    old_handle = fake.table_handle
+    assert isinstance(old_handle, int) and old_handle > 0
+    replacement_handle = old_handle + 1000
+    foreign = (
+        "table inet rw-guard {\\n"
+        '  comment "external-owner replaced table after final inspection"\\n'
+        "  chain input { type filter hook input priority 0; policy accept; }\\n"
+        "}\\n"
+    )
+    attempted = []
+
+    def replace_at_delete(command, **kwargs):
+        if command[1:] == ["delete", "table", TABLE_FAMILY, "handle", str(old_handle)]:
+            fake.table_text = foreign
+            fake.table_handle = replacement_handle
+            attempted.append(list(command))
+        return fake(command, **kwargs)
+
+    try:
+        apply_nft_guard_disable(
+            confirmed=True, nft_bin=DEFAULT_NFT_BIN, rules_file=rules,
+            hook_file=hook, backup_dir=root / "backups", state_dir=root / "state",
+            runner=replace_at_delete,
+        )
+    except NftGuardError as exc:
+        assert "rollback was incomplete" in str(exc)
+    else:
+        raise AssertionError("disable unexpectedly succeeded after table replacement at delete")
+    assert attempted == [[DEFAULT_NFT_BIN, "delete", "table", TABLE_FAMILY, "handle", str(old_handle)]]
+    assert fake.table_text == foreign
+    assert fake.table_handle == replacement_handle
 
 print("Transactional nftables RU Guard tests passed.")
