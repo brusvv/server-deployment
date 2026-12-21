@@ -321,3 +321,11 @@ follow-ups to #15/#35 rather than replacements for the source workstreams.
 
 All nine joint Ownership + Client Whitelist acceptance scenarios remain
 BLOCKED / NOT RUN. No #36/#38/#39 merge is authorized by this checkpoint.
+
+## Orphaned-from-PR inventory
+
+The all-input planning branch remains unmerged and contains 38 commits and
+10 paths with a distinct plan module and regression tests. It is not safe to
+delete solely because it is not the head/base of an open PR. The Client
+Whitelist implementation and its nine joint acceptance scenarios remain
+subject to the main #36/#57/#58 integration gate.

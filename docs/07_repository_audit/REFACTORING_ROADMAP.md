@@ -2030,3 +2030,18 @@ review and canonical file-by-file reconciliation before release gates.
 - GeoIP: COMPLETE as private cache only; runtime activation remains false.
 - No production VPS, live Panel, live systemd, live firewall/nftables or
   Docker deploy was performed.
+
+## Review and branch-cleanup correction — 2026-12-22
+
+- PR #64's earlier P1 hook-fixture finding was attached to intermediate
+  commit ba0baf8..., before the fixture correction in current head c3075c4....
+  Exact current source shows both fixtures include the old recognizer markers;
+  exact Push/PR CI passed and the stale thread is resolved. A fresh Codex
+  review of current c3075c4... remains RUNNING, so #64 stays Draft.
+- PR #56 head f5fb64a... passed both Push and PR Fast/static plus
+  Integration/filesystem jobs. This addendum creates a new docs head and
+  requires another exact-head CI run.
+- Branch audit found no safe deletions: feature/client-whitelist-all-input-plan,
+  feature/remnawave-user-migration and fix/warp-local-panel-api each retain
+  unique commits/paths; main is preserved. Keep all current 20 refs until
+  their feature/dependency audit is complete.

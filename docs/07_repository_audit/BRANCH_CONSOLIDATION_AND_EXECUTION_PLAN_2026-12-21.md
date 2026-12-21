@@ -986,3 +986,22 @@ in the PR and yields 60 tree-entry changes. Do not mix that result with the
 
 No production VPS, live Panel, live systemd, live nftables, Docker deployment,
 Restore Apply or disposable-VM test was performed.
+
+## Branch deletion audit — 2026-12-22
+
+Current snapshot: 20 remote branches; 14 open PRs. Sixteen branches are
+directly referenced as an open PR head or base. The four not directly
+referenced are:
+- feature/client-whitelist-all-input-plan: 38 unique commits / 10 changed
+  paths against canonical; contains a distinct client-whitelist-plan module
+  and tests. Keep until its feature is reconciled or explicitly retired.
+- feature/remnawave-user-migration: 88 unique commits / 8 changed paths;
+  includes shell migration behavior, API regressions and fault-injection/
+  live-acceptance docs. Keep pending dedicated migration acceptance audit.
+- fix/warp-local-panel-api: 22 unique commits / 15 changed paths; includes
+  WARP/MASQUE, HAProxy, domain-validation and tests. Keep pending dedicated
+  routing/installer reconciliation.
+- main: preserve as the repository's mainline ref.
+
+**No branch is currently approved for deletion.** An open-PR dependency
+absence is not proof that its unique feature has been superseded.
