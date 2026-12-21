@@ -255,6 +255,18 @@ def main() -> None:
         assert 'SERVER_DEPLOYMENT_SECRET_HELPER="$SD_ROOT/lib/remnanode-secret.py"' in wrapper
         assert "export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE SERVER_DEPLOYMENT_API_HELPER SERVER_DEPLOYMENT_SECRET_HELPER" in wrapper
 
+        # A caller cannot inject an arbitrary ref or a mutable branch name.
+        (root / "install_remnawave.sh").write_text(INSTALLER, encoding="utf-8")
+        invalid_pin = subprocess.run(
+            [sys.executable, str(PATCHER), str(root), "main"],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        assert invalid_pin.returncode == 2
+        assert "invalid pinned eGamesAPI source commit" in invalid_pin.stderr
+        assert (root / "install_remnawave.sh").read_text(encoding="utf-8") == INSTALLER
+
         # Missing bundled languages fail closed rather than falling back to main.
         (root / "src" / "lang" / "ru.sh").unlink()
         missing_language = subprocess.run(

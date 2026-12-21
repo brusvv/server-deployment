@@ -23,8 +23,8 @@ SOURCE_BASE_URL="https://raw.githubusercontent.com/${SOURCE_REPO}/refs/heads/${S
 
 def pinned_source_config(source_commit: str) -> str:
     return (
-        'SOURCE_REPO="eGamesAPI/remnawave-reverse-proxy"\\n'
-        f'SOURCE_BRANCH="{source_commit}"\\n'
+        'SOURCE_REPO="eGamesAPI/remnawave-reverse-proxy"\n'
+        f'SOURCE_BRANCH="{source_commit}"\n'
         'SOURCE_BASE_URL="https://raw.githubusercontent.com/${SOURCE_REPO}/${SOURCE_BRANCH}"'
     )
 
