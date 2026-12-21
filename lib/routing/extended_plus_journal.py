@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
+import copy
 from datetime import datetime, timezone
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
-import tempfile
+import stat
 import uuid
-import copy
 
 DEFAULT_STATE_DIR = Path(os.environ.get("STATE_DIR", "/var/lib/server-deployment"))
 DEFAULT_JOURNAL = DEFAULT_STATE_DIR / "routing" / "extended-plus-journal.json"
@@ -60,72 +62,333 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _locked(path: Path):
-    for component in (path, *path.parents):
-        if component.is_symlink():
-            raise JournalError(f"symlink in Extended+ journal path: {component}")
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(path.parent, 0o700)
-    lock_path = path.with_suffix(path.suffix + ".lock")
-    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(lock_path, flags, 0o600)
-    os.fchmod(fd, 0o600)
-    return fd
+def _normalized_path(path: Path | str) -> Path:
+    target = Path(path)
+    if (
+        not target.is_absolute()
+        or ".." in target.parts
+        or not target.name
+        or target.name in {".", ".."}
+    ):
+        raise JournalError("Extended+ journal path must be absolute and contain no parent traversal")
+    return target
 
 
-def _read(path: Path) -> dict:
-    if path.is_symlink():
-        raise JournalError(f"Extended+ journal must not be a symlink: {path}")
-    if not path.exists():
-        return {"schema_version": 1, "runs": []}
+def _stat_identity(info: os.stat_result) -> tuple[int, ...]:
+    return (
+        info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid,
+        info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+    )
+
+
+def _directory_identity(info: os.stat_result) -> tuple[int, ...]:
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid)
+
+
+def _open_parent_directory(path: Path | str, *, create: bool) -> int | None:
+    """Open the journal parent by walking from / with O_NOFOLLOW and pinned FDs."""
+    target = _normalized_path(path)
+    parts = target.parent.parts[1:]
+    if not parts:
+        raise JournalError("Extended+ journal must not be stored directly in the filesystem root")
+    flags = (
+        os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    )
     try:
-        if not path.is_file() or path.stat().st_size > 2 * 1024 * 1024:
-            raise JournalError("Extended+ journal is not a regular file or exceeds 2 MiB")
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise JournalError(f"cannot read Extended+ journal: {exc}") from exc
-    if not isinstance(data, dict) or data.get("schema_version") != 1 or not isinstance(data.get("runs"), list):
-        raise JournalError("unsupported or malformed Extended+ journal")
-    return data
+        current_fd = os.open("/", flags)
+    except OSError as exc:
+        raise JournalError(f"cannot safely open filesystem root for Extended+ journal: {exc}") from exc
 
-
-def _write(path: Path, data: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(path.parent, 0o700)
-    fd, name = tempfile.mkstemp(prefix=".extended-plus-journal.", dir=str(path.parent))
     try:
-        os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump(data, stream, ensure_ascii=False, indent=2)
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(name, path)
-        os.chmod(path, 0o600)
-        dfd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-        try:
-            os.fsync(dfd)
-        finally:
-            os.close(dfd)
+        for index, part in enumerate(parts):
+            if part in {"", ".", ".."}:
+                raise JournalError("unsafe Extended+ journal directory component")
+            try:
+                next_fd = os.open(part, flags, dir_fd=current_fd)
+            except FileNotFoundError:
+                if not create:
+                    return None
+                try:
+                    os.mkdir(part, 0o700, dir_fd=current_fd)
+                except FileExistsError:
+                    pass
+                next_fd = os.open(part, flags, dir_fd=current_fd)
+            except OSError as exc:
+                raise JournalError(
+                    f"cannot safely open Extended+ journal directory component {part}: {exc}"
+                ) from exc
+
+            try:
+                info = os.fstat(next_fd)
+                mode = stat.S_IMODE(info.st_mode)
+                sticky_root_tmp = info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)
+                if not stat.S_ISDIR(info.st_mode):
+                    raise JournalError(f"Extended+ journal path component {part} is not a directory")
+                if info.st_uid not in {0, os.geteuid()}:
+                    raise JournalError(f"Extended+ journal path component {part} has an untrusted owner")
+                if mode & 0o022 and not sticky_root_tmp:
+                    raise JournalError(f"Extended+ journal path component {part} is group/world writable")
+                if index == len(parts) - 1:
+                    if (
+                        info.st_uid != os.geteuid()
+                        or mode & 0o077
+                        or (mode & 0o700) != 0o700
+                    ):
+                        raise JournalError(
+                            "Extended+ journal parent must be owned by the current user and private mode 0700"
+                        )
+            except Exception:
+                os.close(next_fd)
+                raise
+            os.close(current_fd)
+            current_fd = next_fd
+        return current_fd
     except Exception:
-        try:
-            os.unlink(name)
-        except OSError:
-            pass
+        os.close(current_fd)
         raise
 
 
-def _mutate(path: Path, callback):
-    fd = _locked(path)
+def _assert_parent_still_named(path: Path | str, directory_fd: int) -> None:
+    current_fd = _open_parent_directory(path, create=False)
+    if current_fd is None:
+        raise JournalError("Extended+ journal parent disappeared during the operation")
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        data = _read(path)
-        result = callback(data)
-        _write(path, data)
-        return result
+        if _directory_identity(os.fstat(current_fd)) != _directory_identity(os.fstat(directory_fd)):
+            raise JournalError("Extended+ journal parent was replaced during the operation")
     finally:
-        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(current_fd)
+
+
+def _read_file_at(directory_fd: int, filename: str):
+    flags = (
+        os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
+    )
+    try:
+        fd = os.open(filename, flags, dir_fd=directory_fd)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise JournalError(f"cannot safely open Extended+ journal file: {exc}") from exc
+
+    try:
+        before = os.fstat(fd)
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or before.st_uid != os.geteuid()
+            or before.st_nlink != 1
+            or stat.S_IMODE(before.st_mode) != 0o600
+        ):
+            raise JournalError(
+                "Extended+ journal must be a single-link regular file owned by the current user with mode 0600"
+            )
+        if before.st_size < 0 or before.st_size > 2 * 1024 * 1024:
+            raise JournalError("Extended+ journal exceeds the 2 MiB size limit")
+
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > 2 * 1024 * 1024:
+                raise JournalError("Extended+ journal expanded beyond the 2 MiB size limit while being read")
+            chunks.append(chunk)
+        raw = b"".join(chunks)
+
+        after = os.fstat(fd)
+        try:
+            named = os.stat(filename, dir_fd=directory_fd, follow_symlinks=False)
+        except OSError as exc:
+            raise JournalError("Extended+ journal pathname changed while being read") from exc
+        identity = _stat_identity(after)
+        if _stat_identity(before) != identity or _stat_identity(named) != identity:
+            raise JournalError("Extended+ journal changed while being read")
+        revision = (identity, hashlib.sha256(raw).hexdigest())
+        return raw, revision
+    finally:
         os.close(fd)
+
+
+def _read_at(directory_fd: int, filename: str) -> tuple[dict, tuple | None]:
+    opened = _read_file_at(directory_fd, filename)
+    if opened is None:
+        return {"schema_version": 1, "runs": []}, None
+    raw, revision = opened
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise JournalError(f"cannot read Extended+ journal: {exc}") from exc
+    if not isinstance(data, dict) or data.get("schema_version") != 1 or not isinstance(data.get("runs"), list):
+        raise JournalError("unsupported or malformed Extended+ journal")
+    return data, revision
+
+
+def _write_at(
+    directory_fd: int,
+    path: Path | str,
+    data: dict,
+    expected_revision: tuple | None,
+) -> None:
+    target = _normalized_path(path)
+    payload = (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    if len(payload) > 2 * 1024 * 1024:
+        raise JournalError("Extended+ journal exceeds the 2 MiB size limit")
+    temp_name = f".{target.name}.{uuid.uuid4().hex}.tmp"
+    temp_fd = -1
+    try:
+        flags = (
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        )
+        temp_fd = os.open(temp_name, flags, 0o600, dir_fd=directory_fd)
+        created = os.fstat(temp_fd)
+        if (
+            not stat.S_ISREG(created.st_mode)
+            or created.st_uid != os.geteuid()
+            or created.st_nlink != 1
+            or stat.S_IMODE(created.st_mode) != 0o600
+        ):
+            raise JournalError("Extended+ journal staging file has unsafe type, owner, links or permissions")
+
+        view = memoryview(payload)
+        while view:
+            written = os.write(temp_fd, view)
+            if written <= 0:
+                raise JournalError("short write while staging Extended+ journal")
+            view = view[written:]
+        os.fsync(temp_fd)
+
+        # The old revision is checked after the new bytes are durable and immediately
+        # before descriptor-relative publication. A substituted parent or journal
+        # pathname is never followed or overwritten.
+        _assert_parent_still_named(target, directory_fd)
+        current = _read_file_at(directory_fd, target.name)
+        if expected_revision is None:
+            if current is not None:
+                raise JournalError("Extended+ journal appeared during create; refusing to overwrite it")
+        elif current is None or current[1] != expected_revision:
+            raise JournalError("Extended+ journal changed during write; refusing to overwrite it")
+
+        staged = os.fstat(temp_fd)
+        try:
+            staged_name = os.stat(temp_name, dir_fd=directory_fd, follow_symlinks=False)
+        except OSError as exc:
+            raise JournalError("Extended+ journal staging pathname changed before publication") from exc
+        if _stat_identity(staged) != _stat_identity(staged_name):
+            raise JournalError("Extended+ journal staging file was replaced before publication")
+
+        os.replace(
+            temp_name, target.name,
+            src_dir_fd=directory_fd, dst_dir_fd=directory_fd,
+        )
+        temp_name = ""
+        try:
+            published = os.stat(target.name, dir_fd=directory_fd, follow_symlinks=False)
+        except OSError as exc:
+            raise JournalError("Extended+ journal publication outcome is ambiguous") from exc
+        if _stat_identity(published) != _stat_identity(staged):
+            raise JournalError("Extended+ journal publication identity changed")
+        os.fsync(directory_fd)
+    except JournalError:
+        raise
+    except OSError as exc:
+        raise JournalError(f"cannot safely publish Extended+ journal: {exc}") from exc
+    finally:
+        if temp_fd >= 0:
+            os.close(temp_fd)
+        if temp_name:
+            try:
+                os.unlink(temp_name, dir_fd=directory_fd)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                pass
+
+
+@contextmanager
+def _locked(path: Path | str, *, shared: bool = False):
+    target = _normalized_path(path)
+    directory_fd = _open_parent_directory(target, create=True)
+    lock_fd = -1
+    acquired = False
+    try:
+        lock_name = target.name + ".lock"
+        flags = (
+            os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
+        )
+        try:
+            lock_fd = os.open(lock_name, flags, 0o600, dir_fd=directory_fd)
+        except OSError as exc:
+            raise JournalError(f"cannot safely open Extended+ journal lock: {exc}") from exc
+        before = os.fstat(lock_fd)
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or before.st_uid != os.geteuid()
+            or before.st_nlink != 1
+            or stat.S_IMODE(before.st_mode) != 0o600
+            or before.st_size != 0
+        ):
+            raise JournalError(
+                "Extended+ journal lock must be an empty single-link regular file owned by the current user with mode 0600"
+            )
+        try:
+            named = os.stat(lock_name, dir_fd=directory_fd, follow_symlinks=False)
+        except OSError as exc:
+            raise JournalError("Extended+ journal lock pathname changed after open") from exc
+        if _stat_identity(before) != _stat_identity(named):
+            raise JournalError("Extended+ journal lock pathname no longer names the opened file")
+
+        fcntl.flock(lock_fd, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
+        acquired = True
+        after = os.fstat(lock_fd)
+        named_after = os.stat(lock_name, dir_fd=directory_fd, follow_symlinks=False)
+        if _stat_identity(after) != _stat_identity(before) or _stat_identity(named_after) != _stat_identity(after):
+            raise JournalError("Extended+ journal lock changed while being acquired")
+        _assert_parent_still_named(target, directory_fd)
+        yield directory_fd
+    except JournalError:
+        raise
+    except OSError as exc:
+        raise JournalError(f"Extended+ journal storage operation failed: {exc}") from exc
+    finally:
+        if acquired:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        if lock_fd >= 0:
+            os.close(lock_fd)
+        os.close(directory_fd)
+
+
+def _read(path: Path) -> dict:
+    target = _normalized_path(path)
+    directory_fd = _open_parent_directory(target, create=True)
+    try:
+        _assert_parent_still_named(target, directory_fd)
+        data, _revision = _read_at(directory_fd, target.name)
+        return data
+    finally:
+        os.close(directory_fd)
+
+
+def _write(path: Path, data: dict) -> None:
+    target = _normalized_path(path)
+    with _locked(target) as directory_fd:
+        _assert_parent_still_named(target, directory_fd)
+        _current, revision = _read_at(directory_fd, target.name)
+        _write_at(directory_fd, target, data, revision)
+
+
+def _mutate(path: Path, callback):
+    target = _normalized_path(path)
+    with _locked(target) as directory_fd:
+        _assert_parent_still_named(target, directory_fd)
+        data, revision = _read_at(directory_fd, target.name)
+        result = callback(data)
+        _write_at(directory_fd, target, data, revision)
+        return result
 
 
 def begin(path: Path, profile: str, owner_pid: int | None = None) -> str:
@@ -275,19 +538,17 @@ def update(
 
 
 def status(path: Path) -> dict:
-    fd = _locked(path)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_SH)
-        data = copy.deepcopy(_read(path))
+    target = _normalized_path(path)
+    with _locked(target, shared=True) as directory_fd:
+        _assert_parent_still_named(target, directory_fd)
+        data, _revision = _read_at(directory_fd, target.name)
+        data = copy.deepcopy(data)
         for run in data["runs"]:
             effective = _effective_status(run)
             if effective == "RECOVERY_REQUIRED":
                 run["status"] = effective
                 run.setdefault("recovery_reason", "orchestrator process ended or host rebooted before completion")
         return data
-    finally:
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
 
 
 def main(argv=None) -> int:
