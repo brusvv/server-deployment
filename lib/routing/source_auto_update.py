@@ -467,6 +467,9 @@ def _preview_source_candidate_panel(candidate: Path) -> dict:
 
     artifact = candidate / "client-whitelist.txt"
     sidecar = candidate / "client-whitelist.txt.manifest.json"
+    # The candidate manifest fingerprints the proposed artifact; it is not the
+    # managed Sing-box ownership sidecar consumed by the Panel template planner.
+    managed_sidecar = client_protection.DEFAULT_SIDECAR_FILE
     artifact_fp, _ = observe_file(
         "source-update-panel-artifact",
         artifact,
@@ -499,7 +502,7 @@ def _preview_source_candidate_panel(candidate: Path) -> dict:
             state_file=client_protection.DEFAULT_CLIENT_WHITELIST_STATE,
             host_state_file=client_protection.DEFAULT_HOST_INSPECTOR_STATE,
             selectors_file=client_protection.DEFAULT_SELECTORS_FILE,
-            sidecar_file=sidecar,
+            sidecar_file=managed_sidecar,
             expected_candidate_artifact_sha256=artifact_fp.sha256,
             expected_candidate_sidecar_sha256=sidecar_fp.sha256,
             enforce_current_sources=False,
@@ -511,7 +514,7 @@ def _preview_source_candidate_panel(candidate: Path) -> dict:
             client_whitelist_state_file=client_protection.DEFAULT_CLIENT_WHITELIST_STATE,
             host_inspector_state_file=client_protection.DEFAULT_HOST_INSPECTOR_STATE,
             selectors_file=client_protection.DEFAULT_SELECTORS_FILE,
-            sidecar_file=sidecar,
+            sidecar_file=managed_sidecar,
             expected_candidate_artifact_sha256=artifact_fp.sha256,
             expected_candidate_sidecar_sha256=sidecar_fp.sha256,
             enforce_current_sources=False,
