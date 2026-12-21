@@ -169,7 +169,7 @@ The following items remain open for implementation or acceptance; they are not c
 | AUD-03 | P1 | Backup archive is configuration/file-only; not full VPS/application recovery | PR #32 source hardening PASS: descriptor-bound, bounded staging hash and hostile staging recovery regressions; full application/DB/volume restore remains OPEN |
 | AUD-04 | P2 | Cascade A is host preparation, not Entry Node deployment | DOCUMENTATION / SCOPE FOLLOW-UP |
 | AUD-05 | P2 | Optional HAProxy skip must remain distinct from PASS | OPEN |
-| AUD-06 | P1 | Dependency selection and reproducibility: Latest/Pinned/Custom | LOCK SCHEMA + VALIDATOR + DOCKER HUB OCI RESOLVER implemented; Compose binding, APT snapshot, Telemt pinning, lock producer and post-install read-back still OPEN |
+| AUD-06 | P1 | Dependency selection and reproducibility: Latest/Pinned/Custom | LOCK SCHEMA + VALIDATOR + OCI RESOLVER + ATOMIC COMMON PRODUCER + READ-ONLY COMPOSE DIGEST GATE implemented; installer resolution/wiring, digest-bound rendering, APT snapshots, Telemt pinning and post-install RepoDigest read-back still OPEN |
 | AUD-07 | P2 | Review archive validation/extraction race assumptions; not a confirmed vulnerability | REVIEW REQUIRED |
 | AUD-08 | P2 | HAProxy parser supports a constrained config structure | OPEN |
 | AUD-09 | P2 | MTProxyL installer is operator-supplied hand-off | OPEN |
