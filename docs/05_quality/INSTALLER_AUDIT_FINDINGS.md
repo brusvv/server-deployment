@@ -503,7 +503,7 @@ Git ancestry confirms the feature stack is linear and up to date at each depende
 | PR | Head | State | CI |
 |---|---|---|---|
 | #18 | 510acd4f2abc9fc1146676d60a62599d6e1f3bf2 | OPEN / Draft | Push + PR Fast/static, Integration/filesystem and migration fixtures PASS |
-| #35 | d6aaa9e5a54b754d30d537cda5c9c8f33e966c98 | OPEN / dirty | Push + PR shell PASS; all 11 review threads resolved |
+| #35 | 9e5e9f7d31411ec26261ad8ac4ae1504478fceb4 | OPEN / clean | Push + PR Fast/static and Integration/filesystem PASS; all 11 review threads resolved |
 | #36 | b52710deb47b32c0f5519d169688d54691d5716b | OPEN / Draft | Push + PR shell and candidate regressions PASS |
 | #39 | 36274d560d04f95c98cd6dc6e85aff9207d6f21e | OPEN / Draft | Push + PR shell and candidate regressions PASS |
 | #32 | 8c496d86d9729ebd71566e9b6fbc287398f86f95 | CLOSED / MERGED | Restore Apply DISABLED |
@@ -519,6 +519,6 @@ Git ancestry confirms the feature stack is linear and up to date at each depende
 - AUD-12/13: WARP transaction journal and mocked recovery tests implemented; live Panel acceptance pending.
 - Source Intelligence #40: C1 controls U+0080–U+009F now rejected in both SourceSpec manifest revision and runtime inventory revision; U+007F/U+0080/U+009F regression fixtures added. Source Intelligence workflow and Fast/static push/PR PASS at exact SHA.
 - Candidate #39: preserve unique tests/source-update-recovery-lock.py post-sync recovery regression through any reconciliation with #35/#36. Branch graphs are divergent, so no automatic sync is safe.
-- #35: GitHub reports mergeable=false / dirty despite green checks. Resolve base/ref divergence before any merge-readiness decision.
+- #35: two-parent Integration synchronization at 9e5e9f7 resolved base divergence; GitHub reports mergeable=true / clean and all four push/PR shell jobs pass. Do not merge without separate authorization.
 
 All seven PR review states were checked: unresolved inline review threads are zero. CI does not prove runtime correctness. VM-01…VM-08, live Panel, HAProxy/Nginx reload, VPS operations and Restore Apply have not been executed.

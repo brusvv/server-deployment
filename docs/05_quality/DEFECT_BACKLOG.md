@@ -406,7 +406,7 @@ Git ancestry confirms the feature stack is linear and up to date at each depende
 | PR | State | Exact head | CI / review |
 |---|---|---|---|
 | #18 | OPEN / Draft | 510acd4f2abc9fc1146676d60a62599d6e1f3bf2 | Push + PR Fast/static and Integration/filesystem PASS; migration fixtures PASS; 0 unresolved |
-| #35 | OPEN | d6aaa9e5a54b754d30d537cda5c9c8f33e966c98 | Push + PR shell PASS; 11 threads, all resolved; GitHub reports mergeable=false / dirty |
+| #35 | OPEN | 9e5e9f7d31411ec26261ad8ac4ae1504478fceb4 | Push + PR Fast/static and Integration/filesystem PASS; 11 threads, all resolved; GitHub mergeable=true / clean |
 | #36 | OPEN / Draft | b52710deb47b32c0f5519d169688d54691d5716b | Push + PR shell and Client Whitelist candidate regressions PASS; 0 unresolved |
 | #39 | OPEN / Draft | 36274d560d04f95c98cd6dc6e85aff9207d6f21e | Push + PR shell and candidate regressions PASS; 1 thread, resolved |
 | #32 | CLOSED / MERGED | 8c496d86d9729ebd71566e9b6fbc287398f86f95 | Merged externally into #18 workstream; Restore Apply remains DISABLED |
@@ -426,7 +426,7 @@ Git ancestry confirms the feature stack is linear and up to date at each depende
 
 ### Integration and candidate constraints
 
-- #35 is not mergeable according to GitHub (dirty); green CI does not make it safe to integrate. Resolve its current base/ref divergence before any future reconciliation.
+- #35 has been synchronized with current Integration using two-parent merge commit 9e5e9f7; behind_by=0, GitHub mergeable=true / clean, push and PR Fast/static + Integration/filesystem all PASS. PR remains open and unmerged.
 - #39 remains a separate candidate based on integration/workstreams-candidate. It contains the unique post-sync recovery regression tests/source-update-recovery-lock.py (Panel read-back, no repeat of completed mutation, forged-baseline rejection, conflict handling and lock ordering). Preserve this test and its CI registration during any future reconciliation. Candidate and current #35/#36 histories are divergent; no automatic cherry-pick or merge was performed.
 - #32 and #41 are now closed/merged as observed on GitHub; this does not imply any additional merge by this workstream.
 
