@@ -189,6 +189,7 @@ class OCIImageResolverTests(unittest.TestCase):
         validate_entry(entry)
         self.assertEqual(entry["resolved"]["repository"], "docker.io/remnawave/backend")
         self.assertEqual(entry["resolved"]["version"], "3")
+        self.assertEqual(entry["resolved"]["architecture"], "amd64")
         self.assertEqual(entry["resolved"]["reference"], (
             "docker.io/remnawave/backend@" + entry["resolved"]["digest"]
         ))

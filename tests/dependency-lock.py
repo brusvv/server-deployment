@@ -69,6 +69,7 @@ def valid_lock() -> dict:
                     "version": "3.8.4",
                     "digest": image_digest,
                     "reference": f"docker.io/remnawave/backend@{image_digest}",
+                    "architecture": "amd64",
                 },
             },
             {
@@ -108,6 +109,20 @@ class DependencyLockContractTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(DependencyLockError, "must be repository@digest"):
             validate_lock(document)
+
+    def test_oci_resolved_architecture_must_match_lock_platform(self) -> None:
+        document = valid_lock()
+        document["dependencies"][2]["resolved"]["architecture"] = "arm64"
+        with self.assertRaisesRegex(DependencyLockError, "must match platform.architecture"):
+            validate_lock(document)
+
+    def test_apt_package_architecture_must_match_or_be_all(self) -> None:
+        document = valid_lock()
+        document["dependencies"][3]["resolved"]["architecture"] = "arm64"
+        with self.assertRaisesRegex(DependencyLockError, "must match platform.architecture or be all"):
+            validate_lock(document)
+        document["dependencies"][3]["resolved"]["architecture"] = "all"
+        validate_lock(document)
 
     def test_oci_repository_cannot_hide_a_mutable_tag(self) -> None:
         document = valid_lock()

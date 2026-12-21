@@ -129,7 +129,7 @@ def _validate_dependency(item: Any, index: int) -> str:
     if kind == "oci-image":
         _exact_keys(
             resolved,
-            {"repository", "version", "digest", "reference"},
+            {"repository", "version", "digest", "reference", "architecture"},
             f"{context}.resolved",
         )
         repository = _text(resolved["repository"], f"{context}.resolved.repository", maximum=512)
@@ -138,6 +138,11 @@ def _validate_dependency(item: Any, index: int) -> str:
         version = _version(resolved["version"], f"{context}.resolved.version")
         digest = _sha256(resolved["digest"], f"{context}.resolved.digest")
         reference = _text(resolved["reference"], f"{context}.resolved.reference", maximum=1024)
+        image_architecture = _text(
+            resolved["architecture"], f"{context}.resolved.architecture", maximum=32
+        )
+        if ARCH_RE.fullmatch(image_architecture) is None:
+            _fail(f"{context}.resolved.architecture is invalid")
         if reference != f"{repository}@{digest}":
             _fail(f"{context}.resolved.reference must be repository@digest; mutable tags are not lockable")
         _check_pinned_request(policy, requested, version, context)
@@ -231,6 +236,17 @@ def validate_lock(document: Any) -> dict[str, Any]:
     previous = ""
     for index, item in enumerate(dependencies):
         dependency_id = _validate_dependency(item, index)
+        if item["kind"] == "oci-image" and item["resolved"]["architecture"] != architecture:
+            _fail(
+                f"dependencies[{index}].resolved.architecture must match platform.architecture"
+            )
+        if (
+            item["kind"] == "apt-package"
+            and item["resolved"]["architecture"] not in {architecture, "all"}
+        ):
+            _fail(
+                f"dependencies[{index}].resolved.architecture must match platform.architecture or be all"
+            )
         if dependency_id in seen:
             _fail(f"duplicate dependency id: {dependency_id}")
         if dependency_id <= previous:

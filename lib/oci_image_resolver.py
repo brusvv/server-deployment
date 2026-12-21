@@ -440,6 +440,7 @@ def resolve_oci_image(
             "version": tag,
             "digest": root_digest,
             "reference": f"{canonical_repository}@{root_digest}",
+            "architecture": architecture,
         },
     }
 

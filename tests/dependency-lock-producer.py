@@ -54,6 +54,7 @@ def bundle() -> dict:
                     "repository": "docker.io/remnawave/backend",
                     "version": "3.8.4", "digest": image,
                     "reference": f"docker.io/remnawave/backend@{image}",
+                    "architecture": "amd64",
                 },
             },
             {

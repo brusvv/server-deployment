@@ -4,10 +4,20 @@
   "title": "Server Deployment Dependency Lock",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "manifest_type", "created_at", "platform", "dependencies"],
+  "required": [
+    "schema_version",
+    "manifest_type",
+    "created_at",
+    "platform",
+    "dependencies"
+  ],
   "properties": {
-    "schema_version": { "const": 1 },
-    "manifest_type": { "const": "server-deployment-dependency-lock" },
+    "schema_version": {
+      "const": 1
+    },
+    "manifest_type": {
+      "const": "server-deployment-dependency-lock"
+    },
     "created_at": {
       "type": "string",
       "format": "date-time",
@@ -16,11 +26,26 @@
     "platform": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["distribution", "release", "architecture"],
+      "required": [
+        "distribution",
+        "release",
+        "architecture"
+      ],
       "properties": {
-        "distribution": { "type": "string", "minLength": 1, "pattern": "^[a-z0-9]+$" },
-        "release": { "type": "string", "minLength": 1, "maxLength": 64 },
-        "architecture": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$" }
+        "distribution": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-z0-9]+$"
+        },
+        "release": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "architecture": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$"
+        }
       }
     },
     "dependencies": {
@@ -28,10 +53,18 @@
       "minItems": 1,
       "items": {
         "oneOf": [
-          { "$ref": "#/$defs/ociImage" },
-          { "$ref": "#/$defs/gitSource" },
-          { "$ref": "#/$defs/releaseArchive" },
-          { "$ref": "#/$defs/aptPackage" }
+          {
+            "$ref": "#/$defs/ociImage"
+          },
+          {
+            "$ref": "#/$defs/gitSource"
+          },
+          {
+            "$ref": "#/$defs/releaseArchive"
+          },
+          {
+            "$ref": "#/$defs/aptPackage"
+          }
         ]
       }
     }
@@ -40,29 +73,76 @@
     "selection": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["policy", "requested"],
+      "required": [
+        "policy",
+        "requested"
+      ],
       "properties": {
-        "policy": { "enum": ["latest", "pinned", "custom"] },
-        "requested": { "type": "string", "minLength": 1, "maxLength": 256 }
+        "policy": {
+          "enum": [
+            "latest",
+            "pinned",
+            "custom"
+          ]
+        },
+        "requested": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
       }
     },
     "ociImage": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "kind", "selection", "resolved"],
+      "required": [
+        "id",
+        "kind",
+        "selection",
+        "resolved"
+      ],
       "properties": {
-        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._/-]{0,127}$" },
-        "kind": { "const": "oci-image" },
-        "selection": { "$ref": "#/$defs/selection" },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._/-]{0,127}$"
+        },
+        "kind": {
+          "const": "oci-image"
+        },
+        "selection": {
+          "$ref": "#/$defs/selection"
+        },
         "resolved": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["repository", "version", "digest", "reference"],
+          "required": [
+            "repository",
+            "version",
+            "digest",
+            "reference",
+            "architecture"
+          ],
           "properties": {
-            "repository": { "type": "string", "pattern": "^[a-z0-9./:-]+$" },
-            "version": { "type": "string", "minLength": 1 },
-            "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
-            "reference": { "type": "string", "pattern": "^.+@sha256:[0-9a-f]{64}$" }
+            "repository": {
+              "type": "string",
+              "pattern": "^[a-z0-9./:-]+$"
+            },
+            "version": {
+              "type": "string",
+              "minLength": 1
+            },
+            "digest": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "reference": {
+              "type": "string",
+              "pattern": "^.+@sha256:[0-9a-f]{64}$"
+            },
+            "architecture": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$"
+            }
           }
         }
       }
@@ -70,20 +150,50 @@
     "gitSource": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "kind", "selection", "resolved"],
+      "required": [
+        "id",
+        "kind",
+        "selection",
+        "resolved"
+      ],
       "properties": {
-        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._/-]{0,127}$" },
-        "kind": { "const": "git-source" },
-        "selection": { "$ref": "#/$defs/selection" },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._/-]{0,127}$"
+        },
+        "kind": {
+          "const": "git-source"
+        },
+        "selection": {
+          "$ref": "#/$defs/selection"
+        },
         "resolved": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["repository", "version", "commit", "tree"],
+          "required": [
+            "repository",
+            "version",
+            "commit",
+            "tree"
+          ],
           "properties": {
-            "repository": { "type": "string", "format": "uri", "pattern": "^https://" },
-            "version": { "type": "string", "minLength": 1 },
-            "commit": { "type": "string", "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" },
-            "tree": { "type": "string", "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" }
+            "repository": {
+              "type": "string",
+              "format": "uri",
+              "pattern": "^https://"
+            },
+            "version": {
+              "type": "string",
+              "minLength": 1
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+            },
+            "tree": {
+              "type": "string",
+              "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+            }
           }
         }
       }
@@ -91,22 +201,61 @@
     "releaseArchive": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "kind", "selection", "resolved"],
+      "required": [
+        "id",
+        "kind",
+        "selection",
+        "resolved"
+      ],
       "properties": {
-        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._/-]{0,127}$" },
-        "kind": { "const": "release-archive" },
-        "selection": { "$ref": "#/$defs/selection" },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._/-]{0,127}$"
+        },
+        "kind": {
+          "const": "release-archive"
+        },
+        "selection": {
+          "$ref": "#/$defs/selection"
+        },
         "resolved": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["repository", "version", "tag", "asset", "source_commit", "sha256"],
+          "required": [
+            "repository",
+            "version",
+            "tag",
+            "asset",
+            "source_commit",
+            "sha256"
+          ],
           "properties": {
-            "repository": { "type": "string", "format": "uri", "pattern": "^https://" },
-            "version": { "type": "string", "minLength": 1 },
-            "tag": { "type": "string", "minLength": 1 },
-            "asset": { "type": "string", "minLength": 1, "pattern": "^[^/\\\\\\\\]+$" },
-            "source_commit": { "type": "string", "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" },
-            "sha256": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+            "repository": {
+              "type": "string",
+              "format": "uri",
+              "pattern": "^https://"
+            },
+            "version": {
+              "type": "string",
+              "minLength": 1
+            },
+            "tag": {
+              "type": "string",
+              "minLength": 1
+            },
+            "asset": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^/\\\\\\\\]+$"
+            },
+            "source_commit": {
+              "type": "string",
+              "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            }
           }
         }
       }
@@ -114,22 +263,61 @@
     "aptPackage": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "kind", "selection", "resolved"],
+      "required": [
+        "id",
+        "kind",
+        "selection",
+        "resolved"
+      ],
       "properties": {
-        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._/-]{0,127}$" },
-        "kind": { "const": "apt-package" },
-        "selection": { "$ref": "#/$defs/selection" },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._/-]{0,127}$"
+        },
+        "kind": {
+          "const": "apt-package"
+        },
+        "selection": {
+          "$ref": "#/$defs/selection"
+        },
         "resolved": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["name", "version", "architecture", "repository", "snapshot_id", "index_sha256"],
+          "required": [
+            "name",
+            "version",
+            "architecture",
+            "repository",
+            "snapshot_id",
+            "index_sha256"
+          ],
           "properties": {
-            "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9+.-]*$" },
-            "version": { "type": "string", "minLength": 1 },
-            "architecture": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$" },
-            "repository": { "type": "string", "format": "uri", "pattern": "^https://" },
-            "snapshot_id": { "type": "string", "minLength": 1, "maxLength": 255 },
-            "index_sha256": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+            "name": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9+.-]*$"
+            },
+            "version": {
+              "type": "string",
+              "minLength": 1
+            },
+            "architecture": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$"
+            },
+            "repository": {
+              "type": "string",
+              "format": "uri",
+              "pattern": "^https://"
+            },
+            "snapshot_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "index_sha256": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            }
           }
         }
       }

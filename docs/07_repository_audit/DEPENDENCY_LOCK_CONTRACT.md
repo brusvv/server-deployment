@@ -95,6 +95,14 @@ Pinned eGamesAPI Nginx workflow image-reference inventory from upstream commit `
 
 ## Common dependency lock producer and atomic publication — source milestone
 
+A further cross-field hardening binds each OCI dependency record's
+resolved architecture to the lock's target platform architecture. APT package
+records are constrained to the target architecture or `all` for
+architecture-independent packages. Foreign-architecture APT packages are
+deliberately rejected until the lock schema can explicitly describe a
+multi-architecture installation target. This prevents a caller from combining
+a resolver result for one platform with a lock for another.
+
 A common producer now accepts a bounded resolution bundle with exactly three
 fields: \`created_at\`, \`platform\`, and \`dependencies\`. Each dependency entry
 must already have a fully resolved immutable record conforming to the lock
