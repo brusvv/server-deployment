@@ -318,3 +318,707 @@ candidate branches.
    dependency branches.
 5. Keep Restore Apply DISABLED pending its separate transaction and
    disposable-VM acceptance gates.
+
+
+---
+
+## Post-cleanup live checkpoint — 2026-12-21 (authoritative)
+
+This section supersedes the earlier branch/PR inventory above. It records the
+state after the remote branch cleanup and the follow-up audit of the legacy
+MTProxyL/SNI chain.
+
+### Canonical and inventory
+
+- Canonical Integration: feature/mtproxyl-haproxy-nginx-inspector.
+- Canonical HEAD: 48d59b01c1640e86852a7fdb495a927ea38b38b5.
+- Remote branches: **14** (down from 29 after 15 individually verified
+  deletions). All 15 deleted refs were checked after deletion and returned
+  GitHub API GET 404. No additional refs were deleted in this checkpoint.
+- Open PRs after closing superseded #16–#18: **5** — #15, #35, #36, #38, #39.
+- No canonical code or commit history changed as part of the branch/PR audit.
+
+### Legacy MTProxyL/SNI PR disposition
+
+PRs #16, #17 and #18 are now CLOSED / superseded, with explanatory comments:
+
+- #16 head feature/mtproxyl-runtime-inspector at
+  b014783a6cf30150281cc76b1a72763a675d6d95 is fully contained in
+  canonical Integration: compare reports 0 ahead, 0 changed files.
+- #17 head feature/sni-cutover-manager-design at
+  b61e1bb9a67c2b5613df1110e8aaa9437b0dbc8d is fully contained in
+  canonical Integration: compare reports 0 ahead, 0 changed files. Its own
+  PR description identifies the initial design as superseded by #18.
+- #18 head is canonical Integration itself
+  (48d59b01c1640e86852a7fdb495a927ea38b38b5), while its base is the
+  older SNI branch. It was a backwards tracking PR, not a feature-to-trunk
+  merge candidate, and is now CLOSED / superseded.
+- These three branch refs remain present for now. PR closure is not branch
+  deletion. feature/domain-route-inspector-mvp must remain while open PR #15
+  still uses it as its base.
+
+### PR #15 — legacy Routing Protection / Server Guard
+
+- PR #15 remains OPEN / Draft, head
+  feature/installer-menu-routing-protection at
+  a8160a6cad32c0be38f8a25b2965937a29a8c05b, base
+  feature/domain-route-inspector-mvp at
+  40c4adbdc385816fef59ff7c3ddedc6e02bd01a6.
+- It contains 285 commits and 53 changed files relative to its old base.
+  Compare against current canonical reports 285 ahead / 2460 behind and
+  53 changed files; it is not integrated and GitHub reports mergeable=false.
+- It contains unique Server Guard Config Profile selection, state-aware
+  nftables Guard lifecycle/recovery, Extended+ journaling and management-menu
+  behavior. Do not close as obsolete, merge wholesale or delete either branch.
+- Next: build a file-by-file reconciliation against canonical, preserving
+  later Integration changes in shared files. Use a new reconciliation branch
+  from canonical and an ordinary PR. No force-push/rebase of the original
+  branch; do not merge until exact-head CI and review pass.
+
+### Ownership and Client Whitelist
+
+- PR #35 remains OPEN / unmerged at
+  ebddce124cd4c9b087fa774b13ce299069e91086; GitHub reports mergeable=false.
+  Its VM-01…VM-08 acceptance remains NOT RUN. No VM/VPS run without separate
+  disposable-VM authorization.
+- PR #36 remains OPEN / Draft at
+  2795c095ce6ae061c79ef18a08bfc7325957887a; it is the canonical
+  Client Whitelist feature branch.
+- PR #38 uses the exact same head branch and SHA as #36 but targets the
+  candidate base. It is not a second implementation branch; GitHub reports
+  mergeable=false. Its two P1 findings are relevant to the shared source head:
+  provenance manifest must not be used as the managed Sing-box sidecar, and
+  recovery must not reacquire the lifecycle flock while the ordered resource
+  locks are held. These findings are not considered resolved on #36.
+- PR #39 remains a separate candidate-only reconciliation branch at
+  36274d560d04f95c98cd6dc6e85aff9207d6f21e, based on
+  integration/workstreams-candidate at
+  849ced0305e58915f815213e5332c9dd4bb47e04.
+  It contains Ownership context and later Client Whitelist/source-recovery
+  corrections, including managed-sidecar/provenance separation and
+  candidate-bound post-sync recovery. It must not be merged wholesale into
+  canonical or used to silently replace #36.
+- Required next action: semantically port the Client Whitelist-only corrections
+  from #39 into a reconciliation branch based on #36 (or a canonical-based
+  feature reconciliation branch), keep Ownership changes separate, then run
+  all nine joint acceptance scenarios on one exact HEAD.
+- All nine joint Ownership + Client Whitelist scenarios remain
+  BLOCKED / NOT RUN. Fixture CI is not live Panel/systemd acceptance.
+- Restore Apply remains DISABLED / NOT ACCEPTED.
+
+### Remaining 14 remote branches — disposition
+
+Keep:
+- canonical Integration and main;
+- feature/ownership-provenance-lifecycle;
+- feature/client-whitelist-transaction-lifecycle;
+- integration/workstreams-candidate;
+- integration/workstreams-candidate-wl-reconciled;
+- feature/installer-menu-routing-protection while #15 is reconciled;
+- feature/domain-route-inspector-mvp while it remains #15's base;
+- feature/client-whitelist-all-input-plan until its dependencies/unique work
+  are audited;
+- fix/warp-local-panel-api and feature/remnawave-user-migration until their
+  remaining roadmap work is verified.
+
+Potential cleanup after one final dependent-ref check:
+- feature/mtproxyl-runtime-inspector;
+- feature/sni-cutover-manager-design.
+Both are fully contained in canonical and their PRs #16/#17 are closed.
+Do not delete them until no open PR, runbook, release or agent checkout
+references them and an authorized branch-delete mechanism is available.
+
+### Immediate execution order
+
+1. Reconcile #15's 53-file diff into a canonical-based branch without
+   overwriting newer shared Integration behavior.
+2. Port #39's Client Whitelist P1 corrections into the #36 workstream while
+   excluding Ownership-only changes; retain the nine joint gates as blocked.
+3. Keep #35 isolated and finish its offline runner review; VM acceptance only
+   after separate authorization.
+4. Proceed with GEOIP-01…04 descriptor-relative transaction integration.
+5. Continue AUD-06 full Compose resolver/render/enforcement and post-install
+   RepoDigest provenance.
+6. Fix Remnawave API initial-setup fail-closed behavior and repeat-setup tests.
+7. Keep Backup/Restore Apply disabled; finish its CAS/journal/VM gates separately.
+
+CI_GREEN is not RUNTIME_ACCEPTED and neither is RELEASE_READY.
+
+
+### PR #15 blob-level reconciliation detail — 2026-12-21
+
+A recursive Git tree comparison was made for the old PR base, current PR head and canonical Integration. It found 53 changed paths: 15 new paths absent from canonical; 5 modified paths whose old-base blob still exactly matches canonical; and 33 shared modified paths whose PR-head blob differs from canonical. No changed path is byte-identical between the PR head and canonical. The 33 shared paths need explicit three-way reconciliation; the 15 additions need dependency/review checks; even the 5 base-stable files need semantic review. The exact ref tuple and findings are recorded in the PR #15 conversation. This rules out a wholesale file copy or direct merge.
+
+
+### PR #15 additional adversarial findings — 2026-12-21
+
+These findings were added to the PR #15 review conversation after inspecting the exact branch source and existing canonical contracts:
+
+1. **Config Profile response shape (P1):** new `get_config_profile()` expects top-level `inbounds`, but canonical `server_guard._get_profile()` and its FakePanel fixture use `{uuid, name, config}` with inbound data nested under `config.inbounds`. The new helper rejects the accepted Panel response shape. Reuse/factor the existing GET contract and validate nested inbounds.
+2. **Legacy nftables disable backup (P1):** `inspect_nft_state()` accepts the exact unmarked legacy table/rules form as owned, but `_load_disable_backup()` requires `OWNER_PREFIX`. A Disable backup created from recognized legacy state cannot be restored. Add legacy snapshot support or migrate with explicit identity evidence and test legacy -> disable -> restore.
+3. **Live nftables deletion race (P1):** Disable re-reads `latest` before backup, then later deletes `inet rw-guard` unconditionally. A same-named external replacement during backup creation can be deleted. Add lifecycle serialization plus immediate live-table ownership/content revalidation before delete; treat ambiguous state as recovery-required.
+4. **Extended+ journal storage boundary (P2):** path-based symlink checks, `fchmod` without `fstat` type/owner/link checks, pathname reads and replace do not meet the existing descriptor-relative resource-store contract. Use pinned directory FDs, no-follow reads, fstat owner/type/link-count validation, bounded read, descriptor-relative publication/fsync, and adversarial race fixtures.
+
+No source changes have been made to #15. All added regressions are fixture-only; no VM/VPS or live firewall/systemd validation is authorized by these comments.
+
+
+### Follow-up reconciliation PRs — live status 2026-12-21
+
+This section supersedes earlier notes that #57/#58/#59 did not yet exist.
+
+Current inventory after cleanup and creation of focused follow-ups:
+- Remote branches: **18**.
+- Open PRs: **9**.
+- Canonical Integration remains `48d59b01c1640e86852a7fdb495a927ea38b38b5`.
+- No follow-up branch has been merged into #36, PR #15, or canonical Integration.
+
+#### Client Whitelist follow-up stack
+
+**PR #57 — managed sidecar binding**
+- Branch `fix/client-whitelist-managed-sidecar-binding-2026-12-21`.
+- HEAD `4cc4081e2472b3c632f07a77be5e74a2334bef39`.
+- Base: `feature/client-whitelist-transaction-lifecycle` at #36 HEAD
+  `2795c095ce6ae061c79ef18a08bfc7325957887a`.
+- Two files: `lib/routing/source_auto_update.py`,
+  `tests/source-provider.py`.
+- Both Response Rules and explicit all-five preview paths now use the
+  managed Sing-box sidecar; the candidate provenance manifest remains a
+  separate digest-bound input.
+- Push and PR Fast/static + Integration/filesystem CI: SUCCESS.
+- Independent Codex review on this exact HEAD: completed with no findings and
+  no unresolved findings.
+- PR remains OPEN / Draft; not merged into #36.
+
+**PR #58 — recovery lock release and post-sync CAS**
+- Branch `fix/client-whitelist-recovery-lock-cas-2026-12-21`.
+- Current HEAD `11a9f90f309f01214a23a9317ae0f0665a71a6f7`.
+- Stacked on PR #57 head `4cc4081e2472b3c632f07a77be5e74a2334bef39`.
+- Five files: source updater, recovery subprocess test, legacy orchestration
+  fixture, Fast CI registration and test manifest.
+- Panel lifecycle sync runs outside the updater's overlapping resource locks;
+  recovery reacquires deterministic locks and compares the exact original
+  journal phase, bundle digest, Panel binding, and immutable disable-baseline
+  field presence/value before COMMITTED.
+- New schema-v5 promotions persist the immutable original disable baseline.
+  Older v5 journals without this field remain eligible only for exact
+  PRE_SYNC recovery, never inferred POST_SYNC.
+- The bounded subprocess suite exercises real temporary flocks, PRE_SYNC /
+  POST_SYNC crash recovery, no repeated Panel mutation after a durable
+  post-sync checkpoint, read-only Panel read-back, baseline tampering,
+  journal phase/baseline tampering during the unlocked window, payload drift,
+  ambiguous Panel result and retry of the same sealed bundle.
+- The test is mandatory in Fast/static CI and no longer silently succeeds
+  when launched as non-root; CI uses `sudo -n`.
+- Push and PR Fast/static + Integration/filesystem CI: SUCCESS on
+  `11a9f90f309f01214a23a9317ae0f0665a71a6f7`.
+- The new test manifest validates at 84 tests / 20 required coverage items;
+  exact PR Fast/static log confirms
+  `Source-update recovery bundle integrity, post-sync CAS, and public-entrypoint lock tests passed.`
+- Earlier Codex review on `d8dcc07` found a P2 journal phase/baseline
+  comparison gap. That finding was fixed in `11a9f90`; a fresh review is
+  running on the current HEAD. Do not treat the previous review receipt as
+  approval of the new head.
+- PR remains OPEN / Draft; not merged into #57/#36.
+
+PR #38 remains OPEN / Draft / candidate-only and still points to the exact
+same #36 head, not a separate implementation. Do not close #38 until the #57
+and #58 corrections have been deliberately integrated into #36 and the
+candidate tracker is no longer needed. All nine joint scenarios remain
+BLOCKED / NOT RUN.
+
+#### PR #15 Config Profile follow-up
+
+**PR #59 — nested Config Profile inbounds**
+- Branch `fix/config-profile-inspector-nested-inbounds-2026-12-21`.
+- HEAD `769cd1a97d5118c1170eb698dfd8bd80a66c403f`.
+- Base: `feature/installer-menu-routing-protection` at PR #15 head
+  `a8160a6cad32c0be38f8a25b2965937a29a8c05b`.
+- Two files: `lib/remnawave_api.py` and
+  `tests/remnawave-config-inspector.py`.
+- The GET response contract validates the actual shape
+  `{uuid, name, config: {inbounds: [...]}}`; the bogus top-level
+  `inbounds` requirement is removed and malformed nested shapes are rejected.
+- Push and PR Fast/static + Integration/filesystem CI: SUCCESS.
+- Independent Codex review on the exact HEAD: running at checkpoint time.
+- PR remains OPEN / Draft; not merged into #15.
+
+The other PR #15 blockers remain:
+- legacy RU Guard backup restore must support the exact recognized legacy
+  snapshot or migrate it to a verifiable owned snapshot before disable;
+- Disable must revalidate live nftables table identity/content immediately
+  before deleting the same-named table, with a serialized lifecycle;
+- Extended+ journal lock/read/write must adopt a descriptor-relative,
+  no-follow, fstat-validated storage contract.
+The 53-file #15 diff remains unmerged and must be reconciled against
+canonical via a file-by-file, canonical-based PR rather than copied wholesale.
+
+### Current branch-count target
+
+The 18-branch count includes the three temporary follow-up branches above.
+After #57/#58 are reviewed and integrated into #36 under the normal merge
+process, their temporary branches can be retired after dependency checks.
+The same applies to #59 after it is accepted into #15's feature workstream.
+Do not delete any branch while its stacked PR is open or any downstream PR
+uses it as a base.
+
+
+---
+
+## Latest live refresh — 2026-12-22 00:16 Europe/Berlin
+
+This inventory supersedes earlier counts above.
+
+- Canonical Integration remains `feature/mtproxyl-haproxy-nginx-inspector` at
+  `48d59b01c1640e86852a7fdb495a927ea38b38b5`.
+- Current remote branch count: **18**.
+- Current open PRs: **9** — #15, #35, #36, #38, #39, #56, #57, #58, #59.
+- Current integration code has not been changed by this inventory update.
+
+### Three safe branch-deletion candidates
+
+Each candidate was compared against the exact canonical SHA above and checked
+against every PR head/base (all states):
+
+| Branch | Current SHA | Ahead / behind canonical | PR references | Disposition |
+|---|---|---:|---|---|
+| `feature/mtproxyl-runtime-inspector` | `b014783a6cf30150281cc76b1a72763a675d6d95` | 0 / 2240 | #16 head and #17 base; both CLOSED, unmerged | Safe to delete |
+| `feature/sni-cutover-manager-design` | `b61e1bb9a67c2b5613df1110e8aaa9437b0dbc8d` | 0 / 2239 | #17 head and #18 base; both CLOSED, unmerged | Safe to delete |
+| `integration/ownership-client-whitelist-reconciliation-2026-12-21` | `f86896a2bec9b007b677082a3578b5ee781ccdf5` | 0 / 60 | No PR head/base references in all-state search | Safe to delete |
+
+No unique commits or changed files are present in any of these three branches.
+The GitHub connector available to this session exposes branch create/update
+and GET operations but no branch/ref deletion operation. Therefore these are
+**verified deletion candidates, not deleted refs**. Do not emulate deletion by
+force-updating a ref or deleting commits.
+
+### Branches that must remain
+
+- #15/#59 chain: `feature/domain-route-inspector-mvp`,
+  `feature/installer-menu-routing-protection`,
+  `fix/config-profile-inspector-nested-inbounds-2026-12-21`.
+- Ownership: `feature/ownership-provenance-lifecycle`.
+- Client Whitelist core/candidates: `feature/client-whitelist-transaction-lifecycle`,
+  `integration/workstreams-candidate`,
+  `integration/workstreams-candidate-wl-reconciled`,
+  `feature/client-whitelist-all-input-plan`.
+- Stacked WL fixes: `fix/client-whitelist-managed-sidecar-binding-2026-12-21`,
+  `fix/client-whitelist-recovery-lock-cas-2026-12-21`.
+- #56 docs head: `docs/post-branch-cleanup-checkpoint-2026-12-21`.
+- Unique unfinished feature work: `feature/remnawave-user-migration`
+  (88 ahead / 2519 behind / 8 changed paths) and
+  `fix/warp-local-panel-api` (22 ahead / 3776 behind / 15 changed paths).
+- Canonical Integration and `main`.
+
+### Latest stacked Client Whitelist fix status
+
+- #57 remains OPEN / Draft at
+  `4cc4081e2472b3c632f07a77be5e74a2334bef39`; Push and PR Fast/static +
+  Integration/filesystem checks succeeded.
+- #58 remains OPEN / Draft at
+  `11a9f90f309f01214a23a9317ae0f0665a71a6f7`; Push and PR workflows succeeded.
+  The independent P2 review finding about post-unlock journal CAS was fixed:
+  recovery now compares the original pending phase, baseline-field presence,
+  and exact baseline digest after reacquiring locks. A regression mutates each
+  field during the unlocked window. Its review thread is RESOLVED.
+- #59 is newly OPEN / Draft at
+  `8069db29dc927d0d36fbe2c755460eac2464a1dc`, based on #15's
+  `feature/installer-menu-routing-protection`; it fixes Config Profile
+  `config.inbounds` response-shape handling. Keep both its head and #15 base.
+- #57/#58 fix only the two known Client Whitelist P1s. #36 remains unmerged
+  until full review and all nine joint acceptance scenarios pass.
+- Nine joint Ownership + Client Whitelist scenarios remain BLOCKED / NOT RUN.
+  Ownership VM-01…VM-08 remain NOT RUN. Restore Apply remains
+  DISABLED / NOT ACCEPTED.
+
+CI_GREEN is not RUNTIME_ACCEPTED and neither is RELEASE_READY.
+
+---
+
+## Authoritative Agent 0 checkpoint — 2026-12-22
+
+This section supersedes all earlier branch counts, cleanup-candidate dispositions
+and PR head snapshots in this document.
+
+### Repository snapshot
+
+- Repository: `brusvv/server-deployment`.
+- Canonical Integration: `feature/mtproxyl-haproxy-nginx-inspector`.
+- Canonical HEAD: `48d59b01c1640e86852a7fdb495a927ea38b38b5`.
+- Remote branches: **15**.
+- Open PRs: **9** — #15, #35, #36, #38, #39, #56, #57, #58, #59.
+- Canonical Integration has not changed during this audit.
+
+### Branch cleanup completed and verified
+
+The following three refs have now been removed. Each individual GitHub
+Branches GET returned HTTP 404 after deletion:
+
+- `feature/mtproxyl-runtime-inspector`
+- `feature/sni-cutover-manager-design`
+- `integration/ownership-client-whitelist-reconciliation-2026-12-21`
+
+These were verified 0-ahead / 0-changed-file branches against canonical and had
+no active PR dependency. Their old PR history #16–#18 remains CLOSED (unmerged)
+as superseded. Do not recreate these refs.
+
+The current 15 remote branches are:
+
+1. `docs/post-branch-cleanup-checkpoint-2026-12-21` — PR #56 head.
+2. `feature/client-whitelist-all-input-plan` — 38 unique commits / 10 changed paths vs canonical.
+3. `feature/client-whitelist-transaction-lifecycle` — PR #36/#38 head.
+4. `feature/domain-route-inspector-mvp` — PR #15 base.
+5. `feature/installer-menu-routing-protection` — PR #15 head and PR #59 base.
+6. `feature/mtproxyl-haproxy-nginx-inspector` — canonical Integration.
+7. `feature/ownership-provenance-lifecycle` — PR #35 head.
+8. `feature/remnawave-user-migration` — 88 unique commits / 8 changed paths vs canonical.
+9. `fix/client-whitelist-managed-sidecar-binding-2026-12-21` — PR #57 head / PR #58 base.
+10. `fix/client-whitelist-recovery-lock-cas-2026-12-21` — PR #58 head.
+11. `fix/config-profile-inspector-nested-inbounds-2026-12-21` — PR #59 head.
+12. `fix/warp-local-panel-api` — 22 unique commits / 15 changed paths vs canonical.
+13. `integration/workstreams-candidate` — PR #38/#39 base.
+14. `integration/workstreams-candidate-wl-reconciled` — PR #39 head.
+15. `main`.
+
+### Exact current open PR topology
+
+| PR | Head SHA | Base | State / current disposition |
+|---|---|---|---|
+| #15 | `a8160a6cad32c0be38f8a25b2965937a29a8c05b` | `feature/domain-route-inspector-mvp` | OPEN / Draft / diverged; reconcile 53-file diff, do not merge wholesale |
+| #35 | `ebddce124cd4c9b087fa774b13ce299069e91086` | canonical, recorded old base SHA `f86896a…` | OPEN; mergeable=false; VM-01…VM-08 NOT RUN |
+| #36 | `2795c095ce6ae061c79ef18a08bfc7325957887a` | canonical, recorded old base SHA `f86896a…` | OPEN / Draft; primary WL feature workstream |
+| #38 | same head as #36 | `integration/workstreams-candidate` | OPEN / Draft / candidate tracker only; not an integration route |
+| #39 | `36274d560d04f95c98cd6dc6e85aff9207d6f21e` | `integration/workstreams-candidate` | OPEN / Draft / candidate-only; never merge wholesale |
+| #56 | `216e79b32abe83d7ec59e761b48621141321bb43` before this refresh | canonical | OPEN / Draft; docs-only consolidation checkpoint |
+| #57 | `4cc4081e2472b3c632f07a77be5e74a2334bef39` | #36 head | OPEN / Draft; managed-sidecar/provenance correction |
+| #58 | `11a9f90f309f01214a23a9317ae0f0665a71a6f7` | #57 head | OPEN / Draft; lock-safe, sealed-bundle and post-sync recovery |
+| #59 | `8069db29dc927d0d36fbe2c755460eac2464a1dc` | #15 head | OPEN / Draft; Config Profile nested-inbounds correction |
+
+#57, #58 and #59 passed their exact-head Push and Pull Request Fast/static
+plus Integration/filesystem workflows at the SHAs above. #56 also passed both
+workflows at its pre-refresh head; the new documentation commit created by
+this checkpoint requires its own CI result before this PR may be considered
+CI_GREEN.
+
+### Latest review findings
+
+**Client Whitelist #57/#58**
+- #57 separates the managed Sing-box sidecar path from the candidate
+  provenance manifest in both Response Rules and explicit all-five preview.
+  No inline review threads are currently returned for #57; this is not a
+  substitute for a fresh independent review.
+- #58 releases the ordered resource locks around the public Panel lifecycle
+  call, reacquires and validates the sealed bundle and lifecycle checkpoint,
+  and preserves fail-closed recovery.
+- A P2 review finding on #58 was fixed: after the unlocked window, compare
+  the exact original journal phase, bundle digest, Panel binding, and
+  presence/value of `panel_lifecycle_baseline_sha256`. Regression fixtures
+  mutate phase and baseline during the unlocked window. Its review thread is
+  RESOLVED. Panel and systemd remain fixtures only.
+- #57/#58 remain Draft and unmerged. Do not integrate the stack into #36
+  until both heads receive fresh review and the integration plan for this
+  stacked topology is explicit.
+
+**Config Profile #59**
+- The current exact HEAD passed CI, but an independent P2 review finding is
+  still open/outdated: the FakePanel fixture must retain the distinct
+  top-level `inbounds` metadata array in addition to raw
+  `config.inbounds`. Validate both independently; do not model them as
+  duplicates. Fix the fixture and add regression coverage, then rerun CI and
+  review. Keep #59 and its #15 base.
+
+**Routing Protection #15**
+- Original PR remains 285 ahead / 2460 behind with 53 changed files against
+  canonical. Blob comparison classified 15 new paths, 5 modified paths whose
+  base blob still matches canonical, and 33 shared modified paths that differ
+  from canonical. Reconcile by functional boundary and three-way review;
+  never merge or copy the 53-file patch wholesale.
+- Additional findings remain: legacy nftables disable backup must be
+  restorable; live table identity/content must be revalidated immediately
+  before delete; Extended+ journal must use descriptor-relative,
+  no-follow/fstat-validated storage; Config Profile response must preserve
+  the actual API contract. #59 addresses only the nested inbound contract,
+  not the other Guard/journal findings.
+
+### Next execution order
+
+1. **Finish #59 P2**: preserve both top-level and nested inbounds in the
+   fixture; exact-head Fast/static + Integration/filesystem and review.
+2. **Finish #57/#58 review and integrate the stack deliberately into #36**.
+   Then run all nine joint Ownership + Client Whitelist acceptance scenarios
+   on one exact reconciled HEAD. Only after that reconsider #38/#39 status.
+3. **Reconcile #15** into a new canonical-based feature branch by functional
+   slices: Config Profile inspector, Extended+ journal, nftables Guard
+   lifecycle/recovery, installer/menu integration. Resolve all review findings
+   before any merge.
+4. **Ownership #35**: finish offline runner/review. VM-01…VM-08 remain NOT RUN;
+   a disposable-VM run needs separate explicit authorization. Never use VPS.
+5. **AUD-06 P1**: complete real immutable OCI/Git/archive/APT resolution,
+   platform-specific lock bundles for every Compose variant, digest-bound
+   rendering and rollback, Telemt pinning, installer gate wiring and
+   post-install RepoDigest/package read-back.
+6. **Remnawave API P1**: revisit saved shared-token consumer assertions,
+   repeat setup and unattended prompt loop; fail closed without losing the
+   original diagnostic or silently provisioning a replacement token.
+7. **Backup/Restore AUD-03**: continue journal/CAS/staging work and
+   disposable-VM hard-reset planning. Restore Apply stays
+   `DISABLED / NOT ACCEPTED`.
+8. Review the unique changes in `feature/remnawave-user-migration`,
+   `fix/warp-local-panel-api` and `feature/client-whitelist-all-input-plan`
+   against current architecture. Keep them until explicit disposition.
+9. After PR merges/closures, perform another dependency-aware branch cleanup;
+   delete temporary stacked branches only after their downstream PRs no longer
+   reference them.
+
+### Completed versus still open
+- GEOIP-01 / GEOIP-02 descriptor-relative transaction migration is
+  COMPLETE and integrated. GeoIP remains a private cache backend with
+  `runtime_active=false`; do not re-enable or wire it into Xray/Panel here.
+- P0 uninstall bootstrap/path boundary source changes are integrated and
+  CI-green, not live uninstall acceptance.
+- AUD-06 remains OPEN/P1.
+- Client Whitelist joint acceptance remains BLOCKED / NOT RUN.
+- Ownership VM-01…VM-08 remain NOT RUN.
+- Restore Apply remains DISABLED / NOT ACCEPTED.
+- CI_GREEN is not RUNTIME_ACCEPTED and neither is RELEASE_READY.
+
+---
+
+## Agent 0 authoritative execution refresh — 2026-12-22
+
+### Live repository snapshot
+
+Canonical Integration remains feature/mtproxyl-haproxy-nginx-inspector at
+48d59b01c1640e86852a7fdb495a927ea38b38b5.
+
+The current inventory is **18 remote branches and 12 open PRs**:
+#15, #35, #36, #38, #39, #56, #57, #58, #59, #60, #61 and #62.
+Three new remediation refs were created without changing canonical or the
+original workstream heads:
+
+| PR | Branch | Exact HEAD | Base | Purpose / state |
+|---|---|---|---|---|
+| #60 | fix/extended-plus-journal-descriptor-storage-2026-12-22 | 17560f89a9a098969d09d7a650c55f4370eba96c | #15 head | Descriptor-relative Extended+ journal; Push + PR CI green; independent review no findings; P1 resolved; Draft |
+| #61 | fix/ownership-runbook-launcher-clean-check-2026-12-22 | 39852dd5596cfbe0280d3950ebb8077550cb88aa | #35 head | Fail-closed launcher install preflight; Push + PR CI green; independent review no findings; original P2 resolved; Draft |
+| #62 | fix/nftables-disable-immediate-table-cas-2026-12-22 | 5ccc71200250eb87738b3e4742145469eb0139a5 | #15 head | Immediate table identity/content revalidation before disable; Push + PR CI green; independent review pending; Draft |
+
+No PR was merged and no branch was deleted during this execution cycle. The
+three new branches remain stacked remediation PRs and must not be deleted.
+
+### Exact-head evidence and review disposition
+
+- #56 previous docs head 5a7c5e71... passed Push and PR Fast/static plus
+  Integration/filesystem. This refresh adds a new docs commit; its new exact
+  HEAD requires fresh CI.
+- #57 exact head 4cc4081e...: Push and PR Fast/static + Integration/filesystem
+  passed; Codex review completed with no findings.
+- #58 exact head 11a9f90f...: all four Push/PR jobs passed; fresh Codex review
+  completed with no findings; its post-unlock checkpoint P2 thread is resolved.
+- #59 exact head 8069db29...: all four Push/PR jobs passed; the fixture keeps
+  top-level metadata inbounds separate from raw config.inbounds, validates
+  both, and retains GET-only behavior. Fresh Codex review has no findings and
+  the P2 thread is resolved.
+- #60 exact head 17560f89...: all four Push/PR jobs passed; fresh Codex
+  review has no findings. The post-rename publication check now re-stats the
+  open staging FD after rename and byte-verifies the published payload; the
+  ctime P1 thread is resolved.
+- #61 exact head 39852dd...: Push workflow passed; Pull Request workflow
+  attempt 2 passed both Fast/static and Integration/filesystem. The initial PR
+  attempt's Integration job hit the existing 10-second PTY deadline in
+  unchanged tests/install-cli-i18n.py; retry passed. Fresh Codex review has
+  no findings. The dirty-checkout launcher-install P2 thread on #35 is resolved.
+- #62 exact head 5ccc7120...: both Push and Pull Request Fast/static and
+  Integration/filesystem jobs passed. Independent Codex review is still
+  running; do not treat this slice as review-accepted yet.
+
+### Current P0/P1 blockers
+
+**Routing Protection #15** remains a 53-file divergent branch; the live
+three-way blob audit remains 15 new paths, 5 shared paths whose old-base blob
+matches canonical, and 33 shared changed paths differing from canonical.
+Never merge or copy #15 wholesale. #59, #60 and #62 are isolated follow-ups
+based on its exact head; they do not reconcile the rest of the 53-file patch.
+
+- Extended+ journal descriptor storage is implemented and CI/review accepted
+  in #60.
+- nftables Disable now performs an immediate table existence/ownership/content
+  re-read after the recovery backup and directly before nft delete; exact CI
+  is green in #62, independent review pending.
+- Legacy RU Guard Disable → Restore lifecycle remains BLOCKED until a legacy
+  snapshot can pass a strict, safe restore contract. Do not loosen backup
+  validation or accept arbitrary legacy hook scripts.
+- Remaining #15 file-by-file functional reconciliation still needs a
+  canonical-based integration branch and adversarial review.
+
+**Ownership #35** now has its runbook launcher-install dirty-check P2 resolved
+through #61. Its runner remains offline-only: VM-01…VM-08 are NOT RUN, no
+VM/VPS/systemd acceptance has been performed, and a disposable-VM run still
+requires separate explicit user authorization.
+
+**Client Whitelist #36/#38/#39** remains unmerged. All nine joint
+Ownership + Client Whitelist acceptance scenarios remain BLOCKED / NOT RUN
+on a single reconciled exact HEAD. #57/#58 CI and review evidence is not
+live Panel or systemd acceptance.
+
+### Execution order
+
+1. Complete independent review of #62; resolve any newly found finding before
+   accepting the nftables Disable slice.
+2. Finish strict legacy RU Guard backup/restore validation without accepting
+   foreign tables or arbitrary legacy persistence hooks.
+3. Build the canonical-based Routing Protection reconciliation branch and
+   port only reviewed functional slices from #15.
+4. Integrate #57 → #58 into #36 only after exact-head stack review and all nine
+   joint acceptance scenarios on one exact commit.
+5. Continue AUD-06 OCI/Git/archive/APT immutable dependency resolution and
+   digest-bound Compose admission/render/rollback.
+6. Continue Remnawave API shared-token consumer validation and unattended
+   repeat-setup fault handling.
+7. Keep Restore Apply DISABLED / NOT ACCEPTED; no production VPS or
+   disposable-VM operations without separate explicit approval.
+8. Keep branch cleanup dependency-aware. Do not delete #57/#58/#59/#60/#61/#62
+   while open PRs or downstream references depend on them.
+
+CI_GREEN is not RUNTIME_ACCEPTED and neither is RELEASE_READY.
+---
+## Agent 0 execution refresh — 2026-12-22 (latest refs)
+
+### Inventory correction
+
+Fresh Git refs show **20 remote branches and 14 open PRs**. Canonical
+Integration remains 48d59b01c1640e86852a7fdb495a927ea38b38b5.
+
+New follow-up PRs since the prior checkpoint:
+- #63 fix/remnawave-token-reprovision-fail-closed-2026-12-22,
+  HEAD 252e7bdaf4cb288dcf60705a3107ced41304ce6e, base canonical.
+- #64 fix/nftables-legacy-disable-restore-preflight-2026-12-22,
+  HEAD c3075c4901d0f871ae8718e8a3660986d4f48dad, base #15.
+
+No branch was merged or deleted. #60–#64 are focused, Draft follow-up PRs;
+keep them while open or referenced.
+
+### New exact-head evidence
+
+**PR #62 — nftables Disable table identity race**
+- Current HEAD ebd755879c362c072ee2d8af7e512eeae939664e.
+- Push 50914828697: Fast/static PASS; Integration/filesystem PASS.
+- Pull Request 50914832282: Fast/static PASS; Integration/filesystem PASS.
+- Codex review completed with no findings; P1 check-to-delete race thread is
+  resolved. The implementation uses the kernel table handle from
+  nft -j -a list tables and deletes by captured handle, not reusable name.
+  Fixture replaces the object at the delete invocation and proves the
+  foreign replacement remains intact.
+- Remains Draft and stacked on #15; source/fixture acceptance only.
+
+**PR #63 — Remnawave shared token fail-closed**
+- Current HEAD 252e7bdaf4cb288dcf60705a3107ced41304ce6e.
+- Push 50915959949: Fast/static PASS; Integration/filesystem PASS.
+- Pull Request 50915972445: Fast/static PASS; Integration/filesystem PASS.
+- Codex review completed on exact HEAD with no findings; no unresolved
+  review threads.
+- initial_setup() no longer masks corrupt JSON or invalid consumer scopes
+  as "not configured". configure_api() validates stored managed tokens
+  against their own consumer contract. A Panel-rejected saved token requires
+  explicit interactive approval before minting a replacement; non-TTY and
+  declined replacement fail closed without POST /api/tokens.
+- Remains Draft; no live Panel calls.
+
+**PR #64 — legacy RU Guard Disable/Restore preflight**
+- Current HEAD c3075c4901d0f871ae8718e8a3660986d4f48dad.
+- Push 50916666474: Fast/static PASS; Integration/filesystem PASS.
+- Pull Request 50916674082: Fast/static PASS; Integration/filesystem PASS.
+- Independent Codex review is RUNNING, with no findings posted so far.
+- Disable now requires current ownership marker and a valid one-table
+  snapshot; live table and persistent rules must be identical when both
+  exist; any existing if-up hook must exactly equal the managed hook
+  template. It rejects non-round-trippable legacy state before creating a
+  backup or deleting a table. Fixtures cover both an unmarked legacy table
+  and an arbitrary hook that passes the old loose recognizer.
+- This is a fail-closed safeguard, not full support for the historical
+  legacy Disable → Restore lifecycle. Until the historical generator/hook
+  format is verified and strict restore is implemented, legacy Disable
+  remains blocked by design.
+
+**Other focused follow-ups**
+- #60 current 17560f89...: all four CI jobs pass; fresh review no findings;
+  Extended+ journal descriptor-storage P1 resolved.
+- #61 current 39852dd...: Push passed; PR attempt 2 passed both jobs after
+  an unrelated 10-second PTY timeout in unchanged i18n smoke on attempt 1;
+  fresh review no findings; source #35 launcher-install P2 resolved.
+- #57/#58/#59 all retain exact-head CI/review evidence recorded above.
+- #56's present head is c61cd38...; this commit refreshes documentation
+  and therefore requires a new exact-head CI cycle.
+
+### Routing Protection #15 diff basis clarified
+
+GitHub Compare reports 53 files because its diff uses merge-base
+40c4adbdc385816fef59ff7c3ddedc6e02bd01a6 against PR head
+a8160a6cad32c0be38f8a25b2965937a29a8c05b. Three non-truncated Git tree
+snapshots independently reproduce the same classification relative to that
+merge-base:
+- 15 added paths;
+- 5 modified paths whose merge-base blob equals canonical Integration;
+- 33 modified paths divergent from canonical;
+- 0 deleted paths.
+
+Comparing current base branch tip 1252db4... directly with the PR head is
+not the same diff basis: it includes the base branch's 27 commits not present
+in the PR and yields 60 tree-entry changes. Do not mix that result with the
+53-file PR diff.
+
+### Remaining blockers
+
+- #15: 53-file functional reconciliation still required. #59/#60/#62/#64
+  are source follow-ups on #15, not a canonical reconciliation. Legacy RU
+  Guard Disable is now explicitly blocked for snapshots the strict Restore
+  path cannot consume; full historical compatibility remains unresolved.
+- #35: offline runner remains source/fixture-only; VM-01…VM-08 NOT RUN.
+  #61 resolves the trusted launcher install preflight review finding.
+- #36/#38/#39: all nine joint Ownership + Client Whitelist acceptance
+  scenarios remain BLOCKED / NOT RUN on one reconciled exact HEAD.
+- AUD-06 remains OPEN/P1. Complete OCI, Git/archive/APT snapshot/hash and
+  Telemt pinning, digest-bound Compose render/rollback/admission before
+  compose up, plus post-install provenance read-back across supported layouts.
+- Remnawave API P1 follow-up #63 has passed code/CI/review acceptance but
+  remains unmerged and must be integrated deliberately after dependencies
+  are checked.
+- Restore Apply remains DISABLED / NOT ACCEPTED.
+- GEOIP-01/02 remain COMPLETE, private cache only, runtime_active=false.
+
+No production VPS, live Panel, live systemd, live nftables, Docker deployment,
+Restore Apply or disposable-VM test was performed.
+
+## Branch deletion audit — 2026-12-22
+
+Current snapshot: 20 remote branches; 14 open PRs. Sixteen branches are
+directly referenced as an open PR head or base. The four not directly
+referenced are:
+- feature/client-whitelist-all-input-plan: 38 unique commits / 10 changed
+  paths against canonical; contains a distinct client-whitelist-plan module
+  and tests. Keep until its feature is reconciled or explicitly retired.
+- feature/remnawave-user-migration: 88 unique commits / 8 changed paths;
+  includes shell migration behavior, API regressions and fault-injection/
+  live-acceptance docs. Keep pending dedicated migration acceptance audit.
+- fix/warp-local-panel-api: 22 unique commits / 15 changed paths; includes
+  WARP/MASQUE, HAProxy, domain-validation and tests. Keep pending dedicated
+  routing/installer reconciliation.
+- main: preserve as the repository's mainline ref.
+
+**No branch is currently approved for deletion.** An open-PR dependency
+absence is not proof that its unique feature has been superseded.
+
+## Post-merge refresh — 2026-12-22
+
+- PR #63 was merged successfully after all four exact-head CI jobs passed and
+  independent review completed with no findings.
+- Merge commit: b8ea4fa6a8d3f5a900544016636f1d81529536ad.
+- Canonical Integration now points to b8ea4fa6a8d3f5a900544016636f1d81529536ad.
+  Shared Remnawave API token fail-closed handling is now integrated.
+- PR #64 current exact head is be599b3659d0c96febc758ced0a935d660c0c69b.
+  Both Push and Pull Request CI pass Fast/static and Integration/filesystem.
+  The priority-normalization P1 finding is addressed by using nft -s -y list
+  table consistently for current state, restore comparison, post-apply
+  verification and the persistent hook. FakeNft now models symbolic and
+  numeric priorities. Fresh independent review for be599b3... is pending;
+  keep #64 Draft until review is completed with no unresolved findings.
+- PR #56 itself remains documentation-only and is mergeable against the new
+  canonical. This addendum is on its new exact head and requires a fresh CI run.
