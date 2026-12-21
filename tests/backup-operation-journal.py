@@ -527,7 +527,7 @@ def main() -> None:
         # Restore operations share the JSONL journal but are not Backup
         # publication records. Backup reconcile must preserve both pending
         # Restore artifacts and return a non-zero quiescence status.
-        restore_op = "0" * 32
+        restore_op = "a1" * 16
         restore_snapshot = backup / f".sd-restore-before-{restore_op}"
         restore_stage = backup / f".sd-restore-{restore_op}"
         restore_snapshot.mkdir(mode=0o700)
@@ -552,7 +552,7 @@ def main() -> None:
         assert restore_states[restore_op]["terminal"] is False
         # Artifact parent paths and their stable directory identities are
         # part of the immutable Restore operation identity across every event.
-        parent_identity_op = "9" * 32
+        parent_identity_op = "a2" * 16
         append_restore(state, parent_identity_op, "restore_started")
         try:
             append_restore(
@@ -593,7 +593,7 @@ def main() -> None:
         append_restore(state, parent_identity_op, "restore_phase", phase="COMMITTED")
         assert inspect_restore_operations(state)[parent_identity_op]["terminal"] is True
 
-        invalid_artifact_root_op = "b" * 32
+        invalid_artifact_root_op = "a3" * 16
         append_restore(state, invalid_artifact_root_op, "restore_started")
         try:
             append_restore(
@@ -635,7 +635,7 @@ def main() -> None:
         append_restore(state, invalid_artifact_root_op, "restore_phase", phase="COMMITTED")
         assert inspect_restore_operations(state)[invalid_artifact_root_op]["terminal"] is True
 
-        malformed_parent_op = "a" * 32
+        malformed_parent_op = "a4" * 16
         try:
             append_restore(
                 state,
@@ -658,7 +658,7 @@ def main() -> None:
 
         # A terminal Restore operation is retained but no longer contributes
         # to restore_pending.
-        terminal_op = "6" * 32
+        terminal_op = "a5" * 16
         append_restore(state, terminal_op, "restore_started")
         append_restore(
             state, terminal_op, "restore_snapshot",
@@ -684,7 +684,7 @@ def main() -> None:
         # Every mandatory resource field is independently required by the
         # writer. These failures happen before append and do not weaken the
         # schema or alter the durable operation history.
-        schema_op = "e" * 32
+        schema_op = "a6" * 16
         append_restore(state, schema_op, "restore_started")
         append_restore(
             state, schema_op, "restore_snapshot",
@@ -756,7 +756,7 @@ def main() -> None:
         # This is a fully valid apply_intent schema, constructed from actual
         # stat/fstat data; rejection must be caused by missing verified
         # snapshot/stage artifacts, not by a malformed test event.
-        invalid_op = "7" * 32
+        invalid_op = "a7" * 16
         append_restore(state, invalid_op, "restore_started")
         append_restore(state, invalid_op, "restore_phase", phase="RECOVERY_REQUIRED")
         for forbidden_phase in ("APPLYING", "COMMITTED", "ROLLED_BACK"):
@@ -789,7 +789,7 @@ def main() -> None:
         # A reviewed recovery may resume APPLYING only when both artifacts
         # were already verified and journaled before RECOVERY_REQUIRED. The
         # recovery fixture carries complete, real before/after identities.
-        recovery_op = "8" * 32
+        recovery_op = "a8" * 16
         recovery_fixture = make_resource_fixture(base, recovery_op)
         append_restore(state, recovery_op, "restore_started")
         append_restore(
