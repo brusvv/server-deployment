@@ -12,12 +12,13 @@ egamesapi_install_state_check
 # so its bundled src/ modules are loaded locally instead of tracking main.
 readonly EGAMES_REPO="https://github.com/eGamesAPI/remnawave-reverse-proxy.git"
 readonly EGAMES_COMMIT="93e6631aae5f7bff28eadfc45faab43150cc22c6"
+readonly EGAMES_TREE_SHA="1d489eea6bbcc9744896c0f40436302b7c829ab8"
 readonly EGAMES_VERSION="3.8.4"
 
 if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
   ui_title="Установка Remnawave"
   ui_source="Источник: eGamesAPI $EGAMES_VERSION."
-  ui_pinned="Коммит установщика закреплён: $EGAMES_COMMIT."
+  ui_pinned="Коммит и Git tree установщика закреплены: $EGAMES_COMMIT / $EGAMES_TREE_SHA."
   ui_path_title="Путь выбора в меню eGamesAPI"
   ui_main_menu="Главное меню: [1] Установка компонентов Remnawave (Install Remnawave Components)"
   ui_submenu="Подменю: [1] Установить панель и узел на одном сервере (Install panel and node on one server)"
@@ -36,7 +37,7 @@ if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
 else
   ui_title="Remnawave installation"
   ui_source="Source: eGamesAPI $EGAMES_VERSION."
-  ui_pinned="Installer commit pinned: $EGAMES_COMMIT."
+  ui_pinned="Installer commit and Git tree pinned: $EGAMES_COMMIT / $EGAMES_TREE_SHA."
   ui_path_title="Selection path in the eGamesAPI menu"
   ui_main_menu="Main menu: [1] Install Remnawave Components"
   ui_submenu="Submenu: [1] Install panel and node on one server"
@@ -136,6 +137,9 @@ git -C "$work_dir" checkout --quiet --detach FETCH_HEAD
 actual_commit="$(git -C "$work_dir" rev-parse HEAD)"
 [[ "$actual_commit" == "$EGAMES_COMMIT" ]] ||
   die "$(sd_msg "eGamesAPI source commit mismatch: expected $EGAMES_COMMIT, got $actual_commit." "Коммит исходников eGamesAPI не совпадает с ожидаемым: ожидался $EGAMES_COMMIT, получен $actual_commit.")"
+actual_tree="$(git -C "$work_dir" rev-parse 'HEAD^{tree}')"
+[[ "$actual_tree" == "$EGAMES_TREE_SHA" ]] ||
+  die "$(sd_msg "eGamesAPI source tree mismatch: expected $EGAMES_TREE_SHA, got $actual_tree." "Git tree eGamesAPI не совпадает с ожидаемым: ожидался $EGAMES_TREE_SHA, получен $actual_tree.")"
 
 installer="$work_dir/install_remnawave.sh"
 [[ -s "$installer" && -d "$work_dir/src" ]] ||

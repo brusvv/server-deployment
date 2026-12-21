@@ -66,6 +66,8 @@ def _operator_error(message: str) -> str:
 
 
 ACME_BACKEND_OWNER_MARKER = "# managed-by server-deployment: mtproxyl_acme"
+HTTP_REDIRECT_BEGIN = "# BEGIN SERVER-DEPLOYMENT HTTP REDIRECT RULES"
+HTTP_REDIRECT_END = "# END SERVER-DEPLOYMENT HTTP REDIRECT RULES"
 
 
 HEADER = re.compile(r"^(?:global|defaults|frontend\s+\S+|backend\s+\S+|listen\s+\S+)\s*(?:#.*)?$")
@@ -253,6 +255,16 @@ def remove_managed_acme_backend(lines: list[str], host: str, port: str) -> bool:
     Operator-added comments, checks, options or extra servers make the section
     user-owned for this cleanup operation, so the backend is retained.
     """
+    # A user-owned route may still dispatch to this backend. Preserve it until
+    # the operator removes that route explicitly.
+    frontend = parse_sections(lines)
+    http_start, http_end = frontend("frontend", "mtproxyl_http")
+    if any(
+        re.match(r"^\s*use_backend\s+mtproxyl_acme\b", line)
+        for line in lines[http_start:http_end]
+    ):
+        return False
+
     headers = [
         index for index, line in enumerate(lines)
         if line.strip() == "backend mtproxyl_acme"
@@ -280,11 +292,77 @@ def remove_managed_acme_backend(lines: list[str], host: str, port: str) -> bool:
     return True
 
 
-def patch_http_frontend(lines: list[str], redirect_domains: list[str], acme_host: str, acme_port: str):
-    """Opt-in same-host HTTPS redirects while keeping HTTP-01 reachable.
+def _acme_backend_state(lines: list[str], host: str, port: str) -> tuple[bool, bool]:
+    """Return (present, exactly helper-owned) without modifying the config."""
+    headers = [i for i, line in enumerate(lines) if line.strip() == "backend mtproxyl_acme"]
+    if len(headers) > 1:
+        raise ValueError("duplicate backend mtproxyl_acme")
+    if not headers:
+        return False, False
+    section = parse_sections(lines)
+    start, end = section("backend", "mtproxyl_acme")
+    body = [line.strip() for line in lines[start + 1:end]]
+    expected = [
+        ACME_BACKEND_OWNER_MARKER,
+        f"server acme {_format_backend_host(host)}:{port}",
+    ]
+    return True, body == expected
 
-    An empty domain list removes only rules managed by this helper. It does not
-    leave stale redirects or ACME dispatch rules in the active candidate.
+
+def _is_generated_host_acl(line: str, name: str) -> bool:
+    """Recognize only the exact domain-header ACL emitted by the old helper."""
+    match = re.fullmatch(
+        rf"acl\s+{re.escape(name)}\s+hdr\(host\),field\(1,:\)\s+-i\s+(.+)",
+        line.strip(),
+    )
+    if not match:
+        return False
+    try:
+        domains = parse_domain_list(match.group(1), "HTTP redirect")
+    except ValueError:
+        return False
+    return bool(domains)
+
+
+def _condition_uses_acl(line: str, name: str) -> bool:
+    """Conservatively detect a named ACL used in an HAProxy if/unless condition."""
+    stripped = line.strip()
+    if not stripped or stripped.startswith("#"):
+        return False
+    condition = re.search(r"\b(?:if|unless)\s+(.+)$", stripped)
+    if not condition:
+        return False
+    return bool(re.search(
+        rf"(?<![A-Za-z0-9_])!?{re.escape(name)}(?![A-Za-z0-9_])",
+        condition.group(1).split("#", 1)[0],
+    ))
+
+
+def _is_managed_redirect_rule(line: str) -> bool:
+    """Validate the narrow rule vocabulary allowed inside the ownership markers."""
+    stripped = line.strip()
+    return (
+        stripped == "acl acme path_beg /.well-known/acme-challenge/"
+        or _is_generated_host_acl(line, "sd_http_redirect_hosts")
+        or re.fullmatch(
+            r"http-request deny deny_status 404 unless sd_http_redirect_hosts",
+            stripped,
+        ) is not None
+        or re.fullmatch(
+            r"http-request redirect scheme https code 301 if sd_http_redirect_hosts !acme",
+            stripped,
+        ) is not None
+        or stripped == "http-request redirect scheme https code 301 if !acme"
+        or stripped == "use_backend mtproxyl_acme if acme"
+    )
+
+
+def patch_http_frontend(lines: list[str], redirect_domains: list[str], acme_host: str, acme_port: str):
+    """Apply HTTP redirect rules while preserving foreign frontend/backend ownership.
+
+    New rules are enclosed by explicit ownership markers. Legacy unmarked rules
+    are removed only when their generated ACL shape and companion actions match.
+    An unowned/custom ACME backend keeps its frontend ACL and dispatch route.
     """
     redirect_all = redirect_domains == ["all"]
     section = parse_sections(lines)
@@ -294,36 +372,202 @@ def patch_http_frontend(lines: list[str], redirect_domains: list[str], acme_host
     if len(defaults) != 1:
         raise ValueError("expected exactly one default_backend in frontend mtproxyl_http")
 
-    kept = []
+    # A marked block is the authoritative ownership boundary for all newly
+    # generated rules. Reject partial, duplicate or operator-expanded markers.
+    begin_indexes = [i for i, line in enumerate(block) if line.strip() == HTTP_REDIRECT_BEGIN]
+    end_indexes = [i for i, line in enumerate(block) if line.strip() == HTTP_REDIRECT_END]
+    managed_acl_definitions: dict[str, str] = {}
+    if begin_indexes or end_indexes:
+        if len(begin_indexes) != 1 or len(end_indexes) != 1 or begin_indexes[0] >= end_indexes[0]:
+            raise ValueError("managed HTTP redirect markers are incomplete, duplicated or misordered")
+        managed_body = block[begin_indexes[0] + 1:end_indexes[0]]
+        if not managed_body or not all(_is_managed_redirect_rule(line) for line in managed_body):
+            raise ValueError("managed HTTP redirect block contains an unexpected rule; refusing cleanup")
+        for name in ("acme", "sd_http_redirect_hosts"):
+            definitions = [
+                line for line in managed_body
+                if re.match(rf"^\s*acl\s+{re.escape(name)}\b", line)
+            ]
+            if len(definitions) > 1:
+                raise ValueError(f"managed HTTP redirect block duplicates ACL {name}")
+            if definitions:
+                managed_acl_definitions[name] = definitions[0]
+        del block[begin_indexes[0]:end_indexes[0] + 1]
+
+    backend_present, backend_owned = _acme_backend_state(lines, acme_host, acme_port)
+    preserve_acme_dispatch = backend_present and not backend_owned
+    if redirect_domains and preserve_acme_dispatch:
+        raise ValueError(
+            "backend mtproxyl_acme is not exactly helper-owned; refusing to replace its frontend dispatch"
+        )
+
+    # Older releases emitted an unmarked allowlist ACL and two exact companion
+    # actions. Remove the group only when it is a unique generated ACL and both
+    # companion actions exist exactly once. Partial/ambiguous groups fail closed.
+    legacy_names: set[str] = set()
+    legacy_acl_lines: dict[str, str] = {}
+    for name in ("sd_http_redirect_hosts", "known_http_host"):
+        definitions = [
+            line for line in block
+            if re.match(rf"^\s*acl\s+{re.escape(name)}\b", line.strip())
+        ]
+        deny_rules = [
+            line for line in block
+            if re.fullmatch(
+                rf"http-request\s+deny\s+deny_status\s+404\s+unless\s+{re.escape(name)}",
+                line.strip(),
+            )
+        ]
+        redirect_rules = [
+            line for line in block
+            if re.fullmatch(
+                rf"http-request\s+redirect\s+scheme\s+https\s+code\s+301\s+if\s+{re.escape(name)}\s+!acme",
+                line.strip(),
+            )
+        ]
+        if not definitions and not deny_rules and not redirect_rules:
+            continue
+        generated_acl = len(definitions) == 1 and _is_generated_host_acl(definitions[0], name)
+        if not generated_acl:
+            if deny_rules or redirect_rules:
+                raise ValueError(
+                    f"legacy HTTP redirect ACL {name} has an unexpected or missing definition; refusing cleanup"
+                )
+            continue
+        if len(deny_rules) != 1 or len(redirect_rules) != 1:
+            if deny_rules or redirect_rules:
+                raise ValueError(
+                    f"legacy HTTP redirect ACL {name} has incomplete or duplicate actions; refusing cleanup"
+                )
+            # A generated-looking ACL without its action pair may have been
+            # repurposed by an operator; keep it unchanged.
+            continue
+        legacy_names.add(name)
+        legacy_acl_lines[name] = definitions[0]
+
+    acme_acl_rules = [
+        line for line in block
+        if line.strip() == "acl acme path_beg /.well-known/acme-challenge/"
+    ]
+    acme_dispatch_rules = [
+        line for line in block
+        if line.strip() == "use_backend mtproxyl_acme if acme"
+    ]
+    catchall_redirect_rules = [
+        line for line in block
+        if line.strip() == "http-request redirect scheme https code 301 if !acme"
+    ]
+    legacy_all_shape = (
+        len(acme_acl_rules) == 1
+        and len(acme_dispatch_rules) == 1
+        and len(catchall_redirect_rules) == 1
+    )
+    if legacy_all_shape and not backend_owned:
+        raise ValueError(
+            "legacy all-host redirect rules have no exactly owned ACME backend; refusing cleanup"
+        )
+    # The explicitly documented pre-marker known_http_host rollout did not
+    # create an ACME backend in the pre-integration template. Permit only that
+    # exact historical shape when no backend exists; any present foreign backend
+    # or other legacy ACL name remains ambiguous and must be preserved.
+    legacy_known_http = (
+        legacy_names == {"known_http_host"}
+        and not backend_present
+        and len(acme_acl_rules) == 1
+        and len(acme_dispatch_rules) == 1
+        and not catchall_redirect_rules
+    )
+    if legacy_names and not backend_owned and not legacy_known_http:
+        raise ValueError(
+            "legacy allowlist redirect rules have no exactly owned ACME backend; refusing cleanup"
+        )
+    legacy_all = legacy_all_shape and backend_owned
+    legacy_allowlist = (
+        bool(legacy_names)
+        and len(legacy_names) == 1
+        and len(acme_acl_rules) == 1
+        and len(acme_dispatch_rules) == 1
+        and (backend_owned or legacy_known_http)
+    )
+    legacy_acme_group = legacy_all or legacy_allowlist
+
+    # A partial old ACME group cannot be distinguished safely from operator
+    # configuration. Do not silently publish a candidate that claims to disable
+    # redirects while leaving ambiguous legacy rules behind.
+    if not preserve_acme_dispatch and (acme_acl_rules or acme_dispatch_rules or catchall_redirect_rules):
+        if not legacy_acme_group:
+            raise ValueError("legacy ACME frontend rules are incomplete or ambiguous; refusing cleanup")
+    if preserve_acme_dispatch and legacy_all_shape:
+        raise ValueError(
+            "foreign ACME backend shares legacy all-host redirect rules; refusing ambiguous cleanup"
+        )
+
+    kept: list[str] = []
     for line in block:
         stripped = line.strip()
-        if stripped == "acl acme path_beg /.well-known/acme-challenge/":
+        if stripped in {
+            f"http-request deny deny_status 404 unless {name}" for name in legacy_names
+        }:
             continue
-        # Remove rules emitted by this patcher and the equivalent known_http_host
-        # form that was applied manually during the server-side rollout.
-        if re.match(r"^acl\s+(?:sd_http_redirect_hosts|known_http_host)\b", stripped):
+        if any(
+            re.fullmatch(
+                rf"http-request\s+redirect\s+scheme\s+https\s+code\s+301\s+if\s+{re.escape(name)}\s+!acme",
+                stripped,
+            )
+            for name in legacy_names
+        ):
             continue
-        if re.match(r"^http-request\s+deny\s+deny_status\s+404\s+unless\s+(?:sd_http_redirect_hosts|known_http_host)\b", stripped):
+        if any(_is_generated_host_acl(line, name) for name in legacy_names):
             continue
-        if re.match(r"^http-request\s+redirect\s+scheme\s+https\s+code\s+301\s+if\s+(?:sd_http_redirect_hosts|known_http_host)\s+!acme$", stripped):
+        if legacy_all and stripped == "http-request redirect scheme https code 301 if !acme":
             continue
-        if re.match(r"^use_backend\s+mtproxyl_acme\s+if\s+acme$", stripped):
+        if legacy_acme_group and stripped == "use_backend mtproxyl_acme if acme":
             continue
-        # Replace the legacy single-host redirect and strict non-ACME reject
-        # previously used by MTProxyL and the first manual integration.
-        # Remove only the exact legacy redirect emitted by the former helper.
-        # Unknown redirects may be operator-owned and must be preserved.
-        if stripped == "http-request redirect scheme https code 301 if !acme":
-            continue
-        if re.match(r"^http-request\s+reject\s+if\s+!acme$", stripped):
+        if legacy_acme_group and stripped == "acl acme path_beg /.well-known/acme-challenge/":
             continue
         kept.append(line)
 
-    default_index = next(i for i, line in enumerate(kept) if re.match(r"^\s*default_backend\s+\S+", line))
-    nl = newline_for(block)
-    rules = []
+    # If a foreign action still references a legacy ACL, retain its original
+    # definition (same bytes/semantics) instead of leaving a dangling reference.
+    for name, definition in legacy_acl_lines.items():
+        if any(_condition_uses_acl(line, name) for line in kept):
+            kept.insert(
+                next(i for i, line in enumerate(kept) if re.match(r"^\s*default_backend\s+\S+", line)),
+                definition,
+            )
+
+    # Keep an original ACL definition when an operator-owned action outside the
+    # managed/legacy group still references it. Never synthesize a replacement:
+    # absent proof means cleanup must fail closed rather than change semantics.
+    for name in ("acme", "sd_http_redirect_hosts"):
+        has_definition = any(
+            re.match(rf"^\s*acl\s+{re.escape(name)}\b", line) for line in kept
+        )
+        has_reference = any(_condition_uses_acl(line, name) for line in kept)
+        if has_reference and not has_definition:
+            original_definition = managed_acl_definitions.get(name)
+            if name in legacy_acl_lines:
+                original_definition = legacy_acl_lines[name]
+            if name == "acme" and legacy_acme_group and acme_acl_rules:
+                original_definition = acme_acl_rules[0]
+            if original_definition is None:
+                raise ValueError(
+                    f"foreign frontend action references ACL {name} removed by redirect cleanup; refusing cleanup"
+                )
+            kept.insert(
+                next(i for i, line in enumerate(kept) if re.match(r"^\s*default_backend\s+\S+", line)),
+                original_definition,
+            )
+
     if redirect_domains:
-        rules.append(f"    acl acme path_beg /.well-known/acme-challenge/{nl}")
+        if any(re.match(r"^\s*acl\s+acme\b", line) for line in kept):
+            raise ValueError("frontend mtproxyl_http already defines an ACME ACL outside the managed block")
+        if any(re.match(r"^\s*acl\s+sd_http_redirect_hosts\b", line) for line in kept):
+            raise ValueError(
+                "frontend mtproxyl_http already defines sd_http_redirect_hosts outside the managed block"
+            )
+        nl = newline_for(block)
+        rules = [f"    {HTTP_REDIRECT_BEGIN}{nl}", f"    acl acme path_beg /.well-known/acme-challenge/{nl}"]
         if redirect_all:
             # Catch every HTTP Host handled by this frontend; keep HTTP-01 reachable.
             rules.append(f"    http-request redirect scheme https code 301 if !acme{nl}")
@@ -333,10 +577,16 @@ def patch_http_frontend(lines: list[str], redirect_domains: list[str], acme_host
                 f"    http-request deny deny_status 404 unless sd_http_redirect_hosts{nl}",
                 f"    http-request redirect scheme https code 301 if sd_http_redirect_hosts !acme{nl}",
             ])
-        rules.append(f"    use_backend mtproxyl_acme if acme{nl}")
-    block = kept[:default_index] + rules + kept[default_index:]
-    lines[start:end] = block
+        rules.extend([
+            f"    use_backend mtproxyl_acme if acme{nl}",
+            f"    {HTTP_REDIRECT_END}{nl}",
+        ])
+    else:
+        rules = []
 
+    default_index = next(i for i, line in enumerate(kept) if re.match(r"^\s*default_backend\s+\S+", line))
+    kept[default_index:default_index] = rules
+    lines[start:end] = kept
 
 def ensure_acme_backend(lines: list[str], host: str, port: str):
     headers = [i for i, line in enumerate(lines) if line.strip() == "backend mtproxyl_acme"]

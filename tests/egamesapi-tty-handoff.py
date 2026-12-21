@@ -63,7 +63,9 @@ printf '%s\\n' "$*" >> "$GIT_CALL_LOG"
 work="$2"; shift 2
 case "$1" in
  init)
-  mkdir -p "$work/src/caddy" "$work/src/nginx" "$work/src/api"
+  mkdir -p "$work/src/caddy" "$work/src/nginx" "$work/src/api" "$work/src/lang"
+  printf '#!/bin/bash\\ndeclare -gA LANG=()\\n' > "$work/src/lang/en.sh"
+  printf '#!/bin/bash\\ndeclare -gA LANG=()\\n' > "$work/src/lang/ru.sh"
   cat > "$work/install_remnawave.sh" <<'INSTALLER'
 #!/bin/bash
 SCRIPT_VERSION="3.8.4"
@@ -71,6 +73,34 @@ load_language() {
     if [ -f "$LANG_FILE" ]; then
         local saved_lang=$(cat "$LANG_FILE")
     fi
+}
+set_language() {
+     local lang="$1"
+     local lang_file="${DIR_REMNAWAVE}lang/${lang}.sh"
+     local force_update="${2:-false}"
+     if [ -n "$LOCAL_SRC_DIR" ] && [ -f "${LOCAL_SRC_DIR}/lang/${lang}.sh" ]; then
+         source "${LOCAL_SRC_DIR}/lang/${lang}.sh"
+         return 0
+     fi
+     if [ "$force_update" = "true" ] || [ ! -f "$lang_file" ]; then
+         return 1
+     fi
+     return 0
+}
+load_module() {
+    local module_name="$1"
+    local module_type="${2:-modules}"
+    local module_file="${DIR_REMNAWAVE}${module_type}/${module_name}.sh"
+    local module_url="${SOURCE_BASE_URL}/src/${module_type}/${module_name}.sh"
+    local force_update="${3:-false}"
+    if [ -n "$LOCAL_SRC_DIR" ] && [ -f "${LOCAL_SRC_DIR}/${module_type}/${module_name}.sh" ]; then
+        source "${LOCAL_SRC_DIR}/${module_type}/${module_name}.sh"
+        return 0
+    fi
+    if [ "$force_update" = "true" ] || [ ! -f "$module_file" ]; then
+        return 1
+    fi
+    return 0
 }
 reading() {
     read -rp " $(question "$1")" "$2"
@@ -131,7 +161,13 @@ install_panel_node() {
 MODULE
   done
   ;;
- rev-parse) printf '%s\\n' "93e6631aae5f7bff28eadfc45faab43150cc22c6" ;;
+ rev-parse)
+  case "${2:-}" in
+   "HEAD^{tree}") printf '%s\\n' "1d489eea6bbcc9744896c0f40436302b7c829ab8" ;;
+   HEAD) printf '%s\\n' "93e6631aae5f7bff28eadfc45faab43150cc22c6" ;;
+   *) exit 2 ;;
+  esac
+  ;;
  remote|checkout) : ;;
  fetch) [[ "$*" == *"93e6631aae5f7bff28eadfc45faab43150cc22c6"* ]] || exit 3 ;;
  *) exit 2 ;;
