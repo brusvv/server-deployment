@@ -448,6 +448,27 @@ def test_http_redirect_cleanup_preserves_foreign_frontend_ownership() -> None:
         raise AssertionError("legacy redirect rules with a foreign backend were silently rewritten")
     assert "".join(foreign_legacy) == foreign_legacy_before
 
+
+    legacy_known_http = [
+        "frontend mtproxyl_http\n",
+        "    bind 0.0.0.0:80\n",
+        "    acl acme path_beg /.well-known/acme-challenge/\n",
+        "    acl known_http_host hdr(host),field(1,:) -i panel.example.com\n",
+        "    http-request deny deny_status 404 unless known_http_host\n",
+        "    http-request redirect scheme https code 301 if known_http_host !acme\n",
+        "    use_backend mtproxyl_acme if acme\n",
+        "    default_backend mtproxyl_web_backend\n",
+        "\n",
+        "backend mtproxyl_web_backend\n",
+        "    server web 127.0.0.1:15080\n",
+    ]
+    patch_http_frontend(legacy_known_http, ["panel.example.com"], "127.0.0.1", "18080")
+    legacy_replaced = "".join(legacy_known_http)
+    assert "known_http_host" not in legacy_replaced
+    assert legacy_replaced.count("acl sd_http_redirect_hosts") == 1
+    assert legacy_replaced.count("use_backend mtproxyl_acme if acme") == 1
+    assert HTTP_REDIRECT_BEGIN in legacy_replaced and HTTP_REDIRECT_END in legacy_replaced
+
     conflicting_new_acl = [
         "frontend mtproxyl_http\n",
         "    bind 0.0.0.0:80\n",

@@ -466,7 +466,18 @@ def patch_http_frontend(lines: list[str], redirect_domains: list[str], acme_host
         raise ValueError(
             "legacy all-host redirect rules have no exactly owned ACME backend; refusing cleanup"
         )
-    if legacy_names and not backend_owned:
+    # The explicitly documented pre-marker known_http_host rollout did not
+    # create an ACME backend in the pre-integration template. Permit only that
+    # exact historical shape when no backend exists; any present foreign backend
+    # or other legacy ACL name remains ambiguous and must be preserved.
+    legacy_known_http = (
+        legacy_names == {"known_http_host"}
+        and not backend_present
+        and len(acme_acl_rules) == 1
+        and len(acme_dispatch_rules) == 1
+        and not catchall_redirect_rules
+    )
+    if legacy_names and not backend_owned and not legacy_known_http:
         raise ValueError(
             "legacy allowlist redirect rules have no exactly owned ACME backend; refusing cleanup"
         )
@@ -476,7 +487,7 @@ def patch_http_frontend(lines: list[str], redirect_domains: list[str], acme_host
         and len(legacy_names) == 1
         and len(acme_acl_rules) == 1
         and len(acme_dispatch_rules) == 1
-        and backend_owned
+        and (backend_owned or legacy_known_http)
     )
     legacy_acme_group = legacy_all or legacy_allowlist
 
