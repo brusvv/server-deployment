@@ -1193,6 +1193,18 @@
         "PyYAML"
       ],
       "notes": "Offline unit regressions for strict manifest parsing, duplicate/control-character validation, bounded IP/CIDR/range inventory parsing, SHA-256 provenance, source revision checks, stale/future/empty/malformed quality states, baseline growth/drop drift, UNKNOWN without trusted baseline, and deterministic snapshot rendering. Does not fetch, schedule, persist or publish source feeds."
+    },
+    {
+      "id": "dependency-lock-compose-gate",
+      "path": "tests/dependency-lock-gate.py",
+      "area": "dependencies",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Read-only pre-install check of rendered Compose JSON against canonical digest-bound OCI lock entries and explicit host platform. Rejects mutable/unlisted images, build contexts, duplicate JSON keys and platform mismatch. Fixture-only; does not resolve/pin, rewrite Compose or pull/start containers."
     }
   ],
   "required_coverage": [

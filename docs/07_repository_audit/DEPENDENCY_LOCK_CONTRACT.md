@@ -152,3 +152,18 @@ generation of complete bundles from every Compose variant, installer
 pre-install enforcement, digest-bound Compose rendering, post-install image
 RepoDigest/package read-back, and persistence with install provenance/backup
 remain open. No production Compose file or VPS was modified by this milestone.
+
+
+## Read-only Compose pre-install digest gate
+
+The new lib/dependency_lock_gate.py module validates the JSON model produced by the exact Docker Compose config rendering invocation that precedes installation. The rendered JSON is supplied on stdin; the gate takes a canonical dependency-lock file and explicit host distribution, release and architecture values.
+
+Example invocation (run separately for every selected Compose file/profile combination, with the same Compose environment as the installer):
+
+    docker compose -f compose.yml config --format json |
+      python3 lib/dependency_lock_gate.py \
+        --lock /var/lib/server-deployment/dependency-lock.json
+
+Every rendered service must declare an image in exact repository@sha256:digest form, and that exact reference must occur in the lock's OCI entries. The gate independently reads the host distribution and release from /etc/os-release and maps the running machine architecture (x86_64 to amd64, aarch64 to arm64); that observed platform must exactly match the lock platform. It does not accept CLI overrides for the production host identity. Build contexts, mutable tags, unlisted digest references, duplicate JSON keys, missing image declarations and mismatched explicit service platforms are rejected. Additional locked OCI entries are allowed because one lock may cover multiple Compose variants.
+
+This gate is read-only: it does not resolve tags, rewrite Compose files, invoke Docker, pull images or start services. It is not yet wired into the installer and does not render digest-bound Compose files, resolve APT snapshots or Telemt artifacts, or verify installed container RepoDigest values. Existing mutable upstream Compose references intentionally fail until a separately reviewed resolver/renderer supplies digest references. AUD-06 remains OPEN/P1.
