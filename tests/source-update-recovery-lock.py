@@ -514,8 +514,12 @@ print("Source-update recovery bundle integrity, post-sync CAS, and public-entryp
 
 def main() -> int:
     if os.geteuid() != 0:
-        print("Source-update recovery lock acceptance requires root; skipped outside the privileged CI fixture.")
-        return 0
+        print(
+            "Source-update recovery lock acceptance must run as root; "
+            "invoke it through sudo so flock acceptance cannot be silently skipped.",
+            file=sys.stderr,
+        )
+        return 1
     with tempfile.TemporaryDirectory(prefix="source-update-recovery-") as directory:
         root = Path(directory)
         process = subprocess.Popen(
