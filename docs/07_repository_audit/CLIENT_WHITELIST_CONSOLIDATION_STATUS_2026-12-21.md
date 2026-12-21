@@ -96,3 +96,75 @@ that the nine joint scenarios ran.
   routing state was changed in this audit.
 - Restore Apply remains DISABLED / NOT ACCEPTED.
 - CI_GREEN is not RUNTIME_ACCEPTED and neither is RELEASE_READY.
+
+
+---
+
+## Live refresh after branch cleanup — 2026-12-21
+
+Canonical Integration is now
+feature/mtproxyl-haproxy-nginx-inspector at
+48d59b01c1640e86852a7fdb495a927ea38b38b5.
+
+### Current PR refs
+
+- #36 remains OPEN / Draft at
+  2795c095ce6ae061c79ef18a08bfc7325957887a, based on canonical Integration
+  (the PR's recorded base SHA is older than current canonical).
+- #38 is OPEN / candidate-only and points to the exact same head branch/SHA
+  as #36. It is not an independent code branch and is not mergeable into its
+  candidate base.
+- #39 remains OPEN / Draft at
+  36274d560d04f95c98cd6dc6e85aff9207d6f21e, based on
+  integration/workstreams-candidate at
+  849ced0305e58915f815213e5332c9dd4bb47e04.
+
+### Review findings to carry forward
+
+The current #36 head still has the two P1 concerns raised on #38:
+
+1. _preview_source_candidate_panel() passes the provenance manifest path
+   as sidecar_file. The managed Sing-box sidecar must instead be used for
+   template ownership state; the provenance digest remains a separate
+   expected_candidate_sidecar_sha256 binding.
+2. recover_incomplete_promotions() invokes Panel synchronization while
+   holding overlapping ordered resource locks, risking same-file flock
+   reacquisition/deadlock through the public lifecycle entrypoint.
+
+Candidate #39 contains later fixes in this area, including a distinct managed
+sidecar path and post-sync recovery that verifies a sealed candidate bundle,
+checks PRE_SYNC or candidate-bound POST_SYNC lifecycle state, performs
+read-only Panel verification for an already durable post-sync checkpoint,
+then reacquires locks and revalidates before journal COMMITTED. This is
+candidate-branch evidence only and must be ported/reviewed on the #36 feature
+head; do not infer that #36 is fixed.
+
+### Required disposition
+
+- Do not merge #36 or #39 yet.
+- Do not merge candidate history wholesale into canonical.
+- Do not close #38 until the P1 corrections are carried to #36 and the PR
+  tracker no longer needs it; then close #38 as duplicate/candidate-only.
+- Keep all nine joint Ownership + Client Whitelist scenarios
+  BLOCKED / NOT RUN until the reconciled code is on one exact head and the
+  scenario suite plus required CI passes.
+- Ownership VM-01…VM-08 remain NOT RUN; production VPS is not a test target.
+- Restore Apply remains DISABLED / NOT ACCEPTED.
+
+### Required reconciliation work
+
+1. Compare exact current #36 and #39 versions of
+   lib/routing/source_auto_update.py,
+   lib/routing/client_whitelist_lifecycle.py,
+   lib/routing/whitelist/api.py,
+   tests/source-provider.py,
+   tests/source-update-recovery-lock.py,
+   tests/client-whitelist-transaction.py, and the test manifest.
+2. Port only the needed Client Whitelist/source updater fixes; keep
+   Ownership-specific files and VM runner changes outside the WL patch unless
+   the code is a shared contract with a deliberate review.
+3. Run regression tests for sidecar separation, lock ordering, sealed-bundle
+   retry, lifecycle post-sync CAS, ambiguous Panel response, and terminal
+   artifact-pair recovery.
+4. Run all nine joint scenarios on the same exact head. Candidate CI, shell
+   CI, and mock Panel tests must be reported separately from runtime acceptance.
