@@ -166,9 +166,22 @@ def _request(
     return response_headers, body
 
 
+def _reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Reject ambiguous JSON objects returned by an OCI registry."""
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            _fail(f"response JSON contains duplicate object key: {key}")
+        result[key] = value
+    return result
+
+
 def _json_object(body: bytes, context: str) -> dict[str, Any]:
     try:
-        value = json.loads(body.decode("utf-8", errors="strict"))
+        value = json.loads(
+            body.decode("utf-8", errors="strict"),
+            object_pairs_hook=_reject_duplicate_json_keys,
+        )
     except (UnicodeDecodeError, json.JSONDecodeError):
         _fail(f"{context}: response is not valid UTF-8 JSON")
     if not isinstance(value, dict):
