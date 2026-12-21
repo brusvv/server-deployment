@@ -43,7 +43,7 @@ The validator is read-only. It does not call Docker, Git, APT, registries, GitHu
 
 The in-repository eGamesAPI hand-off is pinned to version \`3.8.4\` and commit \`93e6631aae5f7bff28eadfc45faab43150cc22c6\`. That is useful source provenance, but not a full dependency lock.
 
-The pinned upstream installer still declares \`SOURCE_BRANCH=main\` for fallback module/language retrieval. The local checkout includes bundled \`src/\`, but the current hand-off does not prove that every requested module is present before execution. A future pre-install gate must enumerate all required inputs from the pinned commit and fail closed instead of silently consuming mutable \`main\`.
+The pinned upstream installer still declares `SOURCE_BRANCH=main`, but the Server Deployment temporary installer patch now verifies bundled `src/lang/en.sh` and `src/lang/ru.sh` and injects fail-closed guards into `set_language()` and `load_module()` whenever `LOCAL_SRC_DIR` points at the pinned checkout. A missing local file returns failure before mirrors, curl or wget are attempted; adversarial tests execute the actual patched loader functions with a downloader sentinel. This secures the initial pinned eGamesAPI hand-off against a silent fallback to mutable `main`. The upstream self-update path after the temporary installer has been installed is a separate lifecycle and is not included in this guarantee.
 
 The generated Compose references include mutable image tags (currently reported by the pinned installer as \`remnawave/backend:3\`, \`remnawave/subscription-page:latest\` and \`remnawave/node:latest\`). The hand-off reports observed image IDs/RepoDigests for audit, but does not yet resolve every Compose image to a digest and write a pre-install lock.
 

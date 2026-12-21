@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import pathlib
 import subprocess
+import shlex
 import sys
 import tempfile
 
@@ -18,6 +19,42 @@ load_language() {
         local saved_lang=$(cat "$LANG_FILE")
     fi
 }
+set_language() {
+     local lang="$1"
+     local lang_file="${DIR_REMNAWAVE}lang/${lang}.sh"
+     local force_update="${2:-false}"
+
+     unset LANG
+     declare -gA LANG
+
+     if [ -n "$LOCAL_SRC_DIR" ] && [ -f "${LOCAL_SRC_DIR}/lang/${lang}.sh" ]; then
+         source "${LOCAL_SRC_DIR}/lang/${lang}.sh"
+         return 0
+     fi
+
+     if [ "$force_update" = "true" ] || [ ! -f "$lang_file" ]; then
+         mkdir -p "${DIR_REMNAWAVE}lang"
+         local lang_url="${LANG_BASE_URL}/${lang}.sh"
+     fi
+}
+
+load_module() {
+    local module_name="$1"
+    local module_type="${2:-modules}"
+    local module_file="${DIR_REMNAWAVE}${module_type}/${module_name}.sh"
+    local module_url="${SOURCE_BASE_URL}/src/${module_type}/${module_name}.sh"
+    local force_update="${3:-false}"
+
+    if [ -n "$LOCAL_SRC_DIR" ] && [ -f "${LOCAL_SRC_DIR}/${module_type}/${module_name}.sh" ]; then
+        source "${LOCAL_SRC_DIR}/${module_type}/${module_name}.sh"
+        return 0
+    fi
+
+    if [ "$force_update" = "true" ] || [ ! -f "$module_file" ]; then
+        mkdir -p "${DIR_REMNAWAVE}${module_type}"
+    fi
+}
+
 reading() {
     read -rp " $(question "$1")" "$2"
 }
@@ -89,6 +126,11 @@ def main() -> None:
         (root / "src" / "caddy").mkdir(parents=True)
         (root / "src" / "nginx").mkdir(parents=True)
         (root / "src" / "api").mkdir(parents=True)
+        (root / "src" / "lang").mkdir(parents=True)
+        for language in ("en", "ru"):
+            (root / "src" / "lang" / f"{language}.sh").write_text(
+                "#!/bin/bash\n" + "declare -gA LANG=()\n", encoding="utf-8"
+            )
         (root / "src" / "api" / "remnawave_api.sh").write_text(API_MODULE, encoding="utf-8")
         (root / "install_remnawave.sh").write_text(INSTALLER, encoding="utf-8")
         for backend in ("caddy", "nginx"):
@@ -104,7 +146,7 @@ def main() -> None:
         )
         assert result.returncode == 0, result.stderr
         patched = (root / "install_remnawave.sh").read_text(encoding="utf-8")
-        assert 'case "${SD_LANGUAGE:-}" in' in patched and 'ru*) set_language "ru"; return 0 ;;' in patched
+        assert 'case "${SD_LANGUAGE:-}" in' in patched and 'ru*) set_language "ru" || return 1; return 0 ;;' in patched
         assert 'set_language "ru"' in patched and 'set_language "en"' in patched
         assert 'preset="${!var:-}"' in patched
         assert 'printf -v "$var" \'%s\' "$preset"' in patched
@@ -112,6 +154,46 @@ def main() -> None:
         assert 'if [[ "$var" == "WEBSERVER_OPTION" ]]; then' in patched
         assert 'preset="${SERVER_DEPLOYMENT_WEBSERVER_OPTION:-}"' in patched
         assert "Caddy (not supported in this managed workflow)" in patched
+        assert 'ERROR: pinned eGamesAPI source is missing language: %s\\n' in patched
+        assert 'ERROR: pinned eGamesAPI source is missing module: %s/%s.sh\\n' in patched
+        set_language_gate = patched.index("set_language()")
+        module_gate = patched.index("load_module()")
+        assert patched.index('if [ -n "$LOCAL_SRC_DIR" ]; then', set_language_gate) < patched.index('if [ "$force_update" = "true"', set_language_gate)
+        assert patched.index('if [ -n "$LOCAL_SRC_DIR" ]; then', module_gate) < patched.index('if [ "$force_update" = "true"', module_gate)
+        syntax = subprocess.run(["bash", "-n", str(root / "install_remnawave.sh")], capture_output=True, text=True)
+        assert syntax.returncode == 0, syntax.stderr
+
+        # Exercise the actual patched loader functions: when a pinned checkout
+        # misses an input, neither language nor module loading may hit main/mirrors.
+        network_marker = root / "network-was-called"
+        for function_name, call in (
+            ("set_language", 'set_language "missing"'),
+            ("load_module", 'load_module "missing" "modules" "false"'),
+        ):
+            start = patched.index(function_name + "() {")
+            end = patched.index("\\n}\\n", start) + 2
+            function_source = patched[start:end]
+            probe = "\\n".join((
+                "#!/bin/bash",
+                "set -u",
+                f"LOCAL_SRC_DIR={shlex.quote(str(root / 'src'))}",
+                f"DIR_REMNAWAVE={shlex.quote(str(root / 'cache'))}/",
+                f"LANG_BASE_URL={shlex.quote('https://raw.example.invalid/src/lang')}",
+                f"SOURCE_BASE_URL={shlex.quote('https://raw.example.invalid')}",
+                f"NETWORK_MARKER={shlex.quote(str(network_marker))}",
+                "download_with_mirrors() { : > \"$NETWORK_MARKER\"; return 0; }",
+                function_source,
+                f"if {call}; then exit 9; fi",
+                '[ ! -e "$NETWORK_MARKER" ]',
+            ))
+            probe_result = subprocess.run(
+                ["bash", "-c", probe],
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            assert probe_result.returncode == 0, probe_result.stderr
+            assert not network_marker.exists()
         assert "Caddy is not supported by the Server Deployment managed workflow yet" in patched
         assert "Install or reinstall will not be started" in patched
         assert "Reinstall cancelled before removing the existing Remnawave stack." in patched
@@ -148,6 +230,20 @@ def main() -> None:
         assert 'SERVER_DEPLOYMENT_API_HELPER="$SD_ROOT/lib/remnawave_api.py"' in wrapper
         assert 'SERVER_DEPLOYMENT_SECRET_HELPER="$SD_ROOT/lib/remnanode-secret.py"' in wrapper
         assert "export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE SERVER_DEPLOYMENT_API_HELPER SERVER_DEPLOYMENT_SECRET_HELPER" in wrapper
+
+        # Missing bundled languages fail closed rather than falling back to main.
+        (root / "src" / "lang" / "ru.sh").unlink()
+        missing_language = subprocess.run(
+            [sys.executable, str(PATCHER), str(root)],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        assert missing_language.returncode == 2
+        assert "Required pinned language source missing: src/lang/ru.sh" in missing_language.stderr
+        (root / "src" / "lang" / "ru.sh").write_text(
+            "#!/bin/bash\n" + "declare -gA LANG=()\n", encoding="utf-8"
+        )
 
         # A changed upstream anchor must fail closed rather than fuzzy-patch.
         (root / "install_remnawave.sh").write_text(
