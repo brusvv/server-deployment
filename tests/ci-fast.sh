@@ -112,11 +112,13 @@ python3 -m py_compile \
   tests/domain-sources.py \
   tests/uninstall-contracts.py
 
-python3 -m py_compile lib/routing/dlc_prepare.py tests/routing-dlc-prepare-resolver.py
+python3 -m py_compile lib/routing/dlc_prepare.py tests/routing-dlc-prepare-resolver.py lib/dependency_lock.py tests/dependency-lock.py lib/oci_image_resolver.py tests/oci-image-resolver.py
 python3 tests/routing-dlc-prepare-resolver.py
 
 echo "== Test manifest integrity =="
 python3 tests/validate-test-manifest.py
+python3 tests/dependency-lock.py
+python3 tests/oci-image-resolver.py
 
 echo "== Fast unit and configuration regressions =="
 python3 -m unittest discover -s tests -p 'test_mtproxyl_release_discovery.py' -v

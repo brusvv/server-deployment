@@ -495,3 +495,30 @@ Exact #18 HEAD CI evidence (`d9cd137351f4fb629947441eaedacd55ac1b2005`):
 - PR #18 is OPEN / Draft / unmerged; review threads: 0 unresolved.
 
 Git ancestry confirms the feature stack is linear and up to date at each dependency edge: #16 is based on the domain-route-inspector branch; #17 is based on #16's branch; #18 is based on #17's branch and contains its full ancestry. This is intentional stacked-PR structure, not a base mismatch. The separate `integration/workstreams-candidate` line is an alternate candidate branch based on the earlier shared base; preserve it while PRs #38 and #39 remain open.
+
+## Source-review and exact-head checkpoint — 2026-12-21
+
+### Current GitHub evidence
+
+| PR | Head | State | CI |
+|---|---|---|---|
+| #18 | 510acd4f2abc9fc1146676d60a62599d6e1f3bf2 | OPEN / Draft | Push + PR Fast/static, Integration/filesystem and migration fixtures PASS |
+| #35 | 9e5e9f7d31411ec26261ad8ac4ae1504478fceb4 | OPEN / clean | Push + PR Fast/static and Integration/filesystem PASS; all 11 review threads resolved |
+| #36 | b52710deb47b32c0f5519d169688d54691d5716b | OPEN / Draft | Push + PR shell and candidate regressions PASS |
+| #39 | 36274d560d04f95c98cd6dc6e85aff9207d6f21e | OPEN / Draft | Push + PR shell and candidate regressions PASS |
+| #32 | 8c496d86d9729ebd71566e9b6fbc287398f86f95 | CLOSED / MERGED | Restore Apply DISABLED |
+| #40 | 64e8c4c96cca9e0a33fb95aab5d710f9126365ef | OPEN / Draft | Source Intelligence, Fast/static and Integration/filesystem PASS on push and PR |
+| #41 | 1b7418f02d36f3a3b166b530f89df1595db2cf99 | CLOSED / MERGED | no production uninstall performed |
+
+### Findings
+
+- AUD-15: source fix + adversarial CI PASS; ownership markers distinguish generated rules from foreign config, legacy migration is narrow, ambiguous ownership fails closed. HAProxy runtime remains pending.
+- AUD-03: archive/staging/publication safety is source-hardened; full app/database/Docker-volume restore remains unproven. Restore Apply DISABLED.
+- AUD-06: Latest/Pinned/Custom dependency policy, durable lock/manifest and cross-component digest pinning remain OPEN.
+- AUD-10/11/14: require effective Nginx include context, disposable live Panel token acceptance, and Node rollout/heartbeat evidence.
+- AUD-12/13: WARP transaction journal and mocked recovery tests implemented; live Panel acceptance pending.
+- Source Intelligence #40: C1 controls U+0080–U+009F now rejected in both SourceSpec manifest revision and runtime inventory revision; U+007F/U+0080/U+009F regression fixtures added. Source Intelligence workflow and Fast/static push/PR PASS at exact SHA.
+- Candidate #39: preserve unique tests/source-update-recovery-lock.py post-sync recovery regression through any reconciliation with #35/#36. Branch graphs are divergent, so no automatic sync is safe.
+- #35: two-parent Integration synchronization at 9e5e9f7 resolved base divergence; GitHub reports mergeable=true / clean and all four push/PR shell jobs pass. Do not merge without separate authorization.
+
+All seven PR review states were checked: unresolved inline review threads are zero. CI does not prove runtime correctness. VM-01…VM-08, live Panel, HAProxy/Nginx reload, VPS operations and Restore Apply have not been executed.

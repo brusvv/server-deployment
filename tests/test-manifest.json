@@ -495,6 +495,30 @@
       "notes": "Checks Backspace editing after an invalid character and accepts Y/N physical keys under both English and Russian keyboard layouts."
     },
     {
+      "id": "dependency-lock-contract",
+      "path": "tests/dependency-lock.py",
+      "area": "dependencies",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Validates Latest/Pinned/Custom lock entries for OCI images, Git sources, release archives and APT snapshots; adversarially rejects mutable tags, unverified digests, duplicate keys/IDs, path traversal, symlinks, FIFOs and oversized files. It is read-only and does not resolve or install dependencies."
+    },
+    {
+      "id": "oci-image-resolver",
+      "path": "tests/oci-image-resolver.py",
+      "area": "dependencies",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Mocks Docker Hub token, image index, platform manifest, config blob and approved CDN redirects; verifies immutable digest and linux/amd64 or linux/arm64 selection, and rejects untrusted redirects without forwarding bearer tokens, mutable/implicit refs, wrong digests, unsupported registry and ambiguous platforms. Tests make no live registry request and never pull or install images."
+    },
+    {
       "id": "egamesapi-prefill",
       "path": "tests/egamesapi-prefill.py",
       "area": "egamesapi",
@@ -504,7 +528,7 @@
       "requires": [
         "python3"
       ],
-      "notes": "Applies verified language/domain prefill patches to a disposable fixture; checks exact upstream anchors and fail-closed behavior. Live pinned-upstream PTY acceptance remains required."
+      "notes": "Applies verified language/domain prefill patches and pinned-source-only guards to a disposable fixture; checks exact upstream anchors, bundled language presence, missing-module/language fail-closed behavior and no downloader fallback. The installer hand-off verifies both pinned eGamesAPI commit and Git tree. Live pinned-upstream PTY acceptance remains required."
     },
     {
       "id": "uninstall-contracts",
@@ -1178,6 +1202,20 @@
       "priority": "P1",
       "evidence_level": "local_fixture_and_fault_injection",
       "description": "Mocked nft table/file transaction, validation, backup, read-back and rollback; live nft -c / nft -f acceptance on target distro, persistence after reboot and real routed/local packet tests remain required."
+    },
+    {
+      "id": "acceptance-dependency-lock-preinstall",
+      "area": "dependencies",
+      "priority": "P1",
+      "evidence_level": "disposable_vm",
+      "description": "Resolve Latest/Pinned/Custom before mutation, verify immutable OCI/Git/archive/APT inputs, install from the lock, and read back installed image/package provenance."
+    },
+    {
+      "id": "acceptance-oci-image-digest-binding",
+      "area": "dependencies",
+      "priority": "P1",
+      "evidence_level": "disposable_vm",
+      "description": "Resolve every selected Compose image for the target platform, rewrite/render all image references as repository@sha256 digest before pull/up, reject unlisted images, and verify post-install container Image IDs against locked RepoDigests."
     }
   ]
 }
