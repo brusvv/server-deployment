@@ -170,10 +170,13 @@ def main() -> None:
             ("set_language", 'set_language "missing"'),
             ("load_module", 'load_module "missing" "modules" "false"'),
         ):
-            start = patched.index(function_name + "() {")
-            end = patched.index("\\n}\\n", start) + 2
-            function_source = patched[start:end]
-            probe = "\\n".join((
+            match = re.search(
+                rf"(?ms)^{re.escape(function_name)}\(\) \{.*?^\}$",
+                patched,
+            )
+            assert match is not None, f"patched shell function not found: {function_name}"
+            function_source = match.group(0)
+            probe = "\n".join((
                 "#!/bin/bash",
                 "set -u",
                 f"LOCAL_SRC_DIR={shlex.quote(str(root / 'src'))}",

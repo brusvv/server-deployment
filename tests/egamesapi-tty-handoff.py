@@ -63,7 +63,9 @@ printf '%s\\n' "$*" >> "$GIT_CALL_LOG"
 work="$2"; shift 2
 case "$1" in
  init)
-  mkdir -p "$work/src/caddy" "$work/src/nginx" "$work/src/api"
+  mkdir -p "$work/src/caddy" "$work/src/nginx" "$work/src/api" "$work/src/lang"
+  printf '#!/bin/bash\\ndeclare -gA LANG=()\\n' > "$work/src/lang/en.sh"
+  printf '#!/bin/bash\\ndeclare -gA LANG=()\\n' > "$work/src/lang/ru.sh"
   cat > "$work/install_remnawave.sh" <<'INSTALLER'
 #!/bin/bash
 SCRIPT_VERSION="3.8.4"
