@@ -24,7 +24,7 @@ The installation paths under review are:
 | AUD-03 | P1 | Backup/restore | Project archive is a configuration/file archive, not a full VPS backup. It excludes Docker volumes/database data, Let's Encrypt state and firewall state. Restore extracts files and does not restore application data or prove service recovery; extraction failure may leave a partial restore. | Name and document the scope accurately. Add fault-injection tests and recovery/rollback strategy; never imply DB/volume restoration. |
 | AUD-04 | P2 | Cascade A | Cascade A currently performs host preparation only; it does not install/register an Entry Node or create A→B bridge routing. | Keep menu and documentation explicit that this is preparation, not a completed Entry deployment. |
 | AUD-05 | P2 | HAProxy | Optional prerequisite/check paths can skip without representing the distinction between SKIPPED and PASS clearly enough. | Make result classification explicit in stage summary and tests. |
-| AUD-06 | P1 | Dependency versions | The eGamesAPI source checkout is pinned, but upstream runtime dependencies and image references may still be mutable/dynamically fetched. The installed stack is therefore not fully reproducible. | Add selectable Latest/Pinned/Custom policy, resolve and record concrete versions/digests before execution. Details below. |
+| AUD-06 | P1 | Dependency versions | Container audit now correctly states that image refs/IDs/available RepoDigests are printed only, not durably recorded. Mutable tags and unsnapshotted apt packages remain; cross-component Latest/Pinned/Custom, digest pinning and persistent install manifest are OPEN. |
 | AUD-07 | P2 / review | Backup archive extraction | Archive validation checks paths, entry types and link safety before extraction. A possible check/use race between validation and extraction remains a review question; this audit has not demonstrated an exploitable race. | Inspect extraction implementation and filesystem assumptions; add adversarial race/fault tests if the threat model requires it. Do not label as confirmed vulnerability without reproduction. |
 | AUD-08 | P2 | HAProxy config editor | The editor assumes a constrained structure (one managed bind/server entry in expected sections). Non-standard or ambiguous configs may be rejected rather than edited. | Test against actual supported MTProxyL templates, IPv4/IPv6, comments, multiple bind lines and repeated runs. Document supported grammar. |
 | AUD-09 | P2 | MTProxyL | The stage is a hand-off to an operator-supplied local installer, not a versioned downloader/installer managed by this repository. | Make provenance/version explicit; consider optional verified download flow with checksum/signature policy. |
@@ -451,3 +451,24 @@ Safety/runtime boundary:
 - No Docker volume/database restoration is implied by these archive/journal tests.
 - `XRAY_SEND_PROXY=0` remains required. Public `:443`, existing Remnawave Hosts/Profiles, firewall/nftables and client subscriptions remain unchanged.
 - CI proves source/static/mock/filesystem regressions only, not production runtime correctness.
+
+## Follow-up — AUD-06 truthful image evidence and Backup recovery boundary — 2026-12-21
+
+PR #18 exact-head CI evidence:
+- Push shell run `50706649326`: Fast/static PASS; Integration/filesystem PASS.
+- Pull-request shell run `50706653341`: Fast/static PASS; Integration/filesystem PASS.
+- Remnawave user migration fixtures run `50706653365`: PASS.
+- Review threads: 0 unresolved.
+- PR #18 remains Draft and unmerged. Its current base is `feature/sni-cutover-manager-design`, not `feature/mtproxyl-haproxy-nginx-inspector`; inspect this base diff before integration. No automatic base change was made.
+
+PR #32 exact-head CI evidence:
+- Push shell run `50705848894`: Fast/static PASS; Integration/filesystem PASS.
+- Pull-request shell run `50705853440`: Fast/static PASS; Integration/filesystem PASS.
+- Review threads: 0 unresolved.
+- PR #32 remains Draft and unmerged; Restore Apply remains DISABLED.
+
+**AUD-06 — source reporting corrected; dependency reproducibility remains OPEN.** The pinned eGamesAPI audit now accurately says that image references, local image IDs and available RepoDigests are displayed in console output only; no durable dependency lock/manifest is written yet. EN/RU regression tests cover that wording. The current pinned upstream Compose still contains mutable refs including `remnawave/backend:3`, `remnawave/subscription-page:latest` and `remnawave/node:latest`; the install flow also relies on a mutable upstream branch fallback in one path and apt package repositories without a version snapshot. The upstream script Git commit pin is not a lock for container image digests or OS package versions. MTProxyL is stronger: its release resolver maps a release to immutable commit plus SHA-256 archive, but that does not create one cross-component Latest/Pinned/Custom policy or persistent install manifest.
+
+No image tags, apt package versions, production Compose files or live running containers were changed. Full AUD-06 closure still requires an explicit policy for Latest/Pinned/Custom per component, trusted version resolution, digest pinning, a durable pre-install dependency manifest and verification that the installed container image digests match that manifest.
+
+**AUD-03 remains OPEN.** PR #32 adds a descriptor-bound, bounded staging journal recovery hash: `O_NOFOLLOW|O_NONBLOCK`, regular-file/owner/link checks, 1 MiB streaming SHA-256 chunks, 1 GiB cap, before/after `fstat` comparison, hard-link identity verification after publication, and directory-relative unlink of the verified operation-owned staging name. Symlink/FIFO/oversized/mismatched staging is preserved and recorded `ambiguous`, not `verified`. Tests cover those paths and the legitimate hard-link crash window. This does not restore databases, Docker volumes, Let's Encrypt state, firewall or full VPS/application state. Restore Apply stays DISABLED.
