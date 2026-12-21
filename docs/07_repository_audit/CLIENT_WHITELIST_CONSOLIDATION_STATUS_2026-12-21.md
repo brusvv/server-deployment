@@ -301,3 +301,23 @@ BLOCKED / NOT RUN. Do not merge #36/#39 or close #38 until the stack is
 integrated deliberately and all nine scenarios pass on one exact HEAD.
 PR #58 Panel/systemd proof remains fixture-only. No live Panel or systemd
 acceptance occurred. Restore Apply remains DISABLED / NOT ACCEPTED.
+---
+## Live stack and acceptance update — 2026-12-22
+
+PR #63 addresses fail-closed Remnawave API provisioning on canonical
+Integration and has passed exact-head Push and Pull Request CI and fresh
+independent review. It remains Draft/unmerged.
+
+PR #64 addresses the unsafe legacy Disable → Restore boundary for Routing
+Protection on #15. Exact-head Push and Pull Request CI both passed. The
+current implementation blocks Disable before backup/delete unless the
+snapshot is fully accepted by the current strict Restore path. Independent
+review is still running. This does not claim complete support for legacy
+RU Guard restore.
+
+PR #62's kernel-handle deletion and race fixture passed exact-head CI and
+independent review; its P1 thread is resolved. PR #60/#61/#62/#64 remain
+follow-ups to #15/#35 rather than replacements for the source workstreams.
+
+All nine joint Ownership + Client Whitelist acceptance scenarios remain
+BLOCKED / NOT RUN. No #36/#38/#39 merge is authorized by this checkpoint.

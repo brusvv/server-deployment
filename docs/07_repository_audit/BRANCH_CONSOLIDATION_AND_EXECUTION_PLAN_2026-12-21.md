@@ -879,3 +879,110 @@ live Panel or systemd acceptance.
    while open PRs or downstream references depend on them.
 
 CI_GREEN is not RUNTIME_ACCEPTED and neither is RELEASE_READY.
+---
+## Agent 0 execution refresh — 2026-12-22 (latest refs)
+
+### Inventory correction
+
+Fresh Git refs show **20 remote branches and 14 open PRs**. Canonical
+Integration remains 48d59b01c1640e86852a7fdb495a927ea38b38b5.
+
+New follow-up PRs since the prior checkpoint:
+- #63 fix/remnawave-token-reprovision-fail-closed-2026-12-22,
+  HEAD 252e7bdaf4cb288dcf60705a3107ced41304ce6e, base canonical.
+- #64 fix/nftables-legacy-disable-restore-preflight-2026-12-22,
+  HEAD c3075c4901d0f871ae8718e8a3660986d4f48dad, base #15.
+
+No branch was merged or deleted. #60–#64 are focused, Draft follow-up PRs;
+keep them while open or referenced.
+
+### New exact-head evidence
+
+**PR #62 — nftables Disable table identity race**
+- Current HEAD ebd755879c362c072ee2d8af7e512eeae939664e.
+- Push 50914828697: Fast/static PASS; Integration/filesystem PASS.
+- Pull Request 50914832282: Fast/static PASS; Integration/filesystem PASS.
+- Codex review completed with no findings; P1 check-to-delete race thread is
+  resolved. The implementation uses the kernel table handle from
+  nft -j -a list tables and deletes by captured handle, not reusable name.
+  Fixture replaces the object at the delete invocation and proves the
+  foreign replacement remains intact.
+- Remains Draft and stacked on #15; source/fixture acceptance only.
+
+**PR #63 — Remnawave shared token fail-closed**
+- Current HEAD 252e7bdaf4cb288dcf60705a3107ced41304ce6e.
+- Push 50915959949: Fast/static PASS; Integration/filesystem PASS.
+- Pull Request 50915972445: Fast/static PASS; Integration/filesystem PASS.
+- Codex review completed on exact HEAD with no findings; no unresolved
+  review threads.
+- initial_setup() no longer masks corrupt JSON or invalid consumer scopes
+  as "not configured". configure_api() validates stored managed tokens
+  against their own consumer contract. A Panel-rejected saved token requires
+  explicit interactive approval before minting a replacement; non-TTY and
+  declined replacement fail closed without POST /api/tokens.
+- Remains Draft; no live Panel calls.
+
+**PR #64 — legacy RU Guard Disable/Restore preflight**
+- Current HEAD c3075c4901d0f871ae8718e8a3660986d4f48dad.
+- Push 50916666474: Fast/static PASS; Integration/filesystem PASS.
+- Pull Request 50916674082: Fast/static PASS; Integration/filesystem PASS.
+- Independent Codex review is RUNNING, with no findings posted so far.
+- Disable now requires current ownership marker and a valid one-table
+  snapshot; live table and persistent rules must be identical when both
+  exist; any existing if-up hook must exactly equal the managed hook
+  template. It rejects non-round-trippable legacy state before creating a
+  backup or deleting a table. Fixtures cover both an unmarked legacy table
+  and an arbitrary hook that passes the old loose recognizer.
+- This is a fail-closed safeguard, not full support for the historical
+  legacy Disable → Restore lifecycle. Until the historical generator/hook
+  format is verified and strict restore is implemented, legacy Disable
+  remains blocked by design.
+
+**Other focused follow-ups**
+- #60 current 17560f89...: all four CI jobs pass; fresh review no findings;
+  Extended+ journal descriptor-storage P1 resolved.
+- #61 current 39852dd...: Push passed; PR attempt 2 passed both jobs after
+  an unrelated 10-second PTY timeout in unchanged i18n smoke on attempt 1;
+  fresh review no findings; source #35 launcher-install P2 resolved.
+- #57/#58/#59 all retain exact-head CI/review evidence recorded above.
+- #56's present head is c61cd38...; this commit refreshes documentation
+  and therefore requires a new exact-head CI cycle.
+
+### Routing Protection #15 diff basis clarified
+
+GitHub Compare reports 53 files because its diff uses merge-base
+40c4adbdc385816fef59ff7c3ddedc6e02bd01a6 against PR head
+a8160a6cad32c0be38f8a25b2965937a29a8c05b. Three non-truncated Git tree
+snapshots independently reproduce the same classification relative to that
+merge-base:
+- 15 added paths;
+- 5 modified paths whose merge-base blob equals canonical Integration;
+- 33 modified paths divergent from canonical;
+- 0 deleted paths.
+
+Comparing current base branch tip 1252db4... directly with the PR head is
+not the same diff basis: it includes the base branch's 27 commits not present
+in the PR and yields 60 tree-entry changes. Do not mix that result with the
+53-file PR diff.
+
+### Remaining blockers
+
+- #15: 53-file functional reconciliation still required. #59/#60/#62/#64
+  are source follow-ups on #15, not a canonical reconciliation. Legacy RU
+  Guard Disable is now explicitly blocked for snapshots the strict Restore
+  path cannot consume; full historical compatibility remains unresolved.
+- #35: offline runner remains source/fixture-only; VM-01…VM-08 NOT RUN.
+  #61 resolves the trusted launcher install preflight review finding.
+- #36/#38/#39: all nine joint Ownership + Client Whitelist acceptance
+  scenarios remain BLOCKED / NOT RUN on one reconciled exact HEAD.
+- AUD-06 remains OPEN/P1. Complete OCI, Git/archive/APT snapshot/hash and
+  Telemt pinning, digest-bound Compose render/rollback/admission before
+  compose up, plus post-install provenance read-back across supported layouts.
+- Remnawave API P1 follow-up #63 has passed code/CI/review acceptance but
+  remains unmerged and must be integrated deliberately after dependencies
+  are checked.
+- Restore Apply remains DISABLED / NOT ACCEPTED.
+- GEOIP-01/02 remain COMPLETE, private cache only, runtime_active=false.
+
+No production VPS, live Panel, live systemd, live nftables, Docker deployment,
+Restore Apply or disposable-VM test was performed.

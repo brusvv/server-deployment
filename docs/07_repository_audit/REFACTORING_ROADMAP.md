@@ -1976,3 +1976,57 @@ No merge or branch deletion was performed.
 
 No production VPS, live Panel, live systemd, live firewall/nftables, Docker
 deployment, Restore Apply or disposable-VM test was performed.
+---
+## 54. Live checkpoint — Remnawave token and legacy nftables safety — 2026-12-22
+
+### Remnawave shared token fail-closed — PR #63
+
+- Branch: fix/remnawave-token-reprovision-fail-closed-2026-12-22
+- Exact HEAD: 252e7bdaf4cb288dcf60705a3107ced41304ce6e
+- Files: lib/remnawave_api.py, tests/remnawave-api.py
+- Exact Push run 50915959949: Fast/static and Integration/filesystem PASS.
+- Exact PR run 50915972445: Fast/static and Integration/filesystem PASS.
+- Fresh Codex review exact HEAD: completed with no findings.
+- Corrupt state and invalid shared scope metadata now preserve errors; saved
+  legacy consumer tokens are validated against their own contract; an
+  auth-rejected saved token requires explicit interactive replacement
+  approval. Non-TTY/declined replacement cannot mint a new token.
+- PR remains Draft/unmerged. All Panel API tests use fixtures.
+
+### Legacy RU Guard Disable / Restore boundary — PR #64
+
+- Branch: fix/nftables-legacy-disable-restore-preflight-2026-12-22
+- Exact HEAD: c3075c4901d0f871ae8718e8a3660986d4f48dad
+- Files: lib/routing/nft_guard.py, tests/nft-guard.py
+- Exact Push run 50916666474: Fast/static and Integration/filesystem PASS.
+- Exact PR run 50916674082: Fast/static and Integration/filesystem PASS.
+- Fresh Codex review is still running.
+- Before a disable backup is created or any state is removed, the current
+  implementation validates that all captured state is fully restorable:
+  current ownership markers, one-table syntax, live/rules byte equality,
+  and exact current managed hook template.
+- Legacy states recognized by the old ownership heuristic but lacking the
+  current restore contract are rejected without backup or mutation. This
+  closes the immediate destructive path but is not full backwards-compatible
+  legacy restore support.
+- PR remains Draft/unmerged. No live nftables or systemd operations.
+
+### Routing Protection reconciliation
+
+The exact #15 diff is 53 paths from merge-base 40c4adbd... to
+a8160a6c...: 15 new, 5 modified with base blob equal to canonical, and 33
+modified divergent from canonical. Compare this merge-base result rather than
+the current base-tip-to-head tree delta. Do not merge/copy #15 wholesale.
+
+#62's table-handle deletion fix and #60's descriptor-journal fix are reviewed
+source slices only; both remain unmerged. Continue the legacy lifecycle
+review and canonical file-by-file reconciliation before release gates.
+
+### Acceptance state
+
+- Ownership VM-01…VM-08: NOT RUN.
+- Joint Ownership + Client Whitelist scenarios: 9/9 BLOCKED / NOT RUN.
+- Restore Apply: DISABLED / NOT ACCEPTED.
+- GeoIP: COMPLETE as private cache only; runtime activation remains false.
+- No production VPS, live Panel, live systemd, live firewall/nftables or
+  Docker deploy was performed.
