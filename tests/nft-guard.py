@@ -835,7 +835,7 @@ with tempfile.TemporaryDirectory() as temp:
     hook = root / "etc" / "network" / "if-up.d" / "ru-guard"
     rules.parent.mkdir(parents=True)
     hook.parent.mkdir(parents=True)
-    old_hook = b"#!/bin/sh\n# historical RU Guard hook; exact source unavailable\n"
+    old_hook = b"#!/bin/sh\n# ru-guard.nft historical hook; exact source unavailable\nnft list table inet rw-guard >/dev/null\n"
     rules.write_text(old_table, encoding="utf-8")
     hook.write_bytes(old_hook)
     before_table = fake.table_text
@@ -877,7 +877,7 @@ with tempfile.TemporaryDirectory() as temp:
         state_dir=root / "state", runner=fake,
     )
     rules_before = rules.read_bytes()
-    hook.write_bytes(b"#!/bin/sh\n# unrecognized extra command\ntrue\n")
+    hook.write_bytes(b"#!/bin/sh\n# ru-guard.nft managed hook with an extra command\nnft list table inet rw-guard >/dev/null\ntrue\n")
     hook_before = hook.read_bytes()
     table_before = fake.table_text
     backups = root / "disable-backups"
