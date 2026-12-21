@@ -176,3 +176,13 @@ The managed eGamesAPI installer uses verified commit `93e6631aae5f7bff28eadfc45f
 That immutable eGamesAPI revision embeds a separate Backup/Restore launcher. The launcher now fetches `distillium/remnawave-backup-restore` at verified signed commit `68cb909eb74da1c98f0a74578ea48724441a58b2` (v4.5.2, tree `ffa1ce5b30276325c93686583c69c011f2a7ac8e`). After the verified download, the staged helper's single `SCRIPT_REPO_URL=.../main/backup-restore.sh` updater anchor is atomically rewritten to the same immutable commit before execution. The stage lives in a private mode-0700 temporary directory and is removed after the helper exits. A missing helper patcher or any anchor, metadata or read-back failure aborts before `bash` is invoked.
 
 This pins the helper code and its own self-update/translation base to an immutable commit. It does not claim that every external tool, package or image used by the helper has a complete independent dependency lock. Restore Apply remains disabled pending its separate transaction, rollback and disposable-VM acceptance gates. AUD-06 remains OPEN/P1.
+
+
+## Integration status — 2026-12-21
+
+- PR #43 duplicate JSON key rejection, PR #50 common lock producer, PR #52 read-only Compose digest gate and PR #53 eGamesAPI/transitive Backup/Restore helper source pin are merged into canonical integration and passed exact-head Fast/static + Integration/filesystem CI and canonical post-merge CI.
+- PR #51 Source Intelligence is a read-only quality layer; it does not fetch, publish or activate routing sources.
+- The common producer accepts already-resolved immutable dependency records. It does not resolve arbitrary Git/archive/APT sources, render all Compose variants, acquire APT snapshots, pin Telemt artifacts or wire a mutating installer path.
+- The Compose gate validates the existing lock against Compose JSON but remains read-only and not yet wired into installer apply.
+- eGamesAPI upstream is pinned to 93e6631aae5f7bff28eadfc45faab43150cc22c6; its separate Backup/Restore helper is pinned to verified signed commit 68cb909eb74da1c98f0a74578ea48724441a58b2. The helper's own main-based updater URL is rewritten atomically to the same immutable commit before helper execution.
+- AUD-06 remains OPEN/P1. No image digest, APT snapshot, Telemt artifact or post-install RepoDigest is claimed unless its concrete digest/provenance is collected and independently verified.

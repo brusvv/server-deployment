@@ -1584,3 +1584,201 @@ The corrected HEAD push shell, PR shell and migration/API workflows are pending/
 - Migration/API: [49966569554](https://github.com/brusvv/server-deployment/actions/runs/49966569554).
 
 The previous accepted implementation HEAD `762ad4eff77e848574586807f0e0071542355ddf` remains fully green. Do not mark the corrected metadata HEAD accepted until its own exact-HEAD runs pass.
+
+
+---
+
+## Historical architecture checkpoint carried by PR #45 (superseded by section 50 below)
+
+
+## 48. Current architecture checkpoint — 2026-12-21 (exact GitHub state)
+
+This section supersedes the older static PR table and the earlier continuation
+ordering where those items have since been completed. It does not rewrite
+historical estimates or claim runtime acceptance that has not happened.
+
+### Resolved source-level P0 items
+
+- GeoIP descriptor-relative transaction migration is complete and integrated
+  (see section 46). Both public apply and recovery hold one pinned
+  `GeoIPTransactionFS` context and lock across observations, journal I/O,
+  publication, rollback, recovery and bounded orphan cleanup. The earlier
+  section 45 P0 item to finish GeoIP migration is historical. GeoIP remains a
+  private cache backend with `runtime_active: false`; do not wire it into
+  Xray/Panel or enable runtime use as part of this source-only acceptance.
+- The self-uninstall canonical state-path deletion boundary is fixed and
+  merged in PR #41. This proves source-level path bounds, not a live uninstall.
+- Backup/Restore source hardening is merged in PR #32, but the operation's
+  complete host-recovery scope is not proven. The CLI keeps Restore disabled;
+  do not expose Apply/Recovery or enable the feature before separate
+  disposable-VM hard-reset acceptance and a reviewed recovery threat model.
+- Ownership remains a P0 safety gate. PR #35 is deliberately unmerged. The
+  separate VM runner has 75 passing local adversarial tests and exact pinned
+  source/harness provenance; VM-01…VM-08 are NOT RUN. Only a separate explicit
+  user decision can authorize its disposable-VM execution.
+
+### AUD-06 — dependency lock source milestone
+
+PR #43 (`5f347151110b0028d9f98362ad23ac3efa3bd701`) hardens the OCI resolver
+against duplicate JSON object keys at any nesting level. PR #44 final
+docs-corrected HEAD `32c23b1854af05016c0a44ffa1554bca4bc3f96b` adds a common
+producer for already-resolved immutable dependency records. It sorts and
+validates OCI/Git/archive/APT entries, checks platform architecture
+consistency, creates canonical bytes and publishes with create-only defaults
+or SHA-256 compare-and-swap updates. Writers use a private flock, bounded
+no-follow reads, mode-0600 staging, file and directory fsync, atomic same-
+directory rename and read-back verification. A post-rename durability or
+read-back ambiguity is reported as PUBLICATION_UNCERTAIN; published evidence
+is preserved for reconciliation.
+
+Exact-HEAD push and PR Fast/static + Integration/filesystem workflows pass for
+both #43 and #44. This remains a source-only milestone, not complete
+reproducibility: OCI resolution is still Docker Hub public-only/read-only;
+no actual image digest was fabricated. APT snapshot/index acquisition,
+dedicated Git/ref/archive/APT resolvers, Telemt pinning, subsequent eGamesAPI
+self-update control, all Compose-variant lock production, pre-install gate,
+digest-bound Compose rendering, post-install RepoDigest/package read-back and
+installation-provenance/backup persistence remain open. No production Compose
+file was modified.
+
+### Active P1 order
+
+1. **Client Whitelist acceptance and integration.** Review #36 WL-01..WL-04
+   against all concurrency/fault/Panel outcome gates; #36 remains Draft.
+   Preserve #39's unique post-sync `source-update-recovery-lock.py` tests.
+   Do not merge candidate #38 (currently not mergeable) or promote #39 without
+   an exact-base comparison and acceptance evidence.
+2. **AUD-06 resolver-to-installer lifecycle.** Implement real immutable
+   Git/archive/APT resolution and APT snapshots; produce complete lock bundles
+   for every supported Compose variant; connect a read-only pre-install gate;
+   only then design digest-bound Compose migration/rollback and post-install
+   RepoDigest/package read-back. Keep #43/#44 Draft until separately reviewed.
+3. **Backup/Restore acceptance.** Keep Restore Apply disabled. Build and
+   adversarially validate the disposable-VM hard-reset matrix, including DB,
+   volumes, Let's Encrypt and interrupted rollback. Repository tests are not
+   VM acceptance.
+4. **Ingress and Panel integrations.** Complete Nginx effective include
+   inspection, HAProxy parse/reload and real SNI/ACME/WEB evidence, live
+   disposable Panel API token and WARP mutation/recovery acceptance, plus
+   proof of Node rollout after profile changes.
+5. **eGamesAPI installation recovery.** Keep the unsafe re-entry gate;
+   implement a phase-aware resume only with fault injection after Compose,
+   database, Panel registration, Node creation and post-install hardening.
+6. **Ownership completion.** Keep PR #35 separate and unmerged, preserve
+   explicit adoption evidence, finish provenance integration for all creation
+   paths, and run the pinned VM runner only after the separate user decision.
+
+### P2 and P3 convergence
+
+Do not start broad menu/dispatcher rewrites to improve coverage percentages.
+Continue typed action contracts, CLI/TUI result convergence, task-oriented
+navigation and configuration-source consolidation after each resource's
+mutation/recovery lifecycle is accepted. Keep UI-001/UI-003 open until their
+regression-pending status is cleared.
+
+### Readiness accounting and acceptance boundary
+
+The last weighted engineering estimate recorded in section 46 was 52% with
+48–56% uncertainty. This checkpoint does not recompute the 12-direction
+weighting; the new source milestones do not close integration or runtime
+acceptance, so that historical percentage must not be presented as a fresh
+2026-12-21 estimate. Potential readiness is likewise not recalculated here.
+Use exact test evidence and acceptance gates rather than commit counts.
+
+No disposable VM, production VPS, live Panel, real ingress traffic, full
+Restore Apply, destructive uninstall or firewall mutation was performed.
+The only permitted next runtime step is the separately authorized disposable
+VM process after the specific runner and all static/fixture gates are accepted.
+
+
+### Post-checkpoint PR #36 update — 2026-12-21
+
+PR #36 is now at exact HEAD
+`2795c095ce6ae061c79ef18a08bfc7325957887a`. Scheduled updater
+configuration is re-read under the same admission flock used by Disable, with
+a dedicated real-process race regression. Candidate filesystem, Fast/static
+and Integration/filesystem push and PR workflows pass (runs 50726278629,
+50726285016, 50726278624 and 50726285005). PR remains Draft/unmerged. This
+does not satisfy combined Ownership/Whitelist reconciliation, Panel outcome
+or disposable runtime acceptance.
+
+### 48A. Post-checkpoint AUD-06 Compose gate — 2026-12-21
+
+PR #46 is a Draft stacked on PR #44, exact HEAD `7c0a333ac05a1670e7b877b47e4e521640ff3307`. Push run 50747722960 and PR run 50747730287 both pass Fast/static and Integration/filesystem. It adds a read-only gate for already-rendered Compose JSON and a hardened lock reader. The gate checks canonical lock bytes, exact repository@sha256 OCI references for all rendered services, actual `/etc/os-release` + runtime CPU platform identity, and rejects mutable/unlisted references, build contexts, duplicate JSON object keys and explicit platform mismatch. It does not modify Compose, resolve upstream mutable tags, call Docker, or wire into install.sh.
+
+AUD-06 remains OPEN/P1. Installer wiring is intentionally not attempted until the producer, immutable resolution of every selected component, all Compose-variant coverage and rollback semantics are independently accepted. Remaining work: actual OCI digests for every supported Compose variant; digest-bound rendering and rollback; APT repository snapshots/index hashes/exact versions; Git and release archive resolvers; Telemt pinning; later eGamesAPI self-update control; post-install RepoDigest/package read-back; and lock/provenance/backup persistence. PR #46 must not be merged separately from PR #44.
+
+### 48B. PR #41 merge and self-uninstall boundary confirmation — 2026-12-21
+
+PR #41 final head `1b7418f02d36f3a3b166b530f89df1595db2cf99` was merged as `9d94b3dfb820ef47e011e4508e7dc8cacfd12303`; the current integration branch is 226 commits ahead of that merge and 0 behind. Push/PR shell checks on the final PR head passed (50708984111, 50708988805). The self-removal path now restricts automatic deletion to canonical project/state roots, validates mount inventory and nested mounts, rechecks before removal, and requires interactive exact confirmation. This is source/CI evidence, not a live uninstall. Component removal remains disabled because exclusive resource ownership is not established.
+
+PR #35 stays unmerged; VM-01…VM-08 remain NOT_RUN. PR #36 stays Draft pending its complete acceptance gates. PR #18 stays Draft. Restore Apply remains disabled. No production VPS or disposable VM was used.
+
+### 48C. P0 self-uninstall bootstrap re-audit — PR #47 — 2026-12-21
+
+After PR #41 was merged, adversarial review found an earlier bootstrap boundary: the self-removal entrypoint sourced `$ROOT_DIR/lib/common.sh` before root privilege and canonical path validation, while `SD_ROOT` could override the root. This permits untrusted shell code to execute in a privileged invocation before later refusal. Draft PR #47 (`fix/p0-uninstall-bootstrap-boundary`) fixes this by checking EUID and the exact canonical root before source, rejecting symlinked bootstrap path components, and checking required bootstrap objects. PTY regression tests prove an attacker-controlled helper under an untrusted SD_ROOT and one reached through a canonical-root symlink are not sourced and no rm side effect occurs.
+
+Exact head `502713356d1c3c241a19fc40997d4e4d7c4dac7c`; push run 50748907564 and PR run 50748917226 both pass Fast/static and Integration/filesystem. PR #47 remains Draft/unmerged, so the integration branch still carries the pre-fix state until a separately approved integration decision. No live uninstall was performed.
+
+### 48D. Client Whitelist lock graph review — 2026-12-21
+
+Source inspection of PR #36 confirms candidate apply holds the shared sorted resource-lock lease while checking/publishing the artifact pair, exits that lease, then enters the lifecycle Panel synchronization path, which takes its lifecycle lock separately. Source auto-update promotion uses the same canonical ordered resource lock names; Panel sync runs after leaving the promotion lock scope. No nested acquisition of the same lifecycle lock was identified in these code paths. This is source-level lock-order evidence, not concurrent live Panel or runtime acceptance.
+
+### 48E. Backup fixture CI accepted; P0 follow-up CI portability correction — 2026-12-21
+
+PR #48 exact HEAD `24b80ee3847194a3c3fb83cb832e5c67139e750c` is green on push 50750677066 and PR 50750683938 (Fast/static and Integration/filesystem). It registers/runs the seven existing Restore transaction fixture suites. They only use temporary fixture filesystems; no public Restore Apply wiring or runtime acceptance was added. Restore remains disabled under the controlling ADR.
+
+PR #47 progressed to `64ee7c390ca7e00e96ef78ae932dbdcaff21b5ba`. The prior Integration failure was caused by a portable-path assumption in the guard rejecting Ubuntu 26.04's system-managed `/usr/bin/stat` symlink, before exercising the untrusted SD_ROOT regression. The guard now accepts the executable system-managed absolute stat path; project bootstrap objects remain checked for root ownership, safe modes and link count. Push run 50751483960 is pending; exact-head full CI is not yet confirmed. PR #47 remains Draft/unmerged and the integration P0 remains open.
+
+### 48F. P0 uninstall bootstrap latest exact-head acceptance — 2026-12-21
+
+PR #47 exact HEAD `c5636c488a534a891edb81c93466977256f01c30` passed push 50751712913 and PR 50751718257, both with Fast/static and Integration/filesystem jobs successful. The integration log confirms the destructive uninstall PTY suite passed. The fixture adapts safely to hosted runners whose `/opt` is not root-owned: it verifies fail-closed refusal and does not create or mutate an installation under `/opt`. PR #47 remains Draft/unmerged; the integration branch therefore still carries the earlier bootstrap trust defect until a separate merge decision. No live uninstall, VM or VPS was performed.
+
+PR #48 remains exact HEAD `24b80ee3847194a3c3fb83cb832e5c67139e750c` with push/PR Fast/static and Integration/filesystem PASS. Seven Restore transaction fixtures now run in CI; public Restore remains disabled and no runtime VM acceptance is implied.
+
+The prior subsection that identified `/usr/bin/stat` portability and a pending run was an intermediate checkpoint; this section supersedes it.
+
+## 49. Branch consolidation and post-consolidation execution order — 2026-12-21
+
+The authoritative two-part plan is `docs/07_repository_audit/BRANCH_CONSOLIDATION_AND_EXECUTION_PLAN_2026-12-21.md`. It defines the serial merge order, stacked #44 → #46 dependency, blocked #35/#36 workstreams, candidate #38/#39 disposition, safe branch deletion conditions, and the post-consolidation P0/P1/P2 roadmap sequence.
+
+The branch-cleanup target is one canonical integration branch plus only the two explicitly blocked long-lived streams (Ownership #35 and Client Whitelist #36). This is not permission to bypass their acceptance restrictions. All other topic branches are to be merged or closed only after unique-commit accounting.
+
+The implementation order is: integration/documentation baseline; P0 uninstall/Ownership; AUD-06 reproducibility; Client Whitelist/Protection; routing control plane and source updates; ingress/network lifecycle; Backup/Restore Apply; Remnawave API/installer recovery; CLI/TUI convergence; finally disposable-VM and release acceptance.
+
+No merge or branch deletion is performed by this planning document. Revalidate exact base/head SHAs and required CI immediately before each merge.
+
+
+## 50. Current architecture checkpoint — 2026-12-21 (authoritative)
+
+Canonical branch is feature/mtproxyl-haproxy-nginx-inspector at 965f1ac85db5618b41597a2e427c2531779d9e7a. The PR #45 section above is retained as a historical planning checkpoint; its old PR states and SHAs are superseded by the branch consolidation execution record.
+
+### Source-level P0
+
+- P0 uninstall bootstrap boundary is merged via PR #47 and passed exact-source and canonical post-merge Fast/static + Integration/filesystem CI.
+- Component removal remains fail-closed pending proven Ownership provenance; PR #35 remains unmerged.
+- Restore Apply remains disabled pending transaction and disposable-VM acceptance. Existing fixture CI is not runtime acceptance.
+
+### AUD-06 dependency reproducibility
+
+Merged/CI-green milestones:
+- OCI duplicate JSON key hardening (#43).
+- Common dependency lock producer reconciled and merged as #50, preserving #43 and #48 overlap.
+- Read-only Source Intelligence quality layer (#51), preserving existing manifest coverage.
+- Read-only Compose dependency lock gate (#52), preserving the full canonical test manifest.
+- eGamesAPI and transitive Backup/Restore source pins (#53), including a strict pre-execution helper self-update rewrite.
+
+AUD-06 remains OPEN/P1. The producer assembles already resolved immutable inputs; it is not a full resolver. The Compose gate is not yet wired into installer apply. Remaining work includes all Compose variant image digest resolution and rendering, APT snapshots, Git/archive resolver coverage, Telemt immutable artifact pinning, installer admission/wiring and post-install RepoDigest/package provenance read-back. Source Intelligence is read-only and does not fetch or activate routing feeds.
+
+### Remaining workstream order
+
+1. Ownership lifecycle runner and code acceptance — static/fixture work only until the separate disposable-VM authorization.
+2. Client Whitelist + Ownership joint reconciliation — keep #36 open and candidate #38/#39 isolated; preserve all nine joint acceptance scenarios.
+3. Routing sources and protection lifecycle — provenance, immutable source inputs, preview/apply, uncertain recovery, and source selection among v2fly/RoscomVPN/custom repository.
+4. MTProxyL / HAProxy / Nginx ingress convergence — installer/CLI/runtime contracts, read-only health and fixture testing.
+5. Backup/Restore transactional apply — descriptor-relative staging, inode CAS, durable independent journal, fault injection, rollback and disposable-VM hard-reset.
+6. Remnawave API/installer recovery — token provisioning, consumer assertions, unattended CI and restart-safe recovery.
+7. CLI/TUI convergence — shared action registry and typed ActionPlan/ActionResult after the underlying writer lifecycles are accepted.
+8. Final release readiness — exact-head full CI, adversarial P0/P1/P2 audit, VM acceptance when separately authorized, rollback and release checklist.
+
+Do not mark an item DONE based only on code presence or green CI. Keep IMPLEMENTED, TESTED, CI_GREEN, RUNTIME_ACCEPTED and RELEASE_READY distinct.
