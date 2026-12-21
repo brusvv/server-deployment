@@ -9,6 +9,134 @@
     "last_verified_sha": "7628244bf45711d7ae37b5ee7bc8e743cafdc199",
     "workflow_run_id": 48281040681
   },
+  "required_coverage": [
+    {
+      "id": "acceptance-standard-install",
+      "area": "installer",
+      "priority": "P0",
+      "evidence_level": "disposable_vm",
+      "description": "Clean Standard Panel + Node installation on supported Ubuntu."
+    },
+    {
+      "id": "acceptance-extended-install",
+      "area": "installer",
+      "priority": "P0",
+      "evidence_level": "disposable_vm",
+      "description": "Extended profile with optional stages both enabled and safely declined."
+    },
+    {
+      "id": "acceptance-cascade-a-b",
+      "area": "cascade",
+      "priority": "P0",
+      "evidence_level": "two_node",
+      "description": "VPS A to VPS B bridge and real client traffic/routing."
+    },
+    {
+      "id": "acceptance-backup-restore-faults",
+      "area": "backup",
+      "priority": "P0",
+      "evidence_level": "disposable_vm",
+      "description": "Fault injection during extraction/replacement and post-failure recovery."
+    },
+    {
+      "id": "acceptance-haproxy-acme",
+      "area": "haproxy",
+      "priority": "P1",
+      "evidence_level": "disposable_vm",
+      "description": "haproxy -c and ACME HTTP-01 behavior on supported HAProxy version."
+    },
+    {
+      "id": "acceptance-egamesapi-api",
+      "area": "egamesapi",
+      "priority": "P1",
+      "evidence_level": "live_api_smoke",
+      "description": "Compatibility smoke against pinned eGamesAPI version."
+    },
+    {
+      "id": "acceptance-mtproxyl-handoff",
+      "area": "mtproxyl",
+      "priority": "P1",
+      "evidence_level": "disposable_vm",
+      "description": "Full external installer hand-off and side-effect validation."
+    },
+    {
+      "id": "acceptance-warp-panel-egress",
+      "area": "warp",
+      "priority": "P1",
+      "evidence_level": "live_api_and_egress",
+      "description": "Panel API, Cloudflare registration and actual routed egress."
+    },
+    {
+      "id": "acceptance-upgrade-idempotency",
+      "area": "installer",
+      "priority": "P1",
+      "evidence_level": "disposable_vm",
+      "description": "Repeat install/upgrade matrix for Standard, Extended and Cascade."
+    },
+    {
+      "id": "acceptance-user-migration",
+      "area": "migration",
+      "priority": "P2",
+      "evidence_level": "api_schema_fixture",
+      "description": "Mock API fixture tests for dry-run, partial Apply/retry, reconciliation, conflict, missing squad and journal security now pass on the separate feature branch. Candidate integration still requires versioned upstream Remnawave SQL/API schema fixtures, concurrency coverage and live disposable-Panel acceptance."
+    },
+    {
+      "id": "acceptance-fingerprint",
+      "area": "security",
+      "priority": "P2",
+      "evidence_level": "live_http",
+      "description": "Actual response headers and secret/fingerprint exposure checks."
+    },
+    {
+      "id": "acceptance-remnawave-api-auth",
+      "area": "remnawave",
+      "priority": "P1",
+      "evidence_level": "live_api_smoke",
+      "description": "Issue and verify the shared Server Deployment token against the pinned Remnawave Panel API; prove reuse, 401/403 re-authentication, secure file permissions and that the eGamesAPI Subscription Page token remains separate."
+    },
+    {
+      "id": "acceptance-routing-core",
+      "area": "routing",
+      "priority": "P1",
+      "evidence_level": "local_fixture",
+      "description": "Routing Profile schema and list parser safety; does not prove live routing datasets, Subscription Template API compatibility or firewall application."
+    },
+    {
+      "id": "acceptance-routing-source-data",
+      "area": "routing",
+      "priority": "P1",
+      "evidence_level": "local_fixture",
+      "description": "Exact source hashes/count reconciliation, deterministic pinned DLC expansion, and validated RU-zone non-overlap; does not prove live Subscription Template schema or server Guard runtime."
+    },
+    {
+      "id": "acceptance-routing-whitelist-renderers",
+      "area": "routing",
+      "priority": "P1",
+      "evidence_level": "local_fixture",
+      "description": "Local fixtures for five Subscription Template formats and repeat-apply ownership behavior; does not prove live Remnawave API compatibility or client runtime parsing."
+    },
+    {
+      "id": "acceptance-routing-whitelist-api",
+      "area": "routing",
+      "priority": "P1",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "description": "Mock API coverage for five-template discovery, preview, backup, PATCH/read-back, concurrency protection and reverse rollback; live compatibility with the deployed Remnawave version remains required."
+    },
+    {
+      "id": "acceptance-server-xray-ru-guard",
+      "area": "routing",
+      "priority": "P1",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "description": "Mocked Config Profile read/patch/read-back with DNS/RU-zone preflight, exact legacy ownership and reverse rollback; live target Node restart and runtime Xray traffic acceptance remain required."
+    },
+    {
+      "id": "acceptance-nftables-ru-guard",
+      "area": "routing",
+      "priority": "P1",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "description": "Mocked nft table/file transaction, validation, backup, read-back and rollback; live nft -c / nft -f acceptance on target distro, persistence after reboot and real routed/local packet tests remain required."
+    }
+  ],
   "tests": [
     {
       "id": "backup-archive-validation",
@@ -226,7 +354,7 @@
         "pty",
         "bash"
       ],
-      "notes": "Executes the real eGamesAPI stage in a PTY with a fake pinned checkout that includes the exact language/reader anchors; verifies TTY attachment, configured language and all three domain prefill variables are passed without prompts, headless refusal, decline-before-fetch, post-install checks and exact installer exit propagation."
+      "notes": "Executes the real eGamesAPI stage in a PTY with a fake pinned checkout; verifies fail-closed recovery guard for stopped containers, retained volumes and unavailable Docker state before upstream Git retrieval; also verifies TTY attachment, prefill, headless refusal, decline-before-fetch, post-install checks and exact installer exit propagation."
     },
     {
       "id": "haproxy-backend-readiness",
@@ -302,7 +430,7 @@
       "requires": [
         "python3"
       ],
-      "notes": "Runs both HAProxy configuration helper CLIs in RU/EN and ru_RU. Checks translated help and safe validation failures for the candidate config and SNI bootstrap helper; uses temporary paths and does not change services or active configs."
+      "notes": "Runs both HAProxy configuration helper CLIs in RU/EN and ru_RU. Checks translated help and safe validation failures for the candidate config and SNI bootstrap helper; uses temporary paths and does not change services or active configs. Also tests HTTP redirect enable-disable-reenable lifecycle, removal of stale managed ACL/redirect/ACME dispatch rules, minimal owned ACME backend cleanup and preservation of user-expanded backend directives."
     },
     {
       "id": "haproxy-optional-sni",
@@ -466,11 +594,11 @@
       "id": "installer-profiles",
       "path": "tests/installer-profiles.sh",
       "area": "installer",
-      "lifecycle": "needs_update",
+      "lifecycle": "active",
       "suite": "fast",
       "evidence_level": "static_and_source_contract",
       "requires": [],
-      "notes": "Keep profile stage assertions; gradually replace brittle source grep with executable contract tests."
+      "notes": "Checks Standard/Extended/Extended+ and cascade profile stage declarations, plus the real installer dispatcher contract: optional status 10 is SKIPPED, status 11 is WARNING/FAILED, and either state prevents a fully-deployed success message. Keep executable PTY acceptance for end-to-end optional-stage orchestration as a separate follow-up."
     },
     {
       "id": "installer-source-contracts",
@@ -665,7 +793,7 @@
         "nftables_syntax_mock",
         "symlink_support"
       ],
-      "notes": "Tests original inet rw-guard table/set/chain/rule shape, validated ru.zone requirements, exact table/file ownership protection, check-before-apply, persistent hook safety, mode-0600 backup, rules-file 0644 and executable hook 0755 enforcement, idempotence without resetting counters when only hook content/mode is missing, ambiguous apply timeout rollback and external concurrent state preservation. Uses a fake nft runner; no live packet filtering or kernel nft syntax is proven."
+      "notes": "Tests original inet rw-guard table/set/chain/rule shape, validated ru.zone requirements, exact table/file ownership protection, check-before-apply, persistent hook safety, mode-0600 backup, rules-file 0644 and executable hook 0755 enforcement, idempotence without resetting counters when only hook content/mode is missing, ambiguous apply timeout rollback and external concurrent state preservation. Uses a fake nft runner; no live packet filtering or kernel nft syntax is proven. Explicitly asserts no INPUT chain/hook and no IPv6 rule/hook is rendered; only OUTPUT/FORWARD hooks are allowed."
     },
     {
       "id": "ownership-ledger-schema",
@@ -1011,7 +1139,7 @@
         "PyYAML",
         "symlink_support"
       ],
-      "notes": "Tests exact source_bh policy migration, precise legacy ownership cleanup, first-match ordering, preserving geoip:private/bittorrent/user rules and outbounds, RU-zone completeness, live A/AAAA preflight (including fail-closed IPv6), exact Config Profile discovery, preview, protected backup, optimistic concurrency, successful apply/read-back, timeout rollback and incomplete rollback. Uses mock Panel and injected DNS; no live profile is patched."
+      "notes": "Tests exact source_bh policy migration, precise legacy ownership cleanup, first-match ordering, preserving geoip:private/bittorrent/user rules and outbounds, RU-zone completeness, live A/AAAA preflight (including fail-closed IPv6), exact Config Profile discovery, preview, protected backup, optimistic concurrency, successful apply/read-back, timeout rollback and incomplete rollback. Uses mock Panel and injected DNS; no live profile is patched. Adds a multi-inbound regression (public :443, loopback :1443 and a third non-default inbound) proving that Server Guard changes routing.rules only and preserves every inbound field."
     },
     {
       "id": "source-auto-update-i18n",
@@ -1089,134 +1217,18 @@
         "python3"
       ],
       "notes": "Covers outbound/routing, safe opt-in/skip handling, local Panel API URL/header policy, secure credential storage and secret-safe read-only Config Profile inspection. Live Cloudflare registration and actual egress are not covered."
-    }
-  ],
-  "required_coverage": [
-    {
-      "id": "acceptance-standard-install",
-      "area": "installer",
-      "priority": "P0",
-      "evidence_level": "disposable_vm",
-      "description": "Clean Standard Panel + Node installation on supported Ubuntu."
     },
     {
-      "id": "acceptance-extended-install",
-      "area": "installer",
-      "priority": "P0",
-      "evidence_level": "disposable_vm",
-      "description": "Extended profile with optional stages both enabled and safely declined."
-    },
-    {
-      "id": "acceptance-cascade-a-b",
-      "area": "cascade",
-      "priority": "P0",
-      "evidence_level": "two_node",
-      "description": "VPS A to VPS B bridge and real client traffic/routing."
-    },
-    {
-      "id": "acceptance-backup-restore-faults",
-      "area": "backup",
-      "priority": "P0",
-      "evidence_level": "disposable_vm",
-      "description": "Fault injection during extraction/replacement and post-failure recovery."
-    },
-    {
-      "id": "acceptance-haproxy-acme",
-      "area": "haproxy",
-      "priority": "P1",
-      "evidence_level": "disposable_vm",
-      "description": "haproxy -c and ACME HTTP-01 behavior on supported HAProxy version."
-    },
-    {
-      "id": "acceptance-egamesapi-api",
+      "id": "egamesapi-install-state",
+      "path": "tests/egamesapi-install-state.sh",
       "area": "egamesapi",
-      "priority": "P1",
-      "evidence_level": "live_api_smoke",
-      "description": "Compatibility smoke against pinned eGamesAPI version."
-    },
-    {
-      "id": "acceptance-mtproxyl-handoff",
-      "area": "mtproxyl",
-      "priority": "P1",
-      "evidence_level": "disposable_vm",
-      "description": "Full external installer hand-off and side-effect validation."
-    },
-    {
-      "id": "acceptance-warp-panel-egress",
-      "area": "warp",
-      "priority": "P1",
-      "evidence_level": "live_api_and_egress",
-      "description": "Panel API, Cloudflare registration and actual routed egress."
-    },
-    {
-      "id": "acceptance-upgrade-idempotency",
-      "area": "installer",
-      "priority": "P1",
-      "evidence_level": "disposable_vm",
-      "description": "Repeat install/upgrade matrix for Standard, Extended and Cascade."
-    },
-    {
-      "id": "acceptance-user-migration",
-      "area": "migration",
-      "priority": "P2",
-      "evidence_level": "api_schema_fixture",
-      "description": "Mock API fixture tests for dry-run, partial Apply/retry, reconciliation, conflict, missing squad and journal security now pass on the separate feature branch. Candidate integration still requires versioned upstream Remnawave SQL/API schema fixtures, concurrency coverage and live disposable-Panel acceptance."
-    },
-    {
-      "id": "acceptance-fingerprint",
-      "area": "security",
-      "priority": "P2",
-      "evidence_level": "live_http",
-      "description": "Actual response headers and secret/fingerprint exposure checks."
-    },
-    {
-      "id": "acceptance-remnawave-api-auth",
-      "area": "remnawave",
-      "priority": "P1",
-      "evidence_level": "live_api_smoke",
-      "description": "Issue and verify the shared Server Deployment token against the pinned Remnawave Panel API; prove reuse, 401/403 re-authentication, secure file permissions and that the eGamesAPI Subscription Page token remains separate."
-    },
-    {
-      "id": "acceptance-routing-core",
-      "area": "routing",
-      "priority": "P1",
-      "evidence_level": "local_fixture",
-      "description": "Routing Profile schema and list parser safety; does not prove live routing datasets, Subscription Template API compatibility or firewall application."
-    },
-    {
-      "id": "acceptance-routing-source-data",
-      "area": "routing",
-      "priority": "P1",
-      "evidence_level": "local_fixture",
-      "description": "Exact source hashes/count reconciliation, deterministic pinned DLC expansion, and validated RU-zone non-overlap; does not prove live Subscription Template schema or server Guard runtime."
-    },
-    {
-      "id": "acceptance-routing-whitelist-renderers",
-      "area": "routing",
-      "priority": "P1",
-      "evidence_level": "local_fixture",
-      "description": "Local fixtures for five Subscription Template formats and repeat-apply ownership behavior; does not prove live Remnawave API compatibility or client runtime parsing."
-    },
-    {
-      "id": "acceptance-routing-whitelist-api",
-      "area": "routing",
-      "priority": "P1",
-      "evidence_level": "local_fixture_and_fault_injection",
-      "description": "Mock API coverage for five-template discovery, preview, backup, PATCH/read-back, concurrency protection and reverse rollback; live compatibility with the deployed Remnawave version remains required."
-    },
-    {
-      "id": "acceptance-server-xray-ru-guard",
-      "area": "routing",
-      "priority": "P1",
-      "evidence_level": "local_fixture_and_fault_injection",
-      "description": "Mocked Config Profile read/patch/read-back with DNS/RU-zone preflight, exact legacy ownership and reverse rollback; live target Node restart and runtime Xray traffic acceptance remain required."
-    },
-    {
-      "id": "acceptance-nftables-ru-guard",
-      "area": "routing",
-      "priority": "P1",
-      "evidence_level": "local_fixture_and_fault_injection",
-      "description": "Mocked nft table/file transaction, validation, backup, read-back and rollback; live nft -c / nft -f acceptance on target distro, persistence after reboot and real routed/local packet tests remain required."
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "mocked_docker_and_filesystem",
+      "requires": [
+        "bash"
+      ],
+      "notes": "Read-only fresh-install guard fixtures. Verifies clean inventory, partial Compose directories, stopped containers, retained data volumes and unavailable Docker state. Confirms fail-closed exit 20, sentinel preservation and no cleanup/reinstall side effects; no live Docker or Panel is touched."
     }
   ]
 }

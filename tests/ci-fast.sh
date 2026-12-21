@@ -180,6 +180,7 @@ HARNESS_LAUNCHER_ARGS=(
 /usr/bin/python3 -I -S -B "$LAUNCHER" --entrypoint ownership-vm-acceptance.py "${HARNESS_LAUNCHER_ARGS[@]}" -- plan --case VM-01 >/dev/null
 bash tests/port-discovery.sh
 bash tests/ports-validation.sh
+bash tests/services-acceptance.sh
 bash tests/domain-validation.sh
 bash tests/entry-preflight.sh
 bash tests/cascade-config.sh
@@ -191,6 +192,7 @@ python3 tests/management-action-contracts.py
 python3 tests/management-menu-catalog.py
 python3 tests/installer-contracts.py
 python3 tests/egamesapi-prefill.py
+bash tests/egamesapi-install-state.sh
 python3 tests/remnanode-secret.py
 python3 tests/haproxy-optional-sni.py
 python3 tests/haproxy-bootstrap-sni.py
