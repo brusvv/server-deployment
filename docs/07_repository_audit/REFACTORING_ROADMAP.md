@@ -1708,3 +1708,14 @@ AUD-06 remains OPEN/P1. Installer wiring is intentionally not attempted until th
 PR #41 final head `1b7418f02d36f3a3b166b530f89df1595db2cf99` was merged as `9d94b3dfb820ef47e011e4508e7dc8cacfd12303`; the current integration branch is 226 commits ahead of that merge and 0 behind. Push/PR shell checks on the final PR head passed (50708984111, 50708988805). The self-removal path now restricts automatic deletion to canonical project/state roots, validates mount inventory and nested mounts, rechecks before removal, and requires interactive exact confirmation. This is source/CI evidence, not a live uninstall. Component removal remains disabled because exclusive resource ownership is not established.
 
 PR #35 stays unmerged; VM-01…VM-08 remain NOT_RUN. PR #36 stays Draft pending its complete acceptance gates. PR #18 stays Draft. Restore Apply remains disabled. No production VPS or disposable VM was used.
+
+### 48C. P0 self-uninstall bootstrap re-audit — PR #47 — 2026-12-21
+
+After PR #41 was merged, adversarial review found an earlier bootstrap boundary: the self-removal entrypoint sourced `$ROOT_DIR/lib/common.sh` before root privilege and canonical path validation, while `SD_ROOT` could override the root. This permits untrusted shell code to execute in a privileged invocation before later refusal. Draft PR #47 (`fix/p0-uninstall-bootstrap-boundary`) fixes this by checking EUID and the exact canonical root before source, rejecting symlinked bootstrap path components, and checking required bootstrap objects. PTY regression tests prove an attacker-controlled helper under an untrusted SD_ROOT and one reached through a canonical-root symlink are not sourced and no rm side effect occurs.
+
+Exact head `502713356d1c3c241a19fc40997d4e4d7c4dac7c`; push run 50748907564 and PR run 50748917226 both pass Fast/static and Integration/filesystem. PR #47 remains Draft/unmerged, so the integration branch still carries the pre-fix state until a separately approved integration decision. No live uninstall was performed.
+
+### 48D. Client Whitelist lock graph review — 2026-12-21
+
+Source inspection of PR #36 confirms candidate apply holds the shared sorted resource-lock lease while checking/publishing the artifact pair, exits that lease, then enters the lifecycle Panel synchronization path, which takes its lifecycle lock separately. Source auto-update promotion uses the same canonical ordered resource lock names; Panel sync runs after leaving the promotion lock scope. No nested acquisition of the same lifecycle lock was identified in these code paths. This is source-level lock-order evidence, not concurrent live Panel or runtime acceptance.
+

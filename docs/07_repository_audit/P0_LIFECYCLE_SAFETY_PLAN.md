@@ -133,3 +133,9 @@ The separate component-removal entrypoint remains disabled before any side effec
 ### Restore and runtime
 
 Batch C (transactional staged restore) remains unimplemented; Restore Apply remains DISABLED. No disposable-VM restore, live uninstall, or production VPS mutation was performed. Do not remove the restore-disable guard until a bounded no-follow apply, durable journal, interruption/recovery tests and separate disposable-VM acceptance pass.
+
+### P0 bootstrap follow-up — PR #47 — 2026-12-21
+
+Adversarial review after PR #41 merge found a pre-source trust issue in `modules/10-uninstall-self.sh`: caller-controlled `SD_ROOT` selected `ROOT_DIR`, and `lib/common.sh` was sourced before root/canonical path validation. Draft PR #47 moves root and exact `/opt/server-deployment` checks ahead of any project-controlled source and rejects symlinked bootstrap components. New PTY fixture verifies malicious untrusted helper content is not executed and no `rm` command is reached, including a symlink at the canonical textual root.
+
+Exact head `502713356d1c3c241a19fc40997d4e4d7c4dac7c`; push run 50748907564 and PR run 50748917226 are both green (Fast/static and Integration/filesystem). PR #47 is still OPEN / Draft / unmerged; the fix is not yet integrated. The P0 risk remains OPEN for the integration baseline until the separate PR decision. No real uninstall, VPS, or disposable VM was used.
