@@ -27,14 +27,19 @@ This is a single-parent commit on the Ownership branch:
   `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`: the direct parent was 166
   commits ahead / 0 behind, and this acceptance commit was 167 ahead / 0
   behind that checkpoint.
-- Revalidation on 2026-12-21 found the current Integration branch head
-  `f86896a2bec9b007b677082a3578b5ee781ccdf5`. GitHub compares the pinned
-  source to that current branch as DIVERGED: 235 ahead / 167 behind, with
-  `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36` still the merge-base. The direct
-  parent compares as 235 ahead / 166 behind. Do not replace the immutable
-  acceptance source with the moving Integration branch head.
-- Its merge-base with Integration is exactly `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
-- PR #35 remains OPEN and unmerged. Recheck all refs immediately before any
+- Revalidation on 2026-12-21, after the documentation consolidation, found the
+  current canonical Integration branch head
+  `12f64cd5d010eb76abe4e7032ff0f65684924850`. GitHub compares the pinned
+  acceptance source to that current branch as DIVERGED: 167 ahead / 293 behind,
+  with `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36` still the merge-base. The
+  direct parent compares as 166 ahead / 293 behind. Do not replace the
+  immutable acceptance source with the moving Integration branch head.
+- Its merge-base with Integration remains exactly
+  `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
+- Current Ownership PR head at this revalidation is
+  `3533f5ab105ebcdd0d7653ebb16518632c08088b`; the runbook/harness pins are
+  separate immutable inputs and must be revalidated independently. PR #35
+  remains OPEN and unmerged. Recheck all refs immediately before any
   separately authorized VM execution; do not silently continue if refs move.
 
 The previous acceptance source baseline
