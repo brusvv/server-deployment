@@ -358,3 +358,228 @@ finally:
         os.environ.pop("SD_LANGUAGE", None)
     else:
         os.environ["SD_LANGUAGE"] = _original_language
+
+
+# WARP profile mutations are journaled before Panel PATCH and reconciled by GET.
+def _warp_transaction_fixture(local_cfg, profile_uuid="profile-transaction"):
+    remote = {
+        "uuid": profile_uuid,
+        "name": "Transaction fixture",
+        "nodes": [{"name": "Node A", "uuid": "node-a"}],
+        "config": {"outbounds": [], "routing": {"rules": []}},
+    }
+    return remote
+
+
+def _warp_deepcopy(value):
+    return json.loads(json.dumps(value))
+
+
+def _warp_fake_api(remote, fail_after_apply=False):
+    calls = []
+    def call(panel, method, path, body=None):
+        calls.append((method, path))
+        if method == "PATCH":
+            assert path == "/api/config-profiles"
+            remote["config"] = _warp_deepcopy(body["config"])
+            if fail_after_apply:
+                raise wm.WarpError("simulated lost PATCH response")
+        return {"ok": True}
+    return call, calls
+
+
+def _warp_update(local_cfg, remote, api_call, get_profile_fn):
+    creds = {
+        "privateKey": "PRIVATE", "publicKey": "PUBLIC",
+        "address": ["172.16.0.2/32"], "endpoint": "162.159.198.2",
+    }
+    with patch.object(wm, "require_xray"), \
+         patch.object(wm, "confirm_single_node_scope"), \
+         patch.object(wm, "backup_profile"), \
+         patch.object(wm, "panel_call", side_effect=api_call), \
+         patch.object(wm, "get_profile", side_effect=get_profile_fn):
+        wm.update_profile({"url": "fixture"}, remote["uuid"], creds, local_cfg, "none", [])
+
+
+# Normal update commits managed state only after read-back and clears its journal.
+with tempfile.TemporaryDirectory() as temp:
+    local_cfg = dict(wm.DEFAULTS)
+    local_cfg["WARP_MASQUE_STATE_DIR"] = str(Path(temp) / "state")
+    local_cfg["WARP_MASQUE_BACKUP_DIR"] = str(Path(temp) / "backup")
+    remote = _warp_transaction_fixture(local_cfg)
+    api, calls = _warp_fake_api(remote)
+    _warp_update(local_cfg, remote, api, lambda panel, uuid: _warp_deepcopy(remote))
+    saved = wm.read_json(wm.paths(local_cfg)["managed"], {})
+    assert remote["uuid"] in saved and saved[remote["uuid"]]["outbound"]["tag"] == "warp-masque"
+    journal, lock = wm._profile_transaction_paths(local_cfg, remote["uuid"])
+    assert not journal.exists() and lock.exists()
+    assert calls == [("PATCH", "/api/config-profiles")]
+
+
+# A lost PATCH response is reconciled as committed when GET shows the requested config.
+with tempfile.TemporaryDirectory() as temp:
+    local_cfg = dict(wm.DEFAULTS)
+    local_cfg["WARP_MASQUE_STATE_DIR"] = str(Path(temp) / "state")
+    local_cfg["WARP_MASQUE_BACKUP_DIR"] = str(Path(temp) / "backup")
+    remote = _warp_transaction_fixture(local_cfg)
+    api, calls = _warp_fake_api(remote, fail_after_apply=True)
+    _warp_update(local_cfg, remote, api, lambda panel, uuid: _warp_deepcopy(remote))
+    assert remote["uuid"] in wm.read_json(wm.paths(local_cfg)["managed"], {})
+    assert calls == [("PATCH", "/api/config-profiles")]
+
+
+# If read-back is unavailable, preserve the journal; later GET commits locally
+# without replaying the remote PATCH.
+with tempfile.TemporaryDirectory() as temp:
+    local_cfg = dict(wm.DEFAULTS)
+    local_cfg["WARP_MASQUE_STATE_DIR"] = str(Path(temp) / "state")
+    local_cfg["WARP_MASQUE_BACKUP_DIR"] = str(Path(temp) / "backup")
+    remote = _warp_transaction_fixture(local_cfg)
+    api, calls = _warp_fake_api(remote)
+    reads = {"count": 0}
+    def transient_read(panel, uuid):
+        reads["count"] += 1
+        if reads["count"] == 1:
+            return _warp_deepcopy(remote)
+        raise wm.WarpError("simulated GET timeout")
+    try:
+        _warp_update(local_cfg, remote, api, transient_read)
+    except wm.WarpError as exc:
+        assert "journal was preserved" in str(exc)
+    else:
+        raise AssertionError("unavailable read-back was reported as success")
+    journal, _ = wm._profile_transaction_paths(local_cfg, remote["uuid"])
+    assert journal.exists()
+    assert remote["uuid"] not in wm.read_json(wm.paths(local_cfg)["managed"], {})
+    with patch.object(wm, "get_profile", side_effect=lambda panel, uuid: _warp_deepcopy(remote)):
+        assert wm.recover_profile_transaction({"url": "fixture"}, remote["uuid"], local_cfg) == "COMMITTED"
+    assert not journal.exists()
+    assert remote["uuid"] in wm.read_json(wm.paths(local_cfg)["managed"], {})
+    assert calls == [("PATCH", "/api/config-profiles")]
+
+
+# A local managed-state write failure after confirmed remote mutation is recoverable.
+with tempfile.TemporaryDirectory() as temp:
+    local_cfg = dict(wm.DEFAULTS)
+    local_cfg["WARP_MASQUE_STATE_DIR"] = str(Path(temp) / "state")
+    local_cfg["WARP_MASQUE_BACKUP_DIR"] = str(Path(temp) / "backup")
+    remote = _warp_transaction_fixture(local_cfg)
+    api, calls = _warp_fake_api(remote)
+    real_save_json = wm.save_json
+    managed_path = wm.paths(local_cfg)["managed"]
+    def fail_managed_commit(path, value):
+        if Path(path) == managed_path:
+            raise OSError("simulated disk full")
+        return real_save_json(path, value)
+    with patch.object(wm, "require_xray"), \
+         patch.object(wm, "confirm_single_node_scope"), \
+         patch.object(wm, "backup_profile"), \
+         patch.object(wm, "panel_call", side_effect=api), \
+         patch.object(wm, "get_profile", side_effect=lambda panel, uuid: _warp_deepcopy(remote)), \
+         patch.object(wm, "save_json", side_effect=fail_managed_commit):
+        try:
+            wm.update_profile(
+                {"url": "fixture"}, remote["uuid"],
+                {"privateKey": "PRIVATE", "publicKey": "PUBLIC",
+                 "address": ["172.16.0.2/32"], "endpoint": "162.159.198.2"},
+                local_cfg, "none", []
+            )
+        except wm.WarpError as exc:
+            assert "transaction journal was preserved" in str(exc)
+        else:
+            raise AssertionError("managed-state persistence failure was swallowed")
+    journal, _ = wm._profile_transaction_paths(local_cfg, remote["uuid"])
+    assert journal.exists()
+    with patch.object(wm, "get_profile", side_effect=lambda panel, uuid: _warp_deepcopy(remote)):
+        assert wm.recover_profile_transaction({"url": "fixture"}, remote["uuid"], local_cfg) == "COMMITTED"
+    assert not journal.exists()
+    assert remote["uuid"] in wm.read_json(managed_path, {})
+    assert calls == [("PATCH", "/api/config-profiles")]
+
+
+# Rejected PATCH plus read-back of the original config aborts without orphaned state.
+with tempfile.TemporaryDirectory() as temp:
+    local_cfg = dict(wm.DEFAULTS)
+    local_cfg["WARP_MASQUE_STATE_DIR"] = str(Path(temp) / "state")
+    local_cfg["WARP_MASQUE_BACKUP_DIR"] = str(Path(temp) / "backup")
+    remote = _warp_transaction_fixture(local_cfg)
+    def reject_patch(panel, method, path, body=None):
+        if method == "PATCH":
+            raise wm.WarpError("simulated HTTP 400")
+        return {"ok": True}
+    try:
+        _warp_update(local_cfg, remote, reject_patch, lambda panel, uuid: _warp_deepcopy(remote))
+    except wm.WarpError as exc:
+        assert "no remote change was committed" in str(exc)
+    else:
+        raise AssertionError("rejected Panel mutation was reported as success")
+    journal, _ = wm._profile_transaction_paths(local_cfg, remote["uuid"])
+    assert not journal.exists()
+    assert not wm.paths(local_cfg)["managed"].exists()
+
+
+# Third-party remote drift is preserved; no blind compensating PATCH is sent.
+with tempfile.TemporaryDirectory() as temp:
+    local_cfg = dict(wm.DEFAULTS)
+    local_cfg["WARP_MASQUE_STATE_DIR"] = str(Path(temp) / "state")
+    local_cfg["WARP_MASQUE_BACKUP_DIR"] = str(Path(temp) / "backup")
+    remote = _warp_transaction_fixture(local_cfg)
+    api, calls = _warp_fake_api(remote)
+    reads = {"count": 0}
+    def third_party_read(panel, uuid):
+        reads["count"] += 1
+        if reads["count"] == 1:
+            return _warp_deepcopy(remote)
+        result = _warp_deepcopy(remote)
+        result["config"]["thirdPartyChange"] = True
+        return result
+    try:
+        _warp_update(local_cfg, remote, api, third_party_read)
+    except wm.WarpError as exc:
+        assert "no compensating PATCH was sent" in str(exc)
+    else:
+        raise AssertionError("third-party remote state was overwritten")
+    journal, _ = wm._profile_transaction_paths(local_cfg, remote["uuid"])
+    assert journal.exists()
+    with patch.object(wm, "get_profile", side_effect=third_party_read):
+        try:
+            wm.recover_profile_transaction({"url": "fixture"}, remote["uuid"], local_cfg)
+        except wm.WarpError as exc:
+            assert "no PATCH was sent" in str(exc)
+        else:
+            raise AssertionError("ambiguous pending transaction was silently discarded")
+    assert calls == [("PATCH", "/api/config-profiles")]
+
+
+# Disable follows the same journalled lifecycle and removes only its owned record.
+with tempfile.TemporaryDirectory() as temp:
+    local_cfg = dict(wm.DEFAULTS)
+    local_cfg["WARP_MASQUE_STATE_DIR"] = str(Path(temp) / "state")
+    local_cfg["WARP_MASQUE_BACKUP_DIR"] = str(Path(temp) / "backup")
+    remote = _warp_transaction_fixture(local_cfg)
+    outbound = wm.build_outbound(
+        {"privateKey": "PRIVATE", "publicKey": "PUBLIC",
+         "address": ["172.16.0.2/32"], "endpoint": "162.159.198.2"},
+        local_cfg, "h2"
+    )
+    route = wm.build_rule("all", local_cfg["WARP_MASQUE_TAG"])
+    remote["config"]["outbounds"].append(outbound)
+    remote["config"]["routing"]["rules"].append(route)
+    wm.save_json(wm.paths(local_cfg)["managed"], {
+        remote["uuid"]: {
+            "profileName": "Transaction fixture", "outbound": outbound,
+            "rule": route, "transport": "h2", "routeMode": "all", "domains": []
+        }
+    })
+    api, calls = _warp_fake_api(remote)
+    with patch.object(wm, "confirm_single_node_scope"), \
+         patch.object(wm, "backup_profile"), \
+         patch.object(wm, "panel_call", side_effect=api), \
+         patch.object(wm, "get_profile", side_effect=lambda panel, uuid: _warp_deepcopy(remote)):
+        wm.disable_profile({"url": "fixture"}, remote["uuid"], local_cfg)
+    assert not remote["config"]["outbounds"]
+    assert not remote["config"]["routing"]["rules"]
+    assert remote["uuid"] not in wm.read_json(wm.paths(local_cfg)["managed"], {})
+    journal, _ = wm._profile_transaction_paths(local_cfg, remote["uuid"])
+    assert not journal.exists()
+    assert calls == [("PATCH", "/api/config-profiles")]

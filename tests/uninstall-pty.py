@@ -108,24 +108,24 @@ def make_shims(directory: pathlib.Path, log: pathlib.Path) -> None:
         """#!/bin/sh
 case "$1" in
   list-unit-files)
-    printf '%s\\n' 'mtproxyl-haproxy.service enabled'
+    printf '%s\n' 'mtproxyl-haproxy.service enabled'
     ;;
   disable)
-    printf 'systemctl %s\\n' "$*" >> "$TEST_COMMAND_LOG"
+    printf 'systemctl %s\n' "$*" >> "$TEST_COMMAND_LOG"
     exit "${TEST_SYSTEMCTL_DISABLE_EXIT:-0}"
     ;;
   is-active)
-    printf 'systemctl %s\\n' "$*" >> "$TEST_COMMAND_LOG"
+    printf 'systemctl %s\n' "$*" >> "$TEST_COMMAND_LOG"
     exit "${TEST_SYSTEMCTL_ACTIVE_EXIT:-1}"
     ;;
   show)
-    printf '\\n'
+    printf '\n'
     ;;
   daemon-reload)
-    printf 'systemctl daemon-reload\\n' >> "$TEST_COMMAND_LOG"
+    printf 'systemctl daemon-reload\n' >> "$TEST_COMMAND_LOG"
     ;;
   *)
-    printf 'unexpected systemctl call: %s\\n' "$*" >> "$TEST_COMMAND_LOG"
+    printf 'unexpected systemctl call: %s\n' "$*" >> "$TEST_COMMAND_LOG"
     exit 64
     ;;
 esac
@@ -138,17 +138,17 @@ if [ "$1" = compose ] && [ "$2" = version ]; then
   exit 0
 fi
 if [ "$1" = compose ] && [ "$2" = down ]; then
-  printf 'docker %s\\n' "$*" >> "$TEST_COMMAND_LOG"
+  printf 'docker %s\n' "$*" >> "$TEST_COMMAND_LOG"
   exit "${TEST_DOCKER_DOWN_EXIT:-0}"
 fi
-printf 'unexpected docker call: %s\\n' "$*" >> "$TEST_COMMAND_LOG"
+printf 'unexpected docker call: %s\n' "$*" >> "$TEST_COMMAND_LOG"
 exit 64
 """,
     )
     write_executable(
         directory / "rm",
         """#!/bin/sh
-printf '%s\\n' "$*" >> "$TEST_RM_LOG"
+printf '%s\n' "$*" >> "$TEST_RM_LOG"
 if [ "$TEST_RM_DELETE" = "1" ]; then
   after_separator=0
   for path in "$@"; do
@@ -159,7 +159,7 @@ if [ "$TEST_RM_DELETE" = "1" ]; then
     if [ "$after_separator" = "1" ]; then
       case "$path" in
         "$TEST_SAFE_ROOT"/*) ;;
-        *) printf 'refusing non-fixture rm target: %s\\n' "$path" >&2; exit 64 ;;
+        *) printf 'refusing non-fixture rm target: %s\n' "$path" >&2; exit 64 ;;
       esac
     fi
   done
@@ -336,7 +336,7 @@ def make_self_fixture(base: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path, p
     state.mkdir()
     (state / "secret-state-fixture.txt").write_text("fixture\n", encoding="utf-8")
     (project / "config" / "services.env").write_text(
-        f"STATE_DIR={shlex.quote(str(state))}\n",
+        "STATE_DIR=/var/lib/server-deployment\n",
         encoding="utf-8",
     )
     rm_log = base / "rm.log"
@@ -345,8 +345,40 @@ def make_self_fixture(base: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path, p
     write_executable(
         shims / "rm",
         """#!/bin/sh
-printf '%s\\n' "$*" >> "$TEST_RM_LOG"
+printf '%s\n' "$*" >> "$TEST_RM_LOG"
 exit 0
+""",
+    )
+    write_executable(
+        shims / "mountpoint",
+        """#!/bin/sh
+[ "$1" = "-q" ] || exit 2
+shift
+[ "$1" = "--" ] && shift
+[ -n "${TEST_MOUNTPOINT_TARGET:-}" ] && [ "$1" = "$TEST_MOUNTPOINT_TARGET" ]
+""",
+    )
+    write_executable(
+        shims / "findmnt",
+        """#!/bin/sh
+if [ "${TEST_FINDMNT_FAIL:-0}" = "1" ]; then
+  exit 1
+fi
+if [ "$TEST_FINDMNT_EMPTY" = "1" ]; then
+  exit 0
+fi
+target=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--target" ]; then
+    shift
+    target="${1:-}"
+  fi
+  shift
+done
+printf '/\n'
+if [ -n "${TEST_FINDMNT_NESTED_TARGET:-}" ] && [ "$target" = "${TEST_FINDMNT_ROOT:-}" ]; then
+  printf '%s\n' "$TEST_FINDMNT_NESTED_TARGET"
+fi
 """,
     )
     return project, shims, rm_log
@@ -359,12 +391,22 @@ def run_self_case(
     state: pathlib.Path,
     language: str,
     payload: bytes,
+    mountpoint_target: str = "",
+    findmnt_root: str = "",
+    nested_mount_target: str = "",
+    findmnt_fail: bool = False,
+    findmnt_empty: bool = False,
 ) -> tuple[str, int]:
     env = {
         "SD_ROOT": str(root),
         "SD_LANGUAGE": language,
         "PATH": str(shims) + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
         "TEST_RM_LOG": str(rm_log),
+        "TEST_MOUNTPOINT_TARGET": mountpoint_target,
+        "TEST_FINDMNT_ROOT": findmnt_root,
+        "TEST_FINDMNT_NESTED_TARGET": nested_mount_target,
+        "TEST_FINDMNT_FAIL": "1" if findmnt_fail else "0",
+        "TEST_FINDMNT_EMPTY": "1" if findmnt_empty else "0",
     }
     return run_pty(SELF_SCRIPT, payload, env)
 
@@ -377,7 +419,9 @@ def test_self_removal() -> None:
         owns_canonical_path = not os.path.lexists(CANONICAL_PROJECT)
 
         if owns_canonical_path:
-            privileged(["/bin/ln", "-s", str(project), str(CANONICAL_PROJECT)])
+            privileged(["/bin/mkdir", "-p", str(CANONICAL_PROJECT)])
+            privileged(["/bin/cp", "-a", str(project) + "/.", str(CANONICAL_PROJECT)])
+            project = CANONICAL_PROJECT
             test_root = CANONICAL_PROJECT
         else:
             # Never touch an existing installation. Exercise the fail-closed
@@ -385,6 +429,66 @@ def test_self_removal() -> None:
             test_root = project
 
         try:
+            # Custom state paths must fail closed before prompting or deletion.
+            custom_config = test_root / "config" / "services.env"
+            custom_config.write_text(f"STATE_DIR={shlex.quote(str(state))}\n", encoding="utf-8")
+            rendered, code = run_self_case(test_root, shims, rm_log, state, "en", b"DELETE\n")
+            assert code == 1, (code, rendered)
+            assert "non-canonical STATE_DIR" in rendered, rendered
+            assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
+            assert state.exists() and project.exists(), rendered
+            custom_config.write_text("STATE_DIR=/var/lib/server-deployment\n", encoding="utf-8")
+
+            # Simulate a mount point without touching the host mount table.
+            rm_log.unlink(missing_ok=True)
+            rendered, code = run_self_case(
+                test_root, shims, rm_log, state, "en", b"DELETE\n",
+                mountpoint_target="/var",
+            )
+            assert code == 1, (code, rendered)
+            assert "refusing to remove a mount point" in rendered, rendered
+            assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
+            assert state.exists() and project.exists(), rendered
+
+            # Same-filesystem bind mount nested below the project root must be
+            # rejected; rm --one-file-system alone is not sufficient.
+            rm_log.unlink(missing_ok=True)
+            rendered, code = run_self_case(
+                test_root, shims, rm_log, state, "en", b"DELETE\n",
+                findmnt_root="/opt/server-deployment",
+                nested_mount_target="/opt/server-deployment/mounted-state",
+            )
+            if owns_canonical_path:
+                assert code == 1, (code, rendered)
+                assert "nested mount point detected" in rendered, rendered
+                assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
+                assert state.exists() and project.exists(), rendered
+
+            # Unknown mount inventory is not interpreted as an empty mount tree.
+            rm_log.unlink(missing_ok=True)
+            rendered, code = run_self_case(
+                test_root, shims, rm_log, state, "en", b"DELETE\n",
+                findmnt_fail=True,
+            )
+            if owns_canonical_path:
+                assert code == 1, (code, rendered)
+                assert "unable to enumerate nested mounts" in rendered, rendered
+                assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
+                assert state.exists() and project.exists(), rendered
+
+            # A successful findmnt exit with no TARGET rows is still an
+            # incomplete inventory and must fail closed before any rm call.
+            rm_log.unlink(missing_ok=True)
+            rendered, code = run_self_case(
+                test_root, shims, rm_log, state, "en", b"DELETE\n",
+                findmnt_empty=True,
+            )
+            if owns_canonical_path:
+                assert code == 1, (code, rendered)
+                assert "mount inventory returned no targets" in rendered, rendered
+                assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
+                assert state.exists() and project.exists(), rendered
+
             for language in ("ru", "ru_RU", "en"):
                 for label, payload in (("enter", b"\n"), ("wrong-case", b"delete\n"), ("wrong-word", b"REMOVE\n")):
                     rm_log.unlink(missing_ok=True)
@@ -407,7 +511,7 @@ def test_self_removal() -> None:
                     assert len(calls) == 2, calls
                     assert calls[0] == f"-rf --one-file-system -- {CANONICAL_PROJECT}", calls
                     assert "/var/log/server-deployment" in calls[1], calls
-                    assert str(state) in calls[1], calls
+                    assert "/var/lib/server-deployment" in calls[1], calls
                     assert "/var/backups/server-deployment" not in "\n".join(calls), calls
                     assert "Backups in /var/backups/server-deployment were preserved" in rendered or "Резервные копии в /var/backups/server-deployment сохранены" in rendered, rendered
                     assert project.exists() and state.exists(), "rm shim must prevent real deletion"
@@ -417,8 +521,8 @@ def test_self_removal() -> None:
                     assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
                     assert project.exists() and state.exists(), rendered
         finally:
-            if owns_canonical_path and os.path.islink(CANONICAL_PROJECT):
-                privileged(["/bin/rm", "-f", str(CANONICAL_PROJECT)])
+            if owns_canonical_path and os.path.isdir(CANONICAL_PROJECT) and not os.path.islink(CANONICAL_PROJECT):
+                privileged(["/bin/rm", "-rf", str(CANONICAL_PROJECT)])
 
 
 def test_component_removal_fails_closed_without_ownership() -> None:

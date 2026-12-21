@@ -182,3 +182,5 @@ OpenAPI schema, profile selection, inbound identifier and update payload are
 pinned and tested.
 EOF
 fi
+printf '%s\n' "$(sd_msg "Status: NOT_CONFIGURED — this helper only prints manual guidance; no Remnawave profile, Node, Host or subscription was changed." "Состояние: NOT_CONFIGURED — этот модуль только показывает ручные инструкции; профиль Remnawave, Node, Host и подписки не изменялись.")"
+exit 10

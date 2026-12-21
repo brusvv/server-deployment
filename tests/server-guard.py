@@ -337,6 +337,92 @@ assert updated["outbounds"] == original["outbounds"]
 assert updated["routing"]["domainStrategy"] == "IPIfNonMatch"
 assert build_xray_guard_config(updated, source) == updated
 
+# Server Guard must preserve every inbound exactly, not only the common
+# one-inbound profile. Exercise public, loopback and non-default inbounds.
+multi_inbound_config = copy.deepcopy(original)
+multi_inbound_config["inbounds"] = [
+    {
+        "tag": "public-vless-443",
+        "listen": "0.0.0.0",
+        "port": 443,
+        "protocol": "vless",
+        "settings": {"clients": [{"id": "PUBLIC-FIXTURE-UUID"}]},
+        "streamSettings": {
+            "network": "tcp",
+            "security": "reality",
+            "sockopt": {"tcpFastOpen": True, "tcpNoDelay": True},
+        },
+    },
+    {
+        "tag": "loopback-vless-1443",
+        "listen": "127.0.0.1",
+        "port": 1443,
+        "protocol": "vless",
+        "settings": {"clients": [{"id": "LOOPBACK-FIXTURE-UUID"}]},
+        "streamSettings": {
+            "network": "xhttp",
+            "sockopt": {"acceptProxyProtocol": True, "mark": 17},
+        },
+    },
+    {
+        "tag": "legacy-shadowsocks-8443",
+        "listen": "::",
+        "port": 8443,
+        "protocol": "shadowsocks",
+        "settings": {"method": "2022-blake3-aes-128-gcm"},
+        "sniffing": {"enabled": False, "destOverride": []},
+    },
+]
+# Include additional supported Xray sections so the structural equality
+# below verifies they are preserved too, not only the common listener fields.
+multi_inbound_config["dns"] = {
+    "servers": ["1.1.1.1", "8.8.8.8"],
+    "queryStrategy": "UseIP",
+}
+multi_inbound_config["policy"] = {
+    "levels": {"0": {"handshake": 4, "connIdle": 300}},
+    "system": {"statsInboundUplink": True, "statsInboundDownlink": True},
+}
+multi_inbound_config["observatory"] = {
+    "subjectSelector": ["VPS-A"],
+    "probeURL": "https://www.google.com/generate_204",
+    "probeInterval": "10m",
+}
+multi_inbound_config["stats"] = {}
+multi_inbound_config["api"] = {"tag": "api", "services": ["StatsService"]}
+
+expected_inbounds = copy.deepcopy(multi_inbound_config["inbounds"])
+multi_inbound_result = build_xray_guard_config(multi_inbound_config, source)
+assert multi_inbound_result["inbounds"] == expected_inbounds
+assert multi_inbound_result["outbounds"] == multi_inbound_config["outbounds"]
+assert multi_inbound_result["log"] == multi_inbound_config["log"]
+assert multi_inbound_result["routing"]["domainStrategy"] == multi_inbound_config["routing"]["domainStrategy"]
+assert multi_inbound_result["routing"]["rules"][:3] == [
+    {
+        "type": "field",
+        "domain": ["domain:" + item for item in source.allow_domains],
+        "outboundTag": "DIRECT",
+    },
+    {
+        "type": "field",
+        "domain": list(source.ru_domain_rules),
+        "outboundTag": "BLOCK",
+    },
+    {
+        "type": "field",
+        "ip": list(source.block_ip_tags),
+        "outboundTag": "BLOCK",
+    },
+]
+
+# The only permitted structural delta is routing.rules. Every other top-level
+# and nested field (including policy, DNS, observatory, inbounds and outbounds)
+# must survive generation unchanged.
+non_rules_before = copy.deepcopy(multi_inbound_config)
+non_rules_after = copy.deepcopy(multi_inbound_result)
+non_rules_before["routing"]["rules"] = non_rules_after["routing"]["rules"]
+assert non_rules_after == non_rules_before
+
 # Outbounds required by source policy must already exist and have safe protocols.
 bad_outbounds = copy.deepcopy(original)
 bad_outbounds["outbounds"][0]["protocol"] = "blackhole"

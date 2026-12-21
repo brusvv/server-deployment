@@ -25,7 +25,7 @@ _installer_stage_title() {
       system) printf 'Подготовка системы' ;;
       remnawave) printf 'Установка Remnawave' ;;
       api) printf 'Авторизация Remnawave API' ;;
-      adapter) printf 'Сетевой адаптер' ;;
+      adapter) printf 'Инструкция по сетевому адаптеру (NOT_CONFIGURED)' ;;
       proxy-stack) printf 'Входящий прокси MTProxyL + HAProxy' ;;
       mtproxyl) printf 'MTProxyL (ручной этап)' ;;
       haproxy) printf 'HAProxy (ручной этап)' ;;
@@ -41,7 +41,7 @@ _installer_stage_title() {
       system) printf 'System preparation' ;;
       remnawave) printf 'Remnawave installation' ;;
       api) printf 'Remnawave API authorization' ;;
-      adapter) printf 'Network adapter' ;;
+      adapter) printf 'Network adapter guidance (NOT_CONFIGURED)' ;;
       proxy-stack) printf 'MTProxyL + HAProxy ingress' ;;
       mtproxyl) printf 'MTProxyL (manual stage)' ;;
       haproxy) printf 'HAProxy (manual stage)' ;;

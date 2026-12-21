@@ -258,6 +258,14 @@ if [[ "$CONFIGURE_BRIDGE" == "1" ]]; then
  fi
  exit 0
 fi
+# eGamesAPI is a fresh-install-only stage until its partial-install recovery
+# protocol is implemented and accepted. Gate before the profile wizard, backup,
+# system-preparation and Remnawave stages so a rerun does not replay earlier work.
+if [[ "$MODE" == "run" && ( "$STAGE" == "all" || "$STAGE" == "remnawave" ) ]]; then
+ source "$ROOT_DIR/lib/egamesapi-install-state.sh"
+ egamesapi_install_state_check
+fi
+
 if [[ "$MODE" == "run" && "$STAGE" == "all" && -t 0 && -t 1 ]]; then
  configure_bridge
  set -a
@@ -273,7 +281,7 @@ stage_title() {
   system) sd_msg "System preparation" "Подготовка системы" ;;
   remnawave) sd_msg "Remnawave installation" "Установка Remnawave" ;;
   api) sd_msg "Remnawave API authorization" "Авторизация Remnawave API" ;;
-  adapter) sd_msg "Network adapter" "Сетевой адаптер" ;;
+  adapter) sd_msg "Network adapter guidance (NOT_CONFIGURED)" "Инструкция по сетевому адаптеру (NOT_CONFIGURED)" ;;
   proxy-stack) sd_msg "MTProxyL + HAProxy ingress" "Входящий прокси MTProxyL + HAProxy" ;;
   mtproxyl) sd_msg "MTProxyL" "MTProxyL" ;;
   haproxy) sd_msg "HAProxy" "HAProxy" ;;

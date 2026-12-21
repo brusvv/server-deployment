@@ -97,6 +97,7 @@ if run_backup restore "$tmp/archive-source/imported.tar.gz" >"$tmp/restore-disab
   exit 1
 fi
 grep -q "Restore is temporarily disabled" "$tmp/restore-disabled.out"
+grep -q "pending separate transactional acceptance" "$tmp/restore-disabled.out"
 grep -qx 'modified' "$tmp/remnawave/marker" || { echo "Disabled restore changed the destination file" >&2; exit 1; }
 
 # A backup containing symlink members must fail before publishing an unusable archive.

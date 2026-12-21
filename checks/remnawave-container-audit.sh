@@ -57,4 +57,4 @@ for container in remnawave-db remnawave-redis remnawave; do
 done
 
 info "All expected eGamesAPI Panel + Node containers are running; database, cache and Panel health checks are healthy." "Все ожидаемые контейнеры eGamesAPI Panel + Node запущены; health check базы данных, кеша и Panel пройдены."
-info "Image references and immutable local image IDs/digests were recorded for this installation." "Ссылки на образы и неизменяемые локальные ID/digest образов сохранены для этой установки."
+info "Image references, local image IDs and available repository digests are displayed in this audit output; no durable dependency lock/manifest is written yet." "Ссылки на образы, локальные image ID и доступные repository digest отображаются в этом отчёте; постоянный lock/manifest зависимостей пока не сохраняется."
