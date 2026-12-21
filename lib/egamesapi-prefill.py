@@ -21,10 +21,33 @@ LANGUAGE_NEW = '''load_language() {
     # Server Deployment passes its selected language explicitly. Keep the
     # upstream saved-language behavior when no supported value is supplied.
     case "${SD_LANGUAGE:-}" in
-        en*) set_language "en"; return 0 ;;
-        ru*) set_language "ru"; return 0 ;;
+        en*) set_language "en" || return 1; return 0 ;;
+        ru*) set_language "ru" || return 1; return 0 ;;
     esac
     if [ -f "$LANG_FILE" ]; then'''
+
+
+SET_LANGUAGE_SOURCE_OLD = '''     if [ -n "$LOCAL_SRC_DIR" ] && [ -f "${LOCAL_SRC_DIR}/lang/${lang}.sh" ]; then
+         source "${LOCAL_SRC_DIR}/lang/${lang}.sh"
+         return 0
+     fi
+'''
+SET_LANGUAGE_SOURCE_NEW = SET_LANGUAGE_SOURCE_OLD + '''     if [ -n "$LOCAL_SRC_DIR" ]; then
+         printf "ERROR: pinned eGamesAPI source is missing language: %s\\n" "$lang" >&2
+         return 1
+     fi
+'''
+
+LOAD_MODULE_SOURCE_OLD = '''    if [ -n "$LOCAL_SRC_DIR" ] && [ -f "${LOCAL_SRC_DIR}/${module_type}/${module_name}.sh" ]; then
+        source "${LOCAL_SRC_DIR}/${module_type}/${module_name}.sh"
+        return 0
+    fi
+'''
+LOAD_MODULE_SOURCE_NEW = LOAD_MODULE_SOURCE_OLD + '''    if [ -n "$LOCAL_SRC_DIR" ]; then
+        printf "ERROR: pinned eGamesAPI source is missing module: %s/%s.sh\\n" "$module_type" "$module_name" >&2
+        return 1
+    fi
+'''
 
 READING_OLD = '''reading() {
     read -rp " $(question "$1")" "$2"
@@ -180,6 +203,29 @@ def main() -> int:
         print(_message("Invalid eGamesAPI checkout: installer or src directory missing", "Некорректный checkout eGamesAPI: отсутствует установщик или каталог src."), file=sys.stderr)
         return 2
 
+
+    # Both supported languages must be present in the pinned checkout. When
+    # LOCAL_SRC_DIR is set, no language/module may fall back to mutable main.
+    for language in ("en", "ru"):
+        language_path = root / "src" / "lang" / f"{language}.sh"
+        if not language_path.is_file():
+            print(_message(
+                f"Required pinned language source missing: src/lang/{language}.sh",
+                f"В закреплённом источнике отсутствует язык: src/lang/{language}.sh",
+            ), file=sys.stderr)
+            return 2
+        try:
+            language_source = language_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            print(_message(f"Could not read pinned language source: {exc}", f"Не удалось прочитать закреплённый файл языка: {exc}"), file=sys.stderr)
+            return 2
+        if not language_source.startswith("#!/bin/bash\n") or "declare -gA LANG" not in language_source:
+            print(_message(
+                f"Pinned language source failed its content contract: src/lang/{language}.sh",
+                f"Закреплённый файл языка не прошёл проверку содержимого: src/lang/{language}.sh",
+            ), file=sys.stderr)
+            return 2
+
     source = installer.read_text(encoding="utf-8")
     if 'SCRIPT_VERSION="3.8.4"' not in source:
         print(_message("Refusing to patch an unexpected eGamesAPI version.", "Отказ: версия eGamesAPI не совпадает с ожидаемой; патч не применён."), file=sys.stderr)
@@ -200,6 +246,8 @@ def main() -> int:
 
     try:
         replace_once(installer, LANGUAGE_OLD, LANGUAGE_NEW)
+        replace_once(installer, SET_LANGUAGE_SOURCE_OLD, SET_LANGUAGE_SOURCE_NEW)
+        replace_once(installer, LOAD_MODULE_SOURCE_OLD, LOAD_MODULE_SOURCE_NEW)
         replace_once(installer, READING_OLD, READING_NEW)
         replace_once(installer, WEB_SERVER_SELECT_OLD, WEB_SERVER_SELECT_NEW)
         replace_once(installer, REINSTALL_REMNAWAVE_OLD, REINSTALL_REMNAWAVE_NEW)
@@ -211,7 +259,7 @@ def main() -> int:
         print(_message(f"Could not safely patch pinned eGamesAPI installer: {exc}", f"Не удалось безопасно изменить закреплённый установщик eGamesAPI: {exc}"), file=sys.stderr)
         return 1
 
-    print(_message("Applied verified eGamesAPI language/domain prefill compatibility patch.", "Проверенный патч предзаполнения языка и доменов eGamesAPI применён."))
+    print(_message("Applied pinned-source-only and verified eGamesAPI compatibility patches.", "Применены проверки закреплённого источника и совместимости eGamesAPI."))
     return 0
 
 
