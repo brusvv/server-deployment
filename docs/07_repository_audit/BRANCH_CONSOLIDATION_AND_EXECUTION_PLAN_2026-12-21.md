@@ -460,3 +460,103 @@ These findings were added to the PR #15 review conversation after inspecting the
 4. **Extended+ journal storage boundary (P2):** path-based symlink checks, `fchmod` without `fstat` type/owner/link checks, pathname reads and replace do not meet the existing descriptor-relative resource-store contract. Use pinned directory FDs, no-follow reads, fstat owner/type/link-count validation, bounded read, descriptor-relative publication/fsync, and adversarial race fixtures.
 
 No source changes have been made to #15. All added regressions are fixture-only; no VM/VPS or live firewall/systemd validation is authorized by these comments.
+
+
+### Follow-up reconciliation PRs — live status 2026-12-21
+
+This section supersedes earlier notes that #57/#58/#59 did not yet exist.
+
+Current inventory after cleanup and creation of focused follow-ups:
+- Remote branches: **18**.
+- Open PRs: **9**.
+- Canonical Integration remains `48d59b01c1640e86852a7fdb495a927ea38b38b5`.
+- No follow-up branch has been merged into #36, PR #15, or canonical Integration.
+
+#### Client Whitelist follow-up stack
+
+**PR #57 — managed sidecar binding**
+- Branch `fix/client-whitelist-managed-sidecar-binding-2026-12-21`.
+- HEAD `4cc4081e2472b3c632f07a77be5e74a2334bef39`.
+- Base: `feature/client-whitelist-transaction-lifecycle` at #36 HEAD
+  `2795c095ce6ae061c79ef18a08bfc7325957887a`.
+- Two files: `lib/routing/source_auto_update.py`,
+  `tests/source-provider.py`.
+- Both Response Rules and explicit all-five preview paths now use the
+  managed Sing-box sidecar; the candidate provenance manifest remains a
+  separate digest-bound input.
+- Push and PR Fast/static + Integration/filesystem CI: SUCCESS.
+- Independent Codex review on this exact HEAD: completed with no findings and
+  no unresolved findings.
+- PR remains OPEN / Draft; not merged into #36.
+
+**PR #58 — recovery lock release and post-sync CAS**
+- Branch `fix/client-whitelist-recovery-lock-cas-2026-12-21`.
+- Current HEAD `11a9f90f309f01214a23a9317ae0f0665a71a6f7`.
+- Stacked on PR #57 head `4cc4081e2472b3c632f07a77be5e74a2334bef39`.
+- Five files: source updater, recovery subprocess test, legacy orchestration
+  fixture, Fast CI registration and test manifest.
+- Panel lifecycle sync runs outside the updater's overlapping resource locks;
+  recovery reacquires deterministic locks and compares the exact original
+  journal phase, bundle digest, Panel binding, and immutable disable-baseline
+  field presence/value before COMMITTED.
+- New schema-v5 promotions persist the immutable original disable baseline.
+  Older v5 journals without this field remain eligible only for exact
+  PRE_SYNC recovery, never inferred POST_SYNC.
+- The bounded subprocess suite exercises real temporary flocks, PRE_SYNC /
+  POST_SYNC crash recovery, no repeated Panel mutation after a durable
+  post-sync checkpoint, read-only Panel read-back, baseline tampering,
+  journal phase/baseline tampering during the unlocked window, payload drift,
+  ambiguous Panel result and retry of the same sealed bundle.
+- The test is mandatory in Fast/static CI and no longer silently succeeds
+  when launched as non-root; CI uses `sudo -n`.
+- Push and PR Fast/static + Integration/filesystem CI: SUCCESS on
+  `11a9f90f309f01214a23a9317ae0f0665a71a6f7`.
+- The new test manifest validates at 84 tests / 20 required coverage items;
+  exact PR Fast/static log confirms
+  `Source-update recovery bundle integrity, post-sync CAS, and public-entrypoint lock tests passed.`
+- Earlier Codex review on `d8dcc07` found a P2 journal phase/baseline
+  comparison gap. That finding was fixed in `11a9f90`; a fresh review is
+  running on the current HEAD. Do not treat the previous review receipt as
+  approval of the new head.
+- PR remains OPEN / Draft; not merged into #57/#36.
+
+PR #38 remains OPEN / Draft / candidate-only and still points to the exact
+same #36 head, not a separate implementation. Do not close #38 until the #57
+and #58 corrections have been deliberately integrated into #36 and the
+candidate tracker is no longer needed. All nine joint scenarios remain
+BLOCKED / NOT RUN.
+
+#### PR #15 Config Profile follow-up
+
+**PR #59 — nested Config Profile inbounds**
+- Branch `fix/config-profile-inspector-nested-inbounds-2026-12-21`.
+- HEAD `769cd1a97d5118c1170eb698dfd8bd80a66c403f`.
+- Base: `feature/installer-menu-routing-protection` at PR #15 head
+  `a8160a6cad32c0be38f8a25b2965937a29a8c05b`.
+- Two files: `lib/remnawave_api.py` and
+  `tests/remnawave-config-inspector.py`.
+- The GET response contract validates the actual shape
+  `{uuid, name, config: {inbounds: [...]}}`; the bogus top-level
+  `inbounds` requirement is removed and malformed nested shapes are rejected.
+- Push and PR Fast/static + Integration/filesystem CI: SUCCESS.
+- Independent Codex review on the exact HEAD: running at checkpoint time.
+- PR remains OPEN / Draft; not merged into #15.
+
+The other PR #15 blockers remain:
+- legacy RU Guard backup restore must support the exact recognized legacy
+  snapshot or migrate it to a verifiable owned snapshot before disable;
+- Disable must revalidate live nftables table identity/content immediately
+  before deleting the same-named table, with a serialized lifecycle;
+- Extended+ journal lock/read/write must adopt a descriptor-relative,
+  no-follow, fstat-validated storage contract.
+The 53-file #15 diff remains unmerged and must be reconciled against
+canonical via a file-by-file, canonical-based PR rather than copied wholesale.
+
+### Current branch-count target
+
+The 18-branch count includes the three temporary follow-up branches above.
+After #57/#58 are reviewed and integrated into #36 under the normal merge
+process, their temporary branches can be retired after dependency checks.
+The same applies to #59 after it is accepted into #15's feature workstream.
+Do not delete any branch while its stacked PR is open or any downstream PR
+uses it as a base.
