@@ -132,6 +132,15 @@ class DependencyLockContractTests(unittest.TestCase):
                 with self.assertRaises(DependencyLockError):
                     validate_lock(document)
 
+    def test_pinned_release_archive_accepts_exact_version_or_tag(self) -> None:
+        document = valid_lock()
+        archive = document["dependencies"][1]
+        archive["selection"] = {"policy": "pinned", "requested": "v1.8.24"}
+        validate_lock(document)
+        archive["selection"]["requested"] = "1.8.23"
+        with self.assertRaisesRegex(DependencyLockError, "pinned archive request"):
+            validate_lock(document)
+
     def test_git_source_requires_commit_and_tree(self) -> None:
         document = valid_lock()
         document["dependencies"][0]["resolved"]["commit"] = "main"

@@ -170,10 +170,10 @@ def main() -> None:
             ("set_language", 'set_language "missing"'),
             ("load_module", 'load_module "missing" "modules" "false"'),
         ):
-            match = re.search(
-                rf"(?ms)^{re.escape(function_name)}\(\) \{.*?^\}$",
-                patched,
+            pattern = re.compile(
+                r"(?ms)^" + re.escape(function_name) + r"\(\) \{.*?^\}$"
             )
+            match = pattern.search(patched)
             assert match is not None, f"patched shell function not found: {function_name}"
             function_source = match.group(0)
             probe = "\n".join((
@@ -220,6 +220,12 @@ def main() -> None:
             assert "return 0" not in module
             assert module.index('create_api_token "$domain_url" "$token" "$target_dir"') < module.index("}")
 
+        # The pinned eGamesAPI worktree must match both its immutable commit and tree.
+        remnawave_module = (ROOT / "modules" / "02-remnawave.sh").read_text(encoding="utf-8")
+        assert 'readonly EGAMES_COMMIT="93e6631aae5f7bff28eadfc45faab43150cc22c6"' in remnawave_module
+        assert 'readonly EGAMES_TREE_SHA="1d489eea6bbcc9744896c0f40436302b7c829ab8"' in remnawave_module
+        assert "HEAD^{tree}" in remnawave_module
+        assert '[[ "$actual_tree" == "$EGAMES_TREE_SHA" ]]' in remnawave_module
         # The pinned eGamesAPI worktree must match both its immutable commit and tree.
         remnawave_module = (ROOT / "modules" / "02-remnawave.sh").read_text(encoding="utf-8")
         assert 'readonly EGAMES_COMMIT="93e6631aae5f7bff28eadfc45faab43150cc22c6"' in remnawave_module

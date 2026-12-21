@@ -168,7 +168,6 @@ def _validate_dependency(item: Any, index: int) -> str:
             _fail(f"{context}.resolved.asset must be a single safe filename")
         _git_object(resolved["source_commit"], f"{context}.resolved.source_commit")
         _sha256(resolved["sha256"], f"{context}.resolved.sha256")
-        _check_pinned_request(policy, requested, version, context)
         if policy == "pinned" and requested not in {version, tag}:
             _fail(f"{context}: pinned archive request must equal its version or tag")
 

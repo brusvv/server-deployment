@@ -74,6 +74,34 @@ load_language() {
         local saved_lang=$(cat "$LANG_FILE")
     fi
 }
+set_language() {
+     local lang="$1"
+     local lang_file="${DIR_REMNAWAVE}lang/${lang}.sh"
+     local force_update="${2:-false}"
+     if [ -n "$LOCAL_SRC_DIR" ] && [ -f "${LOCAL_SRC_DIR}/lang/${lang}.sh" ]; then
+         source "${LOCAL_SRC_DIR}/lang/${lang}.sh"
+         return 0
+     fi
+     if [ "$force_update" = "true" ] || [ ! -f "$lang_file" ]; then
+         return 1
+     fi
+     return 0
+}
+load_module() {
+    local module_name="$1"
+    local module_type="${2:-modules}"
+    local module_file="${DIR_REMNAWAVE}${module_type}/${module_name}.sh"
+    local module_url="${SOURCE_BASE_URL}/src/${module_type}/${module_name}.sh"
+    local force_update="${3:-false}"
+    if [ -n "$LOCAL_SRC_DIR" ] && [ -f "${LOCAL_SRC_DIR}/${module_type}/${module_name}.sh" ]; then
+        source "${LOCAL_SRC_DIR}/${module_type}/${module_name}.sh"
+        return 0
+    fi
+    if [ "$force_update" = "true" ] || [ ! -f "$module_file" ]; then
+        return 1
+    fi
+    return 0
+}
 reading() {
     read -rp " $(question "$1")" "$2"
 }
