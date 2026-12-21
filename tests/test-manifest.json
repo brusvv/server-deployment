@@ -1050,6 +1050,19 @@
         "git"
       ],
       "notes": "Plan-bound routing.dlc.prepare lifecycle: secure read-only resolution, same-bytes local manifest parsing/fingerprinting while preserving dirty-source observation, independent Generation/DLC apply locks, exact-SHA and fast-forward guards (including shallow snapshot deepening), rollback/cleanup recovery outcomes, orchestration PARTIAL semantics and local Git fault-injection fixtures."
+    },
+    {
+      "id": "source-intelligence-quality",
+      "path": "tests/source-intelligence.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3",
+        "PyYAML"
+      ],
+      "notes": "Offline unit regressions for strict manifest parsing, duplicate/control-character validation, bounded IP/CIDR/range inventory parsing, SHA-256 provenance, source revision checks, stale/future/empty/malformed quality states, baseline growth/drop drift, UNKNOWN without trusted baseline, and deterministic snapshot rendering. Does not fetch, schedule, persist or publish source feeds."
     }
   ],
   "required_coverage": [
