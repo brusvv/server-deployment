@@ -139,3 +139,9 @@ Batch C (transactional staged restore) remains unimplemented; Restore Apply rema
 Adversarial review after PR #41 merge found a pre-source trust issue in `modules/10-uninstall-self.sh`: caller-controlled `SD_ROOT` selected `ROOT_DIR`, and `lib/common.sh` was sourced before root/canonical path validation. Draft PR #47 moves root and exact `/opt/server-deployment` checks ahead of any project-controlled source and rejects symlinked bootstrap components. New PTY fixture verifies malicious untrusted helper content is not executed and no `rm` command is reached, including a symlink at the canonical textual root.
 
 Exact head `502713356d1c3c241a19fc40997d4e4d7c4dac7c`; push run 50748907564 and PR run 50748917226 are both green (Fast/static and Integration/filesystem). PR #47 is still OPEN / Draft / unmerged; the fix is not yet integrated. The P0 risk remains OPEN for the integration baseline until the separate PR decision. No real uninstall, VPS, or disposable VM was used.
+
+### PR #47 latest exact-head correction — 2026-12-21
+
+Latest source head `64ee7c390ca7e00e96ef78ae932dbdcaff21b5ba` allows Ubuntu's system-managed `/usr/bin/stat` symlink while preserving project-bootstrap owner/mode/link checks. The integration failure on the previous head was the guard's system-binary assumption. Push run 50751483960 is pending; this is not yet accepted. Keep the P0 open until full exact-head push and PR CI pass and the separate merge decision is made.
+
+PR #48's seven Restore transaction fixture suites now pass exact-head push and PR Integration CI at `24b80ee3847194a3c3fb83cb832e5c67139e750c`; Restore Apply remains disabled and runtime acceptance is not implied.

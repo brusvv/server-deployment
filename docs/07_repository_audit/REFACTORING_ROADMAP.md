@@ -1719,3 +1719,8 @@ Exact head `502713356d1c3c241a19fc40997d4e4d7c4dac7c`; push run 50748907564 and 
 
 Source inspection of PR #36 confirms candidate apply holds the shared sorted resource-lock lease while checking/publishing the artifact pair, exits that lease, then enters the lifecycle Panel synchronization path, which takes its lifecycle lock separately. Source auto-update promotion uses the same canonical ordered resource lock names; Panel sync runs after leaving the promotion lock scope. No nested acquisition of the same lifecycle lock was identified in these code paths. This is source-level lock-order evidence, not concurrent live Panel or runtime acceptance.
 
+### 48E. Backup fixture CI accepted; P0 follow-up CI portability correction — 2026-12-21
+
+PR #48 exact HEAD `24b80ee3847194a3c3fb83cb832e5c67139e750c` is green on push 50750677066 and PR 50750683938 (Fast/static and Integration/filesystem). It registers/runs the seven existing Restore transaction fixture suites. They only use temporary fixture filesystems; no public Restore Apply wiring or runtime acceptance was added. Restore remains disabled under the controlling ADR.
+
+PR #47 progressed to `64ee7c390ca7e00e96ef78ae932dbdcaff21b5ba`. The prior Integration failure was caused by a portable-path assumption in the guard rejecting Ubuntu 26.04's system-managed `/usr/bin/stat` symlink, before exercising the untrusted SD_ROOT regression. The guard now accepts the executable system-managed absolute stat path; project bootstrap objects remain checked for root ownership, safe modes and link count. Push run 50751483960 is pending; exact-head full CI is not yet confirmed. PR #47 remains Draft/unmerged and the integration P0 remains open.
