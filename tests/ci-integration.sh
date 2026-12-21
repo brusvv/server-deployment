@@ -43,6 +43,13 @@ python3 tests/egamesapi-tty-handoff.py
 echo "== Backup/Restore and bootstrap =="
 bash tests/backup-dry-run.sh
 timeout 120s bash tests/backup-restore-safety.sh
+timeout 120s python3 tests/backup-restore-plan.py
+timeout 120s python3 tests/backup-restore-staging.py
+timeout 120s python3 tests/backup-restore-snapshot.py
+timeout 120s python3 tests/backup-restore-prepare.py
+timeout 120s python3 tests/backup-restore-publication.py
+timeout 120s python3 tests/backup-restore-recovery.py
+timeout 240s python3 tests/backup-restore-executor.py
 python3 tests/backup-operation-journal.py
 bash tests/backup-create-fault-injection.sh
 timeout 120s bash tests/bootstrap-refresh.sh
