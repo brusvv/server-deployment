@@ -158,7 +158,7 @@ if [ ! -f "$RULES" ]; then
 fi
 
 if "$NFT" list table inet rw-guard >/dev/null 2>&1; then
-  CURRENT=$("$NFT" -s list table inet rw-guard)
+  CURRENT=$("$NFT" -s -y list table inet rw-guard)
   case "$CURRENT" in
     *"$OWNER"*) ;;
     *)
@@ -301,7 +301,7 @@ def inspect_nft_state(
     if exists:
         result = _run(
             runner,
-            [nft_bin, "-s", "list", "table", TABLE_FAMILY, TABLE_NAME],
+            [nft_bin, "-s", "-y", "list", "table", TABLE_FAMILY, TABLE_NAME],
         )
         table_text = result.stdout
         owned = _is_owned_table(table_text)
@@ -635,7 +635,7 @@ def _restore_live_table(
     if current_exists:
         current_text = _run(
             runner,
-            [nft_bin, "-s", "list", "table", TABLE_FAMILY, TABLE_NAME],
+            [nft_bin, "-s", "-y", "list", "table", TABLE_FAMILY, TABLE_NAME],
         ).stdout
 
     before_text = plan.current.table_text
@@ -759,7 +759,7 @@ def apply_nft_guard(
             raise NftGuardError("nft reported success but the RU Guard table is absent")
         current_text = _run(
             runner,
-            [nft_bin, "-s", "list", "table", TABLE_FAMILY, TABLE_NAME],
+            [nft_bin, "-s", "-y", "list", "table", TABLE_FAMILY, TABLE_NAME],
         ).stdout
         if not _is_current_table(current_text, plan.zone.sha256):
             raise NftGuardError("live RU Guard table read-back does not match generated policy")

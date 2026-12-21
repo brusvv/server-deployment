@@ -105,7 +105,7 @@ class FakeNft:
             tables.append({"table": {"family": "inet", "name": "operator-table"}})
             return self._result(json.dumps({"nftables": tables}))
 
-        if args == ["-s", "list", "table", TABLE_FAMILY, TABLE_NAME]:
+        if args == ["-s", "-y", "list", "table", TABLE_FAMILY, TABLE_NAME]:
             if self.table_text is None:
                 return self._result(stderr="No such file or directory", code=1)
             if self.external_edit_on_readback and self.apply_count:
@@ -117,6 +117,12 @@ class FakeNft:
                 )
                 self.external_edit_on_readback = False
             return self._result(self.table_text)
+
+        if args == ["-s", "list", "table", TABLE_FAMILY, TABLE_NAME]:
+            # Without -y, nft renders priority 0 symbolically as "filter".
+            if self.table_text is None:
+                return self._result(stderr="No such file or directory", code=1)
+            return self._result(self.table_text.replace("priority 0", "priority filter"))
 
         if args == ["delete", "table", TABLE_FAMILY, TABLE_NAME]:
             if self.fail_restore and self.apply_count:
@@ -896,5 +902,37 @@ with tempfile.TemporaryDirectory() as temp:
     assert rules.read_bytes() == rules_before
     assert hook.read_bytes() == hook_before
     assert not backups.exists()
+
+
+
+# nft defaults priority 0 to the symbolic "filter" name. Read-back for
+# recovery comparisons must request numeric priorities with -y.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone = root / "ru.zone"
+    write_zone(zone)
+    fake = FakeNft()
+    rules = root / "etc" / "nftables.d" / "ru-guard.nft"
+    hook = root / "etc" / "network" / "if-up.d" / "ru-guard"
+    apply_nft_guard(
+        zone, confirmed=True, nft_bin=DEFAULT_NFT_BIN, rules_file=rules,
+        hook_file=hook, backup_dir=root / "backups",
+        state_dir=root / "state", runner=fake,
+    )
+    symbolic = fake(["nft", "-s", "list", "table", TABLE_FAMILY, TABLE_NAME])
+    numeric = fake(["nft", "-s", "-y", "list", "table", TABLE_FAMILY, TABLE_NAME])
+    assert "priority filter" in symbolic.stdout
+    assert "priority 0" in numeric.stdout
+
+    fake.commands.clear()
+    observed = inspect_nft_state(
+        nft_bin=DEFAULT_NFT_BIN, rules_file=rules, hook_file=hook, runner=fake,
+    )
+    assert observed.table_text == rules.read_text(encoding="utf-8")
+    assert any(
+        command[1:4] == ["-s", "-y", "list"]
+        for command in fake.commands
+    ), "live table read-back must request numeric chain priorities"
+    assert 'CURRENT=$("$NFT" -s -y list table inet rw-guard)' in hook.read_text(encoding="utf-8")
 
 print("Transactional nftables RU Guard tests passed.")
