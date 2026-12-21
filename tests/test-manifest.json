@@ -1074,6 +1074,100 @@
         "git"
       ],
       "notes": "Plan-bound routing.dlc.prepare lifecycle: secure read-only resolution, same-bytes local manifest parsing/fingerprinting while preserving dirty-source observation, independent Generation/DLC apply locks, exact-SHA and fast-forward guards (including shallow snapshot deepening), rollback/cleanup recovery outcomes, orchestration PARTIAL semantics and local Git fault-injection fixtures."
+    },
+    {
+      "id": "backup-restore-plan",
+      "path": "tests/backup-restore-plan.py",
+      "area": "backup",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3",
+        "Linux dir_fd/O_NOFOLLOW"
+      ],
+      "notes": "Observe/Plan/Revalidate fixtures for archive and target identity, stale fingerprints, symlink/hard-link rejection, parent/directory inode replacement and in-place archive mutation. Temporary filesystem only; no Apply."
+    },
+    {
+      "id": "backup-restore-staging",
+      "path": "tests/backup-restore-staging.py",
+      "area": "backup",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3",
+        "Linux dir_fd/O_NOFOLLOW"
+      ],
+      "notes": "Descriptor-relative extraction staging fixtures: bounded regular-file writes, no-follow paths, publication/read-back, fsync and retained evidence after faults. Temporary directories only; no destination Apply."
+    },
+    {
+      "id": "backup-restore-snapshot",
+      "path": "tests/backup-restore-snapshot.py",
+      "area": "backup",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3",
+        "Linux dir_fd/O_NOFOLLOW"
+      ],
+      "notes": "Verified before-state snapshot fixtures, bounded hashing, private directory/file identity, hard-link/symlink rejection and evidence retention. Temporary filesystem only."
+    },
+    {
+      "id": "backup-restore-prepare",
+      "path": "tests/backup-restore-prepare.py",
+      "area": "backup",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3",
+        "Linux dir_fd/O_NOFOLLOW"
+      ],
+      "notes": "Durable operation PREPARED transaction fixtures: private archive/plan bundle, before-state snapshot, staged payload, journal phases, CAS revalidation, failure boundaries and RECOVERY_REQUIRED. Temporary filesystem only; Apply remains disabled."
+    },
+    {
+      "id": "backup-restore-publication",
+      "path": "tests/backup-restore-publication.py",
+      "area": "backup",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3",
+        "Linux dir_fd/O_NOFOLLOW",
+        "renameat2(RENAME_EXCHANGE)"
+      ],
+      "notes": "Destination-local descriptor-bound publication and rollback fixtures, expected inode/read-back classification, namespace drift, symlink/hard-link and ACL boundaries, fsync/exchange fault injection. Temporary fixture paths only; no production targets."
+    },
+    {
+      "id": "backup-restore-recovery",
+      "path": "tests/backup-restore-recovery.py",
+      "area": "backup",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3",
+        "Linux dir_fd/O_NOFOLLOW"
+      ],
+      "notes": "Read-only durable evidence inspection/re-discovery fixtures; snapshot/stage/journal identity, archive/plan tampering, malformed or conflicting evidence and proof that Apply readiness remains false. No destination mutation."
+    },
+    {
+      "id": "backup-restore-executor",
+      "path": "tests/backup-restore-executor.py",
+      "area": "backup",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3",
+        "Linux dir_fd/O_NOFOLLOW",
+        "renameat2(RENAME_EXCHANGE)",
+        "subprocess"
+      ],
+      "notes": "Fixture-only transaction-level Apply/rollback executor tests across intent/ready/exchange/read-back/journal crash windows, partial multi-resource Apply, reverse-order rollback, ambiguous-state preservation, recovery idempotency, torn-journal refusal and root/capability guards. All destination roots are temporary fixture trees; this is not VM/power-loss acceptance and does not enable Restore CLI."
     }
   ],
   "required_coverage": [
