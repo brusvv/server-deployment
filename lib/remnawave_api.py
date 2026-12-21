@@ -1157,13 +1157,14 @@ def get_config_profile(
         raise RemnawaveAPIError("Panel API response is incompatible; expected Config Profile object")
     if result.get("uuid") != profile_uuid:
         raise RemnawaveAPIError("Panel returned a different Config Profile UUID")
-    if not isinstance(result.get("name"), str) or not isinstance(result.get("config"), dict):
+    config = result.get("config")
+    if not isinstance(result.get("name"), str) or not isinstance(config, dict):
         raise RemnawaveAPIError(
             "Panel API response is incompatible; expected profile name and config object"
         )
-    if not isinstance(result.get("inbounds"), list):
+    if not isinstance(config.get("inbounds"), list):
         raise RemnawaveAPIError(
-            "Panel API response is incompatible; expected Config Profile inbounds"
+            "Panel API response is incompatible; expected config.inbounds list"
         )
     return result
 
