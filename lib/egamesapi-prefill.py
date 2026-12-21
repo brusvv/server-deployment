@@ -82,6 +82,7 @@ show_webserver_select() {
         WEBSERVER_OPTION="0"
     fi
 }
+'''
 
 REINSTALL_REMNAWAVE_OLD = '''                    reinstall_remnawave
                     if [ ! -f ${DIR_REMNAWAVE}install_packages ]; then
