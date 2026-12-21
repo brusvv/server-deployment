@@ -317,9 +317,9 @@ with patch.object(lifecycle, "status", return_value={"status": "OFF"}), \
     preview.assert_not_called()
     update.assert_not_called()
 
-# Active protection is synchronized through the lifecycle manager, using both
-# fingerprints from a fresh read-only plan; no redundant confirmation callback
-# is needed for an explicitly authorized source refresh.
+# Active source synchronization uses the real typed dispatcher contract.
+# Only the Panel transport and the renderer plan are isolated; dedicated
+# Subscription Settings credentials are loaded and validated by production code.
 ready_preview = {
     "status": "READY",
     "delivery_fingerprint": "d" * 64,
@@ -333,26 +333,172 @@ ready_preview = {
         "total_templates": 2,
     },
 }
-with patch.object(lifecycle, "status", return_value={"status": "ACTIVE"}), \
-     patch.object(module, "preview_active_client_protection", return_value=ready_preview), \
-     patch.object(lifecycle, "enable_or_update", return_value={
-         "mode": "CLIENT_WHITELIST_UPDATED",
-         "panel_changed": True,
-         "template_apply": {"applied": True},
-     }) as update:
-    result = module.sync_active_client_whitelist(
-        "generated-list.txt",
-        lifecycle_state_file="lifecycle.json",
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    expanded_file = root / "generated-list.txt"
+    expanded_file.write_text("domain:example.org\n", encoding="utf-8")
+    expanded_file.chmod(0o600)
+    provenance_file = Path(str(expanded_file) + ".manifest.json")
+    provenance_file.write_text('{"schema_version": 2}\n', encoding="utf-8")
+    provenance_file.chmod(0o600)
+
+    subscription_state_file = root / "subscription-settings-api.json"
+    token_scopes = [
+        endpoint[2]
+        for endpoint in module.remnawave_api.TOKEN_SCOPE_REQUIREMENTS[
+            "subscription-settings"
+        ]["endpoints"]
+    ]
+    module.remnawave_api.save_config(
+        {
+            "tokenSource": "server-deployment",
+            "url": "https://panel.example.test",
+            "token": "temporary-dedicated-subscription-settings-token",
+            "consumers": ["subscription-settings"],
+            "scopes": token_scopes,
+        },
+        subscription_state_file,
     )
+
+    strict_settings = settings(["XRAY_JSON", "MIHOMO", "SINGBOX"])
+    delivery_fingerprint = module._fingerprint(strict_settings)
+    template_plan = {
+        "templates": [
+            {
+                "format": fmt,
+                "template_type": fmt.upper(),
+                "name": f"test-{fmt}",
+                "uuid": template_uuid,
+                "changed": True,
+                "before_sha256": "a" * 64,
+                "after_sha256": "b" * 64,
+            }
+            for fmt, template_uuid in (
+                ("xray", "11111111-1111-4111-8111-111111111111"),
+                ("singbox", "22222222-2222-4222-8222-222222222222"),
+                ("mihomo", "33333333-3333-4333-8333-333333333333"),
+            )
+        ],
+        "changed_templates": 3,
+        "total_templates": 3,
+        "plan_sha256": "e" * 64,
+    }
+
+    panel_calls = []
+
+    def subscription_panel_transport(panel, method, path, body=None):
+        assert panel["token"] == "temporary-dedicated-subscription-settings-token"
+        assert method == "GET"
+        assert path == "/api/subscription-settings"
+        panel_calls.append((method, path))
+        return copy.deepcopy(strict_settings)
+
+    lifecycle_state_file = root / "client-whitelist-lifecycle.json"
+    lifecycle_state_file.parent.mkdir(mode=0o700, exist_ok=True)
+    lifecycle_state = {
+        "schema_version": lifecycle.STATE_SCHEMA,
+        "kind": lifecycle.STATE_KIND,
+        "status": "ACTIVE",
+        "created_at": "2026-01-01T00:00:00+00:00",
+        "updated_at": "2026-01-01T00:00:00+00:00",
+        "scope_mode": "ACTIVE_RESPONSE_RULE_FORMATS",
+        "formats": ["xray", "singbox", "mihomo"],
+        "templates": [
+            {"format": fmt, "uuid": item["uuid"]}
+            for fmt, item in zip(
+                ("xray", "singbox", "mihomo"), template_plan["templates"]
+            )
+        ],
+        "artifact_sha256": "c" * 64,
+        "delivery_fingerprint": delivery_fingerprint,
+    }
+    lifecycle._write_state(lifecycle_state_file, lifecycle_state)
+
+    original_dispatch = module.client_whitelist_actions_module.dispatch
+    dispatch_results = []
+
+    def recording_dispatch(*args, **kwargs):
+        dispatch_result = original_dispatch(*args, **kwargs)
+        dispatch_results.append((args, copy.deepcopy(kwargs), copy.deepcopy(dispatch_result)))
+        return dispatch_result
+
+    with patch.object(
+        module.whitelist_api,
+        "preview_client_whitelist",
+        side_effect=lambda *args, **kwargs: copy.deepcopy(template_plan),
+    ) as renderer_preview, \
+         patch.object(
+             lifecycle,
+             "enable_or_update",
+             return_value={
+                 "mode": "CLIENT_WHITELIST_UPDATED",
+                 "status": "ACTIVE",
+                 "panel_changed": True,
+                 "template_apply": {"applied": True, "changed_templates": 3},
+             },
+         ) as lifecycle_apply, \
+         patch.object(
+             module.client_whitelist_actions_module,
+             "dispatch",
+             side_effect=recording_dispatch,
+         ):
+        result = module.sync_active_client_whitelist(
+            str(expanded_file),
+            subscription_settings_state_file=str(subscription_state_file),
+            client_whitelist_state_file=str(root / "client-whitelist-api.json"),
+            host_inspector_state_file=str(root / "host-inspector-api.json"),
+            selectors_file=str(root / "selectors.json"),
+            sidecar_file=str(root / "managed-sidecar.json"),
+            backup_dir=str(root / "backups"),
+            lifecycle_state_file=str(lifecycle_state_file),
+            subscription_api_call_fn=subscription_panel_transport,
+            template_api_call_fn=subscription_panel_transport,
+        )
+
     assert result["mode"] == "SYNCHRONIZED"
-    assert result["changed_templates"] == 2
+    assert result["changed_templates"] == 3
     assert result["panel_changed"] is True
-    args, kwargs = update.call_args
-    assert args == ("generated-list.txt",)
-    assert kwargs["confirmed"] is True
-    assert kwargs["expected_delivery_fingerprint"] == "d" * 64
-    assert kwargs["expected_plan_fingerprint"] == "e" * 64
-    assert kwargs["state_file"] == "lifecycle.json"
+    assert len(panel_calls) >= 2
+    assert renderer_preview.call_count >= 3
+    assert lifecycle_apply.call_count == 1
+    assert len(dispatch_results) == 2
+
+    preview_args, preview_kwargs, action_preview = dispatch_results[0]
+    apply_args, apply_kwargs, action_apply = dispatch_results[1]
+    assert preview_args == ("routing.clientwhitelist.enable", "preview")
+    assert apply_args == ("routing.clientwhitelist.enable", "apply")
+    assert action_preview["status"] == "READY"
+    assert action_preview["scope_mode"] == "ACTIVE_RESPONSE_RULE_FORMATS"
+    assert action_preview["template_plan_sha256"] == template_plan["plan_sha256"]
+    assert action_preview["delivery_fingerprint"] == delivery_fingerprint
+    assert action_preview["plan_sha256"] == action_preview["action_plan"]["plan_sha256"]
+    assert apply_kwargs["action_plan"] == action_preview["action_plan"]
+    assert apply_kwargs["expected_plan_sha256"] == action_preview["plan_sha256"]
+    assert action_apply["action_result"]["status"] == "verified"
+    assert action_apply["template_plan_sha256"] == action_preview["template_plan_sha256"]
+    assert lifecycle_apply.call_args.kwargs["expected_plan_fingerprint"] == template_plan["plan_sha256"]
+    assert lifecycle_apply.call_args.kwargs["expected_delivery_fingerprint"] == delivery_fingerprint
+    assert lifecycle_apply.call_args.kwargs["expected_lifecycle_state_sha256"] == (
+        action_preview["lifecycle_state_sha256"]
+    )
+
+# Absence of the dedicated Subscription Settings token remains fail-closed.
+with tempfile.TemporaryDirectory() as temp:
+    missing_token_state = Path(temp) / "missing-subscription-settings-api.json"
+    with patch.object(lifecycle, "status", return_value={"status": "ACTIVE"}), \
+         patch.object(module.client_whitelist_actions_module, "dispatch") as dispatch:
+        try:
+            module.sync_active_client_whitelist(
+                "generated-list.txt",
+                subscription_settings_state_file=missing_token_state,
+                lifecycle_state_file=Path(temp) / "lifecycle.json",
+            )
+        except module.subscription_settings.SubscriptionSettingsError as exc:
+            assert "dedicated Subscription Settings API token is not configured" in str(exc)
+        else:
+            raise AssertionError("active source synchronization must reject a missing dedicated token")
+        dispatch.assert_not_called()
 
 # Extended+ explicit all-format installation keeps its original five-format scope.
 explicit_formats = list(module.whitelist_api.FORMATS)
@@ -362,30 +508,51 @@ explicit_plan = {
     "total_templates": len(explicit_formats),
     "templates": [{"format": item} for item in explicit_formats],
 }
-with patch.object(lifecycle, "status", return_value={
-    "status": "ACTIVE",
-    "scope_mode": "ALL_FIVE_FORMATS_INSTALL_PROFILE",
-    "formats": explicit_formats,
-}), \
-     patch.object(module.whitelist_api, "preview_client_whitelist", return_value=explicit_plan) as preview, \
-     patch.object(module, "preview_active_client_protection") as response_rules_preview, \
-     patch.object(lifecycle, "enable_or_update", return_value={
-         "mode": "CLIENT_WHITELIST_UPDATED",
-         "panel_changed": True,
-         "template_apply": {"applied": True},
-     }) as update:
-    result = module.sync_active_client_whitelist(
-        "generated-list.txt",
-        lifecycle_state_file="lifecycle.json",
-    )
-    assert result["mode"] == "SYNCHRONIZED"
-    preview.assert_called_once()
-    response_rules_preview.assert_not_called()
-    _, kwargs = update.call_args
-    assert kwargs["formats_override"] == explicit_formats
-    assert kwargs["scope_mode_override"] == "ALL_FIVE_FORMATS_INSTALL_PROFILE"
-    assert kwargs["expected_plan_fingerprint"] == "f" * 64
-    assert "expected_delivery_fingerprint" not in kwargs
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    expanded_file = root / "generated-list.txt"
+    expanded_file.write_text("domain:example.org\\n", encoding="utf-8")
+    expanded_file.chmod(0o600)
+    provenance_file = Path(str(expanded_file) + ".manifest.json")
+    provenance_file.write_text('{"schema_version": 2}\\n', encoding="utf-8")
+    provenance_file.chmod(0o600)
+    sidecar_file = root / "managed-sidecar.json"
+    lifecycle_state_file = root / "client-whitelist-lifecycle.json"
+
+    with patch.object(lifecycle, "status", return_value={
+        "status": "ACTIVE",
+        "scope_mode": "ALL_FIVE_FORMATS_INSTALL_PROFILE",
+        "formats": explicit_formats,
+    }), \
+         patch.object(module.whitelist_api, "preview_client_whitelist", return_value=explicit_plan) as preview, \
+         patch.object(module, "preview_active_client_protection") as response_rules_preview, \
+         patch.object(lifecycle, "enable_or_update", return_value={
+             "mode": "CLIENT_WHITELIST_UPDATED",
+             "status": "ACTIVE",
+             "panel_changed": True,
+             "template_apply": {"applied": True},
+         }) as update:
+        result = module.sync_active_client_whitelist(
+            expanded_file,
+            client_whitelist_state_file=root / "client-whitelist-api.json",
+            host_inspector_state_file=root / "host-inspector-api.json",
+            selectors_file=root / "selectors.json",
+            sidecar_file=sidecar_file,
+            backup_dir=root / "backups",
+            lifecycle_state_file=lifecycle_state_file,
+        )
+        assert result["mode"] == "SYNCHRONIZED"
+        assert preview.call_count == 3
+        assert all(
+            call.kwargs["formats"] == explicit_formats
+            for call in preview.call_args_list
+        )
+        response_rules_preview.assert_not_called()
+        _, kwargs = update.call_args
+        assert kwargs["formats_override"] == explicit_formats
+        assert kwargs["scope_mode_override"] == "ALL_FIVE_FORMATS_INSTALL_PROFILE"
+        assert kwargs["expected_plan_fingerprint"] == "f" * 64
+        assert kwargs["expected_delivery_fingerprint"] == "EXPLICIT_ALL_FIVE_FORMATS"
 
 # If a human-facing update is requested, cancellation prevents any write.
 with patch.object(lifecycle, "status", return_value={"status": "ACTIVE"}), \
