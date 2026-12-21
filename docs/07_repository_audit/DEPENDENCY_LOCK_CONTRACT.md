@@ -91,3 +91,64 @@ python3 lib/oci_image_resolver.py \
 The tests use only a mocked registry; they do not contact Docker Hub. The resolver does not run `docker pull`, `docker compose`, rewrite Compose files, or mutate the host. A separate lock producer and pre-install gate must aggregate all entries, atomically write the complete lock, render Compose using `repository@sha256:...` references, and verify the resulting running containers against the lock.
 
 Pinned eGamesAPI Nginx workflow image-reference inventory from upstream commit `93e6631aae5f7bff28eadfc45faab43150cc22c6` includes `postgres:18.6`, `remnawave/backend:3`, `valkey/valkey:9.1.2-alpine`, `nginx:1.30`, `remnawave/subscription-page:latest`, and `remnawave/node:latest`. These are source-observed references only. No live digests have been resolved in this task, and no fabricated image pins have been added to the lock.
+
+
+## Common dependency lock producer and atomic publication — source milestone
+
+A further cross-field hardening binds each OCI dependency record's
+resolved architecture to the lock's target platform architecture. APT package
+records are constrained to the target architecture or `all` for
+architecture-independent packages. Foreign-architecture APT packages are
+deliberately rejected until the lock schema can explicitly describe a
+multi-architecture installation target. This prevents a caller from combining
+a resolver result for one platform with a lock for another.
+
+A common producer now accepts a bounded resolution bundle with exactly three
+fields: `created_at`, `platform`, and `dependencies`. Each dependency entry
+must already have a fully resolved immutable record conforming to the lock
+schema. Entries are sorted by ID, duplicate IDs and duplicate JSON object keys
+are rejected, all four dependency kinds (OCI, Git source, release archive and
+APT package) are validated together, and canonical lock bytes are produced
+with a SHA-256 fingerprint.
+
+Publication is intentionally create-only by default. Updating an existing
+lock requires the exact SHA-256 of the current canonical file. Writers
+serialize through a persistent private lock file and kernel `flock`, write a
+0600 unique temporary file in the same directory, fsync it, atomically rename
+it over the destination, fsync the parent directory, and read the published
+bytes back through a no-follow descriptor. Path components are opened
+directory-relative without following symlinks. Parent directory ownership and
+write permissions, file ownership, link count, regular-file type, canonical
+encoding, and bounded size are checked.
+
+A failure before rename leaves the previous destination untouched and only
+removes the exact temporary inode created by this invocation. If rename has
+completed but parent-directory fsync or read-back cannot be proven, the
+producer reports `PUBLICATION_UNCERTAIN` (CLI exit 3) and deliberately
+preserves the published path for explicit reconciliation; it does not pretend
+to roll back an outcome whose durability is unknown.
+
+Producer entrypoint:
+
+```bash
+python3 lib/dependency_lock_producer.py \
+  --bundle /secure/path/resolution-bundle.json \
+  --output /var/lib/server-deployment/dependency-lock.json
+```
+
+The optional `--expect-current-sha256` enables compare-and-swap updates. The
+existing validator can then verify the published file and calculate its
+canonical digest:
+
+```bash
+python3 lib/dependency_lock.py /var/lib/server-deployment/dependency-lock.json --sha256
+```
+
+**Scope boundary:** this producer aggregates already-resolved records; it does
+not fetch mutable references or invent missing digests. OCI resolution remains
+Docker Hub public-only/read-only. Dedicated Git/ref/archive/APT resolvers,
+APT snapshot acquisition, Telemt pinning, eGamesAPI self-update policy,
+generation of complete bundles from every Compose variant, installer
+pre-install enforcement, digest-bound Compose rendering, post-install image
+RepoDigest/package read-back, and persistence with install provenance/backup
+remain open. No production Compose file or VPS was modified by this milestone.

@@ -1168,6 +1168,18 @@
         "subprocess"
       ],
       "notes": "Fixture-only transaction-level Apply/rollback executor tests across intent/ready/exchange/read-back/journal crash windows, partial multi-resource Apply, reverse-order rollback, ambiguous-state preservation, recovery idempotency, torn-journal refusal and root/capability guards. All destination roots are temporary fixture trees; this is not VM/power-loss acceptance and does not enable Restore CLI."
+    },
+    {
+      "id": "dependency-lock-producer",
+      "path": "tests/dependency-lock-producer.py",
+      "area": "dependencies",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_filesystem_and_permissions",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Aggregates already-resolved OCI/Git/archive/APT records into one canonical lock. Tests duplicate/invalid input, path and link boundaries, create-only and SHA-256 CAS, flock serialization, failed-rename cleanup and post-rename directory-fsync uncertainty. Fixture-only; no upstream resolution, Compose rewrite or host mutation."
     }
   ],
   "required_coverage": [
