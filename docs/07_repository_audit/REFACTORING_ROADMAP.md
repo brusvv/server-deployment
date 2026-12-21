@@ -1815,3 +1815,55 @@ only, then the remaining AUD-06, routing, ingress, Backup/Restore, API/installer
 and dispatcher roadmap slices. Production VPS and live systemd operations
 remain prohibited. Disposable-VM testing requires separate explicit
 authorization. Restore Apply stays DISABLED / NOT ACCEPTED.
+
+
+---
+
+## 52. Agent 0 live checkpoint — post-cleanup and stacked WL fixes — 2026-12-22
+
+### Current repository state
+
+Canonical Integration remains
+`feature/mtproxyl-haproxy-nginx-inspector` at
+`48d59b01c1640e86852a7fdb495a927ea38b38b5`. Current GitHub inventory:
+**15 remote branches, 9 open PRs** (#15, #35, #36, #38, #39, #56, #57, #58,
+#59). Three previously approved cleanup refs
+(`feature/mtproxyl-runtime-inspector`,
+`feature/sni-cutover-manager-design`,
+`integration/ownership-client-whitelist-reconciliation-2026-12-21`)
+are now deleted; each branch GET returned 404.
+
+### New review/CI state
+
+- #57 sidecar/provenance correction: Push and PR Fast/static +
+  Integration/filesystem CI passed on `4cc4081e2472b3c632f07a77be5e74a2334bef39`.
+- #58 recovery lock release/post-sync CAS: same four workflow jobs passed on
+  `11a9f90f309f01214a23a9317ae0f0665a71a6f7`. A P2 post-unlock journal
+  checkpoint comparison finding was fixed by snapshotting and comparing exact
+  phase and baseline field presence/value; the review thread is resolved.
+- #59 Config Profile nested inbounds: CI passed on
+  `8069db29dc927d0d36fbe2c755460eac2464a1dc`, but a P2 review finding remains:
+  preserve the distinct top-level `inbounds` metadata array in the fixture
+  and validate it separately from `config.inbounds`. Fix and rerun.
+- #56 documentation-only consolidation PR passed Push and PR Fast/static +
+  Integration/filesystem at its previous head; the current refresh requires
+  exact-head CI.
+
+### Next priorities
+
+1. Fix and retest #59 P2 fixture.
+2. Fresh independent review of #57/#58, then deliberate stack integration
+   into #36 and all nine joint acceptance scenarios on one exact head.
+3. Canonical-based functional reconciliation of #15; retain all nftables
+   legacy restore, live identity revalidation and Extended+ journal findings.
+4. Continue #35 offline acceptance; VM-01…VM-08 not run without separate
+   disposable-VM approval.
+5. Complete AUD-06 OCI/Git/archive/APT resolver, all Compose variants,
+   installer gate and post-install provenance read-back.
+6. Fix Remnawave shared-token consumer validation/repeat setup safely.
+7. Continue Backup/Restore hardening; Restore Apply stays disabled.
+8. Review migration, WARP and Client Whitelist all-input unique branches.
+9. Keep GEOIP-01/02 marked complete; runtime activation remains off.
+
+No production VPS, live Panel, live systemd, live firewall, Docker deployment,
+Restore Apply or disposable-VM test was performed.
