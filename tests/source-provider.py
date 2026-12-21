@@ -1468,13 +1468,46 @@ with tempfile.TemporaryDirectory() as temp:
         )
         return backup
 
-    from contextlib import nullcontext
+    from contextlib import ExitStack, nullcontext
     old_promotion_lock_paths = auto._promotion_lock_paths
     old_resource_paths = auto._managed_resource_lock_paths
     old_ordered_lease = auto.ordered_lock_lease
     auto._promotion_lock_paths = lambda _index: (root / "old-lock", root / "new-lock")
     auto._managed_resource_lock_paths = lambda *_paths: ()
     auto.ordered_lock_lease = lambda _paths: nullcontext()
+
+    def legacy_recovery_verifiers():
+        """Keep this synthetic journal fixture focused on phase orchestration.
+
+        These hand-built schema-v5 journals intentionally predate the sealed
+        candidate-manifest fixture. The dedicated source-update-recovery-lock
+        subprocess suite exercises the real bundle, payload, baseline and
+        PRE_SYNC/POST_SYNC verifier paths.
+        """
+        stack = ExitStack()
+        stack.enter_context(
+            patch.object(auto, "_verify_panel_recovery_bundle", return_value={})
+        )
+        stack.enter_context(
+            patch.object(
+                auto,
+                "_verify_lifecycle_checkpoint_for_recovery_under_resource_locks",
+                return_value={
+                    "state_sha256": panel_binding["lifecycle_state_sha256"],
+                    "state_record_sha256": panel_binding["lifecycle_state_sha256"],
+                    "baseline_sha256": None,
+                    "checkpoint": "PRE_SYNC",
+                },
+            )
+        )
+        stack.enter_context(
+            patch.object(
+                auto,
+                "_verify_lifecycle_after_panel_sync_under_resource_locks",
+                return_value="UPDATED",
+            )
+        )
+        return stack
 
     try:
         # Process restart while locally committed but Panel sync is pending:
@@ -1490,7 +1523,7 @@ with tempfile.TemporaryDirectory() as temp:
             "delivery_fingerprint": panel_binding["delivery_fingerprint"],
             "lifecycle_state_sha256": panel_binding["lifecycle_state_sha256"],
         }
-        with patch.object(
+        with legacy_recovery_verifiers(), patch.object(
             auto,
             "synchronize_active_client_templates",
             return_value=success_sync,
@@ -1520,7 +1553,7 @@ with tempfile.TemporaryDirectory() as temp:
             "panel_changed": None,
             "error": "simulated lost HTTP response after remote commit",
         }
-        with patch.object(
+        with legacy_recovery_verifiers(), patch.object(
             auto,
             "synchronize_active_client_templates",
             return_value=uncertain_sync,
@@ -1538,7 +1571,7 @@ with tempfile.TemporaryDirectory() as temp:
 
         # A subsequent process restart retries only the same sealed artifact,
         # sidecar and Panel binding and can commit when the outcome is verified.
-        with patch.object(
+        with legacy_recovery_verifiers(), patch.object(
             auto,
             "synchronize_active_client_templates",
             return_value=success_sync,

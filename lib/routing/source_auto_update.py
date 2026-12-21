@@ -562,7 +562,7 @@ def _verify_source_candidate_panel_binding(candidate: Path, bundle: dict) -> Non
         )
 
 
-def _verify_lifecycle_binding_under_resource_locks(panel_binding: dict) -> None:
+def _verify_lifecycle_binding_under_resource_locks(panel_binding: dict) -> dict:
     from routing import client_whitelist_lifecycle
 
     state_path = Path(client_whitelist_lifecycle.DEFAULT_STATE_FILE)
@@ -571,13 +571,398 @@ def _verify_lifecycle_binding_under_resource_locks(panel_binding: dict) -> None:
         state_path,
         max_bytes=1024 * 1024,
     )
-    status = client_whitelist_lifecycle.status(state_path).get("status", "UNKNOWN")
+    state = client_whitelist_lifecycle._load_state(state_path)
+    status = state.get("status") if isinstance(state, dict) else "OFF"
     actual_sha = fingerprint.sha256 if fingerprint.state == "present" else None
     if (
         status != panel_binding.get("lifecycle_status")
         or actual_sha != panel_binding.get("lifecycle_state_sha256")
     ):
         raise UpdateError("Client Whitelist lifecycle state changed while source promotion was acquiring locks")
+    baseline_sha = (
+        _lifecycle_disable_baseline_sha256(state)
+        if status == "ACTIVE" and isinstance(state, dict)
+        else None
+    )
+    return {"state_sha256": actual_sha, "baseline_sha256": baseline_sha}
+
+
+
+def _lifecycle_disable_baseline_sha256(state: dict) -> str:
+    """Fingerprint only the first pre-Whitelist restore baseline, not mutable active fields."""
+    records = state.get("templates")
+    if not isinstance(records, list):
+        raise UpdateRecoveryRequired("Client Whitelist lifecycle has no valid template baseline")
+    immutable_records = []
+    for record in records:
+        if not isinstance(record, dict):
+            raise UpdateRecoveryRequired("Client Whitelist lifecycle template baseline is malformed")
+        keys = (
+            "format", "template_type", "name", "uuid", "field",
+            "original_payload", "original_sha256",
+        )
+        if any(key not in record for key in keys):
+            raise UpdateRecoveryRequired("Client Whitelist lifecycle template baseline is incomplete")
+        immutable_records.append({key: record[key] for key in keys})
+    baseline = {
+        "created_at": state.get("created_at"),
+        "baseline_sidecar": state.get("baseline_sidecar"),
+        "baseline_sidecar_existed": state.get("baseline_sidecar_existed"),
+        "templates": immutable_records,
+    }
+    return hashlib.sha256(_canonical_bundle_bytes(baseline)).hexdigest()
+
+
+
+def _verify_panel_recovery_bundle(backup: Path, index: dict, new_checkout: Path) -> dict:
+    """Revalidate the original sealed bundle before retrying an uncertain Panel operation.
+
+    The journal is not sufficient by itself: the backup manifest, provider snapshot,
+    all five active payloads, the candidate checkout and the original Panel plan must
+    still describe the exact promotion that reached LOCAL_COMMITTED_PANEL_PENDING.
+    Caller holds the updater admission lease and the ordered managed-resource lease.
+    """
+    if backup.is_symlink() or not backup.is_dir() or backup.parent != BACKUPS:
+        raise UpdateRecoveryRequired("Panel recovery backup directory is missing or unsafe")
+
+    manifest_path = backup / BUNDLE_MANIFEST_NAME
+    try:
+        manifest_fp, manifest_raw = observe_file(
+            "source-update-recovery-manifest",
+            manifest_path,
+            max_bytes=1024 * 1024,
+        )
+    except Exception as exc:
+        raise UpdateRecoveryRequired(f"cannot safely inspect sealed candidate manifest: {exc}") from exc
+    if manifest_fp.state != "present" or manifest_raw is None:
+        raise UpdateRecoveryRequired("Panel recovery has no original sealed candidate manifest")
+
+    try:
+        document = json.loads(manifest_raw.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise UpdateRecoveryRequired(f"original candidate manifest is invalid: {exc}") from exc
+
+    required_manifest_fields = {
+        "schema_version", "kind", "checked_at", "provider_id", "repository",
+        "ref", "commit", "files", "checkout_origin", "checkout_head",
+        "checkout_clean", "panel_binding", "bundle_sha256",
+    }
+    if (
+        not isinstance(document, dict)
+        or set(document) != required_manifest_fields
+        or document.get("schema_version") != 2
+        or document.get("kind") != "server-deployment-routing-source-update-candidate"
+        or not isinstance(document.get("checked_at"), str)
+        or not document["checked_at"]
+        or not isinstance(document.get("provider_id"), str)
+        or not isinstance(document.get("repository"), str)
+        or not isinstance(document.get("ref"), str)
+        or not isinstance(document.get("commit"), str)
+        or not re.fullmatch(r"[0-9a-f]{40}", document["commit"])
+        or document.get("checkout_clean") is not True
+        or document.get("checkout_origin") != document.get("repository")
+        or document.get("checkout_head") != document.get("commit")
+        or not isinstance(document.get("files"), dict)
+        or set(document["files"]) != set(BUNDLE_PAYLOAD_FILES)
+    ):
+        raise UpdateRecoveryRequired("original candidate manifest has an unsupported or incomplete schema")
+
+    for name in BUNDLE_PAYLOAD_FILES:
+        digest = document["files"].get(name)
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise UpdateRecoveryRequired(f"original candidate manifest has an invalid payload digest: {name}")
+
+    panel_binding = document.get("panel_binding")
+    if not isinstance(panel_binding, dict):
+        raise UpdateRecoveryRequired("original candidate Panel binding is missing or malformed")
+    journal_baseline = index.get("panel_lifecycle_baseline_sha256")
+    if panel_binding.get("lifecycle_status") == "ACTIVE":
+        if journal_baseline is not None and (
+            not isinstance(journal_baseline, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", journal_baseline)
+        ):
+            raise UpdateRecoveryRequired("promotion journal Client Whitelist baseline fingerprint is invalid")
+    elif journal_baseline is not None:
+        raise UpdateRecoveryRequired("OFF promotion journal contains an unexpected Client Whitelist baseline")
+    panel_fields = {
+        "schema_version", "lifecycle_status", "lifecycle_state_sha256",
+        "delivery_fingerprint", "plan_sha256", "formats",
+    }
+    if (
+        not isinstance(panel_binding, dict)
+        or set(panel_binding) != panel_fields
+        or panel_binding.get("schema_version") != 1
+        or panel_binding.get("lifecycle_status") not in {"OFF", "ACTIVE"}
+        or not isinstance(panel_binding.get("formats"), list)
+        or any(not isinstance(item, str) or not item for item in panel_binding["formats"])
+        or len(panel_binding["formats"]) != len(set(panel_binding["formats"]))
+    ):
+        raise UpdateRecoveryRequired("original candidate Panel binding has an invalid schema")
+    lifecycle_sha = panel_binding.get("lifecycle_state_sha256")
+    plan_sha = panel_binding.get("plan_sha256")
+    delivery = panel_binding.get("delivery_fingerprint")
+    if lifecycle_sha is not None and (
+        not isinstance(lifecycle_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", lifecycle_sha)
+    ):
+        raise UpdateRecoveryRequired("original candidate lifecycle fingerprint is invalid")
+    if panel_binding["lifecycle_status"] == "OFF":
+        if delivery is not None or plan_sha is not None or panel_binding["formats"]:
+            raise UpdateRecoveryRequired("OFF candidate Panel binding contains ACTIVE-only fields")
+    elif (
+        lifecycle_sha is None
+        or not isinstance(delivery, str)
+        or not delivery
+        or not isinstance(plan_sha, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", plan_sha)
+        or not panel_binding["formats"]
+    ):
+        raise UpdateRecoveryRequired("ACTIVE candidate Panel binding is incomplete")
+
+    payload = {key: value for key, value in document.items() if key != "bundle_sha256"}
+    actual_bundle_sha = hashlib.sha256(_canonical_bundle_bytes(payload)).hexdigest()
+    if (
+        document.get("bundle_sha256") != actual_bundle_sha
+        or index.get("candidate_bundle_sha256") != actual_bundle_sha
+    ):
+        raise UpdateRecoveryRequired("original candidate bundle SHA-256 does not match the promotion journal")
+
+    promoted = index.get("promoted_sha256")
+    if (
+        not isinstance(promoted, dict)
+        or set(promoted) != set(BUNDLE_PAYLOAD_FILES)
+        or promoted != document["files"]
+        or index.get("candidate_artifact_sha256") != document["files"]["client-whitelist.txt"]
+        or index.get("candidate_sidecar_sha256") != document["files"]["client-whitelist.txt.manifest.json"]
+        or index.get("panel_binding") != panel_binding
+    ):
+        raise UpdateRecoveryRequired("promotion journal payload or Panel binding differs from the original sealed bundle")
+
+    provider_snapshot = backup / "candidate-provider.yaml"
+    try:
+        provider_fp, provider_raw = observe_file(
+            "source-update-recovery-provider",
+            provider_snapshot,
+            max_bytes=1024 * 1024,
+        )
+    except Exception as exc:
+        raise UpdateRecoveryRequired(f"cannot safely inspect candidate provider snapshot: {exc}") from exc
+    if (
+        provider_fp.state != "present"
+        or provider_raw is None
+        or provider_fp.sha256 != document["files"]["provider.yaml"]
+    ):
+        raise UpdateRecoveryRequired("candidate provider snapshot does not match the original bundle seal")
+    try:
+        provider = validate_provider_document(yaml.safe_load(provider_raw.decode("utf-8")))
+    except Exception as exc:
+        raise UpdateRecoveryRequired(f"candidate provider snapshot is invalid: {exc}") from exc
+    if any(
+        provider[key] != document[manifest_key]
+        for key, manifest_key in (
+            ("provider_id", "provider_id"),
+            ("repository", "repository"),
+            ("ref", "ref"),
+            ("commit", "commit"),
+        )
+    ):
+        raise UpdateRecoveryRequired("candidate provider snapshot identity differs from the sealed manifest")
+
+    try:
+        expected_checkout = checkout_path(
+            document["provider_id"], document["commit"], state_dir=STATE
+        )
+        actual_checkout = Path(new_checkout).expanduser().absolute()
+        if (
+            actual_checkout != expected_checkout
+            or actual_checkout != Path(index.get("new_checkout", "")).expanduser().absolute()
+            or actual_checkout.is_symlink()
+            or not actual_checkout.is_dir()
+        ):
+            raise UpdateRecoveryRequired("candidate checkout path does not match the sealed provider identity")
+        origin = git(["remote", "get-url", "origin"], cwd=actual_checkout)
+        head = git(["rev-parse", "--verify", "HEAD"], cwd=actual_checkout)
+        status = git(["status", "--porcelain", "--untracked-files=all"], cwd=actual_checkout)
+    except UpdateRecoveryRequired:
+        raise
+    except Exception as exc:
+        raise UpdateRecoveryRequired(f"cannot verify sealed candidate checkout: {exc}") from exc
+    if (
+        origin != document["checkout_origin"]
+        or origin != document["repository"]
+        or head != document["checkout_head"]
+        or head != document["commit"]
+        or status
+    ):
+        raise UpdateRecoveryRequired("candidate checkout no longer matches the original clean pinned snapshot")
+
+    targets = _rollback_targets(include_ipv6=True)
+    if set(targets) != set(BUNDLE_PAYLOAD_FILES):
+        raise UpdateRecoveryRequired("managed source target map does not match the sealed bundle schema")
+    for name, target in targets.items():
+        try:
+            fingerprint, raw = observe_file(
+                "source-update-recovery-active." + name,
+                target,
+                max_bytes=BUNDLE_MAX_FILE_BYTES,
+            )
+        except Exception as exc:
+            raise UpdateRecoveryRequired(f"cannot safely inspect active promoted payload {name}: {exc}") from exc
+        if (
+            fingerprint.state != "present"
+            or raw is None
+            or fingerprint.sha256 != document["files"][name]
+            or fingerprint.sha256 != promoted[name]
+        ):
+            raise UpdateRecoveryRequired(
+                f"active promoted payload no longer matches the original sealed bundle: {name}"
+            )
+
+    return document
+
+
+
+def _verify_lifecycle_checkpoint_for_recovery_under_resource_locks(
+    panel_binding: dict,
+    index: dict,
+) -> dict:
+    """Classify the exact pre-sync or already-durable post-sync lifecycle checkpoint."""
+    from routing import client_whitelist_lifecycle
+
+    state_path = Path(client_whitelist_lifecycle.DEFAULT_STATE_FILE)
+    fingerprint, _raw = observe_file(
+        "source-update-lifecycle-state",
+        state_path,
+        max_bytes=1024 * 1024,
+    )
+    state = client_whitelist_lifecycle._load_state(state_path)
+    status = state.get("status") if isinstance(state, dict) else "OFF"
+    actual_sha = fingerprint.sha256 if fingerprint.state == "present" else None
+    original_status = panel_binding.get("lifecycle_status")
+    original_sha = panel_binding.get("lifecycle_state_sha256")
+    baseline_sha = (
+        _lifecycle_disable_baseline_sha256(state)
+        if status == "ACTIVE" and isinstance(state, dict)
+        else None
+    )
+    journal_baseline = index.get("panel_lifecycle_baseline_sha256")
+    has_journal_baseline = "panel_lifecycle_baseline_sha256" in index
+
+    if has_journal_baseline:
+        if original_status == "ACTIVE":
+            if (
+                not isinstance(journal_baseline, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", journal_baseline)
+            ):
+                raise UpdateRecoveryRequired("promotion journal has no valid immutable Client Whitelist disable baseline")
+        elif journal_baseline is not None:
+            raise UpdateRecoveryRequired("OFF promotion journal unexpectedly contains an ACTIVE disable baseline")
+
+    # Exact original bytes are always an acceptable precondition. This also
+    # retains compatibility with older schema-v5 journals that predate the
+    # separately recorded baseline fingerprint.
+    if status == original_status and actual_sha == original_sha:
+        if (
+            original_status == "ACTIVE"
+            and has_journal_baseline
+            and baseline_sha != journal_baseline
+        ):
+            raise UpdateRecoveryRequired("original Client Whitelist disable baseline differs from the promotion journal")
+        return {
+            "state_sha256": actual_sha,
+            "state_record_sha256": state.get("state_sha256") if isinstance(state, dict) else None,
+            "baseline_sha256": baseline_sha,
+            "checkpoint": "PRE_SYNC",
+        }
+
+    # enable_or_update() writes ACTIVE only after its Panel PATCH/read-back and
+    # sidecar verification complete. A crash may therefore leave a durable
+    # post-sync checkpoint while the promotion journal is still pending. Accept
+    # it only when the immutable pre-Whitelist restore baseline and every
+    # candidate-bound lifecycle field still match the sealed journal.
+    if (
+        original_status == "ACTIVE"
+        and status == "ACTIVE"
+        and isinstance(state, dict)
+        and isinstance(actual_sha, str)
+        and actual_sha
+        and has_journal_baseline
+        and baseline_sha == journal_baseline
+        and state.get("artifact_sha256") == index.get("candidate_artifact_sha256")
+        and state.get("delivery_fingerprint") == panel_binding.get("delivery_fingerprint")
+        and state.get("plan_sha256") == panel_binding.get("plan_sha256")
+        and state.get("formats") == panel_binding.get("formats")
+    ):
+        return {
+            "state_sha256": actual_sha,
+            "state_record_sha256": state.get("state_sha256"),
+            "baseline_sha256": baseline_sha,
+            "checkpoint": "POST_SYNC",
+        }
+
+    raise UpdateRecoveryRequired(
+        "Client Whitelist lifecycle is neither the original pre-sync checkpoint nor a verified post-sync checkpoint"
+    )
+
+
+
+def _verify_lifecycle_after_panel_sync_under_resource_locks(
+    panel_binding: dict,
+    before: dict,
+    index: dict,
+) -> str:
+    """Verify a completed lifecycle transition without demanding its old state SHA.
+
+    A successful enable_or_update deliberately writes a new lifecycle checkpoint.
+    The original candidate SHA is a precondition for entering the Panel call, not
+    the expected post-commit SHA. The immutable disable baseline must nevertheless
+    remain byte-for-byte equivalent at the semantic-field level.
+    """
+    from routing import client_whitelist_lifecycle
+
+    state_path = Path(client_whitelist_lifecycle.DEFAULT_STATE_FILE)
+    fingerprint, _raw = observe_file(
+        "source-update-lifecycle-state",
+        state_path,
+        max_bytes=1024 * 1024,
+    )
+    state = client_whitelist_lifecycle._load_state(state_path)
+    status = state.get("status") if isinstance(state, dict) else "OFF"
+    actual_sha = fingerprint.sha256 if fingerprint.state == "present" else None
+
+    if before.get("checkpoint") == "POST_SYNC":
+        if (
+            status != "ACTIVE"
+            or actual_sha != before.get("state_sha256")
+            or not isinstance(state, dict)
+            or state.get("artifact_sha256") != index.get("candidate_artifact_sha256")
+            or state.get("delivery_fingerprint") != panel_binding.get("delivery_fingerprint")
+            or state.get("plan_sha256") != panel_binding.get("plan_sha256")
+            or state.get("formats") != panel_binding.get("formats")
+            or _lifecycle_disable_baseline_sha256(state) != before.get("baseline_sha256")
+        ):
+            raise UpdateRecoveryRequired("verified post-sync Client Whitelist checkpoint changed before journal finalization")
+        return "UPDATED"
+
+    if panel_binding.get("lifecycle_status") == "OFF":
+        if status != "OFF" or actual_sha != before.get("state_sha256"):
+            raise UpdateRecoveryRequired("OFF Client Whitelist lifecycle changed during source recovery")
+        return "UNCHANGED"
+
+    if status == "ACTIVE" and actual_sha == before.get("state_sha256"):
+        return "UNCHANGED"
+    if status != "ACTIVE" or not isinstance(state, dict) or not actual_sha:
+        raise UpdateRecoveryRequired("Client Whitelist lifecycle is not verifiably ACTIVE after Panel synchronization")
+    if (
+        state.get("artifact_sha256") != index.get("candidate_artifact_sha256")
+        or state.get("delivery_fingerprint") != panel_binding.get("delivery_fingerprint")
+        or state.get("plan_sha256") != panel_binding.get("plan_sha256")
+        or state.get("formats") != panel_binding.get("formats")
+        or _lifecycle_disable_baseline_sha256(state) != before.get("baseline_sha256")
+    ):
+        raise UpdateRecoveryRequired(
+            "post-sync lifecycle does not match the sealed artifact/plan or changed the original disable baseline"
+        )
+    return "UPDATED"
 
 
 def _canonical_bundle_bytes(document: dict) -> bytes:
@@ -1050,7 +1435,7 @@ def _promote_under_resource_locks(
     )
     if hashlib.sha256(bundle_files["provider.yaml"]).hexdigest() != expected_candidate_provider_sha256:
         raise UpdateError("pending provider candidate changed while acquiring promotion locks")
-    _verify_lifecycle_binding_under_resource_locks(bundle["panel_binding"])
+    lifecycle_checkpoint = _verify_lifecycle_binding_under_resource_locks(bundle["panel_binding"])
 
     provider_file = candidate / "provider.yaml"
     checkout = candidate / "checkout"
@@ -1139,6 +1524,7 @@ def _promote_under_resource_locks(
         "candidate_artifact_sha256": bundle["files"]["client-whitelist.txt"],
         "candidate_sidecar_sha256": bundle["files"]["client-whitelist.txt.manifest.json"],
         "panel_binding": bundle["panel_binding"],
+        "panel_lifecycle_baseline_sha256": lifecycle_checkpoint["baseline_sha256"],
         "candidate_directory": str(candidate),
         "published_targets": [],
     }
@@ -1474,9 +1860,11 @@ def _mark_promotion_panel_result(result: dict, sync: dict) -> None:
 def recover_incomplete_promotions() -> dict:
     """Recover local crash journals and reconcile exact pending Panel generations.
 
-    The caller must hold the source updater state lock. This function takes
-    only the same globally ordered resource leases used by candidate apply and
-    source promotion.
+    The caller must hold the updater admission lease. Local recovery is performed
+    under the ordered resource lease. Panel lifecycle work is deliberately run
+    after releasing that lease because its action/lifecycle path acquires the same
+    resource locks itself. The lease is reacquired and the full sealed bundle is
+    revalidated before the journal may be marked COMMITTED.
     """
     if BACKUPS.is_symlink():
         raise UpdateRecoveryRequired("source-update backup directory must not be a symlink")
@@ -1503,9 +1891,12 @@ def recover_incomplete_promotions() -> dict:
         if phase in {"COMMITTED", "ROLLED_BACK"}:
             continue
         old_checkout, new_checkout = _promotion_lock_paths(index)
+
         with ordered_lock_lease(_managed_resource_lock_paths(old_checkout, new_checkout)):
             index = _read_promotion_index(backup)
             phase = index.get("phase")
+            if phase in {"COMMITTED", "ROLLED_BACK"}:
+                continue
             if phase in {"PREPARED", "APPLYING", "LOCAL_RECOVERY_REQUIRED"}:
                 try:
                     _restore_promotion_snapshot_under_locks(backup, index)
@@ -1528,15 +1919,157 @@ def recover_incomplete_promotions() -> dict:
             if phase not in {"LOCAL_COMMITTED_PANEL_PENDING", "PANEL_SYNC_FAILED", "PANEL_RECOVERY_REQUIRED"}:
                 raise UpdateRecoveryRequired(f"unsupported source-promotion journal phase {phase!r}: {backup}")
 
-            sync = synchronize_active_client_templates(
-                expected_artifact_sha256=index.get("candidate_artifact_sha256"),
-                expected_sidecar_sha256=index.get("candidate_sidecar_sha256"),
-                panel_binding=index.get("panel_binding"),
-            )
+            try:
+                _verify_panel_recovery_bundle(backup, index, new_checkout)
+                lifecycle_before = _verify_lifecycle_checkpoint_for_recovery_under_resource_locks(
+                    index["panel_binding"],
+                    index,
+                )
+                recovery_phase = phase
+                recovery_baseline_present = "panel_lifecycle_baseline_sha256" in index
+                recovery_baseline_sha256 = index.get("panel_lifecycle_baseline_sha256")
+            except Exception as exc:
+                try:
+                    _write_index_phase(
+                        backup,
+                        index,
+                        "PANEL_RECOVERY_REQUIRED",
+                        recovery_error=str(exc),
+                    )
+                except Exception:
+                    pass
+                raise UpdateRecoveryRequired(
+                    f"sealed source candidate failed recovery verification; Panel sync was not attempted; inspect {backup}"
+                ) from exc
+
+        # Do not hold the updater's full resource set here. The Client Whitelist
+        # action registry and lifecycle manager acquire overlapping locks as part
+        # of their own validated transaction; nesting those flocks deadlocks.
+        already_synced = lifecycle_before.get("checkpoint") == "POST_SYNC"
+        if already_synced:
+            # Read-only Panel verification is sufficient to finalize a durable
+            # ACTIVE checkpoint. Do not retry the mutating lifecycle transaction.
+            try:
+                from routing import client_whitelist_lifecycle
+
+                readback = client_whitelist_lifecycle.preview_disable()
+                if (
+                    readback.get("status") != "READY"
+                    or readback.get("state_sha256") != lifecycle_before.get("state_record_sha256")
+                ):
+                    raise UpdateRecoveryRequired(
+                        "post-sync ACTIVE checkpoint does not match the live Panel template read-back"
+                    )
+                sync = {
+                    "mode": "SYNCHRONIZED",
+                    "status": "ACTIVE",
+                    # This recovery invocation performs only a read-only Panel
+                    # verification; the prior mutation is evidenced by the
+                    # durable ACTIVE checkpoint and live template read-back.
+                    "panel_changed": False,
+                    "changed_templates": 0,
+                    "plan_sha256": index["panel_binding"].get("plan_sha256"),
+                    "delivery_fingerprint": index["panel_binding"].get("delivery_fingerprint"),
+                    # Preserve the original pre-sync binding in the journal result.
+                    "lifecycle_state_sha256": index["panel_binding"].get("lifecycle_state_sha256"),
+                    "reconciled_existing_checkpoint": True,
+                }
+            except Exception as exc:
+                sync = {
+                    "mode": "FAILED",
+                    "status": "UNKNOWN",
+                    "panel_changed": None,
+                    "error": str(exc),
+                    "reconciled_existing_checkpoint": True,
+                }
+        else:
+            try:
+                sync = synchronize_active_client_templates(
+                    expected_artifact_sha256=index.get("candidate_artifact_sha256"),
+                    expected_sidecar_sha256=index.get("candidate_sidecar_sha256"),
+                    panel_binding=index.get("panel_binding"),
+                )
+            except Exception as exc:
+                sync = {
+                    "mode": "FAILED",
+                    "status": "UNKNOWN",
+                    "panel_changed": None,
+                    "error": str(exc),
+                }
+
+        with ordered_lock_lease(_managed_resource_lock_paths(old_checkout, new_checkout)):
+            latest = _read_promotion_index(backup)
+            latest_baseline_present = "panel_lifecycle_baseline_sha256" in latest
+            if (
+                latest.get("phase") != recovery_phase
+                or latest.get("candidate_bundle_sha256") != index.get("candidate_bundle_sha256")
+                or latest.get("panel_binding") != index.get("panel_binding")
+                or latest_baseline_present != recovery_baseline_present
+                or (
+                    recovery_baseline_present
+                    and latest.get("panel_lifecycle_baseline_sha256") != recovery_baseline_sha256
+                )
+            ):
+                raise UpdateRecoveryRequired(
+                    f"source promotion journal changed while Panel synchronization was running; inspect {backup}"
+                )
+            try:
+                _verify_panel_recovery_bundle(backup, latest, new_checkout)
+                lifecycle_after = _verify_lifecycle_after_panel_sync_under_resource_locks(
+                    latest["panel_binding"],
+                    lifecycle_before,
+                    latest,
+                )
+            except Exception as exc:
+                try:
+                    _write_index_phase(
+                        backup,
+                        latest,
+                        "PANEL_RECOVERY_REQUIRED",
+                        recovery_error=str(exc),
+                    )
+                except Exception:
+                    pass
+                raise UpdateRecoveryRequired(
+                    f"source candidate or lifecycle changed during Panel synchronization; inspect {backup}"
+                ) from exc
+
             if sync.get("mode") in {"SYNCHRONIZED", "SKIPPED_INACTIVE"}:
+                panel_binding = latest.get("panel_binding", {})
+                if (
+                    (panel_binding.get("lifecycle_status") == "ACTIVE" and lifecycle_after != "UPDATED")
+                    or (panel_binding.get("lifecycle_status") == "OFF" and lifecycle_after != "UNCHANGED")
+                ):
+                    _write_index_phase(
+                        backup,
+                        latest,
+                        "PANEL_RECOVERY_REQUIRED",
+                        recovery_error="Panel reported success without the expected durable lifecycle checkpoint",
+                    )
+                    raise UpdateRecoveryRequired(
+                        f"Panel reported success without the expected durable lifecycle checkpoint; inspect {backup}"
+                    )
+                if (
+                    panel_binding.get("lifecycle_status") == "ACTIVE"
+                    and sync.get("mode") == "SYNCHRONIZED"
+                    and (
+                        sync.get("plan_sha256") != panel_binding.get("plan_sha256")
+                        or sync.get("delivery_fingerprint") != panel_binding.get("delivery_fingerprint")
+                        or sync.get("lifecycle_state_sha256") != panel_binding.get("lifecycle_state_sha256")
+                    )
+                ):
+                    _write_index_phase(
+                        backup,
+                        latest,
+                        "PANEL_RECOVERY_REQUIRED",
+                        recovery_error="Panel result does not match the original sealed plan binding",
+                    )
+                    raise UpdateRecoveryRequired(
+                        f"Panel result does not match the original sealed plan binding; inspect {backup}"
+                    )
                 _write_index_phase(
                     backup,
-                    index,
+                    latest,
                     "COMMITTED",
                     panel_result={
                         "mode": sync.get("mode"),
@@ -1545,6 +2078,7 @@ def recover_incomplete_promotions() -> dict:
                         "changed_templates": sync.get("changed_templates", 0),
                         "delivery_fingerprint": sync.get("delivery_fingerprint"),
                         "plan_sha256": sync.get("plan_sha256"),
+                        "reconciled_existing_checkpoint": sync.get("reconciled_existing_checkpoint") is True,
                     },
                 )
                 recovered.append({"backup": str(backup), "phase": "COMMITTED"})
@@ -1553,11 +2087,12 @@ def recover_incomplete_promotions() -> dict:
             known_failure = (
                 sync.get("status") == "ACTIVE"
                 and sync.get("panel_changed") is False
+                and lifecycle_after == "UNCHANGED"
             )
             next_phase = "PANEL_SYNC_FAILED" if known_failure else "PANEL_RECOVERY_REQUIRED"
             _write_index_phase(
                 backup,
-                index,
+                latest,
                 next_phase,
                 panel_error=str(sync.get("error") or sync.get("mode") or "Panel synchronization failed"),
             )
