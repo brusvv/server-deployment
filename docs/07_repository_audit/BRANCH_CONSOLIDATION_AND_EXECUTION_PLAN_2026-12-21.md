@@ -631,3 +631,152 @@ force-updating a ref or deleting commits.
   DISABLED / NOT ACCEPTED.
 
 CI_GREEN is not RUNTIME_ACCEPTED and neither is RELEASE_READY.
+
+---
+
+## Authoritative Agent 0 checkpoint — 2026-12-22
+
+This section supersedes all earlier branch counts, cleanup-candidate dispositions
+and PR head snapshots in this document.
+
+### Repository snapshot
+
+- Repository: `brusvv/server-deployment`.
+- Canonical Integration: `feature/mtproxyl-haproxy-nginx-inspector`.
+- Canonical HEAD: `48d59b01c1640e86852a7fdb495a927ea38b38b5`.
+- Remote branches: **15**.
+- Open PRs: **9** — #15, #35, #36, #38, #39, #56, #57, #58, #59.
+- Canonical Integration has not changed during this audit.
+
+### Branch cleanup completed and verified
+
+The following three refs have now been removed. Each individual GitHub
+Branches GET returned HTTP 404 after deletion:
+
+- `feature/mtproxyl-runtime-inspector`
+- `feature/sni-cutover-manager-design`
+- `integration/ownership-client-whitelist-reconciliation-2026-12-21`
+
+These were verified 0-ahead / 0-changed-file branches against canonical and had
+no active PR dependency. Their old PR history #16–#18 remains CLOSED (unmerged)
+as superseded. Do not recreate these refs.
+
+The current 15 remote branches are:
+
+1. `docs/post-branch-cleanup-checkpoint-2026-12-21` — PR #56 head.
+2. `feature/client-whitelist-all-input-plan` — 38 unique commits / 10 changed paths vs canonical.
+3. `feature/client-whitelist-transaction-lifecycle` — PR #36/#38 head.
+4. `feature/domain-route-inspector-mvp` — PR #15 base.
+5. `feature/installer-menu-routing-protection` — PR #15 head and PR #59 base.
+6. `feature/mtproxyl-haproxy-nginx-inspector` — canonical Integration.
+7. `feature/ownership-provenance-lifecycle` — PR #35 head.
+8. `feature/remnawave-user-migration` — 88 unique commits / 8 changed paths vs canonical.
+9. `fix/client-whitelist-managed-sidecar-binding-2026-12-21` — PR #57 head / PR #58 base.
+10. `fix/client-whitelist-recovery-lock-cas-2026-12-21` — PR #58 head.
+11. `fix/config-profile-inspector-nested-inbounds-2026-12-21` — PR #59 head.
+12. `fix/warp-local-panel-api` — 22 unique commits / 15 changed paths vs canonical.
+13. `integration/workstreams-candidate` — PR #38/#39 base.
+14. `integration/workstreams-candidate-wl-reconciled` — PR #39 head.
+15. `main`.
+
+### Exact current open PR topology
+
+| PR | Head SHA | Base | State / current disposition |
+|---|---|---|---|
+| #15 | `a8160a6cad32c0be38f8a25b2965937a29a8c05b` | `feature/domain-route-inspector-mvp` | OPEN / Draft / diverged; reconcile 53-file diff, do not merge wholesale |
+| #35 | `ebddce124cd4c9b087fa774b13ce299069e91086` | canonical, recorded old base SHA `f86896a…` | OPEN; mergeable=false; VM-01…VM-08 NOT RUN |
+| #36 | `2795c095ce6ae061c79ef18a08bfc7325957887a` | canonical, recorded old base SHA `f86896a…` | OPEN / Draft; primary WL feature workstream |
+| #38 | same head as #36 | `integration/workstreams-candidate` | OPEN / Draft / candidate tracker only; not an integration route |
+| #39 | `36274d560d04f95c98cd6dc6e85aff9207d6f21e` | `integration/workstreams-candidate` | OPEN / Draft / candidate-only; never merge wholesale |
+| #56 | `216e79b32abe83d7ec59e761b48621141321bb43` before this refresh | canonical | OPEN / Draft; docs-only consolidation checkpoint |
+| #57 | `4cc4081e2472b3c632f07a77be5e74a2334bef39` | #36 head | OPEN / Draft; managed-sidecar/provenance correction |
+| #58 | `11a9f90f309f01214a23a9317ae0f0665a71a6f7` | #57 head | OPEN / Draft; lock-safe, sealed-bundle and post-sync recovery |
+| #59 | `8069db29dc927d0d36fbe2c755460eac2464a1dc` | #15 head | OPEN / Draft; Config Profile nested-inbounds correction |
+
+#57, #58 and #59 passed their exact-head Push and Pull Request Fast/static
+plus Integration/filesystem workflows at the SHAs above. #56 also passed both
+workflows at its pre-refresh head; the new documentation commit created by
+this checkpoint requires its own CI result before this PR may be considered
+CI_GREEN.
+
+### Latest review findings
+
+**Client Whitelist #57/#58**
+- #57 separates the managed Sing-box sidecar path from the candidate
+  provenance manifest in both Response Rules and explicit all-five preview.
+  No inline review threads are currently returned for #57; this is not a
+  substitute for a fresh independent review.
+- #58 releases the ordered resource locks around the public Panel lifecycle
+  call, reacquires and validates the sealed bundle and lifecycle checkpoint,
+  and preserves fail-closed recovery.
+- A P2 review finding on #58 was fixed: after the unlocked window, compare
+  the exact original journal phase, bundle digest, Panel binding, and
+  presence/value of `panel_lifecycle_baseline_sha256`. Regression fixtures
+  mutate phase and baseline during the unlocked window. Its review thread is
+  RESOLVED. Panel and systemd remain fixtures only.
+- #57/#58 remain Draft and unmerged. Do not integrate the stack into #36
+  until both heads receive fresh review and the integration plan for this
+  stacked topology is explicit.
+
+**Config Profile #59**
+- The current exact HEAD passed CI, but an independent P2 review finding is
+  still open/outdated: the FakePanel fixture must retain the distinct
+  top-level `inbounds` metadata array in addition to raw
+  `config.inbounds`. Validate both independently; do not model them as
+  duplicates. Fix the fixture and add regression coverage, then rerun CI and
+  review. Keep #59 and its #15 base.
+
+**Routing Protection #15**
+- Original PR remains 285 ahead / 2460 behind with 53 changed files against
+  canonical. Blob comparison classified 15 new paths, 5 modified paths whose
+  base blob still matches canonical, and 33 shared modified paths that differ
+  from canonical. Reconcile by functional boundary and three-way review;
+  never merge or copy the 53-file patch wholesale.
+- Additional findings remain: legacy nftables disable backup must be
+  restorable; live table identity/content must be revalidated immediately
+  before delete; Extended+ journal must use descriptor-relative,
+  no-follow/fstat-validated storage; Config Profile response must preserve
+  the actual API contract. #59 addresses only the nested inbound contract,
+  not the other Guard/journal findings.
+
+### Next execution order
+
+1. **Finish #59 P2**: preserve both top-level and nested inbounds in the
+   fixture; exact-head Fast/static + Integration/filesystem and review.
+2. **Finish #57/#58 review and integrate the stack deliberately into #36**.
+   Then run all nine joint Ownership + Client Whitelist acceptance scenarios
+   on one exact reconciled HEAD. Only after that reconsider #38/#39 status.
+3. **Reconcile #15** into a new canonical-based feature branch by functional
+   slices: Config Profile inspector, Extended+ journal, nftables Guard
+   lifecycle/recovery, installer/menu integration. Resolve all review findings
+   before any merge.
+4. **Ownership #35**: finish offline runner/review. VM-01…VM-08 remain NOT RUN;
+   a disposable-VM run needs separate explicit authorization. Never use VPS.
+5. **AUD-06 P1**: complete real immutable OCI/Git/archive/APT resolution,
+   platform-specific lock bundles for every Compose variant, digest-bound
+   rendering and rollback, Telemt pinning, installer gate wiring and
+   post-install RepoDigest/package read-back.
+6. **Remnawave API P1**: revisit saved shared-token consumer assertions,
+   repeat setup and unattended prompt loop; fail closed without losing the
+   original diagnostic or silently provisioning a replacement token.
+7. **Backup/Restore AUD-03**: continue journal/CAS/staging work and
+   disposable-VM hard-reset planning. Restore Apply stays
+   `DISABLED / NOT ACCEPTED`.
+8. Review the unique changes in `feature/remnawave-user-migration`,
+   `fix/warp-local-panel-api` and `feature/client-whitelist-all-input-plan`
+   against current architecture. Keep them until explicit disposition.
+9. After PR merges/closures, perform another dependency-aware branch cleanup;
+   delete temporary stacked branches only after their downstream PRs no longer
+   reference them.
+
+### Completed versus still open
+- GEOIP-01 / GEOIP-02 descriptor-relative transaction migration is
+  COMPLETE and integrated. GeoIP remains a private cache backend with
+  `runtime_active=false`; do not re-enable or wire it into Xray/Panel here.
+- P0 uninstall bootstrap/path boundary source changes are integrated and
+  CI-green, not live uninstall acceptance.
+- AUD-06 remains OPEN/P1.
+- Client Whitelist joint acceptance remains BLOCKED / NOT RUN.
+- Ownership VM-01…VM-08 remain NOT RUN.
+- Restore Apply remains DISABLED / NOT ACCEPTED.
+- CI_GREEN is not RUNTIME_ACCEPTED and neither is RELEASE_READY.
