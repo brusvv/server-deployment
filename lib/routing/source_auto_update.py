@@ -1925,6 +1925,9 @@ def recover_incomplete_promotions() -> dict:
                     index["panel_binding"],
                     index,
                 )
+                recovery_phase = phase
+                recovery_baseline_present = "panel_lifecycle_baseline_sha256" in index
+                recovery_baseline_sha256 = index.get("panel_lifecycle_baseline_sha256")
             except Exception as exc:
                 try:
                     _write_index_phase(
@@ -1996,12 +1999,16 @@ def recover_incomplete_promotions() -> dict:
 
         with ordered_lock_lease(_managed_resource_lock_paths(old_checkout, new_checkout)):
             latest = _read_promotion_index(backup)
+            latest_baseline_present = "panel_lifecycle_baseline_sha256" in latest
             if (
-                latest.get("phase") not in {
-                    "LOCAL_COMMITTED_PANEL_PENDING", "PANEL_SYNC_FAILED", "PANEL_RECOVERY_REQUIRED"
-                }
+                latest.get("phase") != recovery_phase
                 or latest.get("candidate_bundle_sha256") != index.get("candidate_bundle_sha256")
                 or latest.get("panel_binding") != index.get("panel_binding")
+                or latest_baseline_present != recovery_baseline_present
+                or (
+                    recovery_baseline_present
+                    and latest.get("panel_lifecycle_baseline_sha256") != recovery_baseline_sha256
+                )
             ):
                 raise UpdateRecoveryRequired(
                     f"source promotion journal changed while Panel synchronization was running; inspect {backup}"
