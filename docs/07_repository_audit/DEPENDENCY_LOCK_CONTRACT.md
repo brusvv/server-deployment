@@ -167,3 +167,12 @@ Example invocation (run separately for every selected Compose file/profile combi
 Every rendered service must declare an image in exact repository@sha256:digest form, and that exact reference must occur in the lock's OCI entries. The gate independently reads the host distribution and release from /etc/os-release and maps the running machine architecture (x86_64 to amd64, aarch64 to arm64); that observed platform must exactly match the lock platform. It does not accept CLI overrides for the production host identity. Build contexts, mutable tags, unlisted digest references, duplicate JSON keys, missing image declarations and mismatched explicit service platforms are rejected. Additional locked OCI entries are allowed because one lock may cover multiple Compose variants.
 
 This gate is read-only: it does not resolve tags, rewrite Compose files, invoke Docker, pull images or start services. It is not yet wired into the installer and does not render digest-bound Compose files, resolve APT snapshots or Telemt artifacts, or verify installed container RepoDigest values. Existing mutable upstream Compose references intentionally fail until a separately reviewed resolver/renderer supplies digest references. AUD-06 remains OPEN/P1.
+
+
+## eGamesAPI and transitive Backup/Restore helper source pins
+
+The managed eGamesAPI installer uses verified commit `93e6631aae5f7bff28eadfc45faab43150cc22c6` and Git tree `1d489eea6bbcc9744896c0f40436302b7c829ab8`. The prefill patcher binds its post-install self-update, module and language URLs to that commit.
+
+That immutable eGamesAPI revision embeds a separate Backup/Restore launcher. The launcher now fetches `distillium/remnawave-backup-restore` at verified signed commit `68cb909eb74da1c98f0a74578ea48724441a58b2` (v4.5.2, tree `ffa1ce5b30276325c93686583c69c011f2a7ac8e`). After the verified download, the staged helper's single `SCRIPT_REPO_URL=.../main/backup-restore.sh` updater anchor is atomically rewritten to the same immutable commit before execution. The stage lives in a private mode-0700 temporary directory and is removed after the helper exits. A missing helper patcher or any anchor, metadata or read-back failure aborts before `bash` is invoked.
+
+This pins the helper code and its own self-update/translation base to an immutable commit. It does not claim that every external tool, package or image used by the helper has a complete independent dependency lock. Restore Apply remains disabled pending its separate transaction, rollback and disposable-VM acceptance gates. AUD-06 remains OPEN/P1.

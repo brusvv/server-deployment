@@ -8,11 +8,85 @@ from __future__ import annotations
 
 import os
 import pathlib
+import re
 import sys
 
 
 def _message(english: str, russian: str) -> str:
     return russian if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru") else english
+
+
+SOURCE_CONFIG_OLD = '''SOURCE_REPO="eGamesAPI/remnawave-reverse-proxy"
+SOURCE_BRANCH="main"
+SOURCE_BASE_URL="https://raw.githubusercontent.com/${SOURCE_REPO}/refs/heads/${SOURCE_BRANCH}"'''
+
+BACKUP_RESTORE_COMMIT = "68cb909eb74da1c98f0a74578ea48724441a58b2"
+BACKUP_RESTORE_OLD = '''run_backup_restore() {
+    local script_url="https://raw.githubusercontent.com/distillium/remnawave-backup-restore/main/backup-restore.sh"
+    local script_file="${HOME}/backup-restore.sh"
+
+    # The script runs as root: it goes ahead only when two independent
+    # sources served the same bytes (see download_script_verified).
+    if ! download_script_verified "$script_url" "$script_file" "/bin/bash"; then
+        rm -f "$script_file"
+        echo -e "${COLOR_RED}${LANG[BACKUP_SCRIPT_UNVERIFIED]}${COLOR_RESET}"
+        return 1
+    fi
+
+    chmod +x "$script_file"
+    bash "$script_file"
+}'''
+BACKUP_RESTORE_NEW = '''run_backup_restore() {
+    local script_url="https://raw.githubusercontent.com/distillium/remnawave-backup-restore/68cb909eb74da1c98f0a74578ea48724441a58b2/backup-restore.sh"
+    local work_dir script_file run_status=0
+
+    work_dir="$(mktemp -d "/tmp/server-deployment-backup-restore.XXXXXX")" || {
+        echo "Could not create a private backup/restore helper directory." >&2
+        return 1
+    }
+    if ! chmod 700 "$work_dir"; then
+        rm -rf -- "$work_dir"
+        return 1
+    fi
+    script_file="$work_dir/backup-restore.sh"
+
+    # Verify both independent downloads before editing or executing the helper.
+    if ! download_script_verified "$script_url" "$script_file" "/bin/bash"; then
+        rm -f "$script_file"
+        rm -rf -- "$work_dir"
+        echo -e "${COLOR_RED}${LANG[BACKUP_SCRIPT_UNVERIFIED]}${COLOR_RESET}"
+        return 1
+    fi
+
+    if [[ -z "${SERVER_DEPLOYMENT_BACKUP_HELPER_PIN:-}" || ! -s "$SERVER_DEPLOYMENT_BACKUP_HELPER_PIN" ]]; then
+        rm -f "$script_file"
+        rm -rf -- "$work_dir"
+        echo "Server Deployment backup/restore source pin helper is unavailable; refusing to run." >&2
+        return 1
+    fi
+    if ! python3 "$SERVER_DEPLOYMENT_BACKUP_HELPER_PIN" "$script_file"; then
+        rm -f "$script_file"
+        rm -rf -- "$work_dir"
+        echo "Could not pin backup/restore helper self-update URL; refusing to run." >&2
+        return 1
+    fi
+    if ! chmod +x "$script_file"; then
+        rm -rf -- "$work_dir"
+        return 1
+    fi
+
+    bash "$script_file" || run_status=$?
+    rm -rf -- "$work_dir"
+    return "$run_status"
+}'''
+
+
+def pinned_source_config(source_commit: str) -> str:
+    return (
+        'SOURCE_REPO="eGamesAPI/remnawave-reverse-proxy"\n'
+        f'SOURCE_BRANCH="{source_commit}"\n'
+        'SOURCE_BASE_URL="https://raw.githubusercontent.com/${SOURCE_REPO}/${SOURCE_BRANCH}"'
+    )
 
 
 LANGUAGE_OLD = '''load_language() {
@@ -193,11 +267,21 @@ def replace_once(path: pathlib.Path, old: str, new: str) -> None:
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
-        print(_message("Usage: egamesapi-prefill.py <pinned-eGamesAPI-checkout>", "Использование: egamesapi-prefill.py <закреплённый-каталог-eGamesAPI>"), file=sys.stderr)
+    if len(sys.argv) != 3:
+        print(_message(
+            "Usage: egamesapi-prefill.py <pinned-eGamesAPI-checkout> <40-character-pinned-source-commit>",
+            "Использование: egamesapi-prefill.py <закреплённый-каталог-eGamesAPI> <40-символьный-коммит-источника>",
+        ), file=sys.stderr)
         return 2
 
     root = pathlib.Path(sys.argv[1]).resolve()
+    source_commit = sys.argv[2]
+    if re.fullmatch(r"[0-9a-f]{40}", source_commit) is None:
+        print(_message(
+            "Refusing an invalid pinned eGamesAPI source commit; expected 40 lowercase hexadecimal characters.",
+            "Отказ: неверный закреплённый коммит eGamesAPI; требуется 40 строчных шестнадцатеричных символов.",
+        ), file=sys.stderr)
+        return 2
     installer = root / "install_remnawave.sh"
     if not installer.is_file() or not (root / "src").is_dir():
         print(_message("Invalid eGamesAPI checkout: installer or src directory missing", "Некорректный checkout eGamesAPI: отсутствует установщик или каталог src."), file=sys.stderr)
@@ -245,6 +329,8 @@ def main() -> int:
                 return 2
 
     try:
+        replace_once(installer, SOURCE_CONFIG_OLD, pinned_source_config(source_commit))
+        replace_once(installer, BACKUP_RESTORE_OLD, BACKUP_RESTORE_NEW)
         replace_once(installer, LANGUAGE_OLD, LANGUAGE_NEW)
         replace_once(installer, SET_LANGUAGE_SOURCE_OLD, SET_LANGUAGE_SOURCE_NEW)
         replace_once(installer, LOAD_MODULE_SOURCE_OLD, LOAD_MODULE_SOURCE_NEW)
@@ -259,7 +345,7 @@ def main() -> int:
         print(_message(f"Could not safely patch pinned eGamesAPI installer: {exc}", f"Не удалось безопасно изменить закреплённый установщик eGamesAPI: {exc}"), file=sys.stderr)
         return 1
 
-    print(_message("Applied pinned-source-only and verified eGamesAPI compatibility patches.", "Применены проверки закреплённого источника и совместимости eGamesAPI."))
+    print(_message("Applied immutable eGamesAPI source pin and verified compatibility patches.", "Закреплён commit источника eGamesAPI и применены проверки совместимости."))
     return 0
 
 

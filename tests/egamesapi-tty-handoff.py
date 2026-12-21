@@ -22,6 +22,7 @@ def prepare(tmp):
     (root / "modules").mkdir()
     (root / "bin").mkdir()
     shutil.copy(ROOT / "lib" / "egamesapi-prefill.py", root / "lib" / "egamesapi-prefill.py")
+    shutil.copy(ROOT / "lib" / "backup-restore-source-pin.py", root / "lib" / "backup-restore-source-pin.py")
     shutil.copy(ROOT / "lib" / "egamesapi-install-state.sh", root / "lib" / "egamesapi-install-state.sh")
     shutil.copy(ROOT / "lib" / "remnawave_api.py", root / "lib" / "remnawave_api.py")
     shutil.copy(ROOT / "lib" / "remnanode-secret.py", root / "lib" / "remnanode-secret.py")
@@ -69,6 +70,24 @@ case "$1" in
   cat > "$work/install_remnawave.sh" <<'INSTALLER'
 #!/bin/bash
 SCRIPT_VERSION="3.8.4"
+SOURCE_REPO="eGamesAPI/remnawave-reverse-proxy"
+SOURCE_BRANCH="main"
+SOURCE_BASE_URL="https://raw.githubusercontent.com/${SOURCE_REPO}/refs/heads/${SOURCE_BRANCH}"
+run_backup_restore() {
+    local script_url="https://raw.githubusercontent.com/distillium/remnawave-backup-restore/main/backup-restore.sh"
+    local script_file="${HOME}/backup-restore.sh"
+
+    # The script runs as root: it goes ahead only when two independent
+    # sources served the same bytes (see download_script_verified).
+    if ! download_script_verified "$script_url" "$script_file" "/bin/bash"; then
+        rm -f "$script_file"
+        echo -e "${COLOR_RED}${LANG[BACKUP_SCRIPT_UNVERIFIED]}${COLOR_RESET}"
+        return 1
+    fi
+
+    chmod +x "$script_file"
+    bash "$script_file"
+}
 load_language() {
     if [ -f "$LANG_FILE" ]; then
         local saved_lang=$(cat "$LANG_FILE")
