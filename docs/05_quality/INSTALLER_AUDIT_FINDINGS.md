@@ -430,3 +430,24 @@ Runtime and safety boundary:
 - No public listener `:443`, existing Remnawave Host or Config Profile, firewall/nftables rule, working subscription or client configuration was changed.
 - `XRAY_SEND_PROXY=0` remains required. Restore Apply remains DISABLED.
 - CI proves source/static/mock/filesystem regressions only, not production runtime correctness.
+
+## Follow-up — AUD-03 Backup journal staging-recovery hardening — 2026-12-21
+
+PR #32 exact-head CI evidence:
+- Push shell run `50705848894`: Fast/static PASS; Integration/filesystem PASS.
+- Pull-request shell run `50705853440`: Fast/static PASS; Integration/filesystem PASS.
+- Review threads: 0 unresolved.
+- PR #32 remains Draft and unmerged, based on `feature/mtproxyl-haproxy-nginx-inspector`.
+- PR #18 remains Draft and unmerged; its base remains `feature/sni-cutover-manager-design`, not the intended integration branch. Inspect that base diff before integration; no automatic base change was made.
+
+**AUD-03 disposition remains OPEN.** PR #32 adds source-level recovery hardening for the Backup operation journal: published staging artifacts are opened via a pinned directory/file descriptor with `O_NOFOLLOW|O_NONBLOCK`; the file must be regular, owned and have an expected link count; a post-publication two-link crash window is accepted only when staging and final archive are the same device/inode. SHA-256 is streamed in 1 MiB chunks with a 1 GiB cap and before/after `fstat` signature comparison. Staging is removed using directory-relative operations only after the open FD and named entry still match the recorded signature. Unsafe, oversized, symlink, FIFO or digest-mismatched staging remains untouched and the operation is recorded as `ambiguous`, not `verified`.
+
+Regression fixtures cover the legitimate hard-link publication crash, sparse oversized staging, symlink replacement with outside sentinel preservation, FIFO without blocking, digest mismatch, and Restore-vs-Backup operation ID separation. Exact-head push/PR CI passes above.
+
+**What this does not prove:** the archive remains a configured application/config-file backup. Docker volumes, database data, Let's Encrypt state, firewall and full VPS recovery are excluded. There is still no accepted end-to-end application restore or live Restore Apply. `Restore Apply` remains DISABLED.
+
+Safety/runtime boundary:
+- Restore Apply remains DISABLED; no destination restore, Panel mutation, VPS operation, VM acceptance, service restart or public listener change was performed.
+- No Docker volume/database restoration is implied by these archive/journal tests.
+- `XRAY_SEND_PROXY=0` remains required. Public `:443`, existing Remnawave Hosts/Profiles, firewall/nftables and client subscriptions remain unchanged.
+- CI proves source/static/mock/filesystem regressions only, not production runtime correctness.

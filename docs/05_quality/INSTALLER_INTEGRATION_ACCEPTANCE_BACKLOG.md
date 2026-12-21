@@ -868,7 +868,7 @@ This checkpoint supersedes earlier workstream HEAD and CI tables in this documen
 | Ownership lifecycle + VM Runner | #35 / d6aaa9e5a54b754d30d537cda5c9c8f33e966c98 | Push shell 50689324449 PASS; PR shell 50689329307 PASS; 11 review threads, 0 unresolved. | VM-01…VM-08 remain NOT_RUN. Runner pin: 4b8a33a2436a1d46d0f5b7beac7958ba3fa333c8 / tree 5f3f461eba96efd541d35b921a10354190103a12. Separate user authorization and verified disposable Ubuntu 24.04 VM are still required. |
 | Client Whitelist | #36 / 708154cdb12e7249480d4ebd2105948ea337dc65 | Push/PR shell 50687699586 / 50687704853 PASS; push/PR candidate tests 50687699572 / 50687704832 PASS; 0 unresolved threads. | Cross-workstream transaction/recovery acceptance with Ownership; no live Panel operation claimed. |
 | Ownership + Client Whitelist candidate | #39 / 36274d560d04f95c98cd6dc6e85aff9207d6f21e | Push/PR shell 50690462348 / 50690575293 PASS; push/PR candidate tests 50690462323 / 50690575315 PASS; 1 thread, 0 unresolved. | Remains an unmerged candidate on its separate candidate base; it does not replace the Integration branch. |
-| Backup / Restore | #32 / d93e8e2fae4c5bc8136ed8130afa7d5c8d19c4f0 | Push/PR shell 50688628578 / 50688632955 PASS; 0 unresolved threads. | Continue hostile-filesystem, transaction/recovery and rollback acceptance. Production Restore Apply remains hard-disabled and unexposed. |
+| Backup / Restore | #32 / `53749b42374185a8847cad980e64990322a20529` | Push shell 50705848894 PASS; PR shell 50705853440 PASS; 0 unresolved review threads. | Continue hostile-filesystem and application recovery acceptance. Restore Apply remains DISABLED; staging journal hardening does not prove DB/volume/full application recovery. |
 | Source Intelligence | #40 / 3189e9c725e639284c1a50fc22fb17868749ec40 | Push/PR Source Intelligence 50691242377 / 50691246323 PASS; push/PR shell 50691242383 / 50691246335 PASS; 0 review threads. | Isolated, offline, read-only quality layer only. No feed fetching, scheduling, persistence, policy activation, or Whitelist/Server Guard integration. |
 | Self-uninstall deletion boundary | #41 / 3b44648b8abfbe08d9ddc8d23308b4ca7f8c42cc | Push/PR shell 50691203886 / 50691207885 PASS; both Fast/static and Integration/filesystem; 0 review threads. | Source/test P0 boundary CI-validated. Destructive disposable-VM uninstall acceptance remains NOT_RUN. |
 
@@ -975,7 +975,6 @@ Still required before operational acceptance: disposable Ubuntu 24.04 VM, separa
 
 ## Current exact-head checkpoint — 2026-12-21 (AUD-18 adversarial re-entry coverage)
 
-## Current exact-head checkpoint — 2026-12-21 (AUD-18 adversarial re-entry coverage)
 
 | PR | Branch | Exact HEAD | Status |
 |---|---|---|---|
@@ -1018,3 +1017,36 @@ Runtime and safety boundary:
 - CI proves source/static/mock/filesystem regressions only, not production runtime correctness.
 
 Still required before operational acceptance: disposable Ubuntu 24.04 VM, separate before/after observations and rollback evidence; pinned eGamesAPI clean install plus interruption/resume matrix; effective Nginx include-context check; live Remnawave Panel API token and WARP profile tests; Node rollout/heartbeat and real client traffic; HAProxy config parse/reload/redirect lifecycle. VM-01…VM-08 have not been run.
+
+## Backup/Restore exact-head checkpoint — 2026-12-21 (PR #32)
+
+| PR | Branch | Exact HEAD | Status |
+|---|---|---|---|
+| #18 | `feature/mtproxyl-haproxy-nginx-inspector` | `ee6919763896118f28787085d7d29dc2ba4316ac` | OPEN / Draft / unmerged |
+| #35 | `feature/ownership-provenance-lifecycle` | `d6aaa9e5a54b754d30d537cda5c9c8f33e966c98` | OPEN / unmerged |
+| #36 | `feature/client-whitelist-transaction-lifecycle` | `708154cdb12e7249480d4ebd2105948ea337dc65` | OPEN / Draft / unmerged |
+| #39 | `integration/workstreams-candidate-wl-reconciled` | `36274d560d04f95c98cd6dc6e85aff9207d6f21e` | OPEN / Draft / unmerged |
+| #32 | `feature/backup-restore-transaction-lifecycle` | `53749b42374185a8847cad980e64990322a20529` | OPEN / Draft / unmerged |
+| #40 | `feature/source-intelligence-quality-layer` | `3189e9c725e639284c1a50fc22fb17868749ec40` | OPEN / Draft / unmerged |
+| #41 | `fix/p0-uninstall-state-path-boundary` | `3b44648b8abfbe08d9ddc8d23308b4ca7f8c42cc` | OPEN / Draft / unmerged |
+
+PR #32 exact-head CI evidence:
+- Push shell run `50705848894`: Fast/static PASS; Integration/filesystem PASS.
+- Pull-request shell run `50705853440`: Fast/static PASS; Integration/filesystem PASS.
+- Review threads: 0 unresolved.
+- PR #32 remains Draft and unmerged, based on `feature/mtproxyl-haproxy-nginx-inspector`.
+- PR #18 remains Draft and unmerged; its base remains `feature/sni-cutover-manager-design`, not the intended integration branch. Inspect that base diff before integration; no automatic base change was made.
+
+**AUD-03 disposition remains OPEN.** PR #32 adds source-level recovery hardening for the Backup operation journal: published staging artifacts are opened via a pinned directory/file descriptor with `O_NOFOLLOW|O_NONBLOCK`; the file must be regular, owned and have an expected link count; a post-publication two-link crash window is accepted only when staging and final archive are the same device/inode. SHA-256 is streamed in 1 MiB chunks with a 1 GiB cap and before/after `fstat` signature comparison. Staging is removed using directory-relative operations only after the open FD and named entry still match the recorded signature. Unsafe, oversized, symlink, FIFO or digest-mismatched staging remains untouched and the operation is recorded as `ambiguous`, not `verified`.
+
+Regression fixtures cover the legitimate hard-link publication crash, sparse oversized staging, symlink replacement with outside sentinel preservation, FIFO without blocking, digest mismatch, and Restore-vs-Backup operation ID separation. Exact-head push/PR CI passes above.
+
+**What this does not prove:** the archive remains a configured application/config-file backup. Docker volumes, database data, Let's Encrypt state, firewall and full VPS recovery are excluded. There is still no accepted end-to-end application restore or live Restore Apply. `Restore Apply` remains DISABLED.
+
+Safety/runtime boundary:
+- Restore Apply remains DISABLED; no destination restore, Panel mutation, VPS operation, VM acceptance, service restart or public listener change was performed.
+- No Docker volume/database restoration is implied by these archive/journal tests.
+- `XRAY_SEND_PROXY=0` remains required. Public `:443`, existing Remnawave Hosts/Profiles, firewall/nftables and client subscriptions remain unchanged.
+- CI proves source/static/mock/filesystem regressions only, not production runtime correctness.
+
+Still required: isolated disposable-VM restore matrix, interruption/restart/recovery evidence, explicit rollback acceptance, database and Docker-volume recovery design, certificate/firewall/application health proof. None of these operational tests has been run.

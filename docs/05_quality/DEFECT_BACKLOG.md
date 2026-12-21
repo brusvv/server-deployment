@@ -166,7 +166,7 @@ The following items remain open for implementation or acceptance; they are not c
 |---|---|---|---|
 | AUD-01 | P1 | Network adapter direct stage is a manual hand-off | SOURCE FIXED — reports NOT_CONFIGURED / exit 10; operator and runtime evidence pending |
 | AUD-02 | P1 | Default validation is diagnostic; explicit strict service acceptance is opt-in | SOURCE GATE IMPLEMENTED — stub regressions PASS; runtime acceptance pending |
-| AUD-03 | P1 | Backup is configuration/file-only; restore is not full application recovery | OPEN |
+| AUD-03 | P1 | Backup archive is configuration/file-only; not full VPS/application recovery | PR #32 source hardening PASS: descriptor-bound, bounded staging hash and hostile staging recovery regressions; full application/DB/volume restore remains OPEN |
 | AUD-04 | P2 | Cascade A is host preparation, not Entry Node deployment | DOCUMENTATION / SCOPE FOLLOW-UP |
 | AUD-05 | P2 | Optional HAProxy skip must remain distinct from PASS | OPEN |
 | AUD-06 | P1 | Dependency selection and reproducibility: Latest/Pinned/Custom | DESIGN RECORDED; IMPLEMENTATION OPEN |
@@ -267,7 +267,6 @@ Runtime and safety boundary:
 
 ## Current exact-head checkpoint — 2026-12-21 (AUD-18 adversarial re-entry coverage)
 
-## Current exact-head checkpoint — 2026-12-21 (AUD-18 adversarial re-entry coverage)
 
 | PR | Branch | Exact HEAD | Status |
 |---|---|---|---|
@@ -275,7 +274,7 @@ Runtime and safety boundary:
 | #35 | `feature/ownership-provenance-lifecycle` | `d6aaa9e5a54b754d30d537cda5c9c8f33e966c98` | OPEN / unmerged |
 | #36 | `feature/client-whitelist-transaction-lifecycle` | `708154cdb12e7249480d4ebd2105948ea337dc65` | OPEN / Draft / unmerged |
 | #39 | `integration/workstreams-candidate-wl-reconciled` | `36274d560d04f95c98cd6dc6e85aff9207d6f21e` | OPEN / Draft / unmerged |
-| #32 | `feature/backup-restore-transaction-lifecycle` | `d93e8e2fae4c5bc8136ed8130afa7d5c8d19c4f0` | OPEN / Draft / unmerged |
+| #32 | `feature/backup-restore-transaction-lifecycle` | `53749b42374185a8847cad980e64990322a20529` | OPEN / Draft / unmerged; push/PR Fast/static and Integration/filesystem PASS; 0 unresolved threads; Restore Apply DISABLED |
 | #40 | `feature/source-intelligence-quality-layer` | `3189e9c725e639284c1a50fc22fb17868749ec40` | OPEN / Draft / unmerged |
 | #41 | `fix/p0-uninstall-state-path-boundary` | `3b44648b8abfbe08d9ddc8d23308b4ca7f8c42cc` | OPEN / Draft / unmerged |
 
@@ -307,4 +306,35 @@ Runtime and safety boundary:
 - Ownership VM-01…VM-08 have NOT been run. No disposable VM acceptance, VPS operation, maintenance-window action, live Remnawave Panel mutation, eGamesAPI install/reinstall, Nginx/HAProxy reload or production uninstall was performed.
 - No public listener `:443`, existing Remnawave Host or Config Profile, firewall/nftables rule, working subscription or client configuration was changed.
 - `XRAY_SEND_PROXY=0` remains required. Restore Apply remains DISABLED.
+- CI proves source/static/mock/filesystem regressions only, not production runtime correctness.
+
+## Backup/Restore checkpoint — 2026-12-21 (PR #32 exact head)
+
+| PR | Branch | Exact HEAD | Status |
+|---|---|---|---|
+| #18 | `feature/mtproxyl-haproxy-nginx-inspector` | `ee6919763896118f28787085d7d29dc2ba4316ac` | OPEN / Draft / unmerged |
+| #35 | `feature/ownership-provenance-lifecycle` | `d6aaa9e5a54b754d30d537cda5c9c8f33e966c98` | OPEN / unmerged |
+| #36 | `feature/client-whitelist-transaction-lifecycle` | `708154cdb12e7249480d4ebd2105948ea337dc65` | OPEN / Draft / unmerged |
+| #39 | `integration/workstreams-candidate-wl-reconciled` | `36274d560d04f95c98cd6dc6e85aff9207d6f21e` | OPEN / Draft / unmerged |
+| #32 | `feature/backup-restore-transaction-lifecycle` | `53749b42374185a8847cad980e64990322a20529` | OPEN / Draft / unmerged |
+| #40 | `feature/source-intelligence-quality-layer` | `3189e9c725e639284c1a50fc22fb17868749ec40` | OPEN / Draft / unmerged |
+| #41 | `fix/p0-uninstall-state-path-boundary` | `3b44648b8abfbe08d9ddc8d23308b4ca7f8c42cc` | OPEN / Draft / unmerged |
+
+PR #32 exact-head CI evidence:
+- Push shell run `50705848894`: Fast/static PASS; Integration/filesystem PASS.
+- Pull-request shell run `50705853440`: Fast/static PASS; Integration/filesystem PASS.
+- Review threads: 0 unresolved.
+- PR #32 remains Draft and unmerged, based on `feature/mtproxyl-haproxy-nginx-inspector`.
+- PR #18 remains Draft and unmerged; its base remains `feature/sni-cutover-manager-design`, not the intended integration branch. Inspect that base diff before integration; no automatic base change was made.
+
+**AUD-03 disposition remains OPEN.** PR #32 adds source-level recovery hardening for the Backup operation journal: published staging artifacts are opened via a pinned directory/file descriptor with `O_NOFOLLOW|O_NONBLOCK`; the file must be regular, owned and have an expected link count; a post-publication two-link crash window is accepted only when staging and final archive are the same device/inode. SHA-256 is streamed in 1 MiB chunks with a 1 GiB cap and before/after `fstat` signature comparison. Staging is removed using directory-relative operations only after the open FD and named entry still match the recorded signature. Unsafe, oversized, symlink, FIFO or digest-mismatched staging remains untouched and the operation is recorded as `ambiguous`, not `verified`.
+
+Regression fixtures cover the legitimate hard-link publication crash, sparse oversized staging, symlink replacement with outside sentinel preservation, FIFO without blocking, digest mismatch, and Restore-vs-Backup operation ID separation. Exact-head push/PR CI passes above.
+
+**What this does not prove:** the archive remains a configured application/config-file backup. Docker volumes, database data, Let's Encrypt state, firewall and full VPS recovery are excluded. There is still no accepted end-to-end application restore or live Restore Apply. `Restore Apply` remains DISABLED.
+
+Safety/runtime boundary:
+- Restore Apply remains DISABLED; no destination restore, Panel mutation, VPS operation, VM acceptance, service restart or public listener change was performed.
+- No Docker volume/database restoration is implied by these archive/journal tests.
+- `XRAY_SEND_PROXY=0` remains required. Public `:443`, existing Remnawave Hosts/Profiles, firewall/nftables and client subscriptions remain unchanged.
 - CI proves source/static/mock/filesystem regressions only, not production runtime correctness.
