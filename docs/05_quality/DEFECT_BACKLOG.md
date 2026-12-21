@@ -169,7 +169,7 @@ The following items remain open for implementation or acceptance; they are not c
 | AUD-03 | P1 | Backup archive is configuration/file-only; not full VPS/application recovery | PR #32 source hardening PASS: descriptor-bound, bounded staging hash and hostile staging recovery regressions; full application/DB/volume restore remains OPEN |
 | AUD-04 | P2 | Cascade A is host preparation, not Entry Node deployment | DOCUMENTATION / SCOPE FOLLOW-UP |
 | AUD-05 | P2 | Optional HAProxy skip must remain distinct from PASS | OPEN |
-| AUD-06 | P1 | Dependency selection and reproducibility: Latest/Pinned/Custom | AUDIT MESSAGE CORRECTED; durable image/package lock, resolver and install manifest still OPEN |
+| AUD-06 | P1 | Dependency selection and reproducibility: Latest/Pinned/Custom | LOCK SCHEMA + READ-ONLY VALIDATOR IMPLEMENTED; resolver, lock producer, installer binding and durable install manifest still OPEN |
 | AUD-07 | P2 | Review archive validation/extraction race assumptions; not a confirmed vulnerability | REVIEW REQUIRED |
 | AUD-08 | P2 | HAProxy parser supports a constrained config structure | OPEN |
 | AUD-09 | P2 | MTProxyL installer is operator-supplied hand-off | OPEN |
@@ -433,3 +433,9 @@ Git ancestry confirms the feature stack is linear and up to date at each depende
 ### Runtime and safety boundary
 
 Ownership VM-01…VM-08 have NOT been run. No VPS operation, maintenance-window change, live Panel mutation, HAProxy/Nginx reload, production uninstall, firewall/nftables change, subscription/client-config change, or Restore Apply was performed. Public listener :443, existing Remnawave Hosts and Config Profiles remain untouched. XRAY_SEND_PROXY=0 remains required. CI is source/static/mock/filesystem evidence only, not production runtime proof.
+
+## AUD-06 follow-up — dependency lock contract
+
+A common immutable dependency-lock schema and read-only validator are now added in \`config/dependency-lock.schema.json\` and \`lib/dependency_lock.py\`. The contract covers OCI images, Git sources, release archives and APT packages/snapshots; every entry records a Latest/Pinned/Custom selection and a resolved immutable digest, commit/tree or snapshot/index hash. Local adversarial tests cover mutable references, malformed hashes, duplicate JSON keys/IDs, ordering, untrusted URLs, path traversal, symlinks, FIFOs and oversized lock files.
+
+This is a contract/validator milestone, not an end-to-end dependency resolver. No live lock was fabricated because no verified image digests, APT snapshot/index hashes or Telemt artifact digests were collected. Remnawave Compose digest resolution/rewrite, eGamesAPI bundled-source completeness, Telemt immutable artifact pinning, APT snapshot binding, atomic lock production and post-install read-back remain OPEN. AUD-06 remains P1.

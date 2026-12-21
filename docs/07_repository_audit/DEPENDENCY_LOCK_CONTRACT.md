@@ -1,0 +1,71 @@
+# Dependency lock contract (AUD-06)
+
+## Status
+
+**Contract and read-only validator implemented; end-to-end dependency resolution and installer integration remain OPEN/PENDING.**
+
+This contract defines one immutable, platform-scoped lock format for the dependency types currently used by Server Deployment:
+
+- OCI container images;
+- Git sources;
+- release archives;
+- APT packages and repository snapshots.
+
+It deliberately does not contain fabricated hashes or a checked-in "example lock" that could be mistaken for real deployment evidence. No lock for a live host has been generated.
+
+## Selection policy
+
+Every dependency records one of three operator-facing selection policies:
+
+| Policy | Meaning | Required resolved evidence |
+|---|---|---|
+| \`latest\` | Follow the selected stable channel (or component channel such as major version 3) | Resolve that channel to an exact version and immutable digest/commit/snapshot |
+| \`pinned\` | Install the exact requested version | Requested value must equal the resolved version |
+| \`custom\` | Use an operator-supplied reference/source | Preserve the requested value and bind it to an immutable digest/commit/snapshot |
+
+**Latest is a selection policy, not a mutable install reference.** The lock must never record an OCI image as \`repository:latest\` or \`repository:3\`; its install reference is always \`repository@sha256:...\`. A Git source is bound to commit and tree IDs. An archive is bound to its source commit and SHA-256. An APT package is bound to its exact version, architecture, repository snapshot ID and signed-index content hash.
+
+## Files and API
+
+- \`config/dependency-lock.schema.json\` — JSON Schema 2020-12 shape.
+- \`lib/dependency_lock.py\` — strict standard-library validator, safe bounded file reader and canonical JSON hash.
+- \`tests/dependency-lock.py\` — local adversarial contract tests.
+- \`python3 lib/dependency_lock.py <lock.json>\` — validate and print entry count.
+- \`python3 lib/dependency_lock.py <lock.json> --sha256\` — print SHA-256 of canonical JSON bytes.
+
+The Python validator adds cross-field checks that are not expressible in JSON Schema alone: dependency IDs must be unique and sorted; pinned requests must match resolved versions; OCI references must equal the recorded repository plus digest; and mutable tags cannot appear in the resolved reference. It rejects duplicate JSON keys, unknown fields, invalid digests, credential-bearing/non-HTTPS source URLs, non-regular files, final-component symlinks, FIFOs and files larger than 1 MiB.
+
+The validator is read-only. It does not call Docker, Git, APT, registries, GitHub, or the network. The schema is a contract for future resolver/producer stages, not proof that those stages exist.
+
+## Current source inventory and remaining gaps
+
+### Remnawave / eGamesAPI
+
+The in-repository eGamesAPI hand-off is pinned to version \`3.8.4\` and commit \`93e6631aae5f7bff28eadfc45faab43150cc22c6\`. That is useful source provenance, but not a full dependency lock.
+
+The pinned upstream installer still declares \`SOURCE_BRANCH=main\` for fallback module/language retrieval. The local checkout includes bundled \`src/\`, but the current hand-off does not prove that every requested module is present before execution. A future pre-install gate must enumerate all required inputs from the pinned commit and fail closed instead of silently consuming mutable \`main\`.
+
+The generated Compose references include mutable image tags (currently reported by the pinned installer as \`remnawave/backend:3\`, \`remnawave/subscription-page:latest\` and \`remnawave/node:latest\`). The hand-off reports observed image IDs/RepoDigests for audit, but does not yet resolve every Compose image to a digest and write a pre-install lock.
+
+APT uses moving repositories and unversioned package requests. The Docker install fallback can use live distro repositories or the external \`get.docker.com\` script. Those inputs need an explicit repository/snapshot and package-version policy.
+
+### MTProxyL / Telemt
+
+MTProxyL release discovery already resolves a stable release tag to an immutable commit and archive SHA-256, then verifies the downloaded archive before extraction. That can populate a \`release-archive\` entry.
+
+The nested Telemt \`binengine_latest_version\` path has a latest-tag resolver, but it does not yet produce the same lock entry with an immutable source commit and verified binary/archive digest. It must not be described as fully pinned.
+
+### Required integration sequence
+
+1. **Resolve** every dependency under the selected Latest/Pinned/Custom policy, without mutating the host.
+2. **Verify** OCI tag-to-digest, Git tag-to-commit/tree, release asset-to-SHA-256 and APT package-to-snapshot/index hash.
+3. **Write** the immutable lock atomically before installation.
+4. **Install** only from lock references. For Compose, rewrite or render every image as \`repository@sha256:...\` before \`docker compose pull/up\`; reject unlisted images.
+5. **Verify after install** that every running container image ID resolves to the locked RepoDigest and every installed package/source matches the lock.
+6. **Retain** the lock with install provenance and backups; a later upgrade creates a new lock and an explicit diff.
+
+Until the resolver, pre-install gate, atomic writer, Compose digest binding, APT snapshot policy and post-install read-back exist, AUD-06 remains OPEN. This implementation only establishes the schema and rejects malformed/non-immutable locks.
+
+## Safety boundary
+
+No Compose file, Docker image, APT source, installed package, service or running container was changed. The new validator is read-only and has no network or install operation.

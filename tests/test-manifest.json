@@ -495,6 +495,18 @@
       "notes": "Checks Backspace editing after an invalid character and accepts Y/N physical keys under both English and Russian keyboard layouts."
     },
     {
+      "id": "dependency-lock-contract",
+      "path": "tests/dependency-lock.py",
+      "area": "dependencies",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Validates Latest/Pinned/Custom lock entries for OCI images, Git sources, release archives and APT snapshots; adversarially rejects mutable tags, unverified digests, duplicate keys/IDs, path traversal, symlinks, FIFOs and oversized files. It is read-only and does not resolve or install dependencies."
+    },
+    {
       "id": "egamesapi-prefill",
       "path": "tests/egamesapi-prefill.py",
       "area": "egamesapi",
@@ -1178,6 +1190,13 @@
       "priority": "P1",
       "evidence_level": "local_fixture_and_fault_injection",
       "description": "Mocked nft table/file transaction, validation, backup, read-back and rollback; live nft -c / nft -f acceptance on target distro, persistence after reboot and real routed/local packet tests remain required."
+    },
+    {
+      "id": "acceptance-dependency-lock-preinstall",
+      "area": "dependencies",
+      "priority": "P1",
+      "evidence_level": "disposable_vm",
+      "description": "Resolve Latest/Pinned/Custom before mutation, verify immutable OCI/Git/archive/APT inputs, install from the lock, and read back installed image/package provenance."
     }
   ]
 }

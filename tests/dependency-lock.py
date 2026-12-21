@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""Adversarial local-fixture tests for the dependency lock contract."""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+
+from dependency_lock import (  # noqa: E402
+    MAX_LOCK_BYTES,
+    DependencyLockError,
+    canonical_bytes,
+    load_lock_file,
+    validate_lock,
+)
+
+
+def valid_lock() -> dict:
+    image_digest = "sha256:" + "1" * 64
+    package_digest = "sha256:" + "2" * 64
+    archive_digest = "sha256:" + "3" * 64
+    return {
+        "schema_version": 1,
+        "manifest_type": "server-deployment-dependency-lock",
+        "created_at": "2026-12-21T02:00:00Z",
+        "platform": {
+            "distribution": "ubuntu",
+            "release": "24.04",
+            "architecture": "amd64",
+        },
+        "dependencies": [
+            {
+                "id": "egamesapi/remnawave-reverse-proxy",
+                "kind": "git-source",
+                "selection": {"policy": "pinned", "requested": "3.8.4"},
+                "resolved": {
+                    "repository": "https://github.com/eGamesAPI/remnawave-reverse-proxy.git",
+                    "version": "3.8.4",
+                    "commit": "a" * 40,
+                    "tree": "b" * 40,
+                },
+            },
+            {
+                "id": "mtproxyl/archive",
+                "kind": "release-archive",
+                "selection": {"policy": "custom", "requested": "operator-reviewed-1.8.24"},
+                "resolved": {
+                    "repository": "https://github.com/Liafanx/MTProxyL",
+                    "version": "1.8.24",
+                    "tag": "v1.8.24",
+                    "asset": "mtproxyl-1.8.24.tar.gz",
+                    "source_commit": "c" * 40,
+                    "sha256": archive_digest,
+                },
+            },
+            {
+                "id": "remnawave/backend",
+                "kind": "oci-image",
+                "selection": {"policy": "latest", "requested": "3"},
+                "resolved": {
+                    "repository": "docker.io/remnawave/backend",
+                    "version": "3.8.4",
+                    "digest": image_digest,
+                    "reference": f"docker.io/remnawave/backend@{image_digest}",
+                },
+            },
+            {
+                "id": "ubuntu/docker.io",
+                "kind": "apt-package",
+                "selection": {"policy": "pinned", "requested": "5:28.0.4-0ubuntu1"},
+                "resolved": {
+                    "name": "docker.io",
+                    "version": "5:28.0.4-0ubuntu1",
+                    "architecture": "amd64",
+                    "repository": "https://snapshot.ubuntu.com/ubuntu/20261221T000000Z/",
+                    "snapshot_id": "20261221T000000Z",
+                    "index_sha256": package_digest,
+                },
+            },
+        ],
+    }
+
+
+class DependencyLockContractTests(unittest.TestCase):
+    def test_accepts_all_dependency_kinds_and_all_selection_policies(self) -> None:
+        document = valid_lock()
+        self.assertIs(validate_lock(document), document)
+        self.assertEqual(len(document["dependencies"]), 4)
+
+    def test_latest_must_still_resolve_to_an_immutable_oci_digest(self) -> None:
+        document = valid_lock()
+        image = document["dependencies"][2]
+        image["resolved"]["reference"] = "docker.io/remnawave/backend:latest"
+        with self.assertRaisesRegex(DependencyLockError, "repository@digest"):
+            validate_lock(document)
+
+    def test_oci_reference_must_match_the_recorded_digest(self) -> None:
+        document = valid_lock()
+        document["dependencies"][2]["resolved"]["reference"] = (
+            "docker.io/remnawave/backend@sha256:" + "4" * 64
+        )
+        with self.assertRaisesRegex(DependencyLockError, "must be repository@digest"):
+            validate_lock(document)
+
+    def test_oci_repository_cannot_hide_a_mutable_tag(self) -> None:
+        document = valid_lock()
+        document["dependencies"][2]["resolved"]["repository"] = "docker.io/remnawave/backend:3"
+        with self.assertRaisesRegex(DependencyLockError, "repository without a tag"):
+            validate_lock(document)
+
+    def test_pinned_policy_must_match_resolved_version(self) -> None:
+        document = valid_lock()
+        document["dependencies"][3]["selection"]["requested"] = "latest"
+        with self.assertRaisesRegex(DependencyLockError, "pinned selection"):
+            validate_lock(document)
+
+    def test_digest_formats_are_strict(self) -> None:
+        for value in ("", "sha256:" + "A" * 64, "sha1:" + "1" * 40, "sha256:" + "1" * 63):
+            with self.subTest(value=value):
+                document = valid_lock()
+                document["dependencies"][2]["resolved"]["digest"] = value
+                document["dependencies"][2]["resolved"]["reference"] = (
+                    "docker.io/remnawave/backend@" + value
+                )
+                with self.assertRaises(DependencyLockError):
+                    validate_lock(document)
+
+    def test_git_source_requires_commit_and_tree(self) -> None:
+        document = valid_lock()
+        document["dependencies"][0]["resolved"]["commit"] = "main"
+        with self.assertRaisesRegex(DependencyLockError, "Git object id"):
+            validate_lock(document)
+
+    def test_repository_urls_reject_credentials_and_non_https(self) -> None:
+        for url in (
+            "http://github.com/example/project.git",
+            "https://user:password@github.com/example/project.git",
+        ):
+            with self.subTest(url=url):
+                document = valid_lock()
+                document["dependencies"][0]["resolved"]["repository"] = url
+                with self.assertRaises(DependencyLockError):
+                    validate_lock(document)
+
+    def test_archive_asset_cannot_traverse_directories(self) -> None:
+        document = valid_lock()
+        document["dependencies"][1]["resolved"]["asset"] = "../payload.tar.gz"
+        with self.assertRaisesRegex(DependencyLockError, "safe filename"):
+            validate_lock(document)
+
+    def test_apt_entry_requires_repository_snapshot_and_index_digest(self) -> None:
+        document = valid_lock()
+        del document["dependencies"][3]["resolved"]["index_sha256"]
+        with self.assertRaisesRegex(DependencyLockError, "missing keys"):
+            validate_lock(document)
+
+    def test_duplicate_dependency_ids_are_rejected(self) -> None:
+        document = valid_lock()
+        document["dependencies"][1]["id"] = document["dependencies"][0]["id"]
+        with self.assertRaisesRegex(DependencyLockError, "duplicate dependency id"):
+            validate_lock(document)
+
+    def test_dependency_order_is_deterministic(self) -> None:
+        document = valid_lock()
+        document["dependencies"].reverse()
+        with self.assertRaisesRegex(DependencyLockError, "sorted by id"):
+            validate_lock(document)
+
+    def test_unknown_fields_fail_closed(self) -> None:
+        document = valid_lock()
+        document["dependencies"][2]["resolved"]["mutable_tag"] = "latest"
+        with self.assertRaisesRegex(DependencyLockError, "unsupported keys"):
+            validate_lock(document)
+
+    def test_duplicate_json_keys_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = pathlib.Path(temp) / "duplicate.json"
+            path.write_text('{"schema_version":1,"schema_version":1}', encoding="utf-8")
+            with self.assertRaisesRegex(DependencyLockError, "duplicate JSON object key"):
+                load_lock_file(path)
+
+    def test_canonical_bytes_are_stable(self) -> None:
+        document = valid_lock()
+        first = canonical_bytes(document)
+        second = canonical_bytes(copy.deepcopy(document))
+        self.assertEqual(first, second)
+        self.assertNotIn(b": ", first)
+        self.assertNotIn(b", ", first)
+
+    def test_symlink_input_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            target = pathlib.Path(temp) / "target.json"
+            link = pathlib.Path(temp) / "link.json"
+            target.write_text(json.dumps(valid_lock()), encoding="utf-8")
+            link.symlink_to(target)
+            with self.assertRaises(DependencyLockError):
+                load_lock_file(link)
+
+    def test_fifo_input_is_rejected_without_blocking(self) -> None:
+        if not hasattr(os, "mkfifo"):
+            self.skipTest("FIFO is not supported on this platform")
+        with tempfile.TemporaryDirectory() as temp:
+            fifo = pathlib.Path(temp) / "lock.fifo"
+            os.mkfifo(fifo)
+            with self.assertRaisesRegex(DependencyLockError, "regular file"):
+                load_lock_file(fifo)
+
+    def test_oversized_input_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = pathlib.Path(temp) / "oversized.json"
+            path.write_bytes(b" " * (MAX_LOCK_BYTES + 1))
+            with self.assertRaisesRegex(DependencyLockError, "exceeds"):
+                load_lock_file(path)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
