@@ -396,9 +396,10 @@ def run_self_case(
     nested_mount_target: str = "",
     findmnt_fail: bool = False,
     findmnt_empty: bool = False,
+    sd_root_override: str | None = None,
 ) -> tuple[str, int]:
     env = {
-        "SD_ROOT": str(root),
+        "SD_ROOT": str(root) if sd_root_override is None else sd_root_override,
         "SD_LANGUAGE": language,
         "PATH": str(shims) + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
         "TEST_RM_LOG": str(rm_log),
@@ -409,6 +410,33 @@ def run_self_case(
         "TEST_FINDMNT_EMPTY": "1" if findmnt_empty else "0",
     }
     return run_pty(SELF_SCRIPT, payload, env)
+
+
+def test_untrusted_sd_root_is_rejected_before_source() -> None:
+    with tempfile.TemporaryDirectory(prefix="uninstall-untrusted-root-") as tmp:
+        base = pathlib.Path(tmp)
+        evil_root = base / "evil-project"
+        (evil_root / "lib").mkdir(parents=True)
+        marker = base / "sourced-marker"
+        (evil_root / "lib" / "common.sh").write_text(
+            'printf "sourced\\n" >> "$TEST_EVIL_COMMON_SOURCE_MARKER"\\n',
+            encoding="utf-8",
+        )
+        shims = base / "shims"
+        shims.mkdir()
+        rm_log = base / "rm.log"
+        env = {
+            "SD_ROOT": str(evil_root),
+            "SD_LANGUAGE": "en",
+            "PATH": str(shims) + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
+            "TEST_RM_LOG": str(rm_log),
+            "TEST_EVIL_COMMON_SOURCE_MARKER": str(marker),
+        }
+        rendered, code = run_pty(SELF_SCRIPT, b"", env)
+        assert code != 0, (code, rendered)
+        assert "non-default project path before loading project code" in rendered, rendered
+        assert not marker.exists(), "attacker-controlled common.sh executed before the path gate"
+        assert not rm_log.exists(), "untrusted SD_ROOT reached an rm side effect"
 
 
 def test_self_removal() -> None:
@@ -429,6 +457,16 @@ def test_self_removal() -> None:
             test_root = project
 
         try:
+            if not owns_canonical_path:
+                # The canonical location belongs to an existing installation.
+                # This fixture must fail before loading project code or prompting.
+                rendered, code = run_self_case(test_root, shims, rm_log, state, "en", b"DELETE\n")
+                assert code == 1, (code, rendered)
+                assert "non-default project path before loading project code" in rendered, rendered
+                assert not rm_log.exists() or rm_log.read_text(encoding="utf-8") == "", rendered
+                assert project.exists() and state.exists(), rendered
+                return
+
             # Custom state paths must fail closed before prompting or deletion.
             custom_config = test_root / "config" / "services.env"
             custom_config.write_text(f"STATE_DIR={shlex.quote(str(state))}\n", encoding="utf-8")
@@ -540,6 +578,7 @@ def test_component_removal_fails_closed_without_ownership() -> None:
 
 def main() -> None:
     test_component_removal_fails_closed_without_ownership()
+    test_untrusted_sd_root_is_rejected_before_source()
     test_self_removal()
     print("Destructive uninstall PTY safety tests passed.")
 

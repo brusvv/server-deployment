@@ -1,6 +1,32 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-ROOT_DIR="${SD_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)}"
+if [[ -n "${SD_ROOT:-}" ]]; then
+  ROOT_DIR="$SD_ROOT"
+else
+  SOURCE_DIR="${BASH_SOURCE[0]%/*}"
+  [[ "$SOURCE_DIR" != "${BASH_SOURCE[0]}" ]] || SOURCE_DIR="."
+  ROOT_DIR="$(cd -- "$SOURCE_DIR/.." && pwd -P)"
+fi
+
+# This entrypoint runs as root. Do not load any project-controlled shell code
+# until both privilege and the only permitted project root are established.
+if [[ "${EUID:-1}" != 0 ]]; then
+  if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
+    printf '%s\n' "ОШИБКА: запусти команду от root (через sudo)." >&2
+  else
+    printf '%s\n' "ERROR: run this command as root (through sudo)." >&2
+  fi
+  exit 1
+fi
+[[ "$ROOT_DIR" == "/opt/server-deployment" ]] || {
+  if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
+    printf 'ОШИБКА: отказ от нестандартного каталога проекта до загрузки shell-кода: %s\n' "$ROOT_DIR" >&2
+  else
+    printf 'ERROR: refusing non-default project path before loading project code: %s\n' "$ROOT_DIR" >&2
+  fi
+  exit 1
+}
+
 export SD_ROOT="$ROOT_DIR"
 source "$ROOT_DIR/lib/common.sh"
 _sd_msg() {
