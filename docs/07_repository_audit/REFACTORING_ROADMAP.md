@@ -1732,3 +1732,13 @@ PR #47 exact HEAD `c5636c488a534a891edb81c93466977256f01c30` passed push 5075171
 PR #48 remains exact HEAD `24b80ee3847194a3c3fb83cb832e5c67139e750c` with push/PR Fast/static and Integration/filesystem PASS. Seven Restore transaction fixtures now run in CI; public Restore remains disabled and no runtime VM acceptance is implied.
 
 The prior subsection that identified `/usr/bin/stat` portability and a pending run was an intermediate checkpoint; this section supersedes it.
+
+## 49. Branch consolidation and post-consolidation execution order — 2026-12-21
+
+The authoritative two-part plan is `docs/07_repository_audit/BRANCH_CONSOLIDATION_AND_EXECUTION_PLAN_2026-12-21.md`. It defines the serial merge order, stacked #44 → #46 dependency, blocked #35/#36 workstreams, candidate #38/#39 disposition, safe branch deletion conditions, and the post-consolidation P0/P1/P2 roadmap sequence.
+
+The branch-cleanup target is one canonical integration branch plus only the two explicitly blocked long-lived streams (Ownership #35 and Client Whitelist #36). This is not permission to bypass their acceptance restrictions. All other topic branches are to be merged or closed only after unique-commit accounting.
+
+The implementation order is: integration/documentation baseline; P0 uninstall/Ownership; AUD-06 reproducibility; Client Whitelist/Protection; routing control plane and source updates; ingress/network lifecycle; Backup/Restore Apply; Remnawave API/installer recovery; CLI/TUI convergence; finally disposable-VM and release acceptance.
+
+No merge or branch deletion is performed by this planning document. Revalidate exact base/head SHAs and required CI immediately before each merge.

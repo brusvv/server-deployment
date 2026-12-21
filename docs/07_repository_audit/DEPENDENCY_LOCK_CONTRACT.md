@@ -91,3 +91,12 @@ python3 lib/oci_image_resolver.py \
 The tests use only a mocked registry; they do not contact Docker Hub. The resolver does not run `docker pull`, `docker compose`, rewrite Compose files, or mutate the host. A separate lock producer and pre-install gate must aggregate all entries, atomically write the complete lock, render Compose using `repository@sha256:...` references, and verify the resulting running containers against the lock.
 
 Pinned eGamesAPI Nginx workflow image-reference inventory from upstream commit `93e6631aae5f7bff28eadfc45faab43150cc22c6` includes `postgres:18.6`, `remnawave/backend:3`, `valkey/valkey:9.1.2-alpine`, `nginx:1.30`, `remnawave/subscription-page:latest`, and `remnawave/node:latest`. These are source-observed references only. No live digests have been resolved in this task, and no fabricated image pins have been added to the lock.
+
+## Branch consolidation status — 2026-12-21
+
+- PR #43 OCI duplicate-key hardening is green on exact HEAD `5f347151110b0028d9f98362ad23ac3efa3bd701` (push 50723592292, PR 50723596268); proposed merge candidate after exact diff/base recheck.
+- PR #44 atomic lock producer is green on exact HEAD `32c23b1854af05016c0a44ffa1554bca4bc3f96b` (push 50724951875, PR 50724961158).
+- PR #46 Compose digest gate is green on exact HEAD `7c0a333ac05a1670e7b877b47e4e521640ff3307` (push 50747722960, PR 50747730287), but is stacked on #44. Merge #44 first, retarget #46 to integration and revalidate its isolated diff before merge.
+- PR #49 eGamesAPI source update pin is not accepted. Exact HEAD `d0643e4d6d5b5b68b87994702943383fcbd2834b` passes Fast/static but fails Integration/filesystem (push 50752948561, PR 50752998169): `egamesapi-prefill.py` reports `expected exactly one patch anchor, found 0`. The patcher fixture/source anchor must be reconciled before further claims about post-install self-update pinning.
+- The reviewed upstream eGamesAPI commit `93e6631aae5f7bff28eadfc45faab43150cc22c6` also downloads `distillium/remnawave-backup-restore` from mutable `main`; a separately verified helper pin is a required subtask, not yet accepted code on PR #49.
+- AUD-06 remains OPEN/P1. No Compose, APT, Telemt, Docker installer or VPS dependencies may be declared reproducible until their immutable selection, install enforcement, post-install read-back and provenance persistence are demonstrated.

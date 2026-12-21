@@ -151,3 +151,13 @@ PR #48's seven Restore transaction fixture suites now pass exact-head push and P
 PR #47 exact head `c5636c488a534a891edb81c93466977256f01c30` passed push [50751712913](https://github.com/brusvv/server-deployment/actions/runs/50751712913) and PR [50751718257](https://github.com/brusvv/server-deployment/actions/runs/50751718257), both Fast/static and Integration/filesystem. The PTY uninstall safety suite passed. Hosted-runner fixture does not create a temporary installation under a non-root-owned `/opt`; it verifies the privileged entrypoint fails closed before loading project code.
 
 PR #47 remains OPEN / Draft / unmerged. This source/fixture fix is not part of integration `f86896a2bec9b007b677082a3578b5ee781ccdf5`; keep the P0 open until the separate merge decision.
+
+## Consolidation execution gate — 2026-12-21
+
+PR #47 is the first proposed P0 merge in the branch-consolidation sequence. Its exact HEAD `c5636c488a534a891edb81c93466977256f01c30` passed push 50751712913 and PR 50751718257 (Fast/static and Integration/filesystem). It remains a separate unmerged PR at this planning snapshot; the P0 fix is not yet integrated.
+
+Do not merge Ownership PR #35 as part of general cleanup. Its separate runbook prohibits merge and requires VM-01…VM-08 acceptance after runner development/fixture tests and a separate user decision. Component removal remains disabled until ownership is established.
+
+Backup/Restore fixture CI in PR #48 is green, but this is not Batch C completion. Restore Apply stays DISABLED pending expected-inode CAS, a durable independent journal witness, interruption-safe rollback/recovery and separate disposable-VM hard-reset acceptance.
+
+The serial merge and branch-retirement requirements are in `BRANCH_CONSOLIDATION_AND_EXECUTION_PLAN_2026-12-21.md`.

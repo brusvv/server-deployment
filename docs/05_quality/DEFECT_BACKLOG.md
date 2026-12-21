@@ -626,3 +626,14 @@ Ownership + Client Whitelist integration.
 PR #47 `fix/p0-uninstall-bootstrap-boundary` now passes exact HEAD `c5636c488a534a891edb81c93466977256f01c30`: push [50751712913](https://github.com/brusvv/server-deployment/actions/runs/50751712913) and PR [50751718257](https://github.com/brusvv/server-deployment/actions/runs/50751718257), with both Fast/static and Integration/filesystem jobs SUCCESS. Integration logs confirm `Destructive uninstall PTY safety tests passed`. The latest code checks root privilege and canonical path before sourcing project helpers, rejects untrusted/symlinked/writable bootstrap paths, and uses an absolute trusted PATH for privileged system commands. On hosted runners whose `/opt` is not root-owned, the PTY fixture verifies early refusal and does not create test install trees below `/opt`. PR #47 remains OPEN / Draft / unmerged; the integration P0 remains open until the separate merge decision.
 
 Historical notes below describing earlier #47 heads/failures are superseded by this latest exact-head result. CI is not live uninstall acceptance.
+
+## Branch consolidation and execution-order checkpoint — 2026-12-21
+
+- Canonical integration target remains `feature/mtproxyl-haproxy-nginx-inspector` at planning snapshot `f86896a2bec9b007b677082a3578b5ee781ccdf5`.
+- Proposed steady-state is one integration branch plus Ownership #35 and Client Whitelist #36 as the only long-lived blocked feature branches. #35 remains prohibited from merge pending its separate VM acceptance decision; #36 remains blocked by full combined acceptance.
+- Merge-ready candidates with green exact-head CI at this snapshot: #47, #48, #43, #44, #46 (stacked on #44), #40 and docs #45. Merge serially; #44 must precede #46. Revalidate each exact head/base and CI before merge, and rerun integration CI after every merge.
+- #49 is not merge-ready: Integration/filesystem fails on `d0643e4d6d5b5b68b87994702943383fcbd2834b` in `egamesapi-prefill.py` because the patcher reports `expected exactly one patch anchor, found 0`. Fix and retest before merge.
+- Candidate #38/#39 are not trunk integration branches. Audit unique commits, port only missing changes to canonical #35/#36 or close them as superseded; do not merge the candidate branches wholesale.
+- #18 has the canonical integration branch as its head and an older SNI design branch as its base. It must not be merged in the reverse direction to clean up branches. Reclassify only after preserving any unique SNI design work.
+- PR #32/#41 are already merged. #15–#17, #34 and orphan branches require a separate ancestry/unique-commit audit; no deletion by branch-name age alone.
+- Full execution and deletion gates are defined in `docs/07_repository_audit/BRANCH_CONSOLIDATION_AND_EXECUTION_PLAN_2026-12-21.md`.
