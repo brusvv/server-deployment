@@ -527,7 +527,7 @@ def main() -> None:
         # Restore operations share the JSONL journal but are not Backup
         # publication records. Backup reconcile must preserve both pending
         # Restore artifacts and return a non-zero quiescence status.
-        restore_op = "5" * 32
+        restore_op = "0" * 32
         restore_snapshot = backup / f".sd-restore-before-{restore_op}"
         restore_stage = backup / f".sd-restore-{restore_op}"
         restore_snapshot.mkdir(mode=0o700)
