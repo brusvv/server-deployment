@@ -63,7 +63,7 @@ source "$ROOT/profiles/remnawave-cascade/exit-panel.sh"
 [[ "${PROFILE_OPTIONAL_STAGES[*]}" == "api proxy-stack warp-masque" ]]
 
 printf 'Installer profile stage declarations passed.\n'
- 
+
 # The adapter helper is manual guidance, not a configured network adapter.
 adapter_helper="$ROOT/modules/03-network-adapter.sh"
 grep -Fq 'Status: NOT_CONFIGURED' "$adapter_helper"
