@@ -245,6 +245,19 @@ class DependencyLockContractTests(unittest.TestCase):
                 load_lock_file(path)
 
 
+    def test_simple_relative_and_dot_relative_lock_paths_are_supported(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = pathlib.Path(temp) / "lock.json"
+            path.write_bytes(canonical_bytes(valid_lock()))
+            os.chmod(path, 0o600)
+            previous = os.getcwd()
+            try:
+                os.chdir(temp)
+                self.assertEqual(load_lock_file("lock.json"), valid_lock())
+                self.assertEqual(load_lock_file("./lock.json"), valid_lock())
+            finally:
+                os.chdir(previous)
+
     def test_parent_symlink_hardlink_and_writable_lock_are_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)

@@ -287,7 +287,12 @@ def _open_parent_directory(path: str | os.PathLike[str]) -> tuple[int, str]:
     if raw.startswith("/"):
         parts = raw.split("/")
     else:
-        parts = os.getcwd().split("/") + raw.split("/")
+        relative_parts = raw.split("/")
+        while relative_parts and relative_parts[0] == ".":
+            relative_parts.pop(0)
+        if not relative_parts:
+            _fail("dependency lock path must include a filename")
+        parts = os.getcwd().split("/") + relative_parts
     if any(component in {"", ".", ".."} for component in parts[1:-1]):
         _fail("dependency lock path contains an empty, dot or parent-traversal component")
     if len(parts) < 2 or parts[-1] in {"", ".", ".."}:
