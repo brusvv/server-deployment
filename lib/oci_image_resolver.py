@@ -171,7 +171,7 @@ def _reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
-            _fail(f"response JSON contains duplicate object key: {key}")
+            _fail(f"response JSON contains duplicate JSON object key: {key}")
         result[key] = value
     return result
 
