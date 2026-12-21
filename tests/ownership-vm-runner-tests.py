@@ -1460,6 +1460,32 @@ class PreflightManifestTests(unittest.TestCase):
                     )
 
 
+class RunbookTrustedLauncherContractTests(unittest.TestCase):
+    def test_01_dirty_harness_and_unpinned_launcher_block_root_install(self):
+        runbook = (
+            TESTS.parent / "docs" / "05_quality"
+            / "OWNERSHIP_DISPOSABLE_VM_ACCEPTANCE_RUNBOOK.md"
+        ).read_text(encoding="utf-8")
+        section_start = runbook.index("### Mandatory trusted launcher")
+        shell_start = runbook.index("~~~bash", section_start)
+        shell_end = runbook.index("~~~", shell_start + len("~~~bash"))
+        script = runbook[shell_start:shell_end]
+
+        dirty_guard = 'test -z "$(git status --porcelain --untracked-files=all)"'
+        exact_bytes_guard = 'git show "$HARNESS_COMMIT:tests/ownership-vm-launcher.py" | cmp -s - tests/ownership-vm-launcher.py'
+        install = "sudo install -D -o root -g root -m 0755 tests/ownership-vm-launcher.py"
+
+        self.assertIn("set -euo pipefail", script)
+        self.assertIn(dirty_guard, script)
+        self.assertIn(exact_bytes_guard, script)
+        self.assertLess(script.index(dirty_guard), script.index(install))
+        self.assertLess(script.index('test "$(git rev-parse HEAD)"'), script.index(install))
+        self.assertLess(script.index('test "$(git rev-parse HEAD^{tree})"'), script.index(install))
+        self.assertLess(script.index(exact_bytes_guard), script.index(install))
+
+
+
+
 class Vm07AdoptionContractTests(unittest.TestCase):
     def test_59_vm07_requires_specific_refusal_and_two_distinct_typed_successes(self):
         source = (TESTS / "ownership-vm-acceptance.py").read_text(encoding="utf-8")
