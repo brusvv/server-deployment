@@ -329,8 +329,9 @@ def main() -> None:
         append(state, op5, "staged", archive5, staging5, digest5)
         append(state, op5, "published", archive5, staging5, digest5)
         oversized = reconcile(state, backup, source, ok=False)
-        assert "exceeds the safe archive size limit" in oversized.stderr, oversized.stderr
+        assert "ambiguous=1" in oversized.stdout, oversized.stdout
         assert staging5.exists() and staging5.stat().st_size == 1024 * 1024 * 1024 + 1
+        assert [e for e in read_events(state) if e["operation_id"] == op5][-1]["event"] == "ambiguous"
 
         # A symlinked staging pathname is never followed during recovery.
         op6 = "6" * 32
@@ -345,8 +346,9 @@ def main() -> None:
         append(state, op6, "staged", archive6, staging6, digest6)
         append(state, op6, "published", archive6, staging6, digest6)
         symlink_result = reconcile(state, backup, source, ok=False)
-        assert "cannot safely open owned staging artifact" in symlink_result.stderr
+        assert "ambiguous=1" in symlink_result.stdout, symlink_result.stdout
         assert staging6.is_symlink() and outside.read_text() == "must remain untouched"
+        assert [e for e in read_events(state) if e["operation_id"] == op6][-1]["event"] == "ambiguous"
 
         # O_NONBLOCK must make a FIFO staging replacement fail immediately.
         op7 = "7" * 32
@@ -359,8 +361,25 @@ def main() -> None:
         append(state, op7, "staged", archive7, staging7, digest7)
         append(state, op7, "published", archive7, staging7, digest7)
         fifo_result = reconcile(state, backup, source, ok=False)
-        assert "not a regular owned file" in fifo_result.stderr
+        assert "ambiguous=1" in fifo_result.stdout, fifo_result.stdout
         assert stat.S_ISFIFO(staging7.lstat().st_mode)
+        assert [e for e in read_events(state) if e["operation_id"] == op7][-1]["event"] == "ambiguous"
+
+        # A regular staging file with a digest different from the verified
+        # published archive is never deleted and the operation remains ambiguous.
+        op8 = "8" * 32
+        archive8 = backup / "server-deployment-mismatched-staging.tar.gz"
+        archive8.write_bytes(archive2.read_bytes())
+        digest8 = hashlib.sha256(archive8.read_bytes()).hexdigest()
+        staging8 = backup / f".sd-backup-{op8}.tmp"
+        staging8.write_bytes(b"not the published archive")
+        append(state, op8, "started", archive8)
+        append(state, op8, "staged", archive8, staging8, digest8)
+        append(state, op8, "published", archive8, staging8, digest8)
+        mismatch = reconcile(state, backup, source, ok=False)
+        assert "ambiguous=1" in mismatch.stdout, mismatch.stdout
+        assert staging8.read_bytes() == b"not the published archive"
+        assert [e for e in read_events(state) if e["operation_id"] == op8][-1]["event"] == "ambiguous"
 
 
         # An archive without a matching recorded digest is ambiguous and preserved.

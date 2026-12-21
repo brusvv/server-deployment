@@ -1163,16 +1163,9 @@ def reconcile(args: argparse.Namespace) -> int:
                 and actual_sha == expected_sha
                 and _validate_archive(args.validator, archive, args.allowed_root)
             )
-            event = "verified" if valid else "ambiguous"
-            _append(state, {
-                "schema": 1, "operation_id": operation_id, "event": event,
-                "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                "plan_digest": start["plan_digest"], "destination": str(backup_dir),
-                "archive": str(archive), **({"archive_sha256": actual_sha} if actual_sha else {}),
-                "recovered": True,
-            })
-            if valid:
-                if staging_raw:
+            staging_reconciled = valid
+            if valid and staging_raw:
+                try:
                     staging_item = _safe_owned_staging(
                         staging_raw, backup_dir, operation_id,
                         published_archive_name=archive.name,
@@ -1184,10 +1177,24 @@ def reconcile(args: argparse.Namespace) -> int:
                             if stage_hash == expected_sha:
                                 _unlink_owned_staging(staging_path, directory_fd, file_fd, signature)
                             else:
-                                # Keep an unexpected staging object for manual review.
-                                ambiguous += 1
+                                staging_reconciled = False
                         finally:
                             _close_owned_staging(staging_item)
+                except (JournalError, OSError):
+                    # Keep unsafe or ambiguous staging evidence; never record a
+                    # terminal verified event while an operation-owned artifact
+                    # could not be reconciled.
+                    staging_reconciled = False
+
+            event = "verified" if valid and staging_reconciled else "ambiguous"
+            _append(state, {
+                "schema": 1, "operation_id": operation_id, "event": event,
+                "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "plan_digest": start["plan_digest"], "destination": str(backup_dir),
+                "archive": str(archive), **({"archive_sha256": actual_sha} if actual_sha else {}),
+                "recovered": True,
+            })
+            if event == "verified":
                 recovered += 1
             else:
                 ambiguous += 1
