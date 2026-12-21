@@ -6,7 +6,7 @@
 
 ## Purpose and scope
 
-This record consolidates the installer audit findings AUD-01–AUD-14 and the requested version-selection policy. It is an active audit record for the target branch, not a claim that the defects have been fixed.
+This record consolidates the installer audit findings AUD-01–AUD-19 and the requested version-selection policy. It is an active audit record for the target branch, not a claim that the defects have been fixed.
 
 The installation paths under review are:
 
@@ -19,26 +19,26 @@ The installation paths under review are:
 
 | ID | Priority | Area | Finding / risk | Required follow-up |
 |---|---|---|---|---|
-| AUD-01 | P1 | Network adapter | The adapter stage is guidance/manual hand-off, not automatic Remnawave inbound/profile configuration, yet it is declared mandatory and can exit successfully. This can be mistaken for completed configuration. | Rename/classify as guided hand-off; require explicit acknowledgement or report NOT_CONFIGURED. Add behavioral test. |
-| AUD-02 | P1 | Final validation | Missing/inactive Xray and HAProxy services are warnings in the current validation path; a successful stage exit does not prove required services are operational. | Separate diagnostic validation from strict acceptance. Define required services per selected profile and fail strict acceptance when unavailable. |
+| AUD-01 | P1 | Network adapter | The adapter helper is a manual hand-off, not automatic Remnawave inbound/profile configuration. The direct stage now reports `NOT_CONFIGURED` and exits 10; standard profiles do not include it as a required stage. | Keep UI/status truthful; operator must perform network configuration separately. Runtime evidence remains pending. |
+| AUD-02 | P1 | Final validation | Default validation is diagnostic. A separate strict mode requires an explicit `SD_REQUIRED_SERVICES` list and fails closed for missing/inactive targets. | Keep required services explicit for each acceptance run. Stub regressions pass; real systemd/Docker service acceptance remains pending. |
 | AUD-03 | P1 | Backup/restore | Project archive is a configuration/file archive, not a full VPS backup. It excludes Docker volumes/database data, Let's Encrypt state and firewall state. Restore extracts files and does not restore application data or prove service recovery; extraction failure may leave a partial restore. | Name and document the scope accurately. Add fault-injection tests and recovery/rollback strategy; never imply DB/volume restoration. |
 | AUD-04 | P2 | Cascade A | Cascade A currently performs host preparation only; it does not install/register an Entry Node or create A→B bridge routing. | Keep menu and documentation explicit that this is preparation, not a completed Entry deployment. |
 | AUD-05 | P2 | HAProxy | Optional prerequisite/check paths can skip without representing the distinction between SKIPPED and PASS clearly enough. | Make result classification explicit in stage summary and tests. |
-| AUD-06 | P1 | Dependency versions | The eGamesAPI source checkout is pinned, but upstream runtime dependencies and image references may still be mutable/dynamically fetched. The installed stack is therefore not fully reproducible. | Add selectable Latest/Pinned/Custom policy, resolve and record concrete versions/digests before execution. Details below. |
+| AUD-06 | P1 | Dependency versions | Container audit now correctly states that image refs/IDs/available RepoDigests are printed only, not durably recorded. Mutable tags and unsnapshotted apt packages remain; cross-component Latest/Pinned/Custom, digest pinning and persistent install manifest are OPEN. |
 | AUD-07 | P2 / review | Backup archive extraction | Archive validation checks paths, entry types and link safety before extraction. A possible check/use race between validation and extraction remains a review question; this audit has not demonstrated an exploitable race. | Inspect extraction implementation and filesystem assumptions; add adversarial race/fault tests if the threat model requires it. Do not label as confirmed vulnerability without reproduction. |
 | AUD-08 | P2 | HAProxy config editor | The editor assumes a constrained structure (one managed bind/server entry in expected sections). Non-standard or ambiguous configs may be rejected rather than edited. | Test against actual supported MTProxyL templates, IPv4/IPv6, comments, multiple bind lines and repeated runs. Document supported grammar. |
 | AUD-09 | P2 | MTProxyL | The stage is a hand-off to an operator-supplied local installer, not a versioned downloader/installer managed by this repository. | Make provenance/version explicit; consider optional verified download flow with checksum/signature policy. |
 | AUD-10 | P1 / review | Nginx hardening | The helper prepends `server_tokens off;` to the managed config file and relies on in-container `nginx -t`. Validity depends on where this file is included in the effective Nginx context. Rollback is attempted on validation/reload failure. | Inspect the exact generated Nginx include graph for the pinned eGamesAPI version and test against a real container config. |
 | AUD-11 | P1 / acceptance | WARP Panel API token | The manager logs in as an administrator, checks JWT role, creates a full-scope token and stores it mode 0600. Unit tests mock this API sequence; live compatibility of endpoint, request schema, scopes and expiry has not been established. | Validate against disposable Panel versions; minimize scopes if API supports it; verify token lifecycle and revocation. |
-| AUD-12 | P1 | WARP profile transaction | If PATCH succeeds but the subsequent GET/read-back fails due to a transient API error, the current path can exit before attempting rollback. | Treat the update as a transaction with a pre-recorded recovery state; attempt bounded read-back/reconciliation and rollback on ambiguous outcome. |
-| AUD-13 | P1 | WARP local state | Panel mutation occurs before the local managed-profile record is saved. A local write failure can leave a Panel change that the manager cannot recognize as managed on the next run. | Persist a pending operation/journal before PATCH; commit local state only after read-back; add recovery for interrupted operations. |
+| AUD-12 | P1 | WARP profile transaction | A durable per-profile journal is written before PATCH; bounded read-back reconciles exact before/after snapshots. Ambiguous remote state retains the journal and sends no blind compensating PATCH. | Mocked failure/recovery regressions pass. Live Panel API behavior, token/role compatibility and crash recovery remain pending. |
+| AUD-13 | P1 | WARP local state | Local managed state is committed only after read-back; per-profile and shared-state locks serialize writes. Persistence failures retain the journal for recovery. | Mocked local write-failure/recovery regressions pass. Live Panel and host-filesystem crash acceptance remain pending. |
 | AUD-14 | P1 / acceptance | WARP rollout | A successful Config Profile read-back confirms the Panel profile, not successful rollout/application on the attached Node. | Add explicit post-update Node rollout/status verification; otherwise report PANEL_UPDATED / NODE_ROLLOUT_UNVERIFIED, not complete. |
 
 Priority labels indicate audit urgency, not proof of exploitability. “Review” and “acceptance” labels are deliberate where source review alone cannot establish runtime failure.
 
 
-| AUD-15 | P1 | HAProxy redirect disable | When `HTTP_REDIRECT_DOMAINS` becomes empty, `patch_http_frontend()` returns immediately. Previously generated redirect/ACME rules are therefore left in the active candidate instead of being removed. Clearing the setting does not disable redirects that were enabled earlier. | Make empty configuration actively remove only the adapter-managed redirect/ACME rules and remove the now-unused managed ACME backend when safe. Add enable → disable → re-enable idempotence tests. |
-| AUD-16 | P2 | HAProxy parser error handling | When Remnawave SNI domains are non-empty but the expected `default_backend mtproxyl_mtproto` line is absent, `patch()` can index `default[0]` without validating that exactly one match exists. This can raise an uncaught `IndexError` rather than a controlled validation error. | Validate exactly one expected default route before indexing; add malformed-fixture regression. |
+| AUD-15 | P1 | HAProxy redirect disable | Empty `HTTP_REDIRECT_DOMAINS` removes helper-owned redirect/ACME dispatch rules. Backend edits/removal require an explicit ownership marker and exact managed server shape; foreign/unmarked sections are preserved. | Source regressions and exact-head CI pass. Real HAProxy parse/reload and foreign-config runtime acceptance remain pending. |
+| AUD-16 | P2 | HAProxy parser error handling | Missing MTProto default route now returns a controlled failure without traceback/IndexError or candidate publication. | Malformed-config regression is registered in Fast/static CI and passes on the current Integration head. |
 
 ## AUD-06 — dependency version policy
 
@@ -106,7 +106,7 @@ Never store credentials, API tokens, private keys or secret environment values i
 ## Evidence and status
 
 - This document records static source-review findings and planned acceptance work.
-- It does not claim that AUD-01–AUD-14 are fixed.
+- It does not claim that AUD-01–AUD-19 are fixed.
 - It does not claim that a live Panel API, Cloudflare registration, real MTProxyL install, HAProxy reload, Nginx container or VPS installation was exercised during this documentation update.
 - CI PASS must be attached to the exact commit and workflow run; it is not live acceptance.
 
@@ -147,27 +147,26 @@ This is an operational lifecycle defect, not evidence of credential disclosure o
 
 ### Consolidated status
 
-The findings register contains **18 open items: 11 P1 and 7 P2**. Priority is audit/engineering urgency, not a claim that every item is exploitable or has been reproduced at runtime.
+The source-level register now separates six P1 items still open for implementation/acceptance (AUD-03, AUD-06, AUD-10, AUD-11, AUD-14, AUD-18) from six P1 items with source fixes implemented but runtime evidence pending (AUD-01, AUD-02, AUD-12, AUD-13, AUD-15, AUD-19). P2 items still open/review: AUD-04, AUD-05, AUD-07, AUD-08, AUD-09 and AUD-17. AUD-16 has a source fix and regression.
 
-- **P1:** AUD-01, AUD-02, AUD-03, AUD-06, AUD-10, AUD-11, AUD-12, AUD-13, AUD-14, AUD-15, AUD-18.
-- **P2:** AUD-04, AUD-05, AUD-07, AUD-08, AUD-09, AUD-16, AUD-17.
-
-AUD-07 remains a threat-model/review question, not a confirmed vulnerability. AUD-10, AUD-11 and AUD-14 include explicit runtime acceptance gaps. AUD-17 is confirmed from source operation ordering but still needs failure-injection tests. AUD-18 is a confirmed recovery/resume gap in the installer workflow.
+AUD-07 remains a threat-model/review question, not a confirmed vulnerability. AUD-10/11/14 require explicit runtime evidence. AUD-17 still needs failure-injection tests; AUD-18 remains an unresolved recovery/resume gap.
 
 ### AUD-18 — eGamesAPI partial-install recovery is unsafe/incomplete
 
 | Field | Value |
 |---|---|
 | Priority | P1 |
-| Status | OPEN — confirmed by source review |
+| Status | SOURCE MITIGATION IMPLEMENTED — unsafe re-entry is blocked; full safe resume/recovery remains OPEN |
 | Area | eGamesAPI install/re-run |
 | Upstream | `eGamesAPI/remnawave-reverse-proxy` commit `93e6631aae5f7bff28eadfc45faab43150cc22c6`, version `3.8.4` |
-| Local evidence | `modules/02-remnawave.sh` at reviewed HEAD `608c0b2d4f5f9b3cbbfad7ee7118afb2915b8ded` |
-| Acceptance gap | No disposable-VM test covering interruption at each install phase and safe resume |
+| Local evidence | `lib/egamesapi-install-state.sh`, `install.sh`, `modules/02-remnawave.sh` at exact #18 HEAD `8ecb9f35fc74547826b6741372d6f82e48b83868` |
+| Acceptance gap | Automatic resume/state machine and disposable-VM interruption matrix are not implemented; only fail-closed re-entry protection is source-tested |
 
-The project invokes the upstream initial installation path. The upstream script has a separate reinstall flow that removes existing Compose resources/volumes and installation directories before reinstalling. The project orchestrator does not provide a resumable state machine for a partially completed eGamesAPI deployment. Re-running the full profile can repeat earlier stages and then hit upstream “already running” guards; choosing upstream reinstall is destructive because its cleanup includes Compose volumes and installed directories.
+The project invokes the upstream initial installation path. The pinned upstream script's ordinary guard checks only running containers, so stopped containers are invisible; its separate reinstall flow invokes `docker compose down -v --rmi all --remove-orphans` and removes the Compose directories. Before this mitigation, re-running the full profile could repeat earlier stages and then hit upstream “already running” guards; choosing upstream reinstall could destroy database volumes and installed directories. The orchestrator now blocks re-entry before the full profile's backup/system/Remnawave stages and again inside the direct eGamesAPI module. It checks the three pinned Compose roots, `docker ps -a` and Docker volume inventory. Any evidence or inability to query the inventory yields `RECOVERY_REQUIRED` (exit 20) before upstream Git checkout/installer execution. This is a conservative safety gate, not a resumable state machine.
 
-**Required correction:** implement explicit install-state detection and a documented resume/recovery decision. Never silently choose upstream destructive reinstall. Before any destructive recovery, inventory and back up the exact data that will be removed, show the operator the impact, and require a separate confirmation. Add fault-injection tests for interruption after directory creation, Compose startup, database initialization, Panel registration, Node creation and post-install hardening. Verify that resume does not create duplicate Panel objects or destroy database volumes.
+**Implemented mitigation:** the read-only fresh-install guard fails closed on existing/partial Compose roots, symlinked roots, stopped/running containers, known data volumes, and unknown Docker container/volume inventory. It performs no cleanup, restart, compose, volume or Panel mutation. Fast/static and PTY fixtures cover clean state, partial directory preservation, symlinked Compose root, stopped container, retained DB volume, daemon unavailable and failed container/volume inventories; blocked paths prove that upstream Git retrieval and post-install checks do not run.
+
+**Still required to close AUD-18:** implement an explicit, phase-aware resume/recovery state machine or a separately approved/manual recovery flow. Before any destructive recovery, inventory and back up exact data, show operator impact and require separate confirmation. Add VM fault injection after directory creation, Compose startup, DB initialization, Panel registration, Node creation and post-install hardening. Verify no duplicate Panel objects, volume loss, or signal-handling corruption. Automatic resume remains unimplemented.
 
 ### eGamesAPI pin and prefill review
 
@@ -180,7 +179,7 @@ The following properties were verified in source:
 5. The child installer runs with its output directed to `/dev/tty`, not the run log. A non-zero child status is propagated and post-install checks are skipped.
 6. The post-install sequence runs the container audit and then Nginx hardening only after the external installer returns success.
 
-**Test coverage already present:** `tests/egamesapi-prefill.py` covers the expected patch, variable mapping, and refusal when a patch anchor has changed. `tests/egamesapi-tty-handoff.py` uses fake Git, Docker, checks and installer in a PTY; it covers success, child exit-code propagation, operator decline before Git retrieval, and headless refusal.
+**Test coverage already present:** `tests/egamesapi-install-state.sh` covers clean inventory, partial Compose path with sentinel preservation, stopped containers, a remaining database volume, Docker daemon unavailable and container inventory failure. `tests/egamesapi-tty-handoff.py` additionally proves the real stage gate blocks before fake upstream Git retrieval and post-install checks. Existing prefill/TTY tests continue covering version/anchor validation, prefilled domains, operator decline, headless refusal and installer exit propagation. All are fixtures; no real Docker or Panel is touched.
 
 **Remaining test gaps, not confirmed production defects:** prefill tests do not currently exercise a write failure between the two text replacements, filesystem attribute preservation, malformed encodings, or a wider matrix of missing/ambiguous checkout files. The TTY test uses a fake upstream installer and does not execute the pinned upstream installer or real Docker stack. The exact upstream commit is pinned, but generated Compose still contains mutable image tags (including `remnawave/backend:3`, `remnawave/subscription-page:latest`, and `remnawave/node:latest`); dynamic installer/dependency behavior is not covered by the Git pin. This is part of AUD-06, not a duplicate finding.
 
@@ -293,7 +292,7 @@ The reviewed validator performs lexical path/root checks and checks destination 
 | Priority | P1 |
 | Status | OPEN — confirmed by source comparison |
 | Area | eGamesAPI Panel + Node post-install |
-| Local evidence | `modules/02-remnawave.sh`, `checks/remnawave-container-audit.sh`, `checks/remnawave-nginx-hardening.sh` |
+| Local evidence | `lib/egamesapi-install-state.sh`, `install.sh`, `modules/02-remnawave.sh` and adversarial tests at exact #18 HEAD `0df8be42d49573a9a295e3f3f5a8545bc5fd11e7` |
 | Upstream evidence | eGamesAPI commit `93e6631aae5f7bff28eadfc45faab43150cc22c6`: `install_remnawave.sh`, `src/nginx/install_panel_node.sh`, `src/caddy/install_panel_node.sh` |
 
 **Reproduction path established from source:**
@@ -365,6 +364,138 @@ These observations **refine AUD-18 and do not create a new finding ID**. The con
 
 No separate finding was added for spinner exit-status handling or the Caddy background Compose behavior because this review has not demonstrated an independent false-success outcome. Keep those as targeted acceptance cases.
 
+## Source-level disposition update — 2026-12-21
+
+PR #18 exact-head CI evidence:
+- Push run `50699255284`: Fast/static PASS; Integration/filesystem PASS.
+- Pull-request run `50699260526`: Fast/static PASS; Integration/filesystem PASS.
+- Remnawave user migration fixtures `50699260611`: PASS.
+- Review threads: 0 unresolved at this checkpoint.
+- PR #18 remains Draft and unmerged. Its base `feature/sni-cutover-manager-design` is intentional: the feature is stacked as #16 (`feature/mtproxyl-runtime-inspector`) → #17 (`feature/sni-cutover-manager-design`) → #18 (`feature/mtproxyl-haproxy-nginx-inspector`). Keep this dependency order. Downstream workstream PRs #32, #34, #35, #36, #40 and #41 separately target the #18 branch.
+
+Source-level disposition:
+- **AUD-01:** the direct adapter helper reports `NOT_CONFIGURED` and exits with status 10; it is not presented as completed network configuration. Standard install profiles do not include this manual adapter stage. Operator configuration and runtime evidence remain pending.
+- **AUD-02:** ordinary validation is explicitly diagnostic. An opt-in strict service gate requires an explicit `SD_REQUIRED_SERVICES` list and fails closed for empty, malformed, missing or inactive systemd/Docker targets. Stub regressions pass; actual service acceptance remains environment-specific and pending.
+- **AUD-12/AUD-13:** WARP profile mutation journals before Panel PATCH, performs bounded read-back/reconciliation, serializes per-profile and shared managed-state writes, and preserves ambiguous transactions without blind compensating PATCH. Mocked regressions pass; disposable live Panel acceptance remains pending.
+- **AUD-15:** clearing redirect domains removes only helper-owned HAProxy redirect/ACME rules. Backend deletion/edit requires the explicit ownership marker and exact managed server shape; legacy/unmarked or foreign backend sections are preserved. IPv6 and enable/disable/re-enable regressions pass; real HAProxy parse/reload/runtime acceptance remains pending.
+- **AUD-16:** a missing MTProto default route produces a controlled failure without traceback/IndexError or candidate publication; regression passes Fast/static CI.
+- **AUD-19:** the pinned eGamesAPI menu rejects Caddy in this managed workflow before initial install and before either destructive reinstall path. Nginx remains the only supported managed backend. Patcher/unit/TTY source fixtures pass; no real eGamesAPI install/reinstall was executed.
+- **Still OPEN/PENDING P1:** AUD-03 (application-level restore proof), AUD-06 (fully reproducible Latest/Pinned/Custom dependency selection), AUD-10 (effective Nginx include/hardening acceptance), AUD-11 (disposable live Panel API token acceptance), AUD-14 (Node rollout proof), AUD-18 (partial eGamesAPI install resume/recovery).
+- **Still open/review P2:** AUD-04, AUD-05, AUD-07, AUD-08, AUD-09 and AUD-17. AUD-07 is a threat-model/review question, not a confirmed vulnerability; AUD-17 still needs failure-injection tests.
+
+Runtime and safety boundary:
+- Ownership VM-01…VM-08 have NOT been run. No disposable VM acceptance, VPS operation, maintenance-window action, live Remnawave Panel mutation, eGamesAPI install/reinstall, Nginx/HAProxy reload, or production uninstall was performed.
+- No public listener `:443`, existing Remnawave Host or Config Profile, firewall/nftables rule, working subscription, or client configuration was changed.
+- `XRAY_SEND_PROXY=0` remains required. Restore Apply remains DISABLED.
+- CI proves source/static/mock/filesystem regressions only. It is not proof of systemd, live Panel, Node rollout, real HAProxy traffic, or production runtime correctness.
+
+## Follow-up — AUD-18 source mitigation and exact #18 verification — 2026-12-21
+
+PR #18 exact-head CI evidence:
+- Push run `50701475747`: Fast/static PASS; Integration/filesystem PASS.
+- Pull-request run `50701481478`: Fast/static PASS; Integration/filesystem PASS.
+- Remnawave user migration fixtures run `50701481489`: PASS.
+- Review threads: 0 unresolved at this checkpoint.
+- PR #18 remains Draft and unmerged. Its base `feature/sni-cutover-manager-design` is intentional: the feature is stacked as #16 (`feature/mtproxyl-runtime-inspector`) → #17 (`feature/sni-cutover-manager-design`) → #18 (`feature/mtproxyl-haproxy-nginx-inspector`). Keep this dependency order. Downstream workstream PRs #32, #34, #35, #36, #40 and #41 separately target the #18 branch.
+
+**AUD-18 — mitigation implemented; finding remains OPEN for safe recovery.** The new read-only `egamesapi_install_state_check` gate runs before full-profile replay and before the direct eGamesAPI stage. It inspects the three pinned Compose roots (`/opt/remnawave`, `/opt/remnanode`, `/opt/subscription`), all Docker containers including stopped ones (`docker ps -a`), and matching persistent volume names. Any found state, or an unavailable/incomplete Docker inventory, returns `RECOVERY_REQUIRED` (exit 20) before upstream Git retrieval/installer execution. It does not stop containers, remove directories/volumes, change Compose files, or mutate Panel objects.
+  
+Fast/static and PTY regressions cover clean state, partial Compose directory with sentinel preservation, stopped containers, retained DB volume, Docker daemon unavailable and container inventory failure; PTY checks prove no upstream fetch or post-install action occurs when blocked. Exact-head CI is green above.
+  
+**Not implemented:** automatic resume, phase journal for the upstream eGamesAPI installer, idempotent Panel object reconciliation, or destructive recovery. Those remain OPEN and require fault injection after Compose startup, database initialization, Panel registration, Node creation and post-install hardening, plus disposable Ubuntu 24.04 VM evidence. Do not select upstream Reinstall as an automatic recovery path.
+
+Runtime and safety boundary:
+- Ownership VM-01…VM-08 have NOT been run. No disposable VM acceptance, VPS operation, maintenance-window action, live Remnawave Panel mutation, eGamesAPI install/reinstall, Nginx/HAProxy reload or production uninstall was performed.
+- No public listener `:443`, existing Remnawave Host or Config Profile, firewall/nftables rule, working subscription or client configuration was changed.
+- `XRAY_SEND_PROXY=0` remains required. Restore Apply remains DISABLED.
+- CI proves source/static/mock/filesystem regressions only. It is not proof of systemd, live Panel, Node rollout, real HAProxy traffic or production runtime correctness.
+
+## Follow-up — AUD-18 symlink and volume-inventory rejection; exact #18 verification — 2026-12-21
+
+PR #18 exact-head CI evidence:
+- Push shell run `50702553137`: Fast/static PASS; Integration/filesystem PASS.
+- Pull-request shell run `50702557970`: Fast/static PASS; Integration/filesystem PASS.
+- Remnawave user migration fixtures run `50702558047`: PASS.
+- Review threads: 0 unresolved at this checkpoint.
+- PR #18 remains Draft and unmerged. Its base `feature/sni-cutover-manager-design` is intentional: the feature is stacked as #16 (`feature/mtproxyl-runtime-inspector`) → #17 (`feature/sni-cutover-manager-design`) → #18 (`feature/mtproxyl-haproxy-nginx-inspector`). Keep this dependency order. Downstream workstream PRs #32, #34, #35, #36, #40 and #41 separately target the #18 branch.
+
+**AUD-18 — mitigation implemented; finding remains OPEN for safe recovery.** The read-only `egamesapi_install_state_check` gate runs before full-profile replay and before the direct eGamesAPI stage. It inspects the three pinned Compose roots (`/opt/remnawave`, `/opt/remnanode`, `/opt/subscription`), all Docker containers including stopped ones (`docker ps -a`), and matching persistent volume names. Existing state, a symlinked root, or an unavailable/incomplete Docker container or volume inventory returns `RECOVERY_REQUIRED` (exit 20) before upstream Git retrieval/installer execution. It performs no cleanup, restart, compose, volume deletion, or Panel mutation.
+
+Fast/static and PTY regressions cover clean state, partial Compose directory with sentinel preservation, symlinked Compose root, stopped containers, retained DB volume, Docker daemon unavailable, failed container inventory and failed volume inventory. PTY checks prove no upstream fetch or post-install action occurs when blocked. Exact-head push/PR CI and migration fixtures pass.
+
+**Not implemented:** automatic resume, a phase journal for the upstream eGamesAPI installer, idempotent Panel object reconciliation, or destructive recovery. Those remain OPEN and require fault injection after Compose startup, database initialization, Panel registration, Node creation and post-install hardening, plus disposable Ubuntu 24.04 VM evidence. Do not select upstream Reinstall as an automatic recovery path.
+
+Runtime and safety boundary:
+- Ownership VM-01…VM-08 have NOT been run. No disposable VM acceptance, VPS operation, maintenance-window action, live Remnawave Panel mutation, eGamesAPI install/reinstall, Nginx/HAProxy reload or production uninstall was performed.
+- No public listener `:443`, existing Remnawave Host or Config Profile, firewall/nftables rule, working subscription or client configuration was changed.
+- `XRAY_SEND_PROXY=0` remains required. Restore Apply remains DISABLED.
+- CI proves source/static/mock/filesystem regressions only, not production runtime correctness.
+
+## Follow-up — AUD-03 Backup journal staging-recovery hardening — 2026-12-21
+
+PR #32 exact-head CI evidence:
+- Push shell run `50705848894`: Fast/static PASS; Integration/filesystem PASS.
+- Pull-request shell run `50705853440`: Fast/static PASS; Integration/filesystem PASS.
+- Review threads: 0 unresolved.
+- PR #32 remains Draft and unmerged, based on `feature/mtproxyl-haproxy-nginx-inspector`.
+- PR #18 remains Draft and unmerged. Its base `feature/sni-cutover-manager-design` is intentional: the feature is stacked as #16 (`feature/mtproxyl-runtime-inspector`) → #17 (`feature/sni-cutover-manager-design`) → #18 (`feature/mtproxyl-haproxy-nginx-inspector`). Keep this dependency order. Downstream workstream PRs #32, #34, #35, #36, #40 and #41 separately target the #18 branch.
+
+**AUD-03 disposition remains OPEN.** PR #32 adds source-level recovery hardening for the Backup operation journal: published staging artifacts are opened via a pinned directory/file descriptor with `O_NOFOLLOW|O_NONBLOCK`; the file must be regular, owned and have an expected link count; a post-publication two-link crash window is accepted only when staging and final archive are the same device/inode. SHA-256 is streamed in 1 MiB chunks with a 1 GiB cap and before/after `fstat` signature comparison. Staging is removed using directory-relative operations only after the open FD and named entry still match the recorded signature. Unsafe, oversized, symlink, FIFO or digest-mismatched staging remains untouched and the operation is recorded as `ambiguous`, not `verified`.
+
+Regression fixtures cover the legitimate hard-link publication crash, sparse oversized staging, symlink replacement with outside sentinel preservation, FIFO without blocking, digest mismatch, and Restore-vs-Backup operation ID separation. Exact-head push/PR CI passes above.
+
+**What this does not prove:** the archive remains a configured application/config-file backup. Docker volumes, database data, Let's Encrypt state, firewall and full VPS recovery are excluded. There is still no accepted end-to-end application restore or live Restore Apply. `Restore Apply` remains DISABLED.
+
+Safety/runtime boundary:
+- Restore Apply remains DISABLED; no destination restore, Panel mutation, VPS operation, VM acceptance, service restart or public listener change was performed.
+- No Docker volume/database restoration is implied by these archive/journal tests.
+- `XRAY_SEND_PROXY=0` remains required. Public `:443`, existing Remnawave Hosts/Profiles, firewall/nftables and client subscriptions remain unchanged.
+- CI proves source/static/mock/filesystem regressions only, not production runtime correctness.
+
+## Follow-up — AUD-06 truthful image evidence and Backup recovery boundary — 2026-12-21
+
+PR #18 exact-head CI evidence:
+- Push shell run `50706649326`: Fast/static PASS; Integration/filesystem PASS.
+- Pull-request shell run `50706653341`: Fast/static PASS; Integration/filesystem PASS.
+- Remnawave user migration fixtures run `50706653365`: PASS.
+- Review threads: 0 unresolved.
+- PR #18 remains Draft and unmerged. Its base `feature/sni-cutover-manager-design` is intentional: the feature is stacked as #16 (`feature/mtproxyl-runtime-inspector`) → #17 (`feature/sni-cutover-manager-design`) → #18 (`feature/mtproxyl-haproxy-nginx-inspector`). Keep this dependency order. Downstream workstream PRs #32, #34, #35, #36, #40 and #41 separately target the #18 branch.
+
+PR #32 exact-head CI evidence:
+- Push shell run `50705848894`: Fast/static PASS; Integration/filesystem PASS.
+- Pull-request shell run `50705853440`: Fast/static PASS; Integration/filesystem PASS.
+- Review threads: 0 unresolved.
+- PR #32 remains Draft and unmerged; Restore Apply remains DISABLED.
+
+**AUD-06 — source reporting corrected; dependency reproducibility remains OPEN.** The pinned eGamesAPI audit now accurately says that image references, local image IDs and available RepoDigests are displayed in console output only; no durable dependency lock/manifest is written yet. EN/RU regression tests cover that wording. The current pinned upstream Compose still contains mutable refs including `remnawave/backend:3`, `remnawave/subscription-page:latest` and `remnawave/node:latest`; the install flow also relies on a mutable upstream branch fallback in one path and apt package repositories without a version snapshot. The upstream script Git commit pin is not a lock for container image digests or OS package versions. MTProxyL is stronger: its release resolver maps a release to immutable commit plus SHA-256 archive, but that does not create one cross-component Latest/Pinned/Custom policy or persistent install manifest.
+
+No image tags, apt package versions, production Compose files or live running containers were changed. Full AUD-06 closure still requires an explicit policy for Latest/Pinned/Custom per component, trusted version resolution, digest pinning, a durable pre-install dependency manifest and verification that the installed container image digests match that manifest.
+
+**AUD-03 remains OPEN.** PR #32 adds a descriptor-bound, bounded staging journal recovery hash: `O_NOFOLLOW|O_NONBLOCK`, regular-file/owner/link checks, 1 MiB streaming SHA-256 chunks, 1 GiB cap, before/after `fstat` comparison, hard-link identity verification after publication, and directory-relative unlink of the verified operation-owned staging name. Symlink/FIFO/oversized/mismatched staging is preserved and recorded `ambiguous`, not `verified`. Tests cover those paths and the legitimate hard-link crash window. This does not restore databases, Docker volumes, Let's Encrypt state, firewall or full VPS/application state. Restore Apply stays DISABLED.
+
+## Stacked branch topology correction — 2026-12-21
+
+| PR | Branch | HEAD | Base / dependency |
+|---|---|---|---|
+| #15 | `feature/installer-menu-routing-protection` | `a8160a6cad32c0be38f8a25b2965937a29a8c05b` | `feature/domain-route-inspector-mvp` |
+| #16 | `feature/mtproxyl-runtime-inspector` | `b014783a6cf30150281cc76b1a72763a675d6d95` | `feature/domain-route-inspector-mvp` |
+| #17 | `feature/sni-cutover-manager-design` | `b61e1bb9a67c2b5613df1110e8aaa9437b0dbc8d` | `feature/mtproxyl-runtime-inspector` |
+| #18 | `feature/mtproxyl-haproxy-nginx-inspector` | `d9cd137351f4fb629947441eaedacd55ac1b2005` | `feature/sni-cutover-manager-design` (intentional stack) |
+| #32 | `feature/backup-restore-transaction-lifecycle` | `f78bc6f49686c584c66ddb65289bc0ecb738ce62` | #18 branch |
+| #34 | `docs/parallel-agent-handoff-2026-12-17` | `5b660eac42ff623437da9f4b08906f872b2a2c74` | #18 branch |
+| #35 | `feature/ownership-provenance-lifecycle` | `d6aaa9e5a54b754d30d537cda5c9c8f33e966c98` | #18 branch |
+| #36 | `feature/client-whitelist-transaction-lifecycle` | `708154cdb12e7249480d4ebd2105948ea337dc65` | #18 branch |
+| #40 | `feature/source-intelligence-quality-layer` | `3189e9c725e639284c1a50fc22fb17868749ec40` | #18 branch |
+| #41 | `fix/p0-uninstall-state-path-boundary` | `3b44648b8abfbe08d9ddc8d23308b4ca7f8c42cc` | #18 branch |
+
+Exact #18 HEAD CI evidence (`d9cd137351f4fb629947441eaedacd55ac1b2005`):
+- Push shell run `50707113069`: Fast/static PASS; Integration/filesystem PASS.
+- Pull-request shell run `50707119030`: Fast/static PASS; Integration/filesystem PASS.
+- Remnawave migration API fixtures `50707119091`: PASS.
+- PR #18 is OPEN / Draft / unmerged; review threads: 0 unresolved.
+
+Git ancestry confirms the feature stack is linear and up to date at each dependency edge: #16 is based on the domain-route-inspector branch; #17 is based on #16's branch; #18 is based on #17's branch and contains its full ancestry. This is intentional stacked-PR structure, not a base mismatch. The separate `integration/workstreams-candidate` line is an alternate candidate branch based on the earlier shared base; preserve it while PRs #38 and #39 remain open.
+
 ### Backup/Restore source hardening follow-up — 2026-12-21
 
 **Branch / PR:** `feature/backup-restore-transaction-lifecycle` / #32  
@@ -384,3 +515,7 @@ The journal regression suite covers interrupted staging cleanup, valid hard-link
 **Exact-head CI:** push run `50707412971` and pull-request run `50707418230` both PASS for Fast/static and Integration/filesystem.
 
 **Scope not changed:** Backup is still an application/configuration file archive; Docker volumes, database data, Let's Encrypt state and firewall state are not included. Restore Apply remains disabled. There is still no transactional extraction/rollback, DB/volume restore, application quiescence or post-restore health gate. **AUD-03 remains P1 / OPEN.** No VPS or live filesystem restore was performed.
+
+## PR #32 base-sync note — 2026-12-21
+
+This branch is synchronized with the current parent feature branch `feature/mtproxyl-haproxy-nginx-inspector` at `febe8b5bfdd262e0e9f9e8b66cc320a81ebb2977`. The only overlapping changed files were `docs/05_quality/DEFECT_BACKLOG.md` and `docs/05_quality/INSTALLER_AUDIT_FINDINGS.md`; the parent audit/topology updates are retained, and the PR #32 Backup/Restore hardening evidence remains present. All non-documentation Backup/Restore implementation and test files are unchanged by this base sync. Restore Apply remains DISABLED / NOT ACCEPTED.
