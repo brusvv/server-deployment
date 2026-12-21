@@ -271,3 +271,33 @@ scenarios pass on one exact HEAD.
 - Keep #38 open until the fixes are integrated into #36 and the candidate
   tracker is no longer needed. Do not merge #39 wholesale.
 - Restore Apply remains DISABLED / NOT ACCEPTED.
+
+---
+
+## Authoritative live refresh — 2026-12-22 (post-review)
+
+- PR #36 remains OPEN / Draft at 2795c095ce6ae061c79ef18a08bfc7325957887a.
+- PR #38 remains the candidate-only tracker with the same head as #36.
+- PR #39 remains a separate candidate-only reconciliation branch at
+  36274d560d04f95c98cd6dc6e85aff9207d6f21e.
+- PR #57 exact head 4cc4081e2472b3c632f07a77be5e74a2334bef39 passed Push and PR
+  Fast/static + Integration/filesystem CI; its fresh Codex review completed
+  without findings.
+- PR #58 exact head 11a9f90f309f01214a23a9317ae0f0665a71a6f7 passed all four
+  Push/PR jobs; fresh Codex review completed without findings; the P2
+  post-unlock journal checkpoint thread is resolved.
+- PR #59 exact head 8069db29dc927d0d36fbe2c755460eac2464a1dc passed all four
+  Push/PR jobs; the Config Profile fixture validates the independent top-level
+  metadata inbounds and raw nested config.inbounds arrays. Fresh review
+  has no findings and the corresponding P2 thread is resolved.
+- PR #61 is an Ownership runbook correction, not part of the Client Whitelist
+  stack. Its exact-head Push and PR CI passed; independent review had no
+  findings; the source #35 runbook P2 is resolved.
+- PR #60 and #62 are Routing Protection follow-ups based on #15, not
+  Client Whitelist workstreams.
+
+All nine joint Ownership + Client Whitelist acceptance scenarios remain
+BLOCKED / NOT RUN. Do not merge #36/#39 or close #38 until the stack is
+integrated deliberately and all nine scenarios pass on one exact HEAD.
+PR #58 Panel/systemd proof remains fixture-only. No live Panel or systemd
+acceptance occurred. Restore Apply remains DISABLED / NOT ACCEPTED.

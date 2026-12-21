@@ -1867,3 +1867,112 @@ are now deleted; each branch GET returned 404.
 
 No production VPS, live Panel, live systemd, live firewall, Docker deployment,
 Restore Apply or disposable-VM test was performed.
+
+---
+
+## 53. Live Agent 0 checkpoint — focused P0 remediation and review — 2026-12-22
+
+### Canonical and repository inventory
+
+Canonical Integration remains
+feature/mtproxyl-haproxy-nginx-inspector at
+48d59b01c1640e86852a7fdb495a927ea38b38b5.
+
+Current repository inventory: **18 remote branches and 12 open PRs**.
+The original canonical and workstream heads remain unchanged. Three focused
+draft remediation PRs were added:
+- #60 Extended+ journal descriptor-relative storage, based on #15.
+- #61 Ownership trusted-launcher runbook clean-check, based on #35.
+- #62 nftables Disable immediate table revalidation, based on #15.
+
+No merge or branch deletion was performed.
+
+### Accepted source-level slices
+
+**Extended+ journal — PR #60**
+- Exact HEAD: 17560f89a9a098969d09d7a650c55f4370eba96c.
+- Changed files: lib/routing/extended_plus_journal.py and
+  tests/extended-plus-journal.py.
+- Parent directories are traversed via pinned directory FDs with O_NOFOLLOW;
+  owner/type/link-count/mode are checked for directory, lock, journal and
+  staging objects.
+- Reads use stable file descriptors and verify named-entry identity.
+  Writes use an inode+content revision check before descriptor-relative
+  publication, exact-byte read-back and directory fsync.
+- Exact Push and PR Fast/static + Integration/filesystem jobs passed.
+  Codex re-review of this exact HEAD completed with no findings; the P1
+  rename/ctime review thread is RESOLVED.
+- PR #60 remains Draft and stacked on #15. This is source/fixture acceptance,
+  not a live runtime acceptance.
+
+**Ownership trusted launcher — PR #61**
+- Exact HEAD: 39852dd5596cfbe0280d3950ebb8077550cb88aa.
+- Changed files: docs/05_quality/OWNERSHIP_DISPOSABLE_VM_ACCEPTANCE_RUNBOOK.md
+  and tests/ownership-vm-runner-tests.py.
+- Runbook uses set -euo pipefail, checks a completely clean checkout
+  including untracked files, verifies exact harness commit/tree and
+  byte-compares the launcher against the pinned Git object before root-owned
+  installation.
+- A Fast/static source-contract test checks that all trust assertions precede
+  sudo install.
+- Push workflow passed. Pull Request workflow attempt 2 passed both jobs;
+  the first Integration attempt hit a 10-second deadline in unchanged
+  tests/install-cli-i18n.py and passed on retry. Codex review of this exact
+  HEAD completed with no findings; the source #35 P2 thread is RESOLVED.
+- VM-01…VM-08 remain NOT RUN. This does not constitute disposable-VM or
+  systemd acceptance.
+
+**nftables Disable — PR #62**
+- Exact HEAD: 5ccc71200250eb87738b3e4742145469eb0139a5.
+- Changed files: lib/routing/nft_guard.py and tests/nft-guard.py.
+- After the recovery snapshot is created, Disable re-reads current state
+  immediately before deleting the live table and requires exact table text,
+  existence and owned identity to match the original snapshot.
+- A fake-nft regression substitutes an external same-name table after backup
+  creation and verifies no delete table command is issued.
+- Exact Push and PR Fast/static + Integration/filesystem jobs passed.
+  Independent Codex review remains in progress; keep #62 Draft until it
+  completes and any findings are resolved.
+
+### Other review and integration state
+
+- #57/#58 current exact heads passed all four Push/PR jobs; fresh Codex
+  reviews have no findings. #58's journal checkpoint P2 thread remains
+  resolved. Do not merge the stack until it is safely integrated into #36 and
+  all nine joint acceptance scenarios pass on one exact HEAD.
+- #59 current exact head passed all four Push/PR jobs. Top-level metadata
+  inbounds and nested raw config.inbounds are preserved and tested
+  independently; fresh Codex review has no findings and the P2 thread is
+  resolved. #59 is a #15 follow-up, not part of the Client Whitelist stack.
+- #15 remains 285 ahead / 27 behind its current base branch, with 53 changed
+  files and the previously recorded 15/5/33 blob classification. No
+  wholesale merge, copy or rebase is permitted.
+- #35 remains OPEN and mergeable=false. Its launcher runbook P2 is resolved
+  by #61; VM-01…VM-08 remain NOT RUN.
+- #56 is being updated with this checkpoint. The new documentation HEAD
+  requires fresh exact-head CI.
+
+### Remaining P0/P1 and safety gates
+
+1. Complete #62 independent review.
+2. Strictly support legacy RU Guard Disable → Restore only for a validated,
+   narrowly recognized legacy state; do not accept arbitrary backup content
+   or legacy hook scripts.
+3. Continue #15 functional, file-by-file reconciliation on a new branch
+   based on current canonical Integration.
+4. Integrate #57 → #58 into #36 deliberately; all nine joint acceptance
+   scenarios remain BLOCKED / NOT RUN.
+5. AUD-06 remains OPEN/P1: complete OCI/Git/archive/APT snapshots and hashes,
+   Telemt immutable pinning, digest-bound Compose rendering/rollback and
+   post-install RepoDigest/package provenance read-back.
+6. Remnawave API remains OPEN/P1: shared-token consumer validation,
+   corruption/repeat-setup behavior, unattended CI prompts, diagnostic
+   preservation and fail-closed token handling.
+7. Restore Apply remains DISABLED / NOT ACCEPTED pending expected-inode CAS,
+   durable independent journal, descriptor-relative staging/apply, rollback
+   proof, fault injection and disposable-VM hard-reset acceptance.
+8. GEOIP-01/02 remain COMPLETE and integrated; GeoIP runtime activation stays
+   runtime_active=false.
+
+No production VPS, live Panel, live systemd, live firewall/nftables, Docker
+deployment, Restore Apply or disposable-VM test was performed.

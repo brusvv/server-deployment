@@ -780,3 +780,102 @@ CI_GREEN.
 - Ownership VM-01…VM-08 remain NOT RUN.
 - Restore Apply remains DISABLED / NOT ACCEPTED.
 - CI_GREEN is not RUNTIME_ACCEPTED and neither is RELEASE_READY.
+
+---
+
+## Agent 0 authoritative execution refresh — 2026-12-22
+
+### Live repository snapshot
+
+Canonical Integration remains feature/mtproxyl-haproxy-nginx-inspector at
+48d59b01c1640e86852a7fdb495a927ea38b38b5.
+
+The current inventory is **18 remote branches and 12 open PRs**:
+#15, #35, #36, #38, #39, #56, #57, #58, #59, #60, #61 and #62.
+Three new remediation refs were created without changing canonical or the
+original workstream heads:
+
+| PR | Branch | Exact HEAD | Base | Purpose / state |
+|---|---|---|---|---|
+| #60 | fix/extended-plus-journal-descriptor-storage-2026-12-22 | 17560f89a9a098969d09d7a650c55f4370eba96c | #15 head | Descriptor-relative Extended+ journal; Push + PR CI green; independent review no findings; P1 resolved; Draft |
+| #61 | fix/ownership-runbook-launcher-clean-check-2026-12-22 | 39852dd5596cfbe0280d3950ebb8077550cb88aa | #35 head | Fail-closed launcher install preflight; Push + PR CI green; independent review no findings; original P2 resolved; Draft |
+| #62 | fix/nftables-disable-immediate-table-cas-2026-12-22 | 5ccc71200250eb87738b3e4742145469eb0139a5 | #15 head | Immediate table identity/content revalidation before disable; Push + PR CI green; independent review pending; Draft |
+
+No PR was merged and no branch was deleted during this execution cycle. The
+three new branches remain stacked remediation PRs and must not be deleted.
+
+### Exact-head evidence and review disposition
+
+- #56 previous docs head 5a7c5e71... passed Push and PR Fast/static plus
+  Integration/filesystem. This refresh adds a new docs commit; its new exact
+  HEAD requires fresh CI.
+- #57 exact head 4cc4081e...: Push and PR Fast/static + Integration/filesystem
+  passed; Codex review completed with no findings.
+- #58 exact head 11a9f90f...: all four Push/PR jobs passed; fresh Codex review
+  completed with no findings; its post-unlock checkpoint P2 thread is resolved.
+- #59 exact head 8069db29...: all four Push/PR jobs passed; the fixture keeps
+  top-level metadata inbounds separate from raw config.inbounds, validates
+  both, and retains GET-only behavior. Fresh Codex review has no findings and
+  the P2 thread is resolved.
+- #60 exact head 17560f89...: all four Push/PR jobs passed; fresh Codex
+  review has no findings. The post-rename publication check now re-stats the
+  open staging FD after rename and byte-verifies the published payload; the
+  ctime P1 thread is resolved.
+- #61 exact head 39852dd...: Push workflow passed; Pull Request workflow
+  attempt 2 passed both Fast/static and Integration/filesystem. The initial PR
+  attempt's Integration job hit the existing 10-second PTY deadline in
+  unchanged tests/install-cli-i18n.py; retry passed. Fresh Codex review has
+  no findings. The dirty-checkout launcher-install P2 thread on #35 is resolved.
+- #62 exact head 5ccc7120...: both Push and Pull Request Fast/static and
+  Integration/filesystem jobs passed. Independent Codex review is still
+  running; do not treat this slice as review-accepted yet.
+
+### Current P0/P1 blockers
+
+**Routing Protection #15** remains a 53-file divergent branch; the live
+three-way blob audit remains 15 new paths, 5 shared paths whose old-base blob
+matches canonical, and 33 shared changed paths differing from canonical.
+Never merge or copy #15 wholesale. #59, #60 and #62 are isolated follow-ups
+based on its exact head; they do not reconcile the rest of the 53-file patch.
+
+- Extended+ journal descriptor storage is implemented and CI/review accepted
+  in #60.
+- nftables Disable now performs an immediate table existence/ownership/content
+  re-read after the recovery backup and directly before nft delete; exact CI
+  is green in #62, independent review pending.
+- Legacy RU Guard Disable → Restore lifecycle remains BLOCKED until a legacy
+  snapshot can pass a strict, safe restore contract. Do not loosen backup
+  validation or accept arbitrary legacy hook scripts.
+- Remaining #15 file-by-file functional reconciliation still needs a
+  canonical-based integration branch and adversarial review.
+
+**Ownership #35** now has its runbook launcher-install dirty-check P2 resolved
+through #61. Its runner remains offline-only: VM-01…VM-08 are NOT RUN, no
+VM/VPS/systemd acceptance has been performed, and a disposable-VM run still
+requires separate explicit user authorization.
+
+**Client Whitelist #36/#38/#39** remains unmerged. All nine joint
+Ownership + Client Whitelist acceptance scenarios remain BLOCKED / NOT RUN
+on a single reconciled exact HEAD. #57/#58 CI and review evidence is not
+live Panel or systemd acceptance.
+
+### Execution order
+
+1. Complete independent review of #62; resolve any newly found finding before
+   accepting the nftables Disable slice.
+2. Finish strict legacy RU Guard backup/restore validation without accepting
+   foreign tables or arbitrary legacy persistence hooks.
+3. Build the canonical-based Routing Protection reconciliation branch and
+   port only reviewed functional slices from #15.
+4. Integrate #57 → #58 into #36 only after exact-head stack review and all nine
+   joint acceptance scenarios on one exact commit.
+5. Continue AUD-06 OCI/Git/archive/APT immutable dependency resolution and
+   digest-bound Compose admission/render/rollback.
+6. Continue Remnawave API shared-token consumer validation and unattended
+   repeat-setup fault handling.
+7. Keep Restore Apply DISABLED / NOT ACCEPTED; no production VPS or
+   disposable-VM operations without separate explicit approval.
+8. Keep branch cleanup dependency-aware. Do not delete #57/#58/#59/#60/#61/#62
+   while open PRs or downstream references depend on them.
+
+CI_GREEN is not RUNTIME_ACCEPTED and neither is RELEASE_READY.
