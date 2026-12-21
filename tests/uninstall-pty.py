@@ -437,6 +437,22 @@ def test_untrusted_sd_root_is_rejected_before_source() -> None:
         assert not marker.exists(), "attacker-controlled common.sh executed before the path gate"
         assert not rm_log.exists(), "untrusted SD_ROOT reached an rm side effect"
 
+        # A symlink at the textual canonical path must also be rejected before
+        # the helper beneath that symlink can execute.
+        if pathlib.Path("/opt").is_dir() and not os.path.lexists(CANONICAL_PROJECT):
+            privileged(["/bin/ln", "-s", str(evil_root), str(CANONICAL_PROJECT)])
+            try:
+                symlink_env = dict(env)
+                symlink_env["SD_ROOT"] = str(CANONICAL_PROJECT)
+                rendered, code = run_pty(SELF_SCRIPT, b"", symlink_env)
+                assert code != 0, (code, rendered)
+                assert "symlinked bootstrap path" in rendered, rendered
+                assert not marker.exists(), "common.sh beneath canonical symlink executed"
+                assert not rm_log.exists(), "canonical symlink reached an rm side effect"
+            finally:
+                if os.path.islink(CANONICAL_PROJECT):
+                    privileged(["/bin/rm", "-f", str(CANONICAL_PROJECT)])
+
 
 def test_self_removal() -> None:
     with tempfile.TemporaryDirectory(prefix="uninstall-self-") as tmp:

@@ -27,6 +27,19 @@ fi
   exit 1
 }
 
+# The textual canonical path is not sufficient if one of its bootstrap
+# components is a symlink. Reject those components before sourcing helpers.
+for bootstrap_path in /opt /opt/server-deployment /opt/server-deployment/lib /opt/server-deployment/lib/common.sh /opt/server-deployment/config; do
+  [[ ! -L "$bootstrap_path" ]] || {
+    printf 'ERROR: refusing symlinked bootstrap path before loading project code: %s\n' "$bootstrap_path" >&2
+    exit 1
+  }
+done
+[[ -d /opt/server-deployment && -d /opt/server-deployment/lib && -f /opt/server-deployment/lib/common.sh ]] || {
+  printf '%s\n' "ERROR: canonical project bootstrap files are missing; refusing automatic removal." >&2
+  exit 1
+}
+
 export SD_ROOT="$ROOT_DIR"
 source "$ROOT_DIR/lib/common.sh"
 _sd_msg() {
