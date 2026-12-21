@@ -269,6 +269,26 @@ class DependencyLockContractTests(unittest.TestCase):
             with self.assertRaisesRegex(DependencyLockError, "group/world writable"):
                 load_lock_file(target)
 
+    def test_directory_entry_identity_is_verified_after_read(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            path = root / "lock.json"
+            path.write_bytes(canonical_bytes(valid_lock()))
+            os.chmod(path, 0o600)
+            real_stat = os.stat
+
+            def report_different_named_inode(target, *args, **kwargs):
+                result = real_stat(target, *args, **kwargs)
+                if target == "lock.json" and kwargs.get("dir_fd") is not None:
+                    values = list(result)
+                    values[1] += 1
+                    return os.stat_result(values)
+                return result
+
+            with mock.patch.object(os, "stat", side_effect=report_different_named_inode):
+                with self.assertRaisesRegex(DependencyLockError, "directory entry changed"):
+                    load_lock_file(path)
+
     def test_directory_entry_replacement_during_read_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
@@ -292,7 +312,7 @@ class DependencyLockContractTests(unittest.TestCase):
                 return data
 
             with mock.patch.object(os, "read", side_effect=replace_name_after_read):
-                with self.assertRaisesRegex(DependencyLockError, "directory entry changed"):
+                with self.assertRaisesRegex(DependencyLockError, "changed while being read|directory entry changed"):
                     load_lock_file(path)
             self.assertTrue(swapped)
             self.assertEqual(load_lock_file(path), valid_lock())
