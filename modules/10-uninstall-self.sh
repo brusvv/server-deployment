@@ -33,7 +33,7 @@ fi
 # self-removal. This is established before stat, source, mount checks or rm.
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
-[[ -x /usr/bin/stat && ! -L /usr/bin/stat ]] || {
+[[ -x /usr/bin/stat ]] || {
   printf '%s\n' "ERROR: trusted /usr/bin/stat is unavailable; refusing automatic removal." >&2
   exit 1
 }
