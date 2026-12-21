@@ -839,7 +839,7 @@ PR #18 is intentionally based on `feature/sni-cutover-manager-design` (PR #17), 
 
 Integration #18 exact HEAD: 510acd4f2abc9fc1146676d60a62599d6e1f3bf2. Push and PR events both pass Fast/static and Integration/filesystem regressions; Remnawave migration fixtures pass. AUD-15 source cleanup and foreign-ownership regressions are verified on this exact SHA. Real HAProxy parse/reload and toggle lifecycle remain a separate runtime gate.
 
-Current related heads: #35 d6aaa9e5a54b754d30d537cda5c9c8f33e966c98 (open, dirty/non-mergeable, CI pass); #36 b52710deb47b32c0f5519d169688d54691d5716b (open, push/PR shell + candidate checks pass); #39 36274d560d04f95c98cd6dc6e85aff9207d6f21e (open, push/PR shell + candidate checks pass); #40 64e8c4c96cca9e0a33fb95aab5d710f9126365ef (open, Source Intelligence and Fast/static pass; Integration/filesystem PASS on push and PR). #32 and #41 are closed/merged as observed from GitHub.
+Current related heads: #35 9e5e9f7d31411ec26261ad8ac4ae1504478fceb4 (open, mergeable=true / clean, push + PR shell PASS); #36 b52710deb47b32c0f5519d169688d54691d5716b (open, push/PR shell + candidate checks pass); #39 36274d560d04f95c98cd6dc6e85aff9207d6f21e (open, push/PR shell + candidate checks pass); #40 64e8c4c96cca9e0a33fb95aab5d710f9126365ef (open, Source Intelligence and Fast/static pass; Integration/filesystem PASS on push and PR). #32 and #41 are closed/merged as observed from GitHub.
 
 Operational gates remain separate:
 1. Disposable Ubuntu 24.04 Ownership VM-01…VM-08, trusted launcher, snapshot, independent before/after evidence and recovery/rollback — NOT RUN.

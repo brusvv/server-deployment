@@ -1101,7 +1101,7 @@ PR #18 is intentionally based on `feature/sni-cutover-manager-design` (PR #17), 
 | Workstream | Exact head | GitHub status | Push/PR evidence |
 |---|---|---|---|
 | Integration #18 | 510acd4f2abc9fc1146676d60a62599d6e1f3bf2 | OPEN / Draft | Fast/static PASS; Integration/filesystem PASS; migration fixtures PASS |
-| Ownership #35 | d6aaa9e5a54b754d30d537cda5c9c8f33e966c98 | OPEN; dirty/non-mergeable | shell checks PASS; 11 review threads, all resolved |
+| Ownership #35 | d6aaa9e5a54b754d30d537cda5c9c8f33e966c98 | OPEN; mergeable=true / clean after two-parent Integration sync 9e5e9f7; push/PR shell checks PASS | shell checks PASS; 11 review threads, all resolved |
 | Client Whitelist #36 | b52710deb47b32c0f5519d169688d54691d5716b | OPEN / Draft | shell and candidate regressions PASS on push and PR |
 | Candidate #39 | 36274d560d04f95c98cd6dc6e85aff9207d6f21e | OPEN / Draft | shell and candidate regressions PASS on push and PR |
 | Backup/Restore #32 | 8c496d86d9729ebd71566e9b6fbc287398f86f95 | CLOSED / MERGED | Restore Apply DISABLED |
