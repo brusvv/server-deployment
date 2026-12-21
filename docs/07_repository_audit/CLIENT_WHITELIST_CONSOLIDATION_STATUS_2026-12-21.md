@@ -250,3 +250,24 @@ All nine joint Ownership + Client Whitelist acceptance scenarios remain
 BLOCKED / NOT RUN. Do not merge #36/#39 or close #38 until the targeted
 fixes are reviewed, integrated into the canonical feature path, and the nine
 scenarios pass on one exact HEAD.
+
+
+---
+
+## Authoritative live refresh — 2026-12-22
+
+- PR #36 remains OPEN / Draft at `2795c095ce6ae061c79ef18a08bfc7325957887a`.
+- PR #38 remains candidate-only and points to the exact same #36 head.
+- PR #39 remains a separate candidate-only branch at
+  `36274d560d04f95c98cd6dc6e85aff9207d6f21e`.
+- PR #57 at `4cc4081e2472b3c632f07a77be5e74a2334bef39` corrects managed
+  sidecar/provenance separation. Push and PR CI passed.
+- PR #58 at `11a9f90f309f01214a23a9317ae0f0665a71a6f7` corrects recovery
+  lock lifetime and post-sync CAS. Push and PR CI passed. The P2 journal
+  checkpoint comparison finding is fixed and its review thread resolved.
+- All nine joint Ownership + Client Whitelist acceptance scenarios remain
+  BLOCKED / NOT RUN. The #57/#58 evidence is fixture/CI evidence, not live
+  Panel or systemd acceptance.
+- Keep #38 open until the fixes are integrated into #36 and the candidate
+  tracker is no longer needed. Do not merge #39 wholesale.
+- Restore Apply remains DISABLED / NOT ACCEPTED.
