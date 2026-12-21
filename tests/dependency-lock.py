@@ -256,6 +256,8 @@ class DependencyLockContractTests(unittest.TestCase):
             alias.symlink_to(root, target_is_directory=True)
             with self.assertRaisesRegex(DependencyLockError, "without symlinks"):
                 load_lock_file(alias / "lock.json")
+            with self.assertRaisesRegex(DependencyLockError, "parent-traversal"):
+                load_lock_file(alias / ".." / "lock.json")
 
             linked = root / "linked.json"
             os.link(target, linked)
