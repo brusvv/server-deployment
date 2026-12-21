@@ -816,4 +816,85 @@ with tempfile.TemporaryDirectory() as temp:
         nft_bin=DEFAULT_NFT_BIN, rules_file=rules, hook_file=hook, runner=fake,
     )["status"] == "RECOVERY_REQUIRED"
 
+
+
+# Legacy RU Guard ownership recognition does not imply a safe Disable -> Restore
+# contract. An unmarked legacy table/rules/hook is refused before backup creation.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    old_table = (
+        "table inet rw-guard {\n"
+        "  set ru4 { type ipv4_addr; flags interval; auto-merge; }\n"
+        "  chain output { type filter hook output priority 0; policy accept; ct state new ip daddr @ru4 counter drop; }\n"
+        "  chain forward { type filter hook forward priority 0; policy accept; ct state new ip daddr @ru4 counter drop; }\n"
+        "}\n"
+    )
+    fake = FakeNft()
+    fake.table_text = old_table
+    rules = root / "etc" / "nftables.d" / "ru-guard.nft"
+    hook = root / "etc" / "network" / "if-up.d" / "ru-guard"
+    rules.parent.mkdir(parents=True)
+    hook.parent.mkdir(parents=True)
+    old_hook = b"#!/bin/sh\n# historical RU Guard hook; exact source unavailable\n"
+    rules.write_text(old_table, encoding="utf-8")
+    hook.write_bytes(old_hook)
+    before_table = fake.table_text
+    before_rules = rules.read_bytes()
+    before_hook = hook.read_bytes()
+    backups = root / "backups"
+
+    try:
+        apply_nft_guard_disable(
+            confirmed=True, nft_bin=DEFAULT_NFT_BIN, rules_file=rules,
+            hook_file=hook, backup_dir=backups, state_dir=root / "state", runner=fake,
+        )
+    except NftGuardError as exc:
+        assert "legacy RU Guard table" in str(exc)
+    else:
+        raise AssertionError("Disable accepted legacy state that strict Restore cannot validate")
+
+    assert fake.table_text == before_table
+    assert rules.read_bytes() == before_rules
+    assert hook.read_bytes() == before_hook
+    assert not backups.exists()
+    assert not any(
+        command[1:] == ["delete", "table", TABLE_FAMILY, TABLE_NAME]
+        for command in fake.commands
+    )
+
+# Even an owned current-format table must not be disabled with an arbitrary
+# persistence hook that Restore will reject later.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone = root / "ru.zone"
+    write_zone(zone)
+    fake = FakeNft()
+    rules = root / "etc" / "nftables.d" / "ru-guard.nft"
+    hook = root / "etc" / "network" / "if-up.d" / "ru-guard"
+    apply_nft_guard(
+        zone, confirmed=True, nft_bin=DEFAULT_NFT_BIN, rules_file=rules,
+        hook_file=hook, backup_dir=root / "apply-backups",
+        state_dir=root / "state", runner=fake,
+    )
+    rules_before = rules.read_bytes()
+    hook.write_bytes(b"#!/bin/sh\n# unrecognized extra command\ntrue\n")
+    hook_before = hook.read_bytes()
+    table_before = fake.table_text
+    backups = root / "disable-backups"
+
+    try:
+        apply_nft_guard_disable(
+            confirmed=True, nft_bin=DEFAULT_NFT_BIN, rules_file=rules,
+            hook_file=hook, backup_dir=backups, state_dir=root / "state", runner=fake,
+        )
+    except NftGuardError as exc:
+        assert "exact managed hook template" in str(exc)
+    else:
+        raise AssertionError("Disable accepted an arbitrary persistence hook")
+
+    assert fake.table_text == table_before
+    assert rules.read_bytes() == rules_before
+    assert hook.read_bytes() == hook_before
+    assert not backups.exists()
+
 print("Transactional nftables RU Guard tests passed.")

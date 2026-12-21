@@ -1000,6 +1000,56 @@ def preview_nft_guard_disable(
     }
 
 
+def _validate_disable_restore_compatibility(
+    state: NftState,
+    *,
+    nft_bin: str,
+    rules_file: Path,
+    hook_file: Path,
+) -> None:
+    """Refuse Disable unless the captured state is fully restorable by this code.
+
+    Historical legacy ownership recognition is intentionally broader than the
+    current recovery schema. Never create a recovery artifact that the strict
+    Restore path will later reject.
+    """
+    if state.table_exists:
+        if not isinstance(state.table_text, str) or OWNER_PREFIX not in state.table_text:
+            raise NftGuardError(
+                "legacy RU Guard table has no current recovery ownership marker; "
+                "Disable is blocked because this version cannot safely restore that legacy snapshot"
+            )
+        _validate_single_table_snapshot(state.table_text)
+
+    if state.rules_file_exists:
+        if not isinstance(state.rules_file_bytes, bytes):
+            raise NftGuardError("RU Guard rules snapshot is incomplete; Disable is blocked")
+        try:
+            rules_text = state.rules_file_bytes.decode("utf-8")
+        except UnicodeError as exc:
+            raise NftGuardError("RU Guard rules file is not UTF-8; Disable is blocked") from exc
+        _validate_single_table_snapshot(rules_text)
+        if OWNER_PREFIX not in rules_text:
+            raise NftGuardError(
+                "legacy RU Guard rules file has no current recovery ownership marker; "
+                "Disable is blocked because Restore cannot safely validate it"
+            )
+        if state.table_text is not None and rules_text != state.table_text:
+            raise NftGuardError(
+                "live RU Guard table and persistent rules file differ; Disable is blocked"
+            )
+
+    if state.hook_file_exists:
+        expected_hook = render_ifup_hook(
+            nft_bin=nft_bin, rules_file=rules_file
+        ).encode("utf-8")
+        if state.hook_file_bytes != expected_hook:
+            raise NftGuardError(
+                "RU Guard if-up hook is not the exact managed hook template; "
+                "Disable is blocked because Restore cannot safely validate it"
+            )
+
+
 def apply_nft_guard_disable(
     *,
     confirmed: bool = False,
@@ -1040,6 +1090,16 @@ def apply_nft_guard_disable(
     )
     if latest != before:
         raise NftGuardError("nftables table or persistence files changed before disable; no changes were made")
+
+    # A backup is only useful if the paired Restore implementation can consume
+    # every byte. Legacy ownership recognition is not sufficient for that
+    # promise; fail closed before creating a backup or changing host state.
+    _validate_disable_restore_compatibility(
+        before,
+        nft_bin=nft_bin,
+        rules_file=rules_path,
+        hook_file=hook_path,
+    )
 
     backup = _backup_disable_state(Path(backup_dir), before)
     temp_dir = Path(state_dir) / "routing" / "staging"
