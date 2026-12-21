@@ -104,7 +104,7 @@ multi-architecture installation target. This prevents a caller from combining
 a resolver result for one platform with a lock for another.
 
 A common producer now accepts a bounded resolution bundle with exactly three
-fields: \`created_at\`, \`platform\`, and \`dependencies\`. Each dependency entry
+fields: `created_at`, `platform`, and `dependencies`. Each dependency entry
 must already have a fully resolved immutable record conforming to the lock
 schema. Entries are sorted by ID, duplicate IDs and duplicate JSON object keys
 are rejected, all four dependency kinds (OCI, Git source, release archive and
@@ -113,7 +113,7 @@ with a SHA-256 fingerprint.
 
 Publication is intentionally create-only by default. Updating an existing
 lock requires the exact SHA-256 of the current canonical file. Writers
-serialize through a persistent private lock file and kernel \`flock\`, write a
+serialize through a persistent private lock file and kernel `flock`, write a
 0600 unique temporary file in the same directory, fsync it, atomically rename
 it over the destination, fsync the parent directory, and read the published
 bytes back through a no-follow descriptor. Path components are opened
@@ -124,25 +124,25 @@ encoding, and bounded size are checked.
 A failure before rename leaves the previous destination untouched and only
 removes the exact temporary inode created by this invocation. If rename has
 completed but parent-directory fsync or read-back cannot be proven, the
-producer reports \`PUBLICATION_UNCERTAIN\` (CLI exit 3) and deliberately
+producer reports `PUBLICATION_UNCERTAIN` (CLI exit 3) and deliberately
 preserves the published path for explicit reconciliation; it does not pretend
 to roll back an outcome whose durability is unknown.
 
 Producer entrypoint:
 
-\`\`\`bash
-python3 lib/dependency_lock_producer.py \\
-  --bundle /secure/path/resolution-bundle.json \\
+```bash
+python3 lib/dependency_lock_producer.py \
+  --bundle /secure/path/resolution-bundle.json \
   --output /var/lib/server-deployment/dependency-lock.json
-\`\`\`
+```
 
-The optional \`--expect-current-sha256\` enables compare-and-swap updates. The
+The optional `--expect-current-sha256` enables compare-and-swap updates. The
 existing validator can then verify the published file and calculate its
 canonical digest:
 
-\`\`\`bash
+```bash
 python3 lib/dependency_lock.py /var/lib/server-deployment/dependency-lock.json --sha256
-\`\`\`
+```
 
 **Scope boundary:** this producer aggregates already-resolved records; it does
 not fetch mutable references or invent missing digests. OCI resolution remains
