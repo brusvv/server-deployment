@@ -225,3 +225,28 @@ Do not merge #36 or #39 yet. Do not close #38 until #57/#58 are integrated
 into #36 and the candidate tracker can be retired. All nine joint scenarios
 remain BLOCKED / NOT RUN. The #58 Panel/systemd proof is fixture-only.
 
+
+
+---
+
+## 2026-12-22 live state refresh
+
+- #36 remains OPEN / Draft at
+  `2795c095ce6ae061c79ef18a08bfc7325957887a`.
+- #38 remains OPEN / Draft, same head as #36 and candidate-only.
+- #39 remains OPEN / Draft on `integration/workstreams-candidate-wl-reconciled`.
+- #57 is the focused managed-sidecar/provenance correction; its current CI
+  passed. It remains Draft and targets #36.
+- #58 is the recovery lock-release + post-sync CAS correction stacked on #57.
+  Its current HEAD is `11a9f90f309f01214a23a9317ae0f0665a71a6f7`;
+  Push and PR Fast/static + Integration/filesystem CI passed. An independent
+  P2 about exact post-unlock journal checkpoint CAS was fixed and its review
+  thread resolved. It snapshots and compares the pending phase plus the
+  presence/value of `panel_lifecycle_baseline_sha256`.
+- #59 corrects the Config Profile API response shape on the #15 branch; it
+  is separate from the Client Whitelist chain and remains Draft.
+
+All nine joint Ownership + Client Whitelist acceptance scenarios remain
+BLOCKED / NOT RUN. Do not merge #36/#39 or close #38 until the targeted
+fixes are reviewed, integrated into the canonical feature path, and the nine
+scenarios pass on one exact HEAD.
