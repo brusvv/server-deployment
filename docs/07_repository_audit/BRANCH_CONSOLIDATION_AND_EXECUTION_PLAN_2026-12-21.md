@@ -318,3 +318,128 @@ candidate branches.
    dependency branches.
 5. Keep Restore Apply DISABLED pending its separate transaction and
    disposable-VM acceptance gates.
+
+
+---
+
+## Post-cleanup live checkpoint — 2026-12-21 (authoritative)
+
+This section supersedes the earlier branch/PR inventory above. It records the
+state after the remote branch cleanup and the follow-up audit of the legacy
+MTProxyL/SNI chain.
+
+### Canonical and inventory
+
+- Canonical Integration: feature/mtproxyl-haproxy-nginx-inspector.
+- Canonical HEAD: 48d59b01c1640e86852a7fdb495a927ea38b38b5.
+- Remote branches: **14** (down from 29 after 15 individually verified
+  deletions). All 15 deleted refs were checked after deletion and returned
+  GitHub API GET 404. No additional refs were deleted in this checkpoint.
+- Open PRs after closing superseded #16–#18: **5** — #15, #35, #36, #38, #39.
+- No canonical code or commit history changed as part of the branch/PR audit.
+
+### Legacy MTProxyL/SNI PR disposition
+
+PRs #16, #17 and #18 are now CLOSED / superseded, with explanatory comments:
+
+- #16 head feature/mtproxyl-runtime-inspector at
+  b014783a6cf30150281cc76b1a72763a675d6d95 is fully contained in
+  canonical Integration: compare reports 0 ahead, 0 changed files.
+- #17 head feature/sni-cutover-manager-design at
+  b61e1bb9a67c2b5613df1110e8aaa9437b0dbc8d is fully contained in
+  canonical Integration: compare reports 0 ahead, 0 changed files. Its own
+  PR description identifies the initial design as superseded by #18.
+- #18 head is canonical Integration itself
+  (48d59b01c1640e86852a7fdb495a927ea38b38b5), while its base is the
+  older SNI branch. It was a backwards tracking PR, not a feature-to-trunk
+  merge candidate, and is now CLOSED / superseded.
+- These three branch refs remain present for now. PR closure is not branch
+  deletion. feature/domain-route-inspector-mvp must remain while open PR #15
+  still uses it as its base.
+
+### PR #15 — legacy Routing Protection / Server Guard
+
+- PR #15 remains OPEN / Draft, head
+  feature/installer-menu-routing-protection at
+  a8160a6cad32c0be38f8a25b2965937a29a8c05b, base
+  feature/domain-route-inspector-mvp at
+  40c4adbdc385816fef59ff7c3ddedc6e02bd01a6.
+- It contains 285 commits and 53 changed files relative to its old base.
+  Compare against current canonical reports 285 ahead / 2460 behind and
+  53 changed files; it is not integrated and GitHub reports mergeable=false.
+- It contains unique Server Guard Config Profile selection, state-aware
+  nftables Guard lifecycle/recovery, Extended+ journaling and management-menu
+  behavior. Do not close as obsolete, merge wholesale or delete either branch.
+- Next: build a file-by-file reconciliation against canonical, preserving
+  later Integration changes in shared files. Use a new reconciliation branch
+  from canonical and an ordinary PR. No force-push/rebase of the original
+  branch; do not merge until exact-head CI and review pass.
+
+### Ownership and Client Whitelist
+
+- PR #35 remains OPEN / unmerged at
+  ebddce124cd4c9b087fa774b13ce299069e91086; GitHub reports mergeable=false.
+  Its VM-01…VM-08 acceptance remains NOT RUN. No VM/VPS run without separate
+  disposable-VM authorization.
+- PR #36 remains OPEN / Draft at
+  2795c095ce6ae061c79ef18a08bfc7325957887a; it is the canonical
+  Client Whitelist feature branch.
+- PR #38 uses the exact same head branch and SHA as #36 but targets the
+  candidate base. It is not a second implementation branch; GitHub reports
+  mergeable=false. Its two P1 findings are relevant to the shared source head:
+  provenance manifest must not be used as the managed Sing-box sidecar, and
+  recovery must not reacquire the lifecycle flock while the ordered resource
+  locks are held. These findings are not considered resolved on #36.
+- PR #39 remains a separate candidate-only reconciliation branch at
+  36274d560d04f95c98cd6dc6e85aff9207d6f21e, based on
+  integration/workstreams-candidate at
+  849ced0305e58915f815213e5332c9dd4bb47e04.
+  It contains Ownership context and later Client Whitelist/source-recovery
+  corrections, including managed-sidecar/provenance separation and
+  candidate-bound post-sync recovery. It must not be merged wholesale into
+  canonical or used to silently replace #36.
+- Required next action: semantically port the Client Whitelist-only corrections
+  from #39 into a reconciliation branch based on #36 (or a canonical-based
+  feature reconciliation branch), keep Ownership changes separate, then run
+  all nine joint acceptance scenarios on one exact HEAD.
+- All nine joint Ownership + Client Whitelist scenarios remain
+  BLOCKED / NOT RUN. Fixture CI is not live Panel/systemd acceptance.
+- Restore Apply remains DISABLED / NOT ACCEPTED.
+
+### Remaining 14 remote branches — disposition
+
+Keep:
+- canonical Integration and main;
+- feature/ownership-provenance-lifecycle;
+- feature/client-whitelist-transaction-lifecycle;
+- integration/workstreams-candidate;
+- integration/workstreams-candidate-wl-reconciled;
+- feature/installer-menu-routing-protection while #15 is reconciled;
+- feature/domain-route-inspector-mvp while it remains #15's base;
+- feature/client-whitelist-all-input-plan until its dependencies/unique work
+  are audited;
+- fix/warp-local-panel-api and feature/remnawave-user-migration until their
+  remaining roadmap work is verified.
+
+Potential cleanup after one final dependent-ref check:
+- feature/mtproxyl-runtime-inspector;
+- feature/sni-cutover-manager-design.
+Both are fully contained in canonical and their PRs #16/#17 are closed.
+Do not delete them until no open PR, runbook, release or agent checkout
+references them and an authorized branch-delete mechanism is available.
+
+### Immediate execution order
+
+1. Reconcile #15's 53-file diff into a canonical-based branch without
+   overwriting newer shared Integration behavior.
+2. Port #39's Client Whitelist P1 corrections into the #36 workstream while
+   excluding Ownership-only changes; retain the nine joint gates as blocked.
+3. Keep #35 isolated and finish its offline runner review; VM acceptance only
+   after separate authorization.
+4. Proceed with GEOIP-01…04 descriptor-relative transaction integration.
+5. Continue AUD-06 full Compose resolver/render/enforcement and post-install
+   RepoDigest provenance.
+6. Fix Remnawave API initial-setup fail-closed behavior and repeat-setup tests.
+7. Keep Backup/Restore Apply disabled; finish its CAS/journal/VM gates separately.
+
+CI_GREEN is not RUNTIME_ACCEPTED and neither is RELEASE_READY.
