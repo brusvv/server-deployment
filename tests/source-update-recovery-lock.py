@@ -378,6 +378,55 @@ with ThreadPoolExecutor(max_workers=2) as pool:
     assert first.result(timeout=3) is True
     assert second.result(timeout=3) is True
 
+# A pending journal must be byte-bound to the exact recovery checkpoint
+# observed before releasing resource locks for Panel synchronization. A
+# concurrent phase change during the unlocked window must not be accepted.
+reset_lifecycle_state()
+phase_tamper_backup = write_panel_journal("20261220T040001P")
+def sync_with_phase_tamper(**kwargs):
+    result = fake_panel_sync(**kwargs)
+    tampered = read_index(phase_tamper_backup)
+    tampered["phase"] = "PANEL_SYNC_FAILED"
+    (phase_tamper_backup / "backup-index.json").write_text(
+        json.dumps(tampered), encoding="utf-8"
+    )
+    return result
+updater.synchronize_active_client_templates = sync_with_phase_tamper
+try:
+    with updater.state_lock():
+        updater.recover_incomplete_promotions()
+except updater.UpdateRecoveryRequired:
+    pass
+else:
+    raise AssertionError("recovery accepted a changed journal phase after unlocking")
+assert read_index(phase_tamper_backup)["phase"] == "PANEL_SYNC_FAILED"
+shutil.rmtree(phase_tamper_backup)
+
+# New schema-v5 journals bind the immutable original disable baseline. Even a
+# syntactically valid replacement SHA during Panel sync must block COMMITTED.
+reset_lifecycle_state()
+baseline_tamper_backup = write_panel_journal("20261220T040001B")
+def sync_with_baseline_tamper(**kwargs):
+    result = fake_panel_sync(**kwargs)
+    tampered = read_index(baseline_tamper_backup)
+    tampered["panel_lifecycle_baseline_sha256"] = "9" * 64
+    (baseline_tamper_backup / "backup-index.json").write_text(
+        json.dumps(tampered), encoding="utf-8"
+    )
+    return result
+updater.synchronize_active_client_templates = sync_with_baseline_tamper
+try:
+    with updater.state_lock():
+        updater.recover_incomplete_promotions()
+except updater.UpdateRecoveryRequired:
+    pass
+else:
+    raise AssertionError("recovery accepted a changed lifecycle baseline after unlocking")
+assert read_index(baseline_tamper_backup)["phase"] == "LOCAL_COMMITTED_PANEL_PENDING"
+assert read_index(baseline_tamper_backup)["panel_lifecycle_baseline_sha256"] == "9" * 64
+shutil.rmtree(baseline_tamper_backup)
+updater.synchronize_active_client_templates = fake_panel_sync
+
 # A payload changed after promotion must prevent any retrying Panel call.
 tampered_backup = write_panel_journal("20261220T040001Z")
 updater.ZONE.write_bytes(payloads["ru.zone"] + b"tampered")
