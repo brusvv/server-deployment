@@ -1013,11 +1013,15 @@ with tempfile.TemporaryDirectory() as temp:
     candidate.mkdir()
     (candidate / "client-whitelist.txt").write_bytes(b"domain:panel-candidate")
     (candidate / "client-whitelist.txt.manifest.json").write_bytes(b'{"candidate":"panel"}')
+    managed_sidecar = root / "managed" / "client-whitelist-sidecar.json"
+    managed_sidecar.parent.mkdir(mode=0o700)
+    managed_sidecar.write_bytes(b'{"managed":"singbox-state"}')
     lifecycle_state = root / "lifecycle.json"
     lifecycle_state.write_text('{"status":"ACTIVE"}', encoding="utf-8")
     lifecycle_fingerprint = hashlib.sha256(lifecycle_state.read_bytes()).hexdigest()
     from routing import client_whitelist_lifecycle as panel_lifecycle
     from routing import client_protection as panel_protection
+    from routing.whitelist import api as whitelist_api
     old_lifecycle_path = panel_lifecycle.DEFAULT_STATE_FILE
     panel_lifecycle.DEFAULT_STATE_FILE = lifecycle_state
     try:
@@ -1043,6 +1047,7 @@ with tempfile.TemporaryDirectory() as temp:
                     },
                 },
             ) as panel_preview,
+            patch.object(panel_protection, "DEFAULT_SIDECAR_FILE", managed_sidecar),
         ):
             binding = auto._preview_source_candidate_panel(candidate)
             assert binding["lifecycle_status"] == "ACTIVE"
@@ -1051,7 +1056,45 @@ with tempfile.TemporaryDirectory() as temp:
             assert binding["plan_sha256"] == "2" * 64
             panel_preview.assert_called_once()
             assert panel_preview.call_args.args[0] == candidate / "client-whitelist.txt"
-            assert panel_preview.call_args.kwargs["sidecar_file"] == candidate / "client-whitelist.txt.manifest.json"
+            assert panel_preview.call_args.kwargs["sidecar_file"] == managed_sidecar
+            assert (
+                panel_preview.call_args.kwargs["expected_candidate_sidecar_sha256"]
+                == hashlib.sha256((candidate / "client-whitelist.txt.manifest.json").read_bytes()).hexdigest()
+            )
+            assert (
+                panel_preview.call_args.kwargs["expected_candidate_artifact_sha256"]
+                == hashlib.sha256((candidate / "client-whitelist.txt").read_bytes()).hexdigest()
+            )
+
+            # The explicit all-five path must use the same managed sidecar
+            # while retaining the candidate manifest as a separate digest.
+            with (
+                patch.object(
+                    panel_lifecycle,
+                    "status",
+                    return_value={
+                        "status": "ACTIVE",
+                        "scope_mode": "EXPLICIT_ALL_FIVE_FORMATS",
+                        "formats": list(whitelist_api.FORMATS),
+                    },
+                ),
+                patch.object(
+                    whitelist_api,
+                    "preview_client_whitelist",
+                    return_value={"plan_sha256": "5" * 64, "total_templates": 5},
+                ) as explicit_preview,
+            ):
+                explicit_binding = auto._preview_source_candidate_panel(candidate)
+                explicit_preview.assert_called_once()
+                assert explicit_preview.call_args.kwargs["sidecar_file"] == managed_sidecar
+                assert (
+                    explicit_preview.call_args.kwargs["expected_candidate_sidecar_sha256"]
+                    == hashlib.sha256((candidate / "client-whitelist.txt.manifest.json").read_bytes()).hexdigest()
+                )
+                assert explicit_preview.call_args.kwargs["expected_candidate_artifact_sha256"] == hashlib.sha256(
+                    (candidate / "client-whitelist.txt").read_bytes()
+                ).hexdigest()
+                assert explicit_binding["plan_sha256"] == "5" * 64
 
             bundle = {
                 "panel_binding": binding,
