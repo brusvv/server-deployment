@@ -21,6 +21,50 @@ load_language() {
 reading() {
     read -rp " $(question "$1")" "$2"
 }
+# Web server selection
+show_webserver_select() {
+    echo -e ""
+    echo -e "${COLOR_GREEN}${LANG[SELECT_WEBSERVER_TITLE]}${COLOR_RESET}"
+    echo -e ""
+    echo -e "${COLOR_YELLOW}1. Nginx${COLOR_RESET}"
+    echo -e "${COLOR_YELLOW}2. Caddy${COLOR_RESET}"
+    echo -e ""
+    echo -e "${COLOR_YELLOW}0. ${LANG[EXIT]}${COLOR_RESET}"
+    echo -e ""
+    reading "${LANG[SELECT_WEBSERVER_PROMPT]}" WEBSERVER_OPTION
+}
+choose_reinstall_type() {
+    case $REINSTALL_OPTION in
+        1|2|3|4)
+                if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
+                    reinstall_remnawave
+                    if [ ! -f ${DIR_REMNAWAVE}install_packages ]; then
+                        install_packages
+                    fi
+                    show_webserver_select
+                    case $WEBSERVER_OPTION in
+                        1) : ;;
+                        2) : ;;
+                        0) : ;;
+                    esac
+                fi
+                ;;
+        5)
+                if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
+                    reinstall_subscription
+                    if [ ! -f ${DIR_REMNAWAVE}install_packages ]; then
+                        install_packages
+                    fi
+                    show_webserver_select
+                    case $WEBSERVER_OPTION in
+                        1) : ;;
+                        2) : ;;
+                        0) : ;;
+                    esac
+                fi
+                ;;
+    esac
+}
 '''
 
 API_MODULE = '''get_public_key() {
@@ -65,6 +109,17 @@ def main() -> None:
         assert 'preset="${!var:-}"' in patched
         assert 'printf -v "$var" \'%s\' "$preset"' in patched
         assert patched.count("reading() {") == 1
+        assert 'if [[ "$var" == "WEBSERVER_OPTION" ]]; then' in patched
+        assert 'preset="${SERVER_DEPLOYMENT_WEBSERVER_OPTION:-}"' in patched
+        assert "Caddy (not supported in this managed workflow)" in patched
+        assert "Caddy is not supported by the Server Deployment managed workflow yet" in patched
+        assert "Install or reinstall will not be started" in patched
+        assert "Reinstall cancelled before removing the existing Remnawave stack." in patched
+        assert "Subscription reinstall cancelled before removing the existing service." in patched
+        assert patched.index("show_webserver_select", patched.index("choose_reinstall_type")) < patched.index("reinstall_remnawave", patched.index("choose_reinstall_type"))
+        assert patched.index("show_webserver_select", patched.index("choose_reinstall_type")) < patched.index("reinstall_subscription", patched.index("choose_reinstall_type"))
+        assert "reinstall_remnawave\n                    if [ ! -f ${DIR_REMNAWAVE}install_packages ]; then" not in patched
+        assert "reinstall_subscription\n                    if [ ! -f ${DIR_REMNAWAVE}install_packages ]; then" not in patched
 
         api_module = (root / "src" / "api" / "remnawave_api.sh").read_text(encoding="utf-8")
         assert "SECRET_KEY=\\\"$pubkey\\\"" not in api_module
@@ -89,6 +144,8 @@ def main() -> None:
         assert "Домен панели Remnawave" in wrapper
         assert "Домен страницы подписок" in wrapper
         assert "Домен Node Selfsteal" in wrapper
+        assert "Управляемый сценарий поддерживает только Nginx" in wrapper
+        assert "The managed installation path supports Nginx only" in wrapper
         assert 'SUB_DOMAIN="$SUBSCRIPTION_DOMAIN"' in wrapper
         assert 'SERVER_DEPLOYMENT_API_HELPER="$SD_ROOT/lib/remnawave_api.py"' in wrapper
         assert 'SERVER_DEPLOYMENT_SECRET_HELPER="$SD_ROOT/lib/remnanode-secret.py"' in wrapper

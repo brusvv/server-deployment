@@ -74,6 +74,40 @@ load_language() {
 reading() {
     read -rp " $(question "$1")" "$2"
 }
+# Web server selection
+show_webserver_select() {
+    echo -e ""
+    echo -e "${COLOR_GREEN}${LANG[SELECT_WEBSERVER_TITLE]}${COLOR_RESET}"
+    echo -e ""
+    echo -e "${COLOR_YELLOW}1. Nginx${COLOR_RESET}"
+    echo -e "${COLOR_YELLOW}2. Caddy${COLOR_RESET}"
+    echo -e ""
+    echo -e "${COLOR_YELLOW}0. ${LANG[EXIT]}${COLOR_RESET}"
+    echo -e ""
+    reading "${LANG[SELECT_WEBSERVER_PROMPT]}" WEBSERVER_OPTION
+}
+choose_reinstall_type() {
+    case $REINSTALL_OPTION in
+        1|2|3|4)
+                if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
+                    reinstall_remnawave
+                    if [ ! -f ${DIR_REMNAWAVE}install_packages ]; then
+                        install_packages
+                    fi
+                    show_webserver_select
+                fi
+                ;;
+        5)
+                if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
+                    reinstall_subscription
+                    if [ ! -f ${DIR_REMNAWAVE}install_packages ]; then
+                        install_packages
+                    fi
+                    show_webserver_select
+                fi
+                ;;
+    esac
+}
 printf 'EGAMESAPI_HANDOFF_TTY_MARKER\\n'
 if [[ -t 1 ]]; then printf 'tty' > "$HANDOFF_RESULT"; else printf 'not-tty' > "$HANDOFF_RESULT"; fi
 exit "${FAKE_INSTALLER_EXIT:-0}"

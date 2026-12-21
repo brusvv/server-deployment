@@ -27,6 +27,7 @@ if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
   ui_confirm="Я понимаю ограничения комбинированной установки Panel + Node. Продолжить?"
   ui_declined="Установка eGamesAPI не подтверждена."
   ui_choice_hint="Путь в меню eGamesAPI: 1 → 1 (Panel + Node на одном сервере)."
+  ui_backend_warning="Управляемый сценарий поддерживает только Nginx. Выбор Caddy будет отменён до установки или удаления существующей конфигурации."
 else
   ui_title="Remnawave installation"
   ui_source="Source: eGamesAPI $EGAMES_VERSION."
@@ -45,11 +46,13 @@ else
   ui_confirm="I understand the single-server Panel + Node limitation; continue with eGamesAPI?"
   ui_declined="eGamesAPI installation was not confirmed."
   ui_choice_hint="eGamesAPI menu path: 1 → 1 (Panel + Node on one server)."
+  ui_backend_warning="The managed installation path supports Nginx only. Caddy is rejected before install or destructive reinstall."
 fi
 
 _ui_heading "$ui_title"
 _ui_status info "$ui_source"
 _ui_status info "$ui_pinned"
+_ui_note warning "$ui_backend_warning"
 
 _ui_step "1" "$ui_path_title"
 printf "  %s\n" "$ui_main_menu"

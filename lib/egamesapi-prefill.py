@@ -31,7 +31,13 @@ READING_OLD = '''reading() {
 }'''
 READING_NEW = '''reading() {
     local prompt="$1" var="$2" preset=""
-    preset="${!var:-}"
+    # Menu choices must be read afresh: a Caddy rejection rewrites the
+    # current WEBSERVER_OPTION to zero and must not stick on the next visit.
+    if [[ "$var" == "WEBSERVER_OPTION" ]]; then
+        preset="${SERVER_DEPLOYMENT_WEBSERVER_OPTION:-}"
+    else
+        preset="${!var:-}"
+    fi
     if [[ -n "$preset" ]]; then
         printf ' %s %s\\n' "$(question "$prompt")" "$preset"
         printf -v "$var" '%s' "$preset"
@@ -40,6 +46,78 @@ READING_NEW = '''reading() {
     read -rp " $(question "$prompt")" "$var"
 }'''
 
+
+WEB_SERVER_SELECT_OLD = '''# Web server selection
+show_webserver_select() {
+    echo -e ""
+    echo -e "${COLOR_GREEN}${LANG[SELECT_WEBSERVER_TITLE]}${COLOR_RESET}"
+    echo -e ""
+    echo -e "${COLOR_YELLOW}1. Nginx${COLOR_RESET}"
+    echo -e "${COLOR_YELLOW}2. Caddy${COLOR_RESET}"
+    echo -e ""
+    echo -e "${COLOR_YELLOW}0. ${LANG[EXIT]}${COLOR_RESET}"
+    echo -e ""
+    reading "${LANG[SELECT_WEBSERVER_PROMPT]}" WEBSERVER_OPTION
+}
+'''
+WEB_SERVER_SELECT_NEW = '''# Server Deployment's managed installer path currently supports Nginx only.
+# Caddy is rejected before install or reinstall because the post-install
+# container audit and hardening acceptance are Nginx-specific.
+show_webserver_select() {
+    echo -e ""
+    echo -e "${COLOR_GREEN}${LANG[SELECT_WEBSERVER_TITLE]}${COLOR_RESET}"
+    echo -e ""
+    echo -e "${COLOR_YELLOW}1. Nginx (supported by Server Deployment)${COLOR_RESET}"
+    echo -e "${COLOR_YELLOW}2. Caddy (not supported in this managed workflow)${COLOR_RESET}"
+    echo -e ""
+    echo -e "${COLOR_YELLOW}0. ${LANG[EXIT]}${COLOR_RESET}"
+    echo -e ""
+    reading "${LANG[SELECT_WEBSERVER_PROMPT]}" WEBSERVER_OPTION
+    if [[ "$WEBSERVER_OPTION" == "2" ]]; then
+        if [[ "${SD_LANGUAGE:-en}" == ru* ]]; then
+            echo -e "${COLOR_RED}Caddy пока не поддерживается в управляемом сценарии Server Deployment. Установка или переустановка не будет запущена.${COLOR_RESET}" >&2
+        else
+            echo -e "${COLOR_RED}Caddy is not supported by the Server Deployment managed workflow yet. Install or reinstall will not be started.${COLOR_RESET}" >&2
+        fi
+        WEBSERVER_OPTION="0"
+    fi
+}
+
+REINSTALL_REMNAWAVE_OLD = '''                    reinstall_remnawave
+                    if [ ! -f ${DIR_REMNAWAVE}install_packages ]; then
+                        install_packages
+                    fi
+                    show_webserver_select
+'''
+REINSTALL_REMNAWAVE_NEW = '''                    # Select and validate the reverse proxy before destructive reinstall.
+                    show_webserver_select
+                    if [[ "$WEBSERVER_OPTION" != "1" ]]; then
+                        echo "Reinstall cancelled before removing the existing Remnawave stack." >&2
+                        return 0
+                    fi
+                    reinstall_remnawave
+                    if [ ! -f ${DIR_REMNAWAVE}install_packages ]; then
+                        install_packages
+                    fi
+'''
+
+REINSTALL_SUBSCRIPTION_OLD = '''                    reinstall_subscription
+                    if [ ! -f ${DIR_REMNAWAVE}install_packages ]; then
+                        install_packages
+                    fi
+                    show_webserver_select
+'''
+REINSTALL_SUBSCRIPTION_NEW = '''                    # Select and validate the reverse proxy before removing subscription services.
+                    show_webserver_select
+                    if [[ "$WEBSERVER_OPTION" != "1" ]]; then
+                        echo "Subscription reinstall cancelled before removing the existing service." >&2
+                        return 0
+                    fi
+                    reinstall_subscription
+                    if [ ! -f ${DIR_REMNAWAVE}install_packages ]; then
+                        install_packages
+                    fi
+'''
 
 API_TOKEN_OLD = '''    # Create API token for subscription page
     create_api_token "$domain_url" "$token" "$target_dir"
@@ -122,6 +200,9 @@ def main() -> int:
     try:
         replace_once(installer, LANGUAGE_OLD, LANGUAGE_NEW)
         replace_once(installer, READING_OLD, READING_NEW)
+        replace_once(installer, WEB_SERVER_SELECT_OLD, WEB_SERVER_SELECT_NEW)
+        replace_once(installer, REINSTALL_REMNAWAVE_OLD, REINSTALL_REMNAWAVE_NEW)
+        replace_once(installer, REINSTALL_SUBSCRIPTION_OLD, REINSTALL_SUBSCRIPTION_NEW)
         for relative in ("src/caddy/install_panel_node.sh", "src/nginx/install_panel_node.sh"):
             replace_once(root / relative, API_TOKEN_OLD, API_TOKEN_NEW)
         replace_once(root / "src/api/remnawave_api.sh", SECRET_KEY_OLD, SECRET_KEY_NEW)
