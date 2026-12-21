@@ -21,6 +21,7 @@ This folder is the canonical home for the repository-wide audit. The existing fo
 9. [Configuration source inventory](CONFIGURATION_INVENTORY.md) — current keys, example values, readers, writers, overrides and test fixtures.
 10. [Configuration target architecture](CONFIGURATION_TARGET.md) — strict JSON source of truth, shared loader/writer, safe Bash boundary and acceptance tests.
 11. [P0 lifecycle safety plan](P0_LIFECYCLE_SAFETY_PLAN.md) — implementation batches and exit gates for uninstall and backup/restore safety.
+16. [Backup / Restore safety blockers ADR](BACKUP_RESTORE_SAFETY_BLOCKERS_ADR.md) — unresolved expected-inode CAS, torn-journal witness, Restore UID exclusivity and disposable-VM durability gates.
 12. [CLI and Management UX Architecture](../02_architecture/CLI_AND_MANAGEMENT_UX.md) — installer/management UX, common action contracts, CLI and TUI design.
 13. [Management UI Inventory](../02_architecture/MANAGEMENT_UI_INVENTORY.md) — verified management-menu map and target action/CLI coverage.
 
