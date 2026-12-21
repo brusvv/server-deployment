@@ -443,3 +443,8 @@ references them and an authorized branch-delete mechanism is available.
 7. Keep Backup/Restore Apply disabled; finish its CAS/journal/VM gates separately.
 
 CI_GREEN is not RUNTIME_ACCEPTED and neither is RELEASE_READY.
+
+
+### PR #15 blob-level reconciliation detail — 2026-12-21
+
+A recursive Git tree comparison was made for the old PR base, current PR head and canonical Integration. It found 53 changed paths: 15 new paths absent from canonical; 5 modified paths whose old-base blob still exactly matches canonical; and 33 shared modified paths whose PR-head blob differs from canonical. No changed path is byte-identical between the PR head and canonical. The 33 shared paths need explicit three-way reconciliation; the 15 additions need dependency/review checks; even the 5 base-stable files need semantic review. The exact ref tuple and findings are recorded in the PR #15 conversation. This rules out a wholesale file copy or direct merge.
