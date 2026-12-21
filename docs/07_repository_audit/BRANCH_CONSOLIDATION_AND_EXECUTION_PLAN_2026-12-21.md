@@ -233,3 +233,88 @@ Do not delete: canonical integration; Ownership and Client Whitelist branches; i
 9. **Final release:** full CI, adversarial review, complete P0/P1/P2 audit, runtime and disposable-VM gates, documentation and rollback/release checklist.
 
 Keep the distinctions IMPLEMENTED, TESTED, CI_GREEN, RUNTIME_ACCEPTED and RELEASE_READY. CI-green source code is not runtime acceptance.
+
+
+---
+
+## Post-documentation-merge checkpoint — 2026-12-21 (authoritative update)
+
+The earlier execution checkpoint in this file recorded canonical HEAD
+\`965f1ac85db5618b41597a2e427c2531779d9e7a\`. PR #54 has since merged the
+current-state documentation and advanced the canonical branch to
+\`12f64cd5d010eb76abe4e7032ff0f65684924850\`.
+
+- PR #54 merge commit: \`12f64cd5d010eb76abe4e7032ff0f65684924850\`.
+- Post-merge run \`50859876728\`: Fast/static — SUCCESS; Integration/filesystem — SUCCESS.
+- Original PR #45 and #34 are CLOSED / MERGED by PR #54; their original
+  histories remain reachable as additional parents.
+- Current inventory after #54: 28 branches and 8 open PRs.
+- Open PRs are #15–#18, #35, #36, #38 and #39.
+
+### Current Ownership and Client Whitelist state
+
+- PR #35 current head: \`ebddce124cd4c9b087fa774b13ce299069e91086\`.
+  The only change after its earlier implementation HEAD is the runbook
+  comparison refresh. Push run \`50860334637\` passes Fast/static and
+  Integration/filesystem. The branch remains DIVERGED against canonical:
+  276 ahead / 58 behind, merge base \`f86896a2bec9b007b677082a3578b5ee781ccdf5\`.
+  PR metadata remains \`mergeable=false / dirty\`; do not merge or rebase it.
+  The immutable acceptance-source pin's own compare is documented separately
+  in the Ownership VM runbook; do not conflate it with the current PR head.
+- PR #36 remains OPEN / Draft at
+  \`2795c095ce6ae061c79ef18a08bfc7325957887a\`.
+- PR #38 remains candidate-only; PR #39 remains candidate-only at
+  \`36274d560d04f95c98cd6dc6e85aff9207d6f21e\`.
+- Candidate #39 push/PR shell and immutable-candidate jobs passed on that
+  exact candidate head. The nine joint Ownership + Whitelist scenarios remain
+  BLOCKED / NOT RUN. See
+  \`CLIENT_WHITELIST_CONSOLIDATION_STATUS_2026-12-21.md\`.
+- Do not merge candidate history or delete its branches.
+
+### Branch cleanup revalidation
+
+Compared against canonical \`12f64cd5d010eb76abe4e7032ff0f65684924850\`,
+the following 14 refs are each exactly 0 commits ahead, with no changed files.
+They are cleanup candidates only after confirmation that no external/local
+agent checkout depends on them:
+
+| Ref | Ahead | Behind | Changed files |
+|---|---:|---:|---:|
+| `feature/aud06-common-lock-producer` | 0 | 54 | 0 |
+| `feature/aud06-compose-preinstall-gate` | 0 | 49 | 0 |
+| `feature/source-intelligence-quality-layer` | 0 | 45 | 0 |
+| `fix/aud06-egamesapi-source-self-update-pin` | 0 | 56 | 0 |
+| `fix/aud06-oci-json-duplicate-keys` | 0 | 56 | 0 |
+| `fix/p0-uninstall-bootstrap-boundary` | 0 | 51 | 0 |
+| `test/backup-restore-fixtures-in-ci` | 0 | 56 | 0 |
+| `integration/aud06-common-lock-producer-reconciled-2026-12-21` | 0 | 39 | 0 |
+| `integration/aud06-compose-preinstall-gate-reconciled-2026-12-21` | 0 | 17 | 0 |
+| `integration/source-intelligence-reconciled-2026-12-21` | 0 | 24 | 0 |
+| `integration/aud06-egamesapi-backup-helper-pin-2026-12-21` | 0 | 13 | 0 |
+| `docs/current-refactoring-checkpoint-2026-12-21` | 0 | 50 | 0 |
+| `docs/parallel-agent-handoff-2026-12-17` | 0 | 307 | 0 |
+| `integration/docs-consolidation-2026-12-21` | 0 | 1 | 0 |
+
+No ref was deleted. The connected GitHub action set does not expose a
+delete-ref/delete-branch operation. Do not simulate deletion by moving a ref.
+
+Keep the canonical branch, Ownership and Client Whitelist refs, both candidate
+integration refs, the legacy #15–#18 dependency chain, main,
+\`fix/warp-local-panel-api\`, \`feature/remnawave-user-migration\`, and
+\`integration/ownership-client-whitelist-reconciliation\` until each has a
+separate unique-commit/dependency audit. Do not delete the Owner/Whitelist
+candidate branches.
+
+### Implementation order after this checkpoint
+
+1. Continue static Ownership review and runner/runbook hardening; no VM or
+   systemd live test until explicit disposable-VM authorization.
+2. Preserve #36 Draft and candidate #38/#39 while the nine joint scenarios
+   remain NOT RUN.
+3. Continue AUD-06 resolver/rendering and installer admission work; do not
+   declare the read-only producer/gate or source pins full dependency
+   reproducibility.
+4. Audit the legacy MTProxyL/SNI chain before merging or deleting any of its
+   dependency branches.
+5. Keep Restore Apply DISABLED pending its separate transaction and
+   disposable-VM acceptance gates.
