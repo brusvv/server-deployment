@@ -1684,3 +1684,15 @@ No disposable VM, production VPS, live Panel, real ingress traffic, full
 Restore Apply, destructive uninstall or firewall mutation was performed.
 The only permitted next runtime step is the separately authorized disposable
 VM process after the specific runner and all static/fixture gates are accepted.
+
+
+### Post-checkpoint PR #36 update — 2026-12-21
+
+PR #36 is now at exact HEAD
+`2795c095ce6ae061c79ef18a08bfc7325957887a`. Scheduled updater
+configuration is re-read under the same admission flock used by Disable, with
+a dedicated real-process race regression. Candidate filesystem, Fast/static
+and Integration/filesystem push and PR workflows pass (runs 50726278629,
+50726285016, 50726278624 and 50726285005). PR remains Draft/unmerged. This
+does not satisfy combined Ownership/Whitelist reconciliation, Panel outcome
+or disposable runtime acceptance.

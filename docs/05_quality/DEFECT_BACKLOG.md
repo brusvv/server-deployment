@@ -569,3 +569,33 @@ install/reinstall, HAProxy/Nginx reload, production uninstall, firewall change,
 or disposable VM acceptance was performed in this checkpoint. CI is
 repository/source/mock/filesystem evidence only. Ownership VM-01…VM-08 remain
 NOT RUN. `XRAY_SEND_PROXY=0` remains required. Restore Apply stays DISABLED.
+
+
+
+### Post-checkpoint PR #36 exact-HEAD update — 2026-12-21
+
+After this checkpoint was authored, PR #36 advanced from
+`82c062bdc35197426816cd843d7b53b84f565881` to
+`2795c095ce6ae061c79ef18a08bfc7325957887a`. The update moves the scheduled
+updater's config read and `enabled` check under the shared admission
+`flock`, and adds `tests/updater-config-admission-race.py`, which uses a
+real inter-process lock against temporary fixture files to prove that a
+scheduled worker waiting behind Disable observes the committed disabled
+state before recovery or network work.
+
+Exact-head CI at `2795c095ce6ae061c79ef18a08bfc7325957887a`:
+
+- Candidate filesystem regressions: push run
+  [50726278629](https://github.com/brusvv/server-deployment/actions/runs/50726278629)
+  and PR run
+  [50726285016](https://github.com/brusvv/server-deployment/actions/runs/50726285016):
+  **PASS**.
+- Fast/static + Integration/filesystem: push run
+  [50726278624](https://github.com/brusvv/server-deployment/actions/runs/50726278624)
+  and PR run
+  [50726285005](https://github.com/brusvv/server-deployment/actions/runs/50726285005):
+  **PASS**.
+
+PR #36 remains OPEN / Draft / unmerged. This update is local-fixture and
+repository CI evidence, not live systemd acceptance or proof of the combined
+Ownership + Client Whitelist integration.
