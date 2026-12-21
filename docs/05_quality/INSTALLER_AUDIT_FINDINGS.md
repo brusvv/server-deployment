@@ -507,7 +507,7 @@ Git ancestry confirms the feature stack is linear and up to date at each depende
 | #36 | b52710deb47b32c0f5519d169688d54691d5716b | OPEN / Draft | Push + PR shell and candidate regressions PASS |
 | #39 | 36274d560d04f95c98cd6dc6e85aff9207d6f21e | OPEN / Draft | Push + PR shell and candidate regressions PASS |
 | #32 | 8c496d86d9729ebd71566e9b6fbc287398f86f95 | CLOSED / MERGED | Restore Apply DISABLED |
-| #40 | 64e8c4c96cca9e0a33fb95aab5d710f9126365ef | OPEN / Draft | Source Intelligence and Fast/static PASS; Integration/filesystem still running |
+| #40 | 64e8c4c96cca9e0a33fb95aab5d710f9126365ef | OPEN / Draft | Source Intelligence, Fast/static and Integration/filesystem PASS on push and PR |
 | #41 | 1b7418f02d36f3a3b166b530f89df1595db2cf99 | CLOSED / MERGED | no production uninstall performed |
 
 ### Findings

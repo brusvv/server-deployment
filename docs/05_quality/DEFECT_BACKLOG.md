@@ -410,7 +410,7 @@ Git ancestry confirms the feature stack is linear and up to date at each depende
 | #36 | OPEN / Draft | b52710deb47b32c0f5519d169688d54691d5716b | Push + PR shell and Client Whitelist candidate regressions PASS; 0 unresolved |
 | #39 | OPEN / Draft | 36274d560d04f95c98cd6dc6e85aff9207d6f21e | Push + PR shell and candidate regressions PASS; 1 thread, resolved |
 | #32 | CLOSED / MERGED | 8c496d86d9729ebd71566e9b6fbc287398f86f95 | Merged externally into #18 workstream; Restore Apply remains DISABLED |
-| #40 | OPEN / Draft | 64e8c4c96cca9e0a33fb95aab5d710f9126365ef | Source Intelligence + Fast/static PASS on push and PR; Integration/filesystem still running at checkpoint |
+| #40 | OPEN / Draft | 64e8c4c96cca9e0a33fb95aab5d710f9126365ef | Source Intelligence, Fast/static and Integration/filesystem all PASS on push and PR |
 | #41 | CLOSED / MERGED | 1b7418f02d36f3a3b166b530f89df1595db2cf99 | Merged externally into #18 workstream |
 
 ### Current source dispositions
@@ -422,7 +422,7 @@ Git ancestry confirms the feature stack is linear and up to date at each depende
 - AUD-10 / AUD-11 / AUD-14 — ACCEPTANCE REQUIRED. Effective Nginx include context, disposable live Panel token creation, and Node rollout/read-back/heartbeat evidence have not been collected.
 - AUD-12 / AUD-13 — SOURCE JOURNAL/RECOVERY IMPLEMENTED. Mocked failure and reconciliation tests pass; live disposable Panel acceptance remains pending.
 - AUD-18 — SOURCE MITIGATION IMPLEMENTED. Unsafe installer re-entry is blocked; disposable-VM interruption/resume matrix remains pending.
-- #40 additional source fix — C1 revision validation is tightened in manifest and runtime inventory. Source Intelligence workflow and Fast/static push/PR pass at exact HEAD above; Integration/filesystem checks were still running at this documentation checkpoint.
+- #40 additional source fix — C1 revision validation is tightened in manifest and runtime inventory. Source Intelligence workflow and Fast/static push/PR pass at exact HEAD above; Integration/filesystem checks PASS on push and PR.
 
 ### Integration and candidate constraints
 

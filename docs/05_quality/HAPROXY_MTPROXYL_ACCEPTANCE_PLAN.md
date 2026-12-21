@@ -1121,6 +1121,6 @@ AUD-15 source fix is complete on Integration #18 exact HEAD 510acd4f2abc9fc11466
 
 Current workstream topology: #18 remains OPEN / Draft. #32 and #41 are now CLOSED / MERGED on GitHub; #35, #36, #39 and #40 remain open. #35 is currently reported dirty/non-mergeable. #39 remains a separate reconciled candidate and uniquely carries the post-sync Panel recovery regression; do not collapse it into component branches without preserving that regression and its CI registration.
 
-Other source/runtime boundaries: #40 C1 revision validation fix is committed at 64e8c4c96cca9e0a33fb95aab5d710f9126365ef; its Source Intelligence and Fast/static workflows pass, while Integration/filesystem push/PR checks were running at this checkpoint. AUD-03 full application/database/volume restore remains OPEN and Restore Apply remains DISABLED. AUD-10/11/14 still require effective Nginx / live Panel / Node rollout evidence. Ownership VM-01…VM-08 remain unrun.
+Other source/runtime boundaries: #40 C1 revision validation fix is committed at 64e8c4c96cca9e0a33fb95aab5d710f9126365ef; its Source Intelligence, Fast/static and Integration/filesystem checks all PASS on push and PR. AUD-03 full application/database/volume restore remains OPEN and Restore Apply remains DISABLED. AUD-10/11/14 still require effective Nginx / live Panel / Node rollout evidence. Ownership VM-01…VM-08 remain unrun.
 
 No HAProxy/Nginx reload, Panel mutation, public :443 change, firewall operation, production uninstall, VPS operation or Restore Apply was performed. XRAY_SEND_PROXY=0 remains required.
