@@ -196,6 +196,24 @@ class OCIImageResolverTests(unittest.TestCase):
         self.assertTrue(any("auth.docker.io" in call[0] for call in fake.calls))
         self.assertTrue(any("Authorization" in call[1] for call in fake.calls))
 
+    def test_manifest_rejects_duplicate_json_object_keys(self) -> None:
+        duplicate_payloads = (
+            b'{"schemaVersion":2,"schemaVersion":2}',
+            b'{"schemaVersion":2,"config":{"digest":"first","digest":"second"}}',
+        )
+        for payload in duplicate_payloads:
+            with self.subTest(payload=payload):
+                fake = FakeRegistry(single_manifest=payload, configs={})
+                with self.assertRaisesRegex(OCIResolutionError, "duplicate JSON object key"):
+                    resolve_oci_image(
+                        "remnawave/backend:3",
+                        "remnawave/backend",
+                        "latest",
+                        "amd64",
+                        fetcher=fake,
+                    )
+                self.assertEqual(len(fake.calls), 2)
+
     def test_short_official_image_name_is_normalized_to_library_namespace(self) -> None:
         config = config_body()
         child = image_manifest(config)
