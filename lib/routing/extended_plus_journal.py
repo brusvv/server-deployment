@@ -108,6 +108,7 @@ def _open_parent_directory(path: Path | str, *, create: bool) -> int | None:
                 next_fd = os.open(part, flags, dir_fd=current_fd)
             except FileNotFoundError:
                 if not create:
+                    os.close(current_fd)
                     return None
                 try:
                     os.mkdir(part, 0o700, dir_fd=current_fd)
