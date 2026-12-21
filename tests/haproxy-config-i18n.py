@@ -467,7 +467,8 @@ def test_http_redirect_cleanup_preserves_foreign_frontend_ownership() -> None:
     assert "known_http_host" not in legacy_replaced
     assert legacy_replaced.count("acl sd_http_redirect_hosts") == 1
     assert legacy_replaced.count("use_backend mtproxyl_acme if acme") == 1
-    assert HTTP_REDIRECT_BEGIN in legacy_replaced and HTTP_REDIRECT_END in legacy_replaced
+    assert "# BEGIN SERVER-DEPLOYMENT HTTP REDIRECT RULES" in legacy_replaced
+    assert "# END SERVER-DEPLOYMENT HTTP REDIRECT RULES" in legacy_replaced
 
     conflicting_new_acl = [
         "frontend mtproxyl_http\n",
