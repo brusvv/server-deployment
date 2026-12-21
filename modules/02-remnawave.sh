@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 source "$SD_ROOT/lib/common.sh"
+source "$SD_ROOT/lib/egamesapi-install-state.sh"
 require_root
+
+# Fresh-install hand-off only: never replay the pinned upstream installer over
+# an existing or partially-created Panel/Node deployment.
+egamesapi_install_state_check
 
 # Pin eGamesAPI to a reviewed upstream commit. The complete checkout is used
 # so its bundled src/ modules are loaded locally instead of tracking main.

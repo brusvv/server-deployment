@@ -258,6 +258,14 @@ if [[ "$CONFIGURE_BRIDGE" == "1" ]]; then
  fi
  exit 0
 fi
+# eGamesAPI is a fresh-install-only stage until its partial-install recovery
+# protocol is implemented and accepted. Gate before the profile wizard, backup,
+# system-preparation and Remnawave stages so a rerun does not replay earlier work.
+if [[ "$MODE" == "run" && ( "$STAGE" == "all" || "$STAGE" == "remnawave" ) ]]; then
+ source "$ROOT_DIR/lib/egamesapi-install-state.sh"
+ egamesapi_install_state_check
+fi
+
 if [[ "$MODE" == "run" && "$STAGE" == "all" && -t 0 && -t 1 ]]; then
  configure_bridge
  set -a

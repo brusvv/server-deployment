@@ -22,6 +22,7 @@ def prepare(tmp):
     (root / "modules").mkdir()
     (root / "bin").mkdir()
     shutil.copy(ROOT / "lib" / "egamesapi-prefill.py", root / "lib" / "egamesapi-prefill.py")
+    shutil.copy(ROOT / "lib" / "egamesapi-install-state.sh", root / "lib" / "egamesapi-install-state.sh")
     shutil.copy(ROOT / "lib" / "remnawave_api.py", root / "lib" / "remnawave_api.py")
     shutil.copy(ROOT / "lib" / "remnanode-secret.py", root / "lib" / "remnanode-secret.py")
     (root / "lib" / "common.sh").write_text("""#!/usr/bin/env bash
@@ -139,7 +140,25 @@ esac
     fake_git.chmod(0o755)
 
     fake_docker = root / "bin" / "docker"
-    fake_docker.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    fake_docker.write_text("""#!/usr/bin/env bash
+set -Eeuo pipefail
+case "${1:-}" in
+  info)
+    [[ "${FAKE_DOCKER_INFO_STATUS:-0}" == "0" ]]
+    ;;
+  ps)
+    [[ "${2:-}" == "-a" ]] || exit 2
+    printf '%s\n' "${FAKE_DOCKER_CONTAINERS:-}"
+    ;;
+  volume)
+    [[ "${2:-}" == "ls" ]] || exit 2
+    printf '%s\n' "${FAKE_DOCKER_VOLUMES:-}"
+    ;;
+  *)
+    exit 2
+    ;;
+esac
+""", encoding="utf-8")
     fake_docker.chmod(0o755)
     return root, module
 
@@ -193,6 +212,38 @@ def main():
             SELFSTEAL_DOMAIN="node.example.com",
             PATH=str(root / "bin") + os.pathsep + env.get("PATH", ""),
         )
+
+        # Stopped containers are state evidence: the guard runs before the
+        # upstream Git checkout and before invoking its installer.
+        git_log = tmp / "git-calls.log"
+        env["FAKE_DOCKER_CONTAINERS"] = "remnawave-db"
+        blocked_status, blocked_output = run_pty(module, env)
+        assert blocked_status == 20, blocked_output
+        assert "RECOVERY_REQUIRED" in blocked_output, blocked_output
+        assert "container:remnawave-db" in blocked_output, blocked_output
+        assert "Automatic resume is not implemented" in blocked_output, blocked_output
+        assert not git_log.exists(), "upstream source retrieval started despite existing stopped container"
+        assert not (tmp / "checks.log").exists(), "post-install checks ran for blocked existing state"
+
+        # A retained Compose volume blocks a retry even when no container exists.
+        env["FAKE_DOCKER_CONTAINERS"] = ""
+        env["FAKE_DOCKER_VOLUMES"] = "remnawave_db_data"
+        volume_status, volume_output = run_pty(module, env)
+        assert volume_status == 20, volume_output
+        assert "volume:remnawave_db_data" in volume_output, volume_output
+        assert not git_log.exists(), "upstream source retrieval started despite an existing data volume"
+
+        # An unavailable daemon is UNKNOWN, not a clean host. Fail closed.
+        env["FAKE_DOCKER_VOLUMES"] = ""
+        env["FAKE_DOCKER_INFO_STATUS"] = "1"
+        unknown_status, unknown_output = run_pty(module, env)
+        assert unknown_status == 20, unknown_output
+        assert "Docker is installed but its daemon cannot be queried" in unknown_output, unknown_output
+        assert not git_log.exists(), "upstream source retrieval started when Docker inventory was unavailable"
+
+        env["FAKE_DOCKER_INFO_STATUS"] = "0"
+        env["FAKE_DOCKER_CONTAINERS"] = ""
+
         status, output = run_pty(module, env)
         assert status == 0, output
         assert "EGAMESAPI_HANDOFF_TTY_MARKER" in output, output

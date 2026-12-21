@@ -377,6 +377,18 @@
       "notes": "Runs the pinned MTProxyL wrapper in a disposable fixture with mocked ss/getent/id. Verifies SNI separation, DNS/port/Xray preconditions, pinned vendor blob integrity, --check no-install behavior and RU/EN operator output; does not run the upstream installer or alter firewall/services."
     },
     {
+      "id": "egamesapi-install-state",
+      "path": "tests/egamesapi-install-state.sh",
+      "area": "egamesapi",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "mocked_docker_and_local_filesystem",
+      "requires": [
+        "bash"
+      ],
+      "notes": "Read-only fresh-install guard fixtures. Verifies clean inventory, partial Compose directories, stopped containers, retained data volumes and unavailable Docker state. Confirms fail-closed exit 20, sentinel preservation and no cleanup/reinstall side effects; no live Docker or Panel is touched."
+    },
+    {
       "id": "egamesapi-tty-handoff",
       "path": "tests/egamesapi-tty-handoff.py",
       "area": "egamesapi",
@@ -388,7 +400,7 @@
         "pty",
         "bash"
       ],
-      "notes": "Executes the real eGamesAPI stage in a PTY with a fake pinned checkout that includes the exact language/reader anchors; verifies TTY attachment, configured language and all three domain prefill variables are passed without prompts, headless refusal, decline-before-fetch, post-install checks and exact installer exit propagation."
+      "notes": "Executes the real eGamesAPI stage in a PTY with a fake pinned checkout; verifies fail-closed recovery guard for stopped containers, retained volumes and unavailable Docker state before upstream Git retrieval; also verifies TTY attachment, prefill, headless refusal, decline-before-fetch, post-install checks and exact installer exit propagation."
     },
     {
       "id": "mtproxyl-tty-handoff",

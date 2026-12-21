@@ -143,6 +143,7 @@ python3 tests/management-action-contracts.py
 python3 tests/management-menu-catalog.py
 python3 tests/installer-contracts.py
 python3 tests/egamesapi-prefill.py
+bash tests/egamesapi-install-state.sh
 python3 tests/remnanode-secret.py
 python3 tests/haproxy-optional-sni.py
 python3 tests/haproxy-bootstrap-sni.py
