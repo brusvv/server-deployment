@@ -1095,3 +1095,30 @@ Still required before operational acceptance: disposable Ubuntu 24.04 VM, separa
 ## Stacked-PR dependency note — 2026-12-21
 
 PR #18 is intentionally based on `feature/sni-cutover-manager-design` (PR #17), following the linear dependency stack #16 → #17 → #18. This is not a base mismatch. Downstream PRs #32, #34, #35, #36, #40 and #41 separately target the #18 branch. Exact-head CI at `d9cd137351f4fb629947441eaedacd55ac1b2005`: push 50707113069 PASS, PR 50707119030 PASS, migration fixtures 50707119091 PASS.
+
+## Exact-head integration checkpoint — 2026-12-21
+
+| Workstream | Exact head | GitHub status | Push/PR evidence |
+|---|---|---|---|
+| Integration #18 | 510acd4f2abc9fc1146676d60a62599d6e1f3bf2 | OPEN / Draft | Fast/static PASS; Integration/filesystem PASS; migration fixtures PASS |
+| Ownership #35 | d6aaa9e5a54b754d30d537cda5c9c8f33e966c98 | OPEN; dirty/non-mergeable | shell checks PASS; 11 review threads, all resolved |
+| Client Whitelist #36 | b52710deb47b32c0f5519d169688d54691d5716b | OPEN / Draft | shell and candidate regressions PASS on push and PR |
+| Candidate #39 | 36274d560d04f95c98cd6dc6e85aff9207d6f21e | OPEN / Draft | shell and candidate regressions PASS on push and PR |
+| Backup/Restore #32 | 8c496d86d9729ebd71566e9b6fbc287398f86f95 | CLOSED / MERGED | Restore Apply DISABLED |
+| Source Intelligence #40 | 64e8c4c96cca9e0a33fb95aab5d710f9126365ef | OPEN / Draft | Source Intelligence + Fast/static PASS; integration job still running at checkpoint |
+| Uninstall #41 | 1b7418f02d36f3a3b166b530f89df1595db2cf99 | CLOSED / MERGED | no production uninstall executed |
+
+## Source finding disposition
+
+- AUD-01 / AUD-02: source gates implemented; manual hand-off and strict service semantics are fail-closed; runtime acceptance pending.
+- AUD-03: archive/journal/publication primitives hardened; full app/DB/Docker volume recovery unproven; Restore Apply DISABLED.
+- AUD-06: cross-component Latest/Pinned/Custom, image digest/package pinning and durable install manifest remain OPEN.
+- AUD-10 / AUD-11 / AUD-14: effective Nginx include-context, disposable live Panel token test and Node rollout evidence remain ACCEPTANCE REQUIRED.
+- AUD-12 / AUD-13: WARP source journal/read-back/recovery and mocked fault cases implemented; live Panel tests pending.
+- AUD-15: ownership-marker cleanup and foreign ACL/backend adversarial regressions pass exact #18 CI; HAProxy runtime acceptance pending.
+- AUD-18: source re-entry mitigation exists; disposable VM interruption/resume matrix pending.
+- #40 source fix: C1 control characters are rejected at both manifest and runtime revision boundaries; tests cover U+007F, U+0080 and U+009F.
+
+#39 unique recovery invariant: tests/source-update-recovery-lock.py must survive future workstream reconciliation. It tests recovery after Panel lifecycle mutation has completed, live read-back reconciliation without re-running the mutation, forged baseline rejection, conflict-to-recovery-required, and resource-lock ordering.
+
+CI remains source/static/mock/filesystem evidence only. No operational acceptance is implied by these results.

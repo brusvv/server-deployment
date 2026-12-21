@@ -834,3 +834,18 @@ Still required before operational acceptance: disposable Ubuntu 24.04 VM, separa
 ## Stacked-PR dependency note — 2026-12-21
 
 PR #18 is intentionally based on `feature/sni-cutover-manager-design` (PR #17), following the linear dependency stack #16 → #17 → #18. This is not a base mismatch. Downstream PRs #32, #34, #35, #36, #40 and #41 separately target the #18 branch. Exact-head CI at `d9cd137351f4fb629947441eaedacd55ac1b2005`: push 50707113069 PASS, PR 50707119030 PASS, migration fixtures 50707119091 PASS.
+
+## Revalidated CI and runtime gate checkpoint — 2026-12-21
+
+Integration #18 exact HEAD: 510acd4f2abc9fc1146676d60a62599d6e1f3bf2. Push and PR events both pass Fast/static and Integration/filesystem regressions; Remnawave migration fixtures pass. AUD-15 source cleanup and foreign-ownership regressions are verified on this exact SHA. Real HAProxy parse/reload and toggle lifecycle remain a separate runtime gate.
+
+Current related heads: #35 d6aaa9e5a54b754d30d537cda5c9c8f33e966c98 (open, dirty/non-mergeable, CI pass); #36 b52710deb47b32c0f5519d169688d54691d5716b (open, push/PR shell + candidate checks pass); #39 36274d560d04f95c98cd6dc6e85aff9207d6f21e (open, push/PR shell + candidate checks pass); #40 64e8c4c96cca9e0a33fb95aab5d710f9126365ef (open, Source Intelligence and Fast/static pass; Integration/filesystem still running at checkpoint). #32 and #41 are closed/merged as observed from GitHub.
+
+Operational gates remain separate:
+1. Disposable Ubuntu 24.04 Ownership VM-01…VM-08, trusted launcher, snapshot, independent before/after evidence and recovery/rollback — NOT RUN.
+2. HAProxy runtime parse/reload and HTTP redirect toggle including foreign ACL/backend preservation — PENDING.
+3. Nginx effective include-context with nginx -T in a disposable fixture — PENDING.
+4. Disposable live Panel: API token creation, WARP PATCH/read-back/recovery and Node rollout/heartbeat — PENDING.
+5. Full Backup/Restore: database, Docker volumes, certificate/application state, interrupted restore and rollback — NOT IMPLEMENTED/NOT ACCEPTED; Restore Apply stays DISABLED.
+
+The only accepted evidence at this checkpoint is source/static/mock/filesystem CI. No production service, firewall, :443 listener, Host/Profile, subscription, client config, VPS or VM was mutated. XRAY_SEND_PROXY=0 remains required.

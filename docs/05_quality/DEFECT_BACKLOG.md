@@ -178,7 +178,7 @@ The following items remain open for implementation or acceptance; they are not c
 | AUD-12 | P1 | WARP Panel mutation needs durable pre-PATCH journal and ambiguous-state reconciliation | SOURCE JOURNAL / RECOVERY IMPLEMENTED — mocked regressions PASS; live Panel pending |
 | AUD-13 | P1 | WARP local managed-state commit can fail after remote Panel mutation | SOURCE JOURNAL / RECOVERY IMPLEMENTED — mocked persistence-failure regression PASS; live Panel pending |
 | AUD-14 | P1 | Panel profile update does not prove Node rollout | ACCEPTANCE REQUIRED |
-| AUD-15 | P1 | Clearing HTTP_REDIRECT_DOMAINS previously left stale HAProxy redirect/ACME rules | SOURCE FIXED — ownership-marker cleanup and toggle regressions PASS; HAProxy runtime pending |
+| AUD-15 | P1 | Clearing HTTP_REDIRECT_DOMAINS previously left stale HAProxy redirect/ACME rules | SOURCE FIXED — ownership markers, exact legacy migration and foreign ACL/backend adversarial regressions PASS on #18 exact HEAD; HAProxy runtime pending |
 | AUD-16 | P2 | HAProxy patcher previously raised uncaught IndexError when the MTProto default route was absent | SOURCE FIXED — controlled-failure regression PASS |
 
 | AUD-17 | P2 | Cloudflare device registration can be orphaned after a partial failure before local credentials are committed | OPEN — confirmed source sequence; failure-injection tests required |
@@ -400,3 +400,36 @@ Exact #18 HEAD CI evidence (`d9cd137351f4fb629947441eaedacd55ac1b2005`):
 - PR #18 is OPEN / Draft / unmerged; review threads: 0 unresolved.
 
 Git ancestry confirms the feature stack is linear and up to date at each dependency edge: #16 is based on the domain-route-inspector branch; #17 is based on #16's branch; #18 is based on #17's branch and contains its full ancestry. This is intentional stacked-PR structure, not a base mismatch. The separate `integration/workstreams-candidate` line is an alternate candidate branch based on the earlier shared base; preserve it while PRs #38 and #39 remain open.
+
+## Exact-head checkpoint — 2026-12-21 (GitHub revalidation)
+
+| PR | State | Exact head | CI / review |
+|---|---|---|---|
+| #18 | OPEN / Draft | 510acd4f2abc9fc1146676d60a62599d6e1f3bf2 | Push + PR Fast/static and Integration/filesystem PASS; migration fixtures PASS; 0 unresolved |
+| #35 | OPEN | d6aaa9e5a54b754d30d537cda5c9c8f33e966c98 | Push + PR shell PASS; 11 threads, all resolved; GitHub reports mergeable=false / dirty |
+| #36 | OPEN / Draft | b52710deb47b32c0f5519d169688d54691d5716b | Push + PR shell and Client Whitelist candidate regressions PASS; 0 unresolved |
+| #39 | OPEN / Draft | 36274d560d04f95c98cd6dc6e85aff9207d6f21e | Push + PR shell and candidate regressions PASS; 1 thread, resolved |
+| #32 | CLOSED / MERGED | 8c496d86d9729ebd71566e9b6fbc287398f86f95 | Merged externally into #18 workstream; Restore Apply remains DISABLED |
+| #40 | OPEN / Draft | 64e8c4c96cca9e0a33fb95aab5d710f9126365ef | Source Intelligence + Fast/static PASS on push and PR; Integration/filesystem still running at checkpoint |
+| #41 | CLOSED / MERGED | 1b7418f02d36f3a3b166b530f89df1595db2cf99 | Merged externally into #18 workstream |
+
+### Current source dispositions
+
+- AUD-15 — SOURCE FIXED / EXACT-HEAD CI PASS. HAProxy redirect cleanup uses explicit ownership markers for newly generated groups; legacy known_http_host migration is restricted to its exact historical shape; ambiguous or operator-expanded groups fail closed. Adversarial regressions preserve foreign ACLs, custom ACME backend/dispatch and custom frontend actions. #18 exact HEAD above passes push and PR Fast/static, Integration/filesystem and Remnawave migration fixtures. HAProxy parse/reload and real enable → disable → re-enable acceptance remain pending.
+- AUD-01 / AUD-02 — SOURCE GATES IMPLEMENTED. Manual network-adapter hand-off remains NOT_CONFIGURED / exit 10; strict service validation remains explicit opt-in and fail-closed. Operator/runtime acceptance remains pending.
+- AUD-03 — OPEN. Backup journal/archive/publication primitives have bounded descriptor-relative recovery and hostile-file regressions, but no end-to-end application/database/Docker-volume restore proof exists. Restore Apply stays DISABLED.
+- AUD-06 — OPEN. Cross-component Latest/Pinned/Custom policy, immutable image/package resolution and durable install manifest are not implemented.
+- AUD-10 / AUD-11 / AUD-14 — ACCEPTANCE REQUIRED. Effective Nginx include context, disposable live Panel token creation, and Node rollout/read-back/heartbeat evidence have not been collected.
+- AUD-12 / AUD-13 — SOURCE JOURNAL/RECOVERY IMPLEMENTED. Mocked failure and reconciliation tests pass; live disposable Panel acceptance remains pending.
+- AUD-18 — SOURCE MITIGATION IMPLEMENTED. Unsafe installer re-entry is blocked; disposable-VM interruption/resume matrix remains pending.
+- #40 additional source fix — C1 revision validation is tightened in manifest and runtime inventory. Source Intelligence workflow and Fast/static push/PR pass at exact HEAD above; Integration/filesystem checks were still running at this documentation checkpoint.
+
+### Integration and candidate constraints
+
+- #35 is not mergeable according to GitHub (dirty); green CI does not make it safe to integrate. Resolve its current base/ref divergence before any future reconciliation.
+- #39 remains a separate candidate based on integration/workstreams-candidate. It contains the unique post-sync recovery regression tests/source-update-recovery-lock.py (Panel read-back, no repeat of completed mutation, forged-baseline rejection, conflict handling and lock ordering). Preserve this test and its CI registration during any future reconciliation. Candidate and current #35/#36 histories are divergent; no automatic cherry-pick or merge was performed.
+- #32 and #41 are now closed/merged as observed on GitHub; this does not imply any additional merge by this workstream.
+
+### Runtime and safety boundary
+
+Ownership VM-01…VM-08 have NOT been run. No VPS operation, maintenance-window change, live Panel mutation, HAProxy/Nginx reload, production uninstall, firewall/nftables change, subscription/client-config change, or Restore Apply was performed. Public listener :443, existing Remnawave Hosts and Config Profiles remain untouched. XRAY_SEND_PROXY=0 remains required. CI is source/static/mock/filesystem evidence only, not production runtime proof.

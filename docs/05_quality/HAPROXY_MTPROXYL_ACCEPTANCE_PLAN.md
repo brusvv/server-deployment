@@ -1114,3 +1114,13 @@ Still required before operational acceptance: disposable Ubuntu 24.04 VM, separa
 ## Stacked-PR dependency note — 2026-12-21
 
 PR #18 is intentionally based on `feature/sni-cutover-manager-design` (PR #17), following the linear dependency stack #16 → #17 → #18. This is not a base mismatch. Downstream PRs #32, #34, #35, #36, #40 and #41 separately target the #18 branch. Exact-head CI at `d9cd137351f4fb629947441eaedacd55ac1b2005`: push 50707113069 PASS, PR 50707119030 PASS, migration fixtures 50707119091 PASS.
+
+## Current source/runtime checkpoint — 2026-12-21
+
+AUD-15 source fix is complete on Integration #18 exact HEAD 510acd4f2abc9fc1146676d60a62599d6e1f3bf2. Push and PR Fast/static + Integration/filesystem checks pass; Remnawave migration fixtures pass. Cleanup now has explicit ownership markers, conservative migration of the exact legacy known_http_host shape, preservation of operator ACLs and foreign ACME routes, and fail-closed handling of partial/expanded marker blocks. Runtime acceptance still requires disposable-environment HAProxy parse, reload, and enable → disable → re-enable checks with a foreign frontend/backend fixture.
+
+Current workstream topology: #18 remains OPEN / Draft. #32 and #41 are now CLOSED / MERGED on GitHub; #35, #36, #39 and #40 remain open. #35 is currently reported dirty/non-mergeable. #39 remains a separate reconciled candidate and uniquely carries the post-sync Panel recovery regression; do not collapse it into component branches without preserving that regression and its CI registration.
+
+Other source/runtime boundaries: #40 C1 revision validation fix is committed at 64e8c4c96cca9e0a33fb95aab5d710f9126365ef; its Source Intelligence and Fast/static workflows pass, while Integration/filesystem push/PR checks were running at this checkpoint. AUD-03 full application/database/volume restore remains OPEN and Restore Apply remains DISABLED. AUD-10/11/14 still require effective Nginx / live Panel / Node rollout evidence. Ownership VM-01…VM-08 remain unrun.
+
+No HAProxy/Nginx reload, Panel mutation, public :443 change, firewall operation, production uninstall, VPS operation or Restore Apply was performed. XRAY_SEND_PROXY=0 remains required.
