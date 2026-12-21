@@ -8,11 +8,25 @@ from __future__ import annotations
 
 import os
 import pathlib
+import re
 import sys
 
 
 def _message(english: str, russian: str) -> str:
     return russian if os.environ.get("SD_LANGUAGE", "en").lower().startswith("ru") else english
+
+
+SOURCE_CONFIG_OLD = '''SOURCE_REPO="eGamesAPI/remnawave-reverse-proxy"
+SOURCE_BRANCH="main"
+SOURCE_BASE_URL="https://raw.githubusercontent.com/${SOURCE_REPO}/refs/heads/${SOURCE_BRANCH}"'''
+
+
+def pinned_source_config(source_commit: str) -> str:
+    return (
+        'SOURCE_REPO="eGamesAPI/remnawave-reverse-proxy"\\n'
+        f'SOURCE_BRANCH="{source_commit}"\\n'
+        'SOURCE_BASE_URL="https://raw.githubusercontent.com/${SOURCE_REPO}/${SOURCE_BRANCH}"'
+    )
 
 
 LANGUAGE_OLD = '''load_language() {
@@ -193,11 +207,21 @@ def replace_once(path: pathlib.Path, old: str, new: str) -> None:
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
-        print(_message("Usage: egamesapi-prefill.py <pinned-eGamesAPI-checkout>", "Использование: egamesapi-prefill.py <закреплённый-каталог-eGamesAPI>"), file=sys.stderr)
+    if len(sys.argv) != 3:
+        print(_message(
+            "Usage: egamesapi-prefill.py <pinned-eGamesAPI-checkout> <40-character-pinned-source-commit>",
+            "Использование: egamesapi-prefill.py <закреплённый-каталог-eGamesAPI> <40-символьный-коммит-источника>",
+        ), file=sys.stderr)
         return 2
 
     root = pathlib.Path(sys.argv[1]).resolve()
+    source_commit = sys.argv[2]
+    if re.fullmatch(r"[0-9a-f]{40}", source_commit) is None:
+        print(_message(
+            "Refusing an invalid pinned eGamesAPI source commit; expected 40 lowercase hexadecimal characters.",
+            "Отказ: неверный закреплённый коммит eGamesAPI; требуется 40 строчных шестнадцатеричных символов.",
+        ), file=sys.stderr)
+        return 2
     installer = root / "install_remnawave.sh"
     if not installer.is_file() or not (root / "src").is_dir():
         print(_message("Invalid eGamesAPI checkout: installer or src directory missing", "Некорректный checkout eGamesAPI: отсутствует установщик или каталог src."), file=sys.stderr)
@@ -245,6 +269,7 @@ def main() -> int:
                 return 2
 
     try:
+        replace_once(installer, SOURCE_CONFIG_OLD, pinned_source_config(source_commit))
         replace_once(installer, LANGUAGE_OLD, LANGUAGE_NEW)
         replace_once(installer, SET_LANGUAGE_SOURCE_OLD, SET_LANGUAGE_SOURCE_NEW)
         replace_once(installer, LOAD_MODULE_SOURCE_OLD, LOAD_MODULE_SOURCE_NEW)
@@ -259,7 +284,7 @@ def main() -> int:
         print(_message(f"Could not safely patch pinned eGamesAPI installer: {exc}", f"Не удалось безопасно изменить закреплённый установщик eGamesAPI: {exc}"), file=sys.stderr)
         return 1
 
-    print(_message("Applied pinned-source-only and verified eGamesAPI compatibility patches.", "Применены проверки закреплённого источника и совместимости eGamesAPI."))
+    print(_message("Applied immutable eGamesAPI source pin and verified compatibility patches.", "Закреплён commit источника eGamesAPI и применены проверки совместимости."))
     return 0
 
 

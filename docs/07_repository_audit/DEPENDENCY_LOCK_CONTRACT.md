@@ -91,3 +91,12 @@ python3 lib/oci_image_resolver.py \
 The tests use only a mocked registry; they do not contact Docker Hub. The resolver does not run `docker pull`, `docker compose`, rewrite Compose files, or mutate the host. A separate lock producer and pre-install gate must aggregate all entries, atomically write the complete lock, render Compose using `repository@sha256:...` references, and verify the resulting running containers against the lock.
 
 Pinned eGamesAPI Nginx workflow image-reference inventory from upstream commit `93e6631aae5f7bff28eadfc45faab43150cc22c6` includes `postgres:18.6`, `remnawave/backend:3`, `valkey/valkey:9.1.2-alpine`, `nginx:1.30`, `remnawave/subscription-page:latest`, and `remnawave/node:latest`. These are source-observed references only. No live digests have been resolved in this task, and no fabricated image pins have been added to the lock.
+
+
+## eGamesAPI self-update source pin
+
+The initial managed install verifies the immutable eGamesAPI commit `93e6631aae5f7bff28eadfc45faab43150cc22c6` and Git tree `1d489eea6bbcc9744896c0f40436302b7c829ab8`. The prefill patcher now receives that same verified commit and replaces the exact upstream `SOURCE_BRANCH="main"` / `refs/heads/${SOURCE_BRANCH}` configuration with the immutable commit ref. Consequently `SCRIPT_URL`, `LANG_BASE_URL`, mirror URLs, the interactive self-update check, subsequent script updates, and language/module reloads all resolve against that same commit rather than mutable `main`.
+
+A future eGamesAPI update must therefore be an explicit Server Deployment source-pin change: update the expected commit and Git tree together, review the upstream diff, update patch anchors/fixtures, and run exact-head CI before release. The patcher refuses an unexpected upstream source configuration or a malformed pin.
+
+This closes the eGamesAPI repository's mutable-`main` self-update path only. The pinned upstream script also downloads a separate backup/restore helper from `distillium/remnawave-backup-restore` on its own `main` branch; that transitive source still needs its own immutable commit/content pin. It must not be mistaken for part of the eGamesAPI repository pin. Docker digests across Compose variants, APT snapshots/package pins, Telemt artifacts, Git/archive dependency resolution, installer gate wiring, post-install RepoDigest/package read-back, and provenance/backup persistence also remain outstanding. AUD-06 stays OPEN/P1.

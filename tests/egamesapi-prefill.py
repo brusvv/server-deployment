@@ -12,9 +12,13 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PATCHER = ROOT / "lib" / "egamesapi-prefill.py"
+PINNED_COMMIT = "93e6631aae5f7bff28eadfc45faab43150cc22c6"
 
 INSTALLER = '''#!/bin/bash
 SCRIPT_VERSION="3.8.4"
+SOURCE_REPO="eGamesAPI/remnawave-reverse-proxy"
+SOURCE_BRANCH="main"
+SOURCE_BASE_URL="https://raw.githubusercontent.com/${SOURCE_REPO}/refs/heads/${SOURCE_BRANCH}"
 load_language() {
     if [ -f "$LANG_FILE" ]; then
         local saved_lang=$(cat "$LANG_FILE")
@@ -140,13 +144,17 @@ def main() -> None:
             )
 
         result = subprocess.run(
-            [sys.executable, str(PATCHER), str(root)],
+            [sys.executable, str(PATCHER), str(root), PINNED_COMMIT],
             text=True,
             capture_output=True,
             check=False,
         )
         assert result.returncode == 0, result.stderr
         patched = (root / "install_remnawave.sh").read_text(encoding="utf-8")
+        assert f'SOURCE_BRANCH="{PINNED_COMMIT}"' in patched
+        assert 'SOURCE_BASE_URL="https://raw.githubusercontent.com/${SOURCE_REPO}/${SOURCE_BRANCH}"' in patched
+        assert 'SOURCE_BRANCH="main"' not in patched
+        assert 'refs/heads/main' not in patched
         assert 'case "${SD_LANGUAGE:-}" in' in patched and 'ru*) set_language "ru" || return 1; return 0 ;;' in patched
         assert 'set_language "ru"' in patched and 'set_language "en"' in patched
         assert 'preset="${!var:-}"' in patched
@@ -250,7 +258,7 @@ def main() -> None:
         # Missing bundled languages fail closed rather than falling back to main.
         (root / "src" / "lang" / "ru.sh").unlink()
         missing_language = subprocess.run(
-            [sys.executable, str(PATCHER), str(root)],
+            [sys.executable, str(PATCHER), str(root), PINNED_COMMIT],
             text=True,
             capture_output=True,
             check=False,
@@ -261,13 +269,28 @@ def main() -> None:
             "#!/bin/bash\n" + "declare -gA LANG=()\n", encoding="utf-8"
         )
 
-        # A changed upstream anchor must fail closed rather than fuzzy-patch.
+        # The source branch itself is an exact anchor. A changed upstream
+        # default must fail closed rather than silently restore mutable main.
         (root / "install_remnawave.sh").write_text(
-            patched.replace('read -rp " $(question "$prompt")" "$var"', "read changed"),
+            INSTALLER.replace('SOURCE_BRANCH="main"', 'SOURCE_BRANCH="dev"'),
+            encoding="utf-8",
+        )
+        drift = subprocess.run(
+            [sys.executable, str(PATCHER), str(root), PINNED_COMMIT],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        assert drift.returncode != 0
+        assert "expected exactly one patch anchor" in drift.stderr
+
+        # Other upstream patch anchors remain strict as well.
+        (root / "install_remnawave.sh").write_text(
+            INSTALLER.replace('read -rp " $(question "$prompt")" "$var"', "read changed"),
             encoding="utf-8",
         )
         result = subprocess.run(
-            [sys.executable, str(PATCHER), str(root)],
+            [sys.executable, str(PATCHER), str(root), PINNED_COMMIT],
             text=True,
             capture_output=True,
             check=False,
@@ -277,9 +300,9 @@ def main() -> None:
 
     # Diagnostics respect the same SD_LANGUAGE selected by the installer.
     for language, expected in (
-        ("ru", "Использование: egamesapi-prefill.py"),
-        ("ru_RU", "Использование: egamesapi-prefill.py"),
-        ("en", "Usage: egamesapi-prefill.py"),
+        ("ru", "Использование: egamesapi-prefill.py <закреплённый-каталог-eGamesAPI>"),
+        ("ru_RU", "Использование: egamesapi-prefill.py <закреплённый-каталог-eGamesAPI>"),
+        ("en", "Usage: egamesapi-prefill.py <pinned-eGamesAPI-checkout>"),
     ):
         env = dict(os.environ, SD_LANGUAGE=language)
         result = subprocess.run(
