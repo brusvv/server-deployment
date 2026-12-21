@@ -110,17 +110,22 @@ Use two separate clean checkouts.
 **Source under test:** detached at the immutable Ownership acceptance source commit a6b79e813a57595d2e225ec280e017d64d1857eb, tree 568e78f6d6b80ff4344c13cfde685b400fadaf5e.
 
 - Direct parent: b86ba9b2267c0a0a55dfda28c8a198330bc04a89.
-- Parent-to-Integration comparison: 183 ahead / 0 behind.
-- Merge-base: 0ab33db0ecfb5f1e93c5fa43580cdeb688760b36.
-- Exact source-to-Integration comparison: 167 ahead / 0 behind.
+- At the original source-baseline review against Integration checkpoint
+  `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`: parent 166 ahead / 0 behind;
+  exact source 167 ahead / 0 behind.
+- Current Integration branch HEAD revalidated 2026-12-21:
+  `f86896a2bec9b007b677082a3578b5ee781ccdf5`. The current GitHub compare is
+  DIVERGED: source 235 ahead / 167 behind; parent 235 ahead / 166 behind;
+  merge-base `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`. Keep the immutable
+  source pin below; do not substitute the moving branch head.
 
 Use two distinct directories with separate immutable identities:
 
 - Source under test: `a6b79e813a57595d2e225ec280e017d64d1857eb`, tree `568e78f6d6b80ff4344c13cfde685b400fadaf5e`.
 - Harness/evidence checkout: `4b8a33a2436a1d46d0f5b7beac7958ba3fa333c8`, tree `5f3f461eba96efd541d35b921a10354190103a12`.
 
-The pinned harness is 83 commits after the source-under-test commit (66 ahead /
-0 behind). The ancestry comparison shows the delta contains only the runner
+The pinned harness is 98 commits after the source-under-test commit
+(98 ahead / 0 behind in the exact GitHub compare). The ancestry comparison shows the delta contains only the runner
 entrypoints, support module, runner regression tests, test manifest and
 Ownership acceptance/audit documents. No Ownership lifecycle implementation
 file changed after the source-under-test commit.

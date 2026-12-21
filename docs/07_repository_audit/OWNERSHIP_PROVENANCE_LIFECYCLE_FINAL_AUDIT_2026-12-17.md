@@ -475,3 +475,47 @@ commit/tree pins. Integration/filesystem passed on both triggers as well.
 - No disposable VM, VPS, production systemd, Panel, firewall, Docker or
   network operation was performed.
 - No merge, branch deletion, force-push, rebase or base change was performed.
+
+
+
+## Exact runner/source provenance refresh — 2026-12-21
+
+This section supersedes earlier harness commit/count references above. It is a
+documentation and Git-provenance refresh only; it does not authorize or record
+VM execution.
+
+### Immutable identities
+
+| Role | Commit | Tree |
+|---|---|---|
+| Ownership source under test | `a6b79e813a57595d2e225ec280e017d64d1857eb` | `568e78f6d6b80ff4344c13cfde685b400fadaf5e` |
+| Separate runner/harness checkout | `4b8a33a2436a1d46d0f5b7beac7958ba3fa333c8` | `5f3f461eba96efd541d35b921a10354190103a12` |
+| Integration branch at revalidation | `f86896a2bec9b007b677082a3578b5ee781ccdf5` | `b959c753f496bf8f4263bf8489b9291aa2f0caa7` |
+| Ownership PR branch at revalidation | `bd4a8f5efcb1c0f6dfc15ad621721d3e31604bcb` | `f486565730f566a054e5dd73c84173f4d3822d4c` |
+
+GitHub's exact source-to-harness compare is **98 ahead / 0 behind**. The
+changed-file list is limited to the Ownership VM preflight and acceptance
+entrypoints, trusted launcher, shared test support, runner tests, test
+manifest, Fast CI wiring and Ownership acceptance/audit documentation. No
+Ownership lifecycle implementation file changed after the pinned source
+commit; lifecycle modules remain loaded only from the detached source checkout.
+
+The source pin and current Integration branch are no longer a simple
+ahead-only relationship. Against current Integration HEAD
+`f86896a2bec9b007b677082a3578b5ee781ccdf5`, GitHub reports the source commit
+as **DIVERGED: 235 ahead / 167 behind**, merge-base
+`0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`. The source's direct parent is
+**235 ahead / 166 behind**. The original source-baseline comparison remains
+relative to the historical Integration checkpoint at that merge-base; it
+must not be represented as the current branch comparison.
+
+### Acceptance state
+
+- PR #35 remains OPEN and unmerged.
+- Fast/static CI on the current PR head
+  `bd4a8f5efcb1c0f6dfc15ad621721d3e31604bcb` passed, including all 75
+  tests/ownership-vm-runner-tests.py adversarial tests.
+- This is local/CI fixture evidence only. VM-01…VM-08 remain **NOT_RUN**.
+- No production VPS, live systemd lifecycle, live Panel, firewall, Docker or
+  network mutation was performed. A separate user authorization remains
+  required before any disposable-VM execution.

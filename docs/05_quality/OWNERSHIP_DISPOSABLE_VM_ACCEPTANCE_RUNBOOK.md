@@ -23,9 +23,17 @@ The only valid source/test checkout for this acceptance is detached at
 This is a single-parent commit on the Ownership branch:
 
 - Direct parent: `b86ba9b2267c0a0a55dfda28c8a198330bc04a89`.
-- The direct parent compares to Integration as 166 commits ahead / 0 behind.
+- At the original source-baseline review, the Integration checkpoint was
+  `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`: the direct parent was 166
+  commits ahead / 0 behind, and this acceptance commit was 167 ahead / 0
+  behind that checkpoint.
+- Revalidation on 2026-12-21 found the current Integration branch head
+  `f86896a2bec9b007b677082a3578b5ee781ccdf5`. GitHub compares the pinned
+  source to that current branch as DIVERGED: 235 ahead / 167 behind, with
+  `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36` still the merge-base. The direct
+  parent compares as 235 ahead / 166 behind. Do not replace the immutable
+  acceptance source with the moving Integration branch head.
 - Its merge-base with Integration is exactly `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`.
-- The exact acceptance commit is 167 commits ahead / 0 behind Integration.
 - PR #35 remains OPEN and unmerged. Recheck all refs immediately before any
   separately authorized VM execution; do not silently continue if refs move.
 
@@ -53,7 +61,7 @@ Keep three identities distinct in all records:
   `5f3f461eba96efd541d35b921a10354190103a12`. This commit contains the runner,
   support, collector and adversarial tests. Its runner documentation is
   historical; the current source/harness pins and execution instructions are
-  maintained in the branch's current runbook and runner guide. It is 83 commits after the source-under-test commit (83 ahead / 0 behind);
+  maintained in the branch's current runbook and runner guide. It is 98 commits after the source-under-test commit (98 ahead / 0 behind in the exact GitHub compare);
   the compare shows that the delta changes only the runner entrypoints, support
   module, runner regression tests, test manifest and Ownership acceptance/audit
   documents. No Ownership lifecycle implementation file changes after the
