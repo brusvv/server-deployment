@@ -408,7 +408,16 @@ def run_self_case(
         "TEST_FINDMNT_FAIL": "1" if findmnt_fail else "0",
         "TEST_FINDMNT_EMPTY": "1" if findmnt_empty else "0",
     }
-    return run_pty(SELF_SCRIPT, payload, env)
+    script_text = SELF_SCRIPT.read_text(encoding="utf-8")
+    for command in ("mountpoint", "findmnt", "rm"):
+        script_text = script_text.replace(
+            f"/usr/bin/{command}",
+            str(shims / command),
+        )
+    test_script = shims.parent / "uninstall-self-test.sh"
+    test_script.write_text(script_text, encoding="utf-8")
+    test_script.chmod(0o755)
+    return run_pty(test_script, payload, env)
 
 
 def test_untrusted_sd_root_is_rejected_before_source() -> None:
@@ -452,6 +461,73 @@ def test_untrusted_sd_root_is_rejected_before_source() -> None:
             finally:
                 if os.path.islink(CANONICAL_PROJECT):
                     privileged(["/bin/rm", "-f", str(CANONICAL_PROJECT)])
+
+
+def test_unsafe_bootstrap_permissions_rejected_before_source() -> None:
+    # Never replace or inspect an existing project installation.
+    if os.path.lexists(CANONICAL_PROJECT):
+        return
+
+    with tempfile.TemporaryDirectory(prefix="uninstall-unsafe-bootstrap-") as tmp:
+        base = pathlib.Path(tmp)
+        evil_root = base / "evil-project"
+        (evil_root / "lib").mkdir(parents=True)
+        marker = base / "sourced-marker"
+        common = evil_root / "lib" / "common.sh"
+        common.write_text(
+            'printf "sourced\\n" >> "$TEST_EVIL_COMMON_SOURCE_MARKER"\n',
+            encoding="utf-8",
+        )
+        shims = base / "shims"
+        shims.mkdir()
+        rm_log = base / "rm.log"
+        env = {
+            "SD_ROOT": str(CANONICAL_PROJECT),
+            "SD_LANGUAGE": "en",
+            "PATH": str(shims) + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
+            "TEST_RM_LOG": str(rm_log),
+            "TEST_EVIL_COMMON_SOURCE_MARKER": str(marker),
+        }
+
+        privileged(["/bin/mkdir", "-p", str(CANONICAL_PROJECT / "lib"), str(CANONICAL_PROJECT / "config")])
+        try:
+            privileged(["/bin/cp", str(common), str(CANONICAL_PROJECT / "lib" / "common.sh")])
+            privileged(["/bin/chmod", "0777", str(CANONICAL_PROJECT)])
+            rendered, code = run_pty(SELF_SCRIPT, b"", env)
+            assert code != 0, (code, rendered)
+            assert "untrusted owner/permissions" in rendered, rendered
+            assert not marker.exists(), "world-writable project root allowed common.sh to execute"
+            assert not rm_log.exists(), "unsafe bootstrap root reached rm"
+
+            privileged(["/bin/chmod", "0755", str(CANONICAL_PROJECT)])
+            privileged(["/bin/chmod", "0777", str(CANONICAL_PROJECT / "lib")])
+            rendered, code = run_pty(SELF_SCRIPT, b"", env)
+            assert code != 0, (code, rendered)
+            assert "untrusted owner/permissions" in rendered, rendered
+            assert not marker.exists(), "group/world-writable lib directory allowed common.sh to execute"
+
+            privileged(["/bin/chmod", "0755", str(CANONICAL_PROJECT / "lib")])
+            privileged(["/bin/chmod", "0666", str(CANONICAL_PROJECT / "lib" / "common.sh")])
+            rendered, code = run_pty(SELF_SCRIPT, b"", env)
+            assert code != 0, (code, rendered)
+            assert "untrusted owner/permissions" in rendered, rendered
+            assert not marker.exists(), "writable common.sh was sourced"
+
+            # A symlinked services.env is rejected before common.sh is sourced.
+            privileged(["/bin/chmod", "0644", str(CANONICAL_PROJECT / "lib" / "common.sh")])
+            services_target = base / "services.env"
+            services_target.write_text(
+                'printf "services sourced\\n" >> "$TEST_EVIL_COMMON_SOURCE_MARKER"\n',
+                encoding="utf-8",
+            )
+            privileged(["/bin/ln", "-s", str(services_target), str(CANONICAL_PROJECT / "config" / "services.env")])
+            rendered, code = run_pty(SELF_SCRIPT, b"", env)
+            assert code != 0, (code, rendered)
+            assert "symlinked bootstrap path" in rendered, rendered
+            assert not marker.exists(), "services.env symlink or common.sh was sourced"
+            assert not rm_log.exists(), "symlinked services.env reached rm"
+        finally:
+            privileged(["/bin/rm", "-rf", str(CANONICAL_PROJECT)])
 
 
 def test_self_removal() -> None:
@@ -594,6 +670,7 @@ def test_component_removal_fails_closed_without_ownership() -> None:
 def main() -> None:
     test_component_removal_fails_closed_without_ownership()
     test_untrusted_sd_root_is_rejected_before_source()
+    test_unsafe_bootstrap_permissions_rejected_before_source()
     test_self_removal()
     print("Destructive uninstall PTY safety tests passed.")
 

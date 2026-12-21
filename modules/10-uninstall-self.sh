@@ -29,16 +29,56 @@ fi
 
 # The textual canonical path is not sufficient if one of its bootstrap
 # components is a symlink. Reject those components before sourcing helpers.
-for bootstrap_path in /opt /opt/server-deployment /opt/server-deployment/lib /opt/server-deployment/lib/common.sh /opt/server-deployment/config; do
+# Never inherit a caller-controlled command search path into a privileged
+# self-removal. This is established before stat, source, mount checks or rm.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+[[ -x /usr/bin/stat && ! -L /usr/bin/stat ]] || {
+  printf '%s\n' "ERROR: trusted /usr/bin/stat is unavailable; refusing automatic removal." >&2
+  exit 1
+}
+
+_sd_check_bootstrap_path() {
+  local target="$1" kind="$2" metadata owner mode links permission_bits
+  [[ ! -L "$target" ]] || return 1
+  [[ -e "$target" ]] || return 1
+  metadata="$(/usr/bin/stat -c '%u %a %h' -- "$target" 2>/dev/null)" || return 1
+  read -r owner mode links <<< "$metadata"
+  [[ "$owner" == "0" && "$mode" =~ ^[0-7]{3,4}$ ]] || return 1
+  permission_bits=$((8#$mode))
+  (( (permission_bits & 0022) == 0 )) || return 1
+  (( (permission_bits & 07000) == 0 )) || return 1
+  case "$kind" in
+    directory) [[ -d "$target" ]] ;;
+    file) [[ -f "$target" && "$links" == "1" ]] ;;
+    *) return 1 ;;
+  esac
+}
+
+_sd_refuse_untrusted_bootstrap() {
+  printf 'ERROR: refusing bootstrap path with untrusted owner/permissions: %s\n' "$1" >&2
+  exit 1
+}
+
+# Check every component that can influence privileged shell execution. The
+# config file is checked before either project helper is sourced.
+for bootstrap_path in /opt /opt/server-deployment /opt/server-deployment/lib /opt/server-deployment/lib/common.sh /opt/server-deployment/config /opt/server-deployment/config/services.env; do
   [[ ! -L "$bootstrap_path" ]] || {
     printf 'ERROR: refusing symlinked bootstrap path before loading project code: %s\n' "$bootstrap_path" >&2
     exit 1
   }
 done
-[[ -d /opt/server-deployment && -d /opt/server-deployment/lib && -f /opt/server-deployment/lib/common.sh ]] || {
-  printf '%s\n' "ERROR: canonical project bootstrap files are missing; refusing automatic removal." >&2
-  exit 1
-}
+
+_sd_check_bootstrap_path /opt directory || _sd_refuse_untrusted_bootstrap /opt
+_sd_check_bootstrap_path /opt/server-deployment directory || _sd_refuse_untrusted_bootstrap /opt/server-deployment
+_sd_check_bootstrap_path /opt/server-deployment/lib directory || _sd_refuse_untrusted_bootstrap /opt/server-deployment/lib
+_sd_check_bootstrap_path /opt/server-deployment/lib/common.sh file || _sd_refuse_untrusted_bootstrap /opt/server-deployment/lib/common.sh
+if [[ -e /opt/server-deployment/config ]]; then
+  _sd_check_bootstrap_path /opt/server-deployment/config directory || _sd_refuse_untrusted_bootstrap /opt/server-deployment/config
+fi
+if [[ -e /opt/server-deployment/config/services.env ]]; then
+  _sd_check_bootstrap_path /opt/server-deployment/config/services.env file || _sd_refuse_untrusted_bootstrap /opt/server-deployment/config/services.env
+fi
 
 export SD_ROOT="$ROOT_DIR"
 source "$ROOT_DIR/lib/common.sh"
@@ -66,11 +106,11 @@ STATE_DIR="${STATE_DIR:-/var/lib/server-deployment}"
 # Reject symlinked path components, root mount points and nested mounts before
 # prompting. --one-file-system does not catch same-device bind mounts, so
 # enumerate the kernel mount table below each recursive deletion root.
-command -v mountpoint >/dev/null 2>&1 || {
+[[ -x /usr/bin/mountpoint ]] || {
   printf '%s\n' "$(_sd_msg "ERROR: mountpoint verification is required; refusing automatic removal." "ОШИБКА: для удаления требуется проверка mountpoint; автоматическое удаление запрещено.")" >&2
   exit 1
 }
-command -v findmnt >/dev/null 2>&1 || {
+[[ -x /usr/bin/findmnt ]] || {
   printf '%s\n' "$(_sd_msg "ERROR: findmnt is required to verify nested mounts; refusing automatic removal." "ОШИБКА: для проверки вложенных точек монтирования требуется findmnt; автоматическое удаление запрещено.")" >&2
   exit 1
 }
@@ -81,7 +121,7 @@ verify_removal_paths() {
       printf '%s\n' "$(_sd_msg "ERROR: refusing removal through symlink path: $protected_path" "ОШИБКА: отказ от удаления через символьную ссылку: $protected_path")" >&2
       return 1
     }
-    if [[ -e "$protected_path" ]] && mountpoint -q -- "$protected_path"; then
+    if [[ -e "$protected_path" ]] && /usr/bin/mountpoint -q -- "$protected_path"; then
       printf '%s\n' "$(_sd_msg "ERROR: refusing to remove a mount point: $protected_path" "ОШИБКА: отказ удалять точку монтирования: $protected_path")" >&2
       return 1
     fi
@@ -89,7 +129,7 @@ verify_removal_paths() {
 
   for removal_root in "$ROOT_DIR" /var/log/server-deployment "$STATE_DIR"; do
     [[ -e "$removal_root" ]] || continue
-    if ! mount_targets="$(findmnt --kernel=mountinfo --submounts --noheadings --raw --output TARGET --target "$removal_root" 2>/dev/null)"; then
+    if ! mount_targets="$(/usr/bin/findmnt --kernel=mountinfo --submounts --noheadings --raw --output TARGET --target "$removal_root" 2>/dev/null)"; then
       printf '%s\n' "$(_sd_msg "ERROR: unable to enumerate nested mounts below $removal_root; refusing automatic removal." "ОШИБКА: не удалось проверить вложенные точки монтирования под $removal_root; автоматическое удаление запрещено.")" >&2
       return 1
     fi
@@ -134,6 +174,6 @@ fi
 }
 # Revalidate after the interactive prompt; do not rely on the earlier scan.
 verify_removal_paths || exit 1
-rm -rf --one-file-system -- "$ROOT_DIR"
-rm -rf --one-file-system -- /var/log/server-deployment "$STATE_DIR"
+/usr/bin/rm -rf --one-file-system -- "$ROOT_DIR"
+/usr/bin/rm -rf --one-file-system -- /var/log/server-deployment "$STATE_DIR"
 printf '%s\n' "$(_sd_msg "Server Deployment files removed. Backups in /var/backups/server-deployment were preserved." "Файлы Server Deployment удалены. Резервные копии в /var/backups/server-deployment сохранены.")"
