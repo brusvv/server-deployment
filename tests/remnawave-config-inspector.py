@@ -25,6 +25,17 @@ def profile(inbounds):
         "uuid": "profile-uuid",
         "name": "Production",
         "config": {"inbounds": inbounds},
+        "inbounds": [
+            {
+                "uuid": "550e8400-e29b-41d4-a716-446655440001",
+                "profileUuid": "550e8400-e29b-41d4-a716-446655440000",
+                "tag": "vless-reality-in",
+                "type": "VLESS",
+                "network": "tcp",
+                "security": "reality",
+                "port": 1443,
+            }
+        ],
         "nodes": [{"name": "Node RU", "countryCode": "RU"}],
     }
 
@@ -67,7 +78,17 @@ profile_data = {
     "uuid": "550e8400-e29b-41d4-a716-446655440000",
     "name": "Production",
     "config": {"inbounds": [inbound()]},
-    "inbounds": [],
+    "inbounds": [
+        {
+            "uuid": "550e8400-e29b-41d4-a716-446655440001",
+            "profileUuid": "550e8400-e29b-41d4-a716-446655440000",
+            "tag": "vless-reality-in",
+            "type": "VLESS",
+            "network": "tcp",
+            "security": "reality",
+            "port": 1443,
+        }
+    ],
 }
 requests = []
 def fake_http(url, method, headers, body=None):
@@ -82,7 +103,42 @@ with patch.object(api, "get_managed_config", return_value=panel):
         profile_data["uuid"], http_json_fn=fake_http
     )
 assert fetched["name"] == "Production"
+assert fetched["inbounds"] == profile_data["inbounds"]
+assert fetched["config"]["inbounds"] == profile_data["config"]["inbounds"]
 assert report["status"] == "PASS"
+
+# The API helper validates both independent inbound arrays in the Config
+# Profile response: normalized top-level metadata and raw config.inbounds.
+for malformed in (
+    {**profile_data, "inbounds": None},
+    {key: value for key, value in profile_data.items() if key != "inbounds"},
+    {**profile_data, "inbounds": "not-a-list"},
+):
+    with (
+        patch.object(api, "get_managed_config", return_value=panel),
+        patch.object(api, "api_call", return_value=malformed),
+    ):
+        try:
+            api.get_config_profile(profile_data["uuid"], http_json_fn=fake_http)
+        except api.RemnawaveAPIError:
+            pass
+        else:
+            raise AssertionError("malformed top-level Config Profile inbounds were accepted")
+
+for invalid_config in ({}, {"inbounds": None}, {"inbounds": "not-a-list"}, []):
+    malformed = {**profile_data, "config": invalid_config}
+    with (
+        patch.object(api, "get_managed_config", return_value=panel),
+        patch.object(api, "api_call", return_value=malformed),
+    ):
+        try:
+            api.get_config_profile(profile_data["uuid"], http_json_fn=fake_http)
+        except api.RemnawaveAPIError:
+            pass
+        else:
+            raise AssertionError(
+                f"malformed nested Config Profile inbounds were accepted: {invalid_config!r}"
+            )
 assert requests and all(method == "GET" and body is None for _, method, body in requests)
 assert all(url.endswith("/api/config-profiles/" + profile_data["uuid"]) for url, _, _ in requests)
 
