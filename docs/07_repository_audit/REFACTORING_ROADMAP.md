@@ -1724,3 +1724,11 @@ Source inspection of PR #36 confirms candidate apply holds the shared sorted res
 PR #48 exact HEAD `24b80ee3847194a3c3fb83cb832e5c67139e750c` is green on push 50750677066 and PR 50750683938 (Fast/static and Integration/filesystem). It registers/runs the seven existing Restore transaction fixture suites. They only use temporary fixture filesystems; no public Restore Apply wiring or runtime acceptance was added. Restore remains disabled under the controlling ADR.
 
 PR #47 progressed to `64ee7c390ca7e00e96ef78ae932dbdcaff21b5ba`. The prior Integration failure was caused by a portable-path assumption in the guard rejecting Ubuntu 26.04's system-managed `/usr/bin/stat` symlink, before exercising the untrusted SD_ROOT regression. The guard now accepts the executable system-managed absolute stat path; project bootstrap objects remain checked for root ownership, safe modes and link count. Push run 50751483960 is pending; exact-head full CI is not yet confirmed. PR #47 remains Draft/unmerged and the integration P0 remains open.
+
+### 48F. P0 uninstall bootstrap latest exact-head acceptance — 2026-12-21
+
+PR #47 exact HEAD `c5636c488a534a891edb81c93466977256f01c30` passed push 50751712913 and PR 50751718257, both with Fast/static and Integration/filesystem jobs successful. The integration log confirms the destructive uninstall PTY suite passed. The fixture adapts safely to hosted runners whose `/opt` is not root-owned: it verifies fail-closed refusal and does not create or mutate an installation under `/opt`. PR #47 remains Draft/unmerged; the integration branch therefore still carries the earlier bootstrap trust defect until a separate merge decision. No live uninstall, VM or VPS was performed.
+
+PR #48 remains exact HEAD `24b80ee3847194a3c3fb83cb832e5c67139e750c` with push/PR Fast/static and Integration/filesystem PASS. Seven Restore transaction fixtures now run in CI; public Restore remains disabled and no runtime VM acceptance is implied.
+
+The prior subsection that identified `/usr/bin/stat` portability and a pending run was an intermediate checkpoint; this section supersedes it.

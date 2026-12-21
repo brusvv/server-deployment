@@ -145,3 +145,9 @@ Exact head `502713356d1c3c241a19fc40997d4e4d7c4dac7c`; push run 50748907564 and 
 Latest source head `64ee7c390ca7e00e96ef78ae932dbdcaff21b5ba` allows Ubuntu's system-managed `/usr/bin/stat` symlink while preserving project-bootstrap owner/mode/link checks. The integration failure on the previous head was the guard's system-binary assumption. Push run 50751483960 is pending; this is not yet accepted. Keep the P0 open until full exact-head push and PR CI pass and the separate merge decision is made.
 
 PR #48's seven Restore transaction fixture suites now pass exact-head push and PR Integration CI at `24b80ee3847194a3c3fb83cb832e5c67139e750c`; Restore Apply remains disabled and runtime acceptance is not implied.
+
+### Latest PR #47 exact-head CI result — 2026-12-21
+
+PR #47 exact head `c5636c488a534a891edb81c93466977256f01c30` passed push [50751712913](https://github.com/brusvv/server-deployment/actions/runs/50751712913) and PR [50751718257](https://github.com/brusvv/server-deployment/actions/runs/50751718257), both Fast/static and Integration/filesystem. The PTY uninstall safety suite passed. Hosted-runner fixture does not create a temporary installation under a non-root-owned `/opt`; it verifies the privileged entrypoint fails closed before loading project code.
+
+PR #47 remains OPEN / Draft / unmerged. This source/fixture fix is not part of integration `f86896a2bec9b007b677082a3578b5ee781ccdf5`; keep the P0 open until the separate merge decision.
