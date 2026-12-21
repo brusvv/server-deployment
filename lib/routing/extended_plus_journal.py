@@ -286,11 +286,15 @@ def _write_at(
             src_dir_fd=directory_fd, dst_dir_fd=directory_fd,
         )
         temp_name = ""
+        published_entry = _read_file_at(directory_fd, target.name)
+        if published_entry is None or published_entry[0] != payload:
+            raise JournalError("Extended+ journal publication read-back did not match the staged payload")
+        published_fd_state = os.fstat(temp_fd)
         try:
-            published = os.stat(target.name, dir_fd=directory_fd, follow_symlinks=False)
+            published_name_state = os.stat(target.name, dir_fd=directory_fd, follow_symlinks=False)
         except OSError as exc:
             raise JournalError("Extended+ journal publication outcome is ambiguous") from exc
-        if _stat_identity(published) != _stat_identity(staged):
+        if _stat_identity(published_fd_state) != _stat_identity(published_name_state):
             raise JournalError("Extended+ journal publication identity changed")
         os.fsync(directory_fd)
     except JournalError:
