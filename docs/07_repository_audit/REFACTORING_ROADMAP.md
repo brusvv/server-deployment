@@ -1782,3 +1782,36 @@ AUD-06 remains OPEN/P1. The producer assembles already resolved immutable inputs
 8. Final release readiness — exact-head full CI, adversarial P0/P1/P2 audit, VM acceptance when separately authorized, rollback and release checklist.
 
 Do not mark an item DONE based only on code presence or green CI. Keep IMPLEMENTED, TESTED, CI_GREEN, RUNTIME_ACCEPTED and RELEASE_READY distinct.
+
+
+---
+
+## 51. Live GitHub checkpoint after PR #54 — 2026-12-21
+
+Canonical Integration is now
+\`feature/mtproxyl-haproxy-nginx-inspector\` at
+\`12f64cd5d010eb76abe4e7032ff0f65684924850\`. PR #54's post-merge
+Fast/static and Integration/filesystem jobs both passed (run
+\`50859876728\`). There are 28 remote branches and eight open PRs.
+
+- #35 Ownership is OPEN and diverged (276 ahead / 58 behind; merge base
+  \`f86896a2bec9b007b677082a3578b5ee781ccdf5\`). Its current runbook-only
+  head \`ebddce124cd4c9b087fa774b13ce299069e91086\` passes push Fast/static
+  and Integration/filesystem (run \`50860334637\`). This does not satisfy VM
+  acceptance. VM-01…VM-08 remain NOT RUN; do not merge #35.
+- #36 remains OPEN / Draft. #38/#39 remain candidate-only; all nine joint
+  Ownership + Whitelist tests are BLOCKED / NOT RUN.
+- PR #45 and #34 are closed/merged through PR #54. Preserve their history.
+- Fourteen old integration/source/docs refs were re-compared to canonical:
+  each is 0 ahead and changes 0 files. Branch deletion is not exposed by the
+  connected tool set; safe candidates and behind counts are in the execution
+  plan.
+
+The current Client Whitelist gate and exact nine test descriptions are
+recorded in \`CLIENT_WHITELIST_CONSOLIDATION_STATUS_2026-12-21.md\`.
+
+Continue with static Ownership review, Client Whitelist reconciliation planning
+only, then the remaining AUD-06, routing, ingress, Backup/Restore, API/installer
+and dispatcher roadmap slices. Production VPS and live systemd operations
+remain prohibited. Disposable-VM testing requires separate explicit
+authorization. Restore Apply stays DISABLED / NOT ACCEPTED.

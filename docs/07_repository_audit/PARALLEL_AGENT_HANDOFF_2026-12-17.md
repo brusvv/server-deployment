@@ -279,3 +279,47 @@ The authoritative integration checkpoint is canonical HEAD 965f1ac85db5618b41597
 - PR #15–#18 remain a separate legacy ingress/SNI chain; do not delete their base branches until their unique code is separately reviewed.
 - Branch deletion is not available through the connected GitHub action set in this session. Use the safe-to-delete list in the consolidation plan only after fresh compare and local-agent dependency confirmation.
 - Production VPS/VM mutation remains prohibited by this handoff. Disposable-VM testing requires the explicit gate decision.
+
+
+---
+
+## Current GitHub handoff — after PR #54, 2026-12-21
+
+The authoritative canonical Integration HEAD is now
+\`12f64cd5d010eb76abe4e7032ff0f65684924850\`. PR #54 merged the current
+consolidation/runbook docs; its post-merge shell CI passed both required jobs.
+
+### Agent 1 — Ownership
+- PR #35 remains OPEN/unmerged at
+  \`ebddce124cd4c9b087fa774b13ce299069e91086\`.
+- It is 276 commits ahead / 58 behind canonical, merge base
+  \`f86896a2bec9b007b677082a3578b5ee781ccdf5\`, and GitHub reports dirty.
+- Runbook-only refresh CI passed (\`50860334637\`). VM-01…VM-08 remain NOT
+  RUN. Do static/fixture work and runner/runbook improvements only. No
+  production systemd lifecycle operation. Disposable VM requires separate
+  user authorization.
+
+### Agent 2 — Client Whitelist
+- PR #36 remains OPEN / Draft at
+  \`2795c095ce6ae061c79ef18a08bfc7325957887a\`.
+- #38/#39 remain candidate-only; #39 HEAD
+  \`36274d560d04f95c98cd6dc6e85aff9207d6f21e\`.
+- The candidate checkpoint explicitly marks all nine joint scenarios
+  BLOCKED / NOT RUN. Preserve the nested recovery lock, sealed-bundle retry,
+  post-sync lifecycle CAS, Response Rules format binding, lock parity,
+  artifact-pair recovery and cleanup-failure recovery. Do not move candidate
+  history wholesale into canonical.
+
+### Agent 3 — Backup / Restore
+- The seven transaction fixture suites are registered in canonical CI.
+- Restore Apply remains DISABLED / NOT ACCEPTED. No application restore,
+  production VPS operation, or disposable-VM acceptance has occurred.
+
+### Shared controls
+- The source consolidation refs are 0 ahead / 0 changed files against
+  canonical after merge; their branches are safe candidates for removal only
+  after local/external agent checkout dependency is checked. The connected
+  action set does not expose branch deletion.
+- PR #15–#18 remain a legacy ingress/SNI dependency chain. Audit every
+  branch's unique commits and dependency direction before merge/deletion.
+- No force-push, no production VPS or VM operation, no Restore Apply.

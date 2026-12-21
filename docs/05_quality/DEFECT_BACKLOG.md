@@ -472,3 +472,42 @@ Canonical integration HEAD: 965f1ac85db5618b41597a2e427c2531779d9e7a. The branch
 
 - Keep P2 entries already present in this backlog unchanged: source-provider scope, HAProxy parser limitations, MTProxyL operator hand-off, and archive/race review items remain open where their existing rows say so.
 - Continue roadmap phases for routing control plane, ingress convergence, shared dispatcher/CLI/TUI, fault injection and release readiness. Do not downgrade any existing P0/P1/P2 entry during consolidation.
+
+
+---
+
+## Authoritative post-PR #54 status — 2026-12-21
+
+Canonical HEAD is
+\`12f64cd5d010eb76abe4e7032ff0f65684924850\`; PR #54 post-merge Fast/static
+and Integration/filesystem both passed.
+
+### P0
+- Uninstall bootstrap trust boundary: IMPLEMENTED / CI_GREEN via #47 and
+  canonical post-merge CI. No runtime uninstall acceptance is claimed.
+- Ownership/resource-removal lifecycle: OPEN P0. PR #35 head is
+  \`ebddce124cd4c9b087fa774b13ce299069e91086\`; its static runbook refresh
+  passed push CI, but branch remains diverged 276 ahead / 58 behind and PR
+  is not mergeable. VM-01…VM-08 are NOT RUN.
+- Restore Apply: DISABLED / NOT ACCEPTED; all transactional and disposable-VM
+  blockers remain.
+
+### P1
+- AUD-06 remains OPEN P1. Source milestones are integrated and CI-green, but
+  full all-Compose-variant digest resolution/rendering, installer gate wiring,
+  Git/archive/APT acquisition and APT snapshots, Telemt pin, and post-install
+  RepoDigest/package provenance read-back remain open.
+- Client Whitelist remains OPEN. #36 is Draft; #38/#39 are candidate-only.
+  All nine joint Ownership/Whitelist scenarios remain BLOCKED / NOT RUN. The
+  seven reconciliation corrections and acceptance definitions are recorded
+  in \`CLIENT_WHITELIST_CONSOLIDATION_STATUS_2026-12-21.md\`.
+- Preserve open Remnawave API/installer retry, token consumer assertion and
+  unattended prompt issues until exact-head tests prove closure.
+- Preserve the existing AUD-03, AUD-10, AUD-11, AUD-14 and AUD-18 statuses;
+  no item is closed by this branch consolidation.
+
+### P2
+Keep all previously recorded P2 findings (including AUD-04/05/07/08/09/17,
+provider scope, HAProxy parser limits, MTProxyL operator handoff and
+archive/race review) in their existing states. Do not downgrade any existing
+finding during branch cleanup.

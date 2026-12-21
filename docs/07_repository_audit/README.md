@@ -97,3 +97,10 @@ Current overall weighted refactor estimate: 52% (48–56% uncertainty range). Th
 ## CI follow-up — 2026-12-17
 
 The latest manifest refresh initially used an unsupported GeoIP evidence-level string and failed Fast/static. The issue was metadata-only; Integration/filesystem and Migration/API passed. Fixed the value to the validator-supported `local_fixture_and_fault_injection` in commit `88cfeb5715ee11b492db3ade0251b06ec45017bc`. Fresh exact-HEAD push/PR/migration workflows are running: [Push 49966563800](https://github.com/brusvv/server-deployment/actions/runs/49966563800), [PR 49966569682](https://github.com/brusvv/server-deployment/actions/runs/49966569682), [Migration/API 49966569554](https://github.com/brusvv/server-deployment/actions/runs/49966569554).
+
+
+## Current continuation — 2026-12-21
+
+- [Branch consolidation and execution evidence](BRANCH_CONSOLIDATION_AND_EXECUTION_PLAN_2026-12-21.md) — current post-PR #54 exact canonical SHA, merged PRs/CI and branch disposition.
+- [Client Whitelist consolidation status](CLIENT_WHITELIST_CONSOLIDATION_STATUS_2026-12-21.md) — PR #36/#38/#39 boundaries, seven fixes to preserve and all nine joint tests (BLOCKED / NOT RUN).
+- [Parallel-agent handoff](PARALLEL_AGENT_HANDOFF_2026-12-17.md) — current Ownership, Client Whitelist and Backup/Restore handoff appended to historical content.
