@@ -93,6 +93,8 @@ python3 -m py_compile \
   tests/installer-contracts.py \
   tests/installer-system-guard.py \
   tests/egamesapi-prefill.py \
+  lib/backup-restore-source-pin.py \
+  tests/backup-restore-source-pin.py \
   tests/haproxy-optional-sni.py \
   tests/haproxy-bootstrap-sni.py \
   tests/haproxy-bootstrap-manager-ux.py \
@@ -154,6 +156,7 @@ python3 tests/management-action-contracts.py
 python3 tests/management-menu-catalog.py
 python3 tests/installer-contracts.py
 python3 tests/egamesapi-prefill.py
+python3 tests/backup-restore-source-pin.py
 bash tests/egamesapi-install-state.sh
 python3 tests/remnanode-secret.py
 python3 tests/haproxy-optional-sni.py

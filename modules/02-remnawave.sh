@@ -117,11 +117,14 @@ fi
 SUB_DOMAIN="$SUBSCRIPTION_DOMAIN"
 SERVER_DEPLOYMENT_API_HELPER="$SD_ROOT/lib/remnawave_api.py"
 SERVER_DEPLOYMENT_SECRET_HELPER="$SD_ROOT/lib/remnanode-secret.py"
+SERVER_DEPLOYMENT_BACKUP_HELPER_PIN="$SD_ROOT/lib/backup-restore-source-pin.py"
+[[ -s "$SERVER_DEPLOYMENT_BACKUP_HELPER_PIN" ]] ||
+  die "$(sd_msg "Server Deployment backup/restore source pin helper is missing." "Не найден модуль Server Deployment для закрепления источника Backup/Restore.")"
 [[ -s "$SERVER_DEPLOYMENT_SECRET_HELPER" ]] ||
   die "$(sd_msg "Server Deployment Node secret helper is missing." "Не найден модуль Server Deployment для безопасной настройки SECRET_KEY Node.")"
 [[ -s "$SERVER_DEPLOYMENT_API_HELPER" ]] ||
   die "$(sd_msg "Server Deployment Remnawave API helper is missing." "Не найден модуль Server Deployment для работы с API Remnawave.")"
-export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE SERVER_DEPLOYMENT_API_HELPER SERVER_DEPLOYMENT_SECRET_HELPER
+export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE SERVER_DEPLOYMENT_API_HELPER SERVER_DEPLOYMENT_SECRET_HELPER SERVER_DEPLOYMENT_BACKUP_HELPER_PIN
 
 have git || die "$(sd_msg "git is required to retrieve the pinned eGamesAPI source." "Для загрузки закреплённой версии eGamesAPI требуется git.")"
 
@@ -148,7 +151,7 @@ grep -Fq "SCRIPT_VERSION=\"$EGAMES_VERSION\"" "$installer" ||
   die "$(sd_msg "Pinned eGamesAPI installer version does not match expected $EGAMES_VERSION." "Версия установщика eGamesAPI не совпадает с ожидаемой $EGAMES_VERSION.")"
 head -n 1 "$installer" | grep -q '^#!/bin/bash$' ||
   die "$(sd_msg "Downloaded eGamesAPI installer has an unexpected file header." "У загруженного установщика eGamesAPI неожиданный заголовок файла.")"
-python3 "$SD_ROOT/lib/egamesapi-prefill.py" "$work_dir" ||
+python3 "$SD_ROOT/lib/egamesapi-prefill.py" "$work_dir" "$EGAMES_COMMIT" ||
   die "$(sd_msg "Could not safely prepare eGamesAPI language/domain prefill." "Не удалось безопасно подготовить язык и предварительное заполнение доменов eGamesAPI.")"
 bash -n "$installer" || die "$(sd_msg "Patched eGamesAPI installer failed Bash syntax validation." "Установщик eGamesAPI после внесения изменений не прошёл проверку синтаксиса Bash.")"
 

@@ -1205,6 +1205,18 @@
         "python3"
       ],
       "notes": "Read-only pre-install check of rendered Compose JSON against canonical digest-bound OCI lock entries and explicit host platform. Rejects mutable/unlisted images, build contexts, duplicate JSON keys and platform mismatch. Fixture-only; does not resolve/pin, rewrite Compose or pull/start containers."
+    },
+    {
+      "id": "backup-restore-helper-source-pin",
+      "path": "tests/backup-restore-source-pin.py",
+      "area": "backup",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Fail-closed immutable pinning of the backup/restore helper self-update URL with exact-anchor enforcement, atomic same-directory replacement, no-follow descriptor checks, hard-link/mode/owner/size checks and read-back. Does not execute the helper or perform restore."
     }
   ],
   "required_coverage": [

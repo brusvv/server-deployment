@@ -12,9 +12,29 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PATCHER = ROOT / "lib" / "egamesapi-prefill.py"
+PINNED_COMMIT = "93e6631aae5f7bff28eadfc45faab43150cc22c6"
+PINNED_BACKUP_RESTORE_COMMIT = "68cb909eb74da1c98f0a74578ea48724441a58b2"
 
 INSTALLER = '''#!/bin/bash
 SCRIPT_VERSION="3.8.4"
+SOURCE_REPO="eGamesAPI/remnawave-reverse-proxy"
+SOURCE_BRANCH="main"
+SOURCE_BASE_URL="https://raw.githubusercontent.com/${SOURCE_REPO}/refs/heads/${SOURCE_BRANCH}"
+run_backup_restore() {
+    local script_url="https://raw.githubusercontent.com/distillium/remnawave-backup-restore/main/backup-restore.sh"
+    local script_file="${HOME}/backup-restore.sh"
+
+    # The script runs as root: it goes ahead only when two independent
+    # sources served the same bytes (see download_script_verified).
+    if ! download_script_verified "$script_url" "$script_file" "/bin/bash"; then
+        rm -f "$script_file"
+        echo -e "${COLOR_RED}${LANG[BACKUP_SCRIPT_UNVERIFIED]}${COLOR_RESET}"
+        return 1
+    fi
+
+    chmod +x "$script_file"
+    bash "$script_file"
+}
 load_language() {
     if [ -f "$LANG_FILE" ]; then
         local saved_lang=$(cat "$LANG_FILE")
@@ -140,13 +160,25 @@ def main() -> None:
             )
 
         result = subprocess.run(
-            [sys.executable, str(PATCHER), str(root)],
+            [sys.executable, str(PATCHER), str(root), PINNED_COMMIT],
             text=True,
             capture_output=True,
             check=False,
         )
         assert result.returncode == 0, result.stderr
         patched = (root / "install_remnawave.sh").read_text(encoding="utf-8")
+        assert f'SOURCE_BRANCH="{PINNED_COMMIT}"' in patched
+        assert 'SOURCE_BASE_URL="https://raw.githubusercontent.com/${SOURCE_REPO}/${SOURCE_BRANCH}"' in patched
+        assert 'SOURCE_BRANCH="main"' not in patched
+        assert 'refs/heads/main' not in patched
+        backup_url = f"https://raw.githubusercontent.com/distillium/remnawave-backup-restore/{PINNED_BACKUP_RESTORE_COMMIT}/backup-restore.sh"
+        assert f'local script_url="{backup_url}"' in patched
+        assert "distillium/remnawave-backup-restore/main/backup-restore.sh" not in patched
+        assert 'work_dir="$(mktemp -d "/tmp/server-deployment-backup-restore.XXXXXX")"' in patched
+        assert 'chmod 700 "$work_dir"' in patched
+        pin_call = 'python3 "$SERVER_DEPLOYMENT_BACKUP_HELPER_PIN" "$script_file"'
+        assert pin_call in patched
+        assert patched.index(pin_call) < patched.index('bash "$script_file"')
         assert 'case "${SD_LANGUAGE:-}" in' in patched and 'ru*) set_language "ru" || return 1; return 0 ;;' in patched
         assert 'set_language "ru"' in patched and 'set_language "en"' in patched
         assert 'preset="${!var:-}"' in patched
@@ -245,12 +277,25 @@ def main() -> None:
         assert 'SUB_DOMAIN="$SUBSCRIPTION_DOMAIN"' in wrapper
         assert 'SERVER_DEPLOYMENT_API_HELPER="$SD_ROOT/lib/remnawave_api.py"' in wrapper
         assert 'SERVER_DEPLOYMENT_SECRET_HELPER="$SD_ROOT/lib/remnanode-secret.py"' in wrapper
-        assert "export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE SERVER_DEPLOYMENT_API_HELPER SERVER_DEPLOYMENT_SECRET_HELPER" in wrapper
+        assert 'SERVER_DEPLOYMENT_BACKUP_HELPER_PIN="$SD_ROOT/lib/backup-restore-source-pin.py"' in wrapper
+        assert "export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE SERVER_DEPLOYMENT_API_HELPER SERVER_DEPLOYMENT_SECRET_HELPER SERVER_DEPLOYMENT_BACKUP_HELPER_PIN" in wrapper
+
+        # A caller cannot inject an arbitrary ref or a mutable branch name.
+        (root / "install_remnawave.sh").write_text(INSTALLER, encoding="utf-8")
+        invalid_pin = subprocess.run(
+            [sys.executable, str(PATCHER), str(root), "main"],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        assert invalid_pin.returncode == 2
+        assert "invalid pinned eGamesAPI source commit" in invalid_pin.stderr
+        assert (root / "install_remnawave.sh").read_text(encoding="utf-8") == INSTALLER
 
         # Missing bundled languages fail closed rather than falling back to main.
         (root / "src" / "lang" / "ru.sh").unlink()
         missing_language = subprocess.run(
-            [sys.executable, str(PATCHER), str(root)],
+            [sys.executable, str(PATCHER), str(root), PINNED_COMMIT],
             text=True,
             capture_output=True,
             check=False,
@@ -261,13 +306,28 @@ def main() -> None:
             "#!/bin/bash\n" + "declare -gA LANG=()\n", encoding="utf-8"
         )
 
-        # A changed upstream anchor must fail closed rather than fuzzy-patch.
+        # The source branch itself is an exact anchor. A changed upstream
+        # default must fail closed rather than silently restore mutable main.
         (root / "install_remnawave.sh").write_text(
-            patched.replace('read -rp " $(question "$prompt")" "$var"', "read changed"),
+            INSTALLER.replace('SOURCE_BRANCH="main"', 'SOURCE_BRANCH="dev"'),
+            encoding="utf-8",
+        )
+        drift = subprocess.run(
+            [sys.executable, str(PATCHER), str(root), PINNED_COMMIT],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        assert drift.returncode != 0
+        assert "expected exactly one patch anchor" in drift.stderr
+
+        # Other upstream patch anchors remain strict as well.
+        (root / "install_remnawave.sh").write_text(
+            INSTALLER.replace('read -rp " $(question "$prompt")" "$var"', "read changed"),
             encoding="utf-8",
         )
         result = subprocess.run(
-            [sys.executable, str(PATCHER), str(root)],
+            [sys.executable, str(PATCHER), str(root), PINNED_COMMIT],
             text=True,
             capture_output=True,
             check=False,
@@ -277,9 +337,9 @@ def main() -> None:
 
     # Diagnostics respect the same SD_LANGUAGE selected by the installer.
     for language, expected in (
-        ("ru", "Использование: egamesapi-prefill.py"),
-        ("ru_RU", "Использование: egamesapi-prefill.py"),
-        ("en", "Usage: egamesapi-prefill.py"),
+        ("ru", "Использование: egamesapi-prefill.py <закреплённый-каталог-eGamesAPI>"),
+        ("ru_RU", "Использование: egamesapi-prefill.py <закреплённый-каталог-eGamesAPI>"),
+        ("en", "Usage: egamesapi-prefill.py <pinned-eGamesAPI-checkout>"),
     ):
         env = dict(os.environ, SD_LANGUAGE=language)
         result = subprocess.run(
