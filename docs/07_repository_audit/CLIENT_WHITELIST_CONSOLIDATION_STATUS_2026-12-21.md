@@ -329,3 +329,10 @@ The all-input planning branch remains unmerged and contains 38 commits and
 delete solely because it is not the head/base of an open PR. The Client
 Whitelist implementation and its nine joint acceptance scenarios remain
 subject to the main #36/#57/#58 integration gate.
+
+## Post-merge integration note — 2026-12-22
+
+The Remnawave API fail-closed slice from PR #63 is now merged into canonical
+Integration at b8ea4fa6a8d3f5a900544016636f1d81529536ad. It is independent of
+the Client Whitelist stack; all nine joint Ownership + Client Whitelist
+acceptance scenarios remain BLOCKED / NOT RUN.

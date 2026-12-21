@@ -1005,3 +1005,20 @@ referenced are:
 
 **No branch is currently approved for deletion.** An open-PR dependency
 absence is not proof that its unique feature has been superseded.
+
+## Post-merge refresh — 2026-12-22
+
+- PR #63 was merged successfully after all four exact-head CI jobs passed and
+  independent review completed with no findings.
+- Merge commit: b8ea4fa6a8d3f5a900544016636f1d81529536ad.
+- Canonical Integration now points to b8ea4fa6a8d3f5a900544016636f1d81529536ad.
+  Shared Remnawave API token fail-closed handling is now integrated.
+- PR #64 current exact head is be599b3659d0c96febc758ced0a935d660c0c69b.
+  Both Push and Pull Request CI pass Fast/static and Integration/filesystem.
+  The priority-normalization P1 finding is addressed by using nft -s -y list
+  table consistently for current state, restore comparison, post-apply
+  verification and the persistent hook. FakeNft now models symbolic and
+  numeric priorities. Fresh independent review for be599b3... is pending;
+  keep #64 Draft until review is completed with no unresolved findings.
+- PR #56 itself remains documentation-only and is mergeable against the new
+  canonical. This addendum is on its new exact head and requires a fresh CI run.

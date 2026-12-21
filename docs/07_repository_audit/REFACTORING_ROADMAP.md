@@ -2045,3 +2045,30 @@ review and canonical file-by-file reconciliation before release gates.
   feature/remnawave-user-migration and fix/warp-local-panel-api each retain
   unique commits/paths; main is preserved. Keep all current 20 refs until
   their feature/dependency audit is complete.
+
+## 55. Canonical update — shared API token fail-closed merged — 2026-12-22
+
+- PR #63 merged to canonical Integration.
+- Canonical head: b8ea4fa6a8d3f5a900544016636f1d81529536ad.
+- Merge commit: same SHA.
+- Exact pre-merge Push/PR workflows passed all four jobs; fresh independent
+  review had no findings and no unresolved threads.
+- Shared token provisioning now fails closed on malformed state/scope
+  metadata and requires explicit interactive approval before replacing a
+  Panel-rejected saved token.
+- No live Panel calls; all API acceptance remained fixture-based.
+
+### Current Routing Protection follow-up
+
+- PR #64 exact HEAD be599b3659d0c96febc758ced0a935d660c0c69b.
+- Push and Pull Request workflows both passed Fast/static and
+  Integration/filesystem.
+- Numeric nft priority normalization is implemented consistently for state
+  capture, rollback/restore comparisons, post-apply read-back and the
+  generated persistent hook (nft -s -y list table).
+- FakeNft models both symbolic filter and numeric 0; regression confirms the
+  managed state text matches the rendered rules file.
+- A fresh independent review of be599b3... is pending; keep #64 Draft.
+- The legacy compatibility preflight remains fail-closed for snapshots that
+  cannot be restored by the current strict validator. This is not a claim of
+  full historical legacy restore support.
