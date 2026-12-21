@@ -516,7 +516,7 @@
       "requires": [
         "python3"
       ],
-      "notes": "Applies verified language/domain prefill patches and pinned-source-only guards to a disposable fixture; checks exact upstream anchors, bundled language presence, missing-module/language fail-closed behavior and no downloader fallback. Live pinned-upstream PTY acceptance remains required."
+      "notes": "Applies verified language/domain prefill patches and pinned-source-only guards to a disposable fixture; checks exact upstream anchors, bundled language presence, missing-module/language fail-closed behavior and no downloader fallback. The installer hand-off verifies both pinned eGamesAPI commit and Git tree. Live pinned-upstream PTY acceptance remains required."
     },
     {
       "id": "uninstall-contracts",

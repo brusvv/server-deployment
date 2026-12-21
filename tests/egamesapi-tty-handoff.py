@@ -133,7 +133,13 @@ install_panel_node() {
 MODULE
   done
   ;;
- rev-parse) printf '%s\\n' "93e6631aae5f7bff28eadfc45faab43150cc22c6" ;;
+ rev-parse)
+  case "${2:-}" in
+   "HEAD^{tree}") printf '%s\\n' "1d489eea6bbcc9744896c0f40436302b7c829ab8" ;;
+   HEAD) printf '%s\\n' "93e6631aae5f7bff28eadfc45faab43150cc22c6" ;;
+   *) exit 2 ;;
+  esac
+  ;;
  remote|checkout) : ;;
  fetch) [[ "$*" == *"93e6631aae5f7bff28eadfc45faab43150cc22c6"* ]] || exit 3 ;;
  *) exit 2 ;;

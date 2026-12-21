@@ -220,6 +220,12 @@ def main() -> None:
             assert "return 0" not in module
             assert module.index('create_api_token "$domain_url" "$token" "$target_dir"') < module.index("}")
 
+        # The pinned eGamesAPI worktree must match both its immutable commit and tree.
+        remnawave_module = (ROOT / "modules" / "02-remnawave.sh").read_text(encoding="utf-8")
+        assert 'readonly EGAMES_COMMIT="93e6631aae5f7bff28eadfc45faab43150cc22c6"' in remnawave_module
+        assert 'readonly EGAMES_TREE_SHA="1d489eea6bbcc9744896c0f40436302b7c829ab8"' in remnawave_module
+        assert "HEAD^{tree}" in remnawave_module
+        assert '[[ "$actual_tree" == "$EGAMES_TREE_SHA" ]]' in remnawave_module
         # The Server Deployment wrapper must localize its own prompts and map
         # the public config key SUBSCRIPTION_DOMAIN to eGamesAPI's SUB_DOMAIN.
         wrapper = (ROOT / "modules" / "02-remnawave.sh").read_text(encoding="utf-8")

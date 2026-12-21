@@ -41,7 +41,7 @@ The validator is read-only. It does not call Docker, Git, APT, registries, GitHu
 
 ### Remnawave / eGamesAPI
 
-The in-repository eGamesAPI hand-off is pinned to version \`3.8.4\` and commit \`93e6631aae5f7bff28eadfc45faab43150cc22c6\`. That is useful source provenance, but not a full dependency lock.
+The in-repository eGamesAPI hand-off is pinned to version `3.8.4`, commit `93e6631aae5f7bff28eadfc45faab43150cc22c6` and Git tree `1d489eea6bbcc9744896c0f40436302b7c829ab8`. The temporary checkout verifies both `HEAD` and `HEAD^{tree}` before the installer is launched. That is useful source provenance, but not a full dependency lock.
 
 The pinned upstream installer still declares `SOURCE_BRANCH=main`, but the Server Deployment temporary installer patch now verifies bundled `src/lang/en.sh` and `src/lang/ru.sh` and injects fail-closed guards into `set_language()` and `load_module()` whenever `LOCAL_SRC_DIR` points at the pinned checkout. A missing local file returns failure before mirrors, curl or wget are attempted; adversarial tests execute the actual patched loader functions with a downloader sentinel. This secures the initial pinned eGamesAPI hand-off against a silent fallback to mutable `main`. The upstream self-update path after the temporary installer has been installed is a separate lifecycle and is not included in this guarantee.
 
