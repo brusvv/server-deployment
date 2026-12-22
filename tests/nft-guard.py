@@ -1232,4 +1232,55 @@ with tempfile.TemporaryDirectory() as temp:
         for command in restore_commands
     )
 
+# A same-path file substitution between snapshot validation and unlink must
+# preserve the replacement instead of deleting an external file by name.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    target = root / "ru-guard.nft"
+    target.write_bytes(b"managed rules snapshot")
+    target.chmod(0o644)
+    replacement = root / "external-replacement"
+    replacement.write_bytes(b"external rules file created after snapshot")
+    replacement.chmod(0o644)
+    original_rename = os.rename
+
+    def substitute_before_quarantine(src, dst, *args, **kwargs):
+        if str(src) == target.name and kwargs.get("src_dir_fd") is not None:
+            os.replace(replacement, target)
+        return original_rename(src, dst, *args, **kwargs)
+
+    try:
+        with patch("routing.nft_guard.os.rename", side_effect=substitute_before_quarantine):
+            nft_guard_cli._remove_managed_file(
+                target, expected=b"managed rules snapshot",
+                expected_mode=0o644, label="RU Guard rules file",
+            )
+    except NftGuardError as exc:
+        assert "changed during removal" in str(exc)
+    else:
+        raise AssertionError("file replacement racing with Disable was deleted")
+    assert target.read_bytes() == b"external rules file created after snapshot"
+    assert not list(root.glob(".*.server-deployment-remove-*")), "replacement quarantine leaked"
+
+# A hard-linked persistence file is not accepted as a uniquely owned managed object.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    target = root / "ru-guard.nft"
+    target.write_bytes(b"managed rules snapshot")
+    target.chmod(0o644)
+    other_link = root / "external-reference"
+    os.link(target, other_link)
+    try:
+        nft_guard_cli._remove_managed_file(
+            target, expected=b"managed rules snapshot",
+            expected_mode=0o644, label="RU Guard rules file",
+        )
+    except NftGuardError as exc:
+        assert "single-linked regular file" in str(exc)
+    else:
+        raise AssertionError("hard-linked external persistence file was accepted for removal")
+    assert target.read_bytes() == b"managed rules snapshot"
+    assert other_link.read_bytes() == b"managed rules snapshot"
+
+
 print("Transactional nftables RU Guard tests passed.")

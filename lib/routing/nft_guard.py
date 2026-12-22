@@ -22,6 +22,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import uuid
 from typing import Any, Callable
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -933,24 +934,134 @@ def _backup_disable_state(directory: Path, state: NftState) -> Path:
 
 
 def _remove_managed_file(path: Path, *, expected: bytes, expected_mode: int, label: str) -> None:
+    """Remove only the exact managed inode captured by the pre-disable snapshot.
+
+    Rename the name into a private, unpredictable quarantine first, then verify
+    the object that was actually moved. If the name was substituted between
+    inspection and rename, put that object back with create-only hard-link
+    publication (or leave it in quarantine) instead of deleting external data.
+    """
     for component in (path, *path.parents):
         if component.is_symlink():
             raise NftGuardError(f"symlink in {label} path: {component}")
+
+    parent_fd = -1
+    file_fd = -1
     try:
-        if not path.is_file():
-            raise NftGuardError(f"{label} changed or disappeared before disable: {path}")
-        if path.read_bytes() != expected:
+        parent_fd = os.open(
+            path.parent,
+            os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
+        )
+        name = path.name
+        before = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+
+        def valid_managed_file(info) -> bool:
+            return (
+                stat.S_ISREG(info.st_mode)
+                and info.st_uid == os.geteuid()
+                and info.st_nlink == 1
+                and stat.S_IMODE(info.st_mode) == expected_mode
+            )
+
+        def identity(info):
+            return (
+                info.st_dev, info.st_ino, stat.S_IFMT(info.st_mode),
+                info.st_uid, info.st_nlink, stat.S_IMODE(info.st_mode),
+            )
+
+        if not valid_managed_file(before):
+            raise NftGuardError(
+                f"{label} is not a single-linked regular file owned by the current operator "
+                f"with the expected mode; refusing to remove: {path}"
+            )
+
+        flags = (
+            os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
+            | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        )
+        file_fd = os.open(name, flags, dir_fd=parent_fd)
+        opened = os.fstat(file_fd)
+        if not valid_managed_file(opened) or identity(opened) != identity(before):
+            raise NftGuardError(f"{label} changed externally before removal: {path}")
+
+        chunks = []
+        while True:
+            chunk = os.read(file_fd, 1024 * 1024)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        if b"".join(chunks) != expected:
             raise NftGuardError(f"{label} changed externally; refusing to remove: {path}")
-        if stat.S_IMODE(path.stat().st_mode) != expected_mode:
-            raise NftGuardError(f"{label} permissions changed externally; refusing to remove: {path}")
-        path.unlink()
-        directory_fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+
+        after_read = os.fstat(file_fd)
+        named = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        if (
+            not valid_managed_file(after_read)
+            or identity(after_read) != identity(opened)
+            or identity(named) != identity(opened)
+        ):
+            raise NftGuardError(f"{label} changed during pre-delete validation: {path}")
+
+        quarantine_name = f".{name}.server-deployment-remove-{uuid.uuid4().hex}"
+        os.rename(name, quarantine_name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+
+        moved_matches = False
+        moved = None
         try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
+            moved = os.stat(quarantine_name, dir_fd=parent_fd, follow_symlinks=False)
+            if valid_managed_file(moved) and identity(moved) == identity(opened):
+                moved_fd = os.open(quarantine_name, flags, dir_fd=parent_fd)
+                try:
+                    moved_open = os.fstat(moved_fd)
+                    moved_chunks = []
+                    while True:
+                        chunk = os.read(moved_fd, 1024 * 1024)
+                        if not chunk:
+                            break
+                        moved_chunks.append(chunk)
+                    moved_after = os.fstat(moved_fd)
+                    moved_matches = (
+                        valid_managed_file(moved_open)
+                        and identity(moved_open) == identity(opened)
+                        and identity(moved_after) == identity(opened)
+                        and b"".join(moved_chunks) == expected
+                    )
+                finally:
+                    os.close(moved_fd)
+        except OSError:
+            moved_matches = False
+
+        if moved_matches:
+            os.unlink(quarantine_name, dir_fd=parent_fd)
+            os.fsync(parent_fd)
+            return
+
+        # The path changed during the operation. Restore the moved object only
+        # if the original name is still absent; never replace a new occupant.
+        try:
+            os.link(
+                quarantine_name, name,
+                src_dir_fd=parent_fd, dst_dir_fd=parent_fd,
+                follow_symlinks=False,
+            )
+            os.unlink(quarantine_name, dir_fd=parent_fd)
+            os.fsync(parent_fd)
+            preserved_at = path
+        except OSError:
+            os.fsync(parent_fd)
+            preserved_at = path.with_name(quarantine_name)
+        raise NftGuardError(
+            f"{label} changed during removal; the unexpected object was preserved at {preserved_at}"
+        )
+    except NftGuardError:
+        raise
     except OSError as exc:
-        raise NftGuardError(f"cannot remove {label} {path}: {exc}") from exc
+        raise NftGuardError(f"cannot safely remove {label} {path}: {exc}") from exc
+    finally:
+        if file_fd >= 0:
+            os.close(file_fd)
+        if parent_fd >= 0:
+            os.close(parent_fd)
 
 
 def _restore_disable_state(
