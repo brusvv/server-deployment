@@ -612,14 +612,21 @@ with tempfile.TemporaryDirectory() as temp:
         input_fn=lambda _prompt: "0",
         output_fn=lambda _line: None,
     ) is None
-    raises(
-        ServerGuardAPIError,
-        select_server_guard_profile,
+    assert select_server_guard_profile(
         state,
         api_call_fn=fake,
-        input_fn=lambda _prompt: "3",
+        input_fn=lambda _prompt: (_ for _ in ()).throw(KeyboardInterrupt()),
         output_fn=lambda _line: None,
-    )
+    ) is None
+    for invalid_selection in ("3", "999999999999999999999", "١"):
+        raises(
+            ServerGuardAPIError,
+            select_server_guard_profile,
+            state,
+            api_call_fn=fake,
+            input_fn=lambda _prompt, value=invalid_selection: value,
+            output_fn=lambda _line: None,
+        )
     fake.profiles.append({"uuid": second_uuid, "name": "Duplicate UUID"})
     raises(ServerGuardAPIError, list_server_guard_profiles, state, api_call_fn=fake)
     assert all(method == "GET" for method, _path, _body in fake.calls)
