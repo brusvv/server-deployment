@@ -395,6 +395,8 @@ with tempfile.TemporaryDirectory() as temp:
         return copy.deepcopy(strict_settings)
 
     lifecycle_state_file = root / "client-whitelist-lifecycle.json"
+    overrides_path = root / "operator-overrides.json"
+    provider_config_path = root / "provider-config.yaml"
     lifecycle_state_file.parent.mkdir(mode=0o700, exist_ok=True)
     lifecycle_state = {
         "schema_version": lifecycle.STATE_SCHEMA,
@@ -454,6 +456,8 @@ with tempfile.TemporaryDirectory() as temp:
             lifecycle_state_file=str(lifecycle_state_file),
             subscription_api_call_fn=subscription_panel_transport,
             template_api_call_fn=subscription_panel_transport,
+            overrides_path=str(overrides_path),
+            provider_config_path=str(provider_config_path),
         )
 
     assert result["mode"] == "SYNCHRONIZED"
@@ -461,6 +465,8 @@ with tempfile.TemporaryDirectory() as temp:
     assert result["panel_changed"] is True
     assert len(panel_calls) >= 2
     assert renderer_preview.call_count >= 3
+    assert all(call.kwargs["overrides_path"] == str(overrides_path) for call in renderer_preview.call_args_list)
+    assert all(call.kwargs["provider_config_path"] == str(provider_config_path) for call in renderer_preview.call_args_list)
     assert lifecycle_apply.call_count == 1
     assert len(dispatch_results) == 2
 
@@ -473,12 +479,18 @@ with tempfile.TemporaryDirectory() as temp:
     assert action_preview["template_plan_sha256"] == template_plan["plan_sha256"]
     assert action_preview["delivery_fingerprint"] == delivery_fingerprint
     assert action_preview["plan_sha256"] == action_preview["action_plan"]["plan_sha256"]
+    assert preview_kwargs["overrides_path"] == str(overrides_path)
+    assert preview_kwargs["provider_config_path"] == str(provider_config_path)
+    assert apply_kwargs["overrides_path"] == str(overrides_path)
+    assert apply_kwargs["provider_config_path"] == str(provider_config_path)
     assert apply_kwargs["action_plan"] == action_preview["action_plan"]
     assert apply_kwargs["expected_plan_sha256"] == action_preview["plan_sha256"]
     assert action_apply["action_result"]["status"] == "verified"
     assert action_apply["template_plan_sha256"] == action_preview["template_plan_sha256"]
     assert lifecycle_apply.call_args.kwargs["expected_plan_fingerprint"] == template_plan["plan_sha256"]
     assert lifecycle_apply.call_args.kwargs["expected_delivery_fingerprint"] == delivery_fingerprint
+    assert lifecycle_apply.call_args.kwargs["overrides_path"] == str(overrides_path)
+    assert lifecycle_apply.call_args.kwargs["provider_config_path"] == str(provider_config_path)
     assert lifecycle_apply.call_args.kwargs["expected_lifecycle_state_sha256"] == (
         action_preview["lifecycle_state_sha256"]
     )
