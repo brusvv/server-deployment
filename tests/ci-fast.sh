@@ -155,43 +155,11 @@ python3 -m py_compile \
 # They must not execute live systemd or disposable-VM acceptance.
 python3 tests/ownership-vm-runner-tests.py
 
-# The read-only CLI still imports the pinned support module, so CI must bind
-# every invocation to the exact checkout being tested. Normalize this ephemeral
-# checkout's remote to the canonical credential-free origin required by runner
-# verification; no repository files or user remotes outside CI are modified.
-HARNESS_COMMIT="$(git rev-parse --verify HEAD)"
-HARNESS_TREE="$(git rev-parse --verify 'HEAD^{tree}')"
-
-# Preserve all configured fetch URLs and restore them even if a later check
-# fails. Some local developer checkouts intentionally have no origin (or point
-# at a fork); the canonical URL is needed only during pinned-source validation.
-ORIGINAL_ORIGIN_URLS=()
-if git config --local --get-all remote.origin.url >/dev/null 2>&1; then
-  while IFS= read -r original_url; do
-    ORIGINAL_ORIGIN_URLS+=("$original_url")
-  done < <(git config --local --get-all remote.origin.url)
-fi
-restore_origin_urls() {
-  git config --local --unset-all remote.origin.url >/dev/null 2>&1 || true
-  local original_url
-  for original_url in "${ORIGINAL_ORIGIN_URLS[@]}"; do
-    git config --local --add remote.origin.url "$original_url"
-  done
-}
-trap restore_origin_urls EXIT
-git config --local --unset-all remote.origin.url >/dev/null 2>&1 || true
-git config --local --add remote.origin.url https://github.com/brusvv/server-deployment.git
-
-LAUNCHER=/usr/local/libexec/server-deployment/ownership-vm-launcher.py
-sudo install -D -o root -g root -m 0755 "$ROOT/tests/ownership-vm-launcher.py" "$LAUNCHER"
-HARNESS_LAUNCHER_ARGS=(
-  --harness-repo "$ROOT"
-  --expected-harness-commit "$HARNESS_COMMIT"
-  --expected-harness-tree "$HARNESS_TREE"
-)
-/usr/bin/python3 -I -S -B "$LAUNCHER" --entrypoint ownership-vm-acceptance.py "${HARNESS_LAUNCHER_ARGS[@]}" -- list >/dev/null
-/usr/bin/python3 -I -S -B "$LAUNCHER" --entrypoint ownership-vm-acceptance.py "${HARNESS_LAUNCHER_ARGS[@]}" -- validate --source-repo "$ROOT"
-/usr/bin/python3 -I -S -B "$LAUNCHER" --entrypoint ownership-vm-acceptance.py "${HARNESS_LAUNCHER_ARGS[@]}" -- plan --case VM-01 >/dev/null
+# Trusted launcher installation is an explicit disposable-VM operator step
+# documented in OWNERSHIP_DISPOSABLE_VM_ACCEPTANCE_RUNBOOK.md. Generic CI and
+# local test scripts must never replace a root-owned /usr/local/libexec launcher
+# with code from the current checkout. The isolated fixture suite above verifies
+# pinned entrypoint loading, tamper rejection and launcher source contracts.
 bash tests/port-discovery.sh
 bash tests/ports-validation.sh
 bash tests/services-acceptance.sh
