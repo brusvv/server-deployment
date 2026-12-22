@@ -246,6 +246,21 @@ management_action() {
       (($# == 0)) || { printf 'ERROR: remnawave.clienttemplates.inspect does not accept arguments.\\n' >&2; return 2; }
       python3 "$ROOT_DIR/lib/routing/whitelist/api.py" inspect-client-xray
       ;;
+    protection.nftablesguard.status)
+      (($# == 0)) || { printf 'ERROR: protection.nftablesguard.status does not accept arguments.\n' >&2; return 2; }
+      python3 "$ROOT_DIR/lib/routing/nft_guard.py" status
+      ;;
+    protection.nftablesguard.disablepreview)
+      (($# == 0)) || { printf 'ERROR: protection.nftablesguard.disablepreview does not accept arguments.\n' >&2; return 2; }
+      python3 "$ROOT_DIR/lib/routing/nft_guard.py" disable-preview
+      ;;
+    protection.nftablesguard.restorepreview)
+      if (($# != 2)) || [[ "$1" != --backup || -z "$2" ]]; then
+        printf 'ERROR: protection.nftablesguard.restorepreview requires --backup PATH.\n' >&2
+        return 2
+      fi
+      python3 "$ROOT_DIR/lib/routing/nft_guard.py" restore-preview --backup "$2"
+      ;;
     protection.nftablesguard.preview)
       (($# == 0)) || { printf 'ERROR: protection.nftablesguard.preview does not accept arguments.\n' >&2; return 2; }
       python3 "$ROOT_DIR/lib/routing/protection_manager.py" nftables-guard-preview
