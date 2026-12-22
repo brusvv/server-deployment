@@ -625,6 +625,48 @@ with tempfile.TemporaryDirectory() as temp:
     assert all(method == "GET" for method, _path, _body in fake.calls)
 
 
+# CLI emits only JSON on captured stdout and keeps the prompt on interactive stderr.
+with tempfile.TemporaryDirectory() as temp:
+    state = setup_state(Path(temp))
+    class _TTYTextStream(io.StringIO):
+        def isatty(self):
+            return True
+
+    previous_stdin, previous_stdout, previous_stderr = (
+        server_guard_cli.sys.stdin,
+        server_guard_cli.sys.stdout,
+        server_guard_cli.sys.stderr,
+    )
+    server_guard_cli.sys.stdin = _TTYTextStream("1\\n")
+    server_guard_cli.sys.stdout = io.StringIO()  # command substitution is not a TTY
+    server_guard_cli.sys.stderr = _TTYTextStream()
+
+    def fake_cli_selection(**kwargs):
+        kwargs["output_fn"]("CONFIG PROFILES")
+        assert kwargs["input_fn"]("Select Config Profile: ") == "1"
+        return {"name": "Production Foreign Node", "uuid": "550e8400-e29b-41d4-a716-446655440000"}
+
+    try:
+        with patch.object(
+            server_guard_cli,
+            "select_server_guard_profile",
+            side_effect=fake_cli_selection,
+        ):
+            cli_code = server_guard_cli.main(["select-profile", "--state-file", str(state)])
+        cli_stdout = server_guard_cli.sys.stdout.getvalue()
+        cli_stderr = server_guard_cli.sys.stderr.getvalue()
+    finally:
+        server_guard_cli.sys.stdin = previous_stdin
+        server_guard_cli.sys.stdout = previous_stdout
+        server_guard_cli.sys.stderr = previous_stderr
+    assert cli_code == 0
+    assert json.loads(cli_stdout) == {
+        "name": "Production Foreign Node",
+        "uuid": "550e8400-e29b-41d4-a716-446655440000",
+    }
+    assert "CONFIG PROFILES" in cli_stderr and "Select Config Profile:" in cli_stderr
+
+
 # Read-only preview discovers the exact Config Profile by name and does not PATCH.
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
