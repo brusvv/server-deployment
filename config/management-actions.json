@@ -738,6 +738,122 @@
       }
     },
     {
+      "id": "protection.nftablesguard.disablepreview",
+      "domain": "protection",
+      "kind": "preview",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "tui"
+      ],
+      "arguments": [],
+      "tui": {
+        "screen": "manage_nftables_guard_menu",
+        "translation_key": "manage_routing_nft_guard_disable_preview",
+        "purpose": "Preview removal of the owned nftables RU Guard table and its recognized persistence files."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/nft_guard.py",
+        "argv": [
+          "disable-preview"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "protection.nftablesguard.restorepreview",
+      "domain": "protection",
+      "kind": "preview",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "tui"
+      ],
+      "arguments": [
+        {
+          "name": "backup",
+          "flag": "--backup",
+          "type": "path",
+          "required": true,
+          "value_required": true
+        }
+      ],
+      "tui": {
+        "screen": "manage_nftables_guard_menu",
+        "translation_key": "manage_routing_nft_guard_restore",
+        "purpose": "Validate a selected nftables RU Guard recovery backup and check for external-state conflicts before restore."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/nft_guard.py",
+        "argv": [
+          "restore-preview"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
+      "id": "protection.nftablesguard.status",
+      "domain": "protection",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": false,
+      "requires_root": false,
+      "entrypoints": [
+        "tui"
+      ],
+      "arguments": [],
+      "tui": {
+        "screen": "manage_nftables_guard_menu",
+        "translation_key": "manage_routing_nft_guard_status",
+        "purpose": "Inspect the current nftables RU Guard state without applying changes."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/nft_guard.py",
+        "argv": [
+          "status"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2
+      }
+    },
+    {
       "id": "protection.nftablesguard.preview",
       "domain": "protection",
       "kind": "preview",
