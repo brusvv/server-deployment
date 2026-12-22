@@ -2,6 +2,7 @@
 """Read-only validation of a Remnawave Config Profile's Xray loopback inbound."""
 from __future__ import annotations
 
+import ipaddress
 from typing import Any
 
 
@@ -22,6 +23,28 @@ def inspect_profile(
         if isinstance(item, dict) and isinstance(item.get("name"), str)
     ] if isinstance(raw_nodes, list) else []
     profile_summary = {"name": name, "uuid": uuid, "nodes": nodes}
+    try:
+        expected_loopback = ipaddress.ip_address(loopback_host).is_loopback
+    except (TypeError, ValueError):
+        expected_loopback = False
+    if not expected_loopback:
+        return {
+            "status": "NOT_READY",
+            "profile": profile_summary,
+            "detail": "Configured Xray listen host is not a loopback IP address.",
+            "inbound": None,
+        }
+    if (
+        not isinstance(loopback_port, int)
+        or isinstance(loopback_port, bool)
+        or not 1 <= loopback_port <= 65535
+    ):
+        return {
+            "status": "NOT_READY",
+            "profile": profile_summary,
+            "detail": "Configured Xray loopback port is outside the valid TCP range.",
+            "inbound": None,
+        }
     if not isinstance(config, dict):
         return {
             "status": "NOT_READY",
