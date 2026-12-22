@@ -139,6 +139,7 @@ assert "list-backups" in cli_help.stdout
 assert "--backup" in cli_help.stdout
 assert "--ru-zone-ipv6" in cli_help.stdout
 assert "allowlist-status" in cli_help.stdout
+assert "select-profile" in cli_help.stdout
 
 
 def raises(error_type, function, *args, **kwargs):
@@ -360,6 +361,28 @@ with tempfile.TemporaryDirectory() as temp:
     }
     assert "CONFIG PROFILES" in cli_stderr and "Select Config Profile:" in cli_stderr
 
+# Headless CLI use must cancel with status 10 and never emit non-JSON picker text to stdout.
+previous_stdin, previous_stdout, previous_stderr = (
+    server_guard_cli.sys.stdin,
+    server_guard_cli.sys.stdout,
+    server_guard_cli.sys.stderr,
+)
+server_guard_cli.sys.stdin = io.StringIO("1\\n")
+server_guard_cli.sys.stdout = io.StringIO()
+server_guard_cli.sys.stderr = io.StringIO()
+try:
+    with patch.object(server_guard_cli, "select_server_guard_profile") as select_mock:
+        headless_code = server_guard_cli.main(["select-profile", "--state-file", str(state)])
+        headless_stdout = server_guard_cli.sys.stdout.getvalue()
+        headless_stderr = server_guard_cli.sys.stderr.getvalue()
+        select_mock.assert_not_called()
+finally:
+    server_guard_cli.sys.stdin = previous_stdin
+    server_guard_cli.sys.stdout = previous_stdout
+    server_guard_cli.sys.stderr = previous_stderr
+assert headless_code == 10
+assert headless_stdout == ""
+assert "requires an interactive terminal" in headless_stderr
 
 # Source migration and exact rule contract.
 source = load_guard_source(DEFAULT_SOURCE_FILE)
