@@ -87,6 +87,7 @@ CANDIDATE_BRANCH="reconcile/ownership-whitelist-lifecycle-2026-12-22"
 EXPECTED_CODE_BASELINE="6663dafb46274edb06bdb4015aff3bb5d29ed576"
 EXPECTED_WORKFLOW_BASELINE="32a51161674bf2157cec7344e7f2eb45b489ef55"
 
+cd /opt/server-deployment
 sudo git -C /opt/server-deployment fetch --filter=blob:none origin "$CANDIDATE_BRANCH"
 sudo git -C /opt/server-deployment merge --ff-only FETCH_HEAD
 sudo git -C /opt/server-deployment merge-base --is-ancestor "$EXPECTED_CODE_BASELINE" HEAD || {
