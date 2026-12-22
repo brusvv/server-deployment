@@ -2183,10 +2183,11 @@ def main(argv: list[str] | None = None) -> int:
             # The management menu captures stdout with command substitution:
             # stdin/stderr must stay interactive, while stdout is a JSON pipe.
             if not (sys.stdin.isatty() and sys.stderr.isatty()):
-                raise ServerGuardApplyCancelled(_operator_text(
+                print(_operator_text(
                     "Config Profile selection requires an interactive terminal.",
                     "Выбор Config Profile требует интерактивного терминала.",
-                ))
+                ), file=sys.stderr)
+                return 10
 
             def _read_selection(prompt: str) -> str:
                 print(prompt, file=sys.stderr, end="", flush=True)
