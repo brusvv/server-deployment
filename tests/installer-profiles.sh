@@ -42,7 +42,7 @@ grep -Fq 'JOURNAL_FILE="$STATE_ROOT/routing/extended-plus-journal.json"' "$routi
 grep -Fq 'component-start "$RUN_ID" --component "$component"' "$routing_module"
 grep -Fq 'component-success "$RUN_ID" --component "$component"' "$routing_module"
 grep -Fq 'component-fail "$RUN_ID" --component "$component"' "$routing_module"
-grep -Fq '--recovery-required' "$routing_module"
+grep -Fq -- '--recovery-required' "$routing_module"
 grep -Fq 'finish "$RUN_ID"' "$routing_module"
 grep -Fq 'if "$@" </dev/tty >/dev/tty 2>/dev/tty; then' "$routing_module"
 journal_begin_line="$(grep -n 'begin --profile "$PROFILE_NAME"' "$routing_module" | cut -d: -f1)"
