@@ -266,12 +266,8 @@ if [[ "$MODE" == "run" && ( "$STAGE" == "all" || "$STAGE" == "remnawave" ) ]]; t
  egamesapi_install_state_check
 fi
 
-if [[ "$MODE" == "run" && "$STAGE" == "all" && -t 0 && -t 1 ]]; then
- configure_bridge
- set -a
- load_config
- set +a
-fi
+# Shadowsocks bridge settings are opt-in and must be requested explicitly
+# through --configure-bridge; a single-host --run must never prompt for cascade setup.
 init_logging
 stage_title() {
  local name="$1"
