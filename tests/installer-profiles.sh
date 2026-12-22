@@ -63,8 +63,8 @@ grep -Fq 'if (( result == 10 )) && [[ " ${PROFILE_OPTIONAL_STAGES[*]:-} " == *" 
 grep -Fq 'skipped_stages+=("$stage")' "$installer_main"
 grep -Fq 'elif (( result == 11 )) && [[ " ${PROFILE_OPTIONAL_STAGES[*]:-} " == *" $stage "* ]]' "$installer_main"
 grep -Fq 'failed_optional_stages+=("$stage")' "$installer_main"
-grep -Fq 'The profile is not fully deployed until these components are completed.' "$installer_main"
-grep -Fq 'Профиль не следует считать полностью развёрнутым до выполнения этих компонентов.' "$installer_main"
+grep -Fq 'The profile is not fully deployed until these actions are completed.' "$installer_main"
+grep -Fq 'Профиль не следует считать полностью развёрнутым до выполнения этих действий.' "$installer_main"
 if ! grep -Fq '_installer_stage_result skipped "$stage"' "$installer_main"; then
   echo "Optional status 10 must be rendered as skipped, not success/READY." >&2
   exit 1
