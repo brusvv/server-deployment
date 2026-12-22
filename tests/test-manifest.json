@@ -93,7 +93,7 @@
       "requires": [
         "bash"
       ],
-      "notes": "Stable safety regression; keep in CI."
+      "notes": "Covers backup dry-run/check-only non-mutation, config-only pre-install archive creation, and the clean-host no-source-path result: status 10 (SKIPPED) in run mode, successful no-op in dry-run, no journal/backup directory created."
     },
     {
       "id": "backup-restore-safety",
