@@ -56,6 +56,7 @@ updater.PENDING = routing / "pending" / "source-update"
 updater.BACKUPS = routing / "backups" / "source-auto-update"
 updater.BACKUPS.mkdir(mode=0o700)
 updater.DEFAULT_PROVIDER_FILE = routing / "sources" / "domain-provider.yaml"
+updater.DEFAULT_OVERRIDE_FILE = routing / "sources" / "client-whitelist-overrides.yaml"
 updater.ZONE = routing / "zones" / "ru.zone"
 updater.IPV6_ZONE = routing / "zones" / "ru6.zone"
 updater.GENERATED = routing / "generated" / "client-whitelist.txt"
