@@ -1003,9 +1003,11 @@ print("Provider selection transaction, path/manifest binding, custom provider, r
 # generated artifact or provenance byte drift invalidates the whole snapshot.
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
-    candidate = root / "pending" / "source-update"
-    checkout = candidate / "checkout"
-    checkout.mkdir(parents=True)
+    old_provider_path, old_override_path = auto.DEFAULT_PROVIDER_FILE, auto.DEFAULT_OVERRIDE_FILE
+    source_input_dir = root / "state" / "routing" / "sources"
+    source_input_dir.mkdir(parents=True, mode=0o700)
+    auto.DEFAULT_PROVIDER_FILE = source_input_dir / "domain-provider.yaml"
+    auto.DEFAULT_OVERRIDE_FILE = source_input_dir / "client-whitelist-overrides.yaml"
     provider = {
         "schema_version": 1,
         "provider_id": "v2fly",
@@ -1015,6 +1017,9 @@ with tempfile.TemporaryDirectory() as temp:
         "tags": ["youtube", "google"],
     }
     (candidate / "provider.yaml").write_text(
+        yaml.safe_dump(provider, sort_keys=False), encoding="utf-8"
+    )
+    auto.DEFAULT_PROVIDER_FILE.write_text(
         yaml.safe_dump(provider, sort_keys=False), encoding="utf-8"
     )
     for name, raw in (
@@ -1056,6 +1061,8 @@ with tempfile.TemporaryDirectory() as temp:
             assert "changed after it was sealed" in str(exc)
         else:
             raise AssertionError("tampered source snapshot passed bundle verification")
+    auto.DEFAULT_PROVIDER_FILE = old_provider_path
+    auto.DEFAULT_OVERRIDE_FILE = old_override_path
 
 
 # Source auto-update captures the active Panel plan before promotion and
