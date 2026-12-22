@@ -1,0 +1,374 @@
+#!/usr/bin/env python3
+"""Tests for durable Extended+ execution journaling."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+from pathlib import Path
+import stat
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location(
+    "extended_plus_journal", ROOT / "lib" / "routing" / "extended_plus_journal.py"
+)
+journal = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(journal)
+
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "state" / "extended-plus-journal.json"
+    run_id = journal.begin(path, "StealConfig")
+    assert len(run_id) == 32
+    data = journal.status(path)
+    assert data["runs"][-1]["status"] == "IN_PROGRESS"
+    assert set(data["runs"][-1]["components"]) == set(journal.COMPONENTS)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+
+    # A process interruption leaves a durable IN_PROGRESS marker and component.
+    client_capture = str(Path(temp) / "client-whitelist-output.txt")
+    journal.update(
+        path, run_id, "component-start", "Client Whitelist",
+        capture_path=client_capture,
+    )
+    interrupted = journal.status(path)["runs"][-1]
+    assert interrupted["status"] == "IN_PROGRESS"
+    assert interrupted["components"]["Client Whitelist"]["status"] == "IN_PROGRESS"
+    assert interrupted["components"]["Client Whitelist"]["capture_path"] == client_capture
+
+    # A subsequent component failure records partial application accurately.
+    client_backup = str(Path(temp) / "client-whitelist-backup.json")
+    journal.update(
+        path, run_id, "component-success", "Client Whitelist",
+        backup_path=client_backup, backup_role="pre_apply",
+    )
+    journal.update(path, run_id, "component-start", "Xray Server Guard")
+    server_recovery_backup = str(Path(temp) / "server-guard-recovery.json")
+    failed = journal.update(
+        path, run_id, "component-fail", "Xray Server Guard",
+        error="simulated profile apply failure", exit_code=23,
+        backup_path=server_recovery_backup, backup_role="recovery",
+    )
+    assert failed["status"] == "PARTIALLY_APPLIED"
+    assert failed["components"]["Client Whitelist"]["status"] == "APPLIED"
+    assert failed["components"]["Client Whitelist"]["backup_path"] == client_backup
+    assert failed["components"]["Client Whitelist"]["backup_role"] == "pre_apply"
+    assert "capture_path" not in failed["components"]["Client Whitelist"]
+    assert failed["components"]["Xray Server Guard"]["status"] == "FAILED"
+    assert failed["components"]["Xray Server Guard"]["error"] == "simulated profile apply failure"
+    assert failed["components"]["Xray Server Guard"]["exit_code"] == 23
+    assert failed["components"]["Xray Server Guard"]["backup_path"] == server_recovery_backup
+    assert failed["components"]["Xray Server Guard"]["backup_role"] == "recovery"
+    assert failed["components"]["nftables Guard"]["status"] == "PENDING"
+
+    try:
+        journal.update(path, run_id, "finish")
+    except journal.JournalError as exc:
+        assert "terminal" in str(exc)
+    else:
+        raise AssertionError("terminal run was allowed to mutate")
+
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal.json"
+    run_id = journal.begin(path, "Profile A")
+    for component in journal.COMPONENTS:
+        journal.update(path, run_id, "component-start", component)
+        journal.update(path, run_id, "component-success", component)
+    completed = journal.update(path, run_id, "finish")
+    assert completed["status"] == "APPLIED"
+    assert all(item["status"] == "APPLIED" for item in completed["components"].values())
+
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal.json"
+    run_id = journal.begin(path, "Profile B")
+    journal.update(path, run_id, "component-start", "nftables Guard")
+    failed = journal.update(path, run_id, "component-fail", "nftables Guard")
+    assert failed["status"] == "FAILED"
+
+# An apply failure without a verified rollback is unresolved and blocks retry.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal.json"
+    run_id = journal.begin(path, "Profile uncertain failure")
+    journal.update(path, run_id, "component-start", "Client Whitelist")
+    failed = journal.update(
+        path, run_id, "component-fail", "Client Whitelist",
+        error="rollback outcome is not proven", exit_code=23,
+        recovery_required=True,
+    )
+    assert failed["status"] == "RECOVERY_REQUIRED"
+    assert failed["components"]["Client Whitelist"]["status"] == "UNKNOWN"
+    assert "rollback outcome is not proven" in failed["components"]["Client Whitelist"]["error"]
+    assert "verify the component state" in failed["recovery_reason"]
+    try:
+        journal.begin(path, "Profile unsafe retry")
+    except journal.JournalError as exc:
+        assert "manual reconciliation" in str(exc)
+    else:
+        raise AssertionError("an uncertain component failure allowed a new apply")
+    reconciled = journal.update(
+        path, run_id, "resolve-recovery",
+        "Inspected the component state and its own recovery artifacts.",
+    )
+    assert reconciled["status"] == "PARTIALLY_APPLIED"
+    next_run = journal.begin(path, "Profile after failure reconciliation")
+    assert journal.status(path)["runs"][-1]["run_id"] == next_run
+
+
+with tempfile.TemporaryDirectory() as temp:
+    target = Path(temp) / "real-journal.json"
+    target.write_text(json.dumps({"schema_version": 1, "runs": []}), encoding="utf-8")
+    link = Path(temp) / "journal.json"
+    link.symlink_to(target)
+    try:
+        journal.status(link)
+    except journal.JournalError as exc:
+        assert "symlink" in str(exc) or "cannot safely open" in str(exc)
+    else:
+        raise AssertionError("journal symlink was followed")
+
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal.json"
+    path.write_text(json.dumps({"schema_version": 9, "runs": []}), encoding="utf-8")
+    os.chmod(path, 0o600)
+    try:
+        journal.status(path)
+    except journal.JournalError as exc:
+        assert "unsupported" in str(exc)
+    else:
+        raise AssertionError("unsupported journal schema was accepted")
+
+# The shell orchestrator passes its own PID explicitly; the command-substitution
+# helper process must not be mistaken for the long-lived owner.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal.json"
+    run_id = journal.begin(path, "Profile owner identity", owner_pid=os.getpid())
+    run = journal.status(path)["runs"][-1]
+    assert run["run_id"] == run_id
+    assert journal._owner_alive(run) is True
+
+# A live orchestrator cannot start a second overlapping Extended+ run.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal.json"
+    first = journal.begin(path, "Profile live")
+    try:
+        journal.begin(path, "Profile overlapping")
+    except journal.JournalError as exc:
+        assert "already in progress" in str(exc)
+    else:
+        raise AssertionError("overlapping Extended+ run was allowed")
+    assert journal.status(path)["runs"][-1]["run_id"] == first
+
+# A dead owner is surfaced as RECOVERY_REQUIRED and blocks another apply until
+# an operator explicitly records the manual reconciliation performed.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal.json"
+    run_id = journal.begin(path, "Profile interrupted")
+    interrupted_capture = str(Path(temp) / "interrupted-component-output.txt")
+    journal.update(
+        path, run_id, "component-start", "Client Whitelist",
+        capture_path=interrupted_capture,
+    )
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["runs"][-1]["owner_pid"] = 2147483647
+    data["runs"][-1]["owner_start_ticks"] = "1"
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    interrupted = journal.status(path)["runs"][-1]
+    assert interrupted["status"] == "RECOVERY_REQUIRED"
+    assert interrupted["components"]["Client Whitelist"]["capture_path"] == interrupted_capture
+    assert interrupted["components"]["Client Whitelist"]["status"] == "IN_PROGRESS"
+    try:
+        journal.begin(path, "Profile retry")
+    except journal.JournalError as exc:
+        assert "manual reconciliation" in str(exc)
+    else:
+        raise AssertionError("new apply bypassed interrupted run recovery")
+
+    reconciled = journal.update(
+        path, run_id, "resolve-recovery",
+        "Inspected Panel profile and host firewall; no automatic retry performed.",
+    )
+    assert reconciled["status"] == "PARTIALLY_APPLIED"
+    assert reconciled["components"]["Client Whitelist"]["status"] == "UNKNOWN"
+    assert "Inspected Panel profile" in reconciled["recovery_note"]
+    next_run = journal.begin(path, "Profile after reconciliation")
+    assert journal.status(path)["runs"][-1]["run_id"] == next_run
+
+# An older unresolved record cannot be hidden behind a newer terminal record.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal.json"
+    stale_id = journal.begin(path, "Profile stale history")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["runs"][-1]["owner_pid"] = 2147483647
+    data["runs"][-1]["owner_start_ticks"] = "1"
+    data["runs"][-1]["status"] = "RECOVERY_REQUIRED"
+    terminal_copy = dict(data["runs"][-1])
+    terminal_copy.update({
+        "run_id": "terminal-history-entry",
+        "status": "FAILED",
+        "components": {name: {"status": "FAILED"} for name in journal.COMPONENTS},
+    })
+    data["runs"].append(terminal_copy)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    try:
+        journal.begin(path, "Profile must remain blocked")
+    except journal.JournalError as exc:
+        assert "manual reconciliation" in str(exc)
+    else:
+        raise AssertionError("older unresolved run was hidden by terminal history")
+
+# A run interrupted before any component starts is failed, not reported applied.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal.json"
+    run_id = journal.begin(path, "Profile pre-apply interruption")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["runs"][-1]["owner_pid"] = 2147483647
+    data["runs"][-1]["owner_start_ticks"] = "1"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert journal.status(path)["runs"][-1]["status"] == "RECOVERY_REQUIRED"
+    failed = journal.update(path, run_id, "resolve-recovery", "Verified no component apply began.")
+    assert failed["status"] == "FAILED"
+
+
+
+# Existing shared routing namespace directories may be 0755: the journal file
+# and lock remain 0600, while the parent must not be writable by other users.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "state"
+    state.mkdir(mode=0o700)
+    routing = state / "routing"
+    routing.mkdir(mode=0o755)
+    path = routing / "extended-plus-journal.json"
+    run_id = journal.begin(path, "Profile in shared routing namespace", owner_pid=os.getpid())
+    assert journal.status(path)["runs"][-1]["run_id"] == run_id
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+    os.chmod(routing, 0o775)
+    try:
+        journal.begin(routing / "must-refuse.json", "Profile unsafe shared namespace")
+    except journal.JournalError as exc:
+        assert "group/world writable" in str(exc)
+    else:
+        raise AssertionError("group-writable journal parent was accepted")
+
+
+# finish is a successful completion marker, not a way to terminalize an
+# incomplete sequence while components are still PENDING or IN_PROGRESS.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal.json"
+    run_id = journal.begin(path, "Profile premature finish", owner_pid=os.getpid())
+    journal.update(path, run_id, "component-start", "Client Whitelist")
+    journal.update(path, run_id, "component-success", "Client Whitelist")
+    try:
+        journal.update(path, run_id, "finish")
+    except journal.JournalError as exc:
+        assert "every component is APPLIED" in str(exc)
+    else:
+        raise AssertionError("incomplete Extended+ run was incorrectly finalized")
+    assert journal.status(path)["runs"][-1]["status"] == "IN_PROGRESS"
+
+
+# Descriptor-relative journal storage rejects non-regular and multiply-linked objects.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "fifo-journal.json"
+    os.mkfifo(path, 0o600)
+    try:
+        journal.status(path)
+    except journal.JournalError as exc:
+        assert "regular file" in str(exc)
+    else:
+        raise AssertionError("FIFO journal was accepted")
+
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "hardlinked-journal.json"
+    path.write_text(json.dumps({"schema_version": 1, "runs": []}), encoding="utf-8")
+    os.chmod(path, 0o600)
+    os.link(path, Path(temp) / "journal-peer")
+    try:
+        journal.status(path)
+    except journal.JournalError as exc:
+        assert "single-link" in str(exc)
+    else:
+        raise AssertionError("hard-linked journal was accepted")
+
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "fifo-lock.json"
+    lock_path = Path(str(path) + ".lock")
+    os.mkfifo(lock_path, 0o600)
+    try:
+        journal.begin(path, "FIFO lock")
+    except journal.JournalError as exc:
+        assert "lock" in str(exc)
+    else:
+        raise AssertionError("FIFO lock was accepted")
+
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "hardlinked-lock.json"
+    lock_path = Path(str(path) + ".lock")
+    lock_path.write_text("", encoding="utf-8")
+    os.chmod(lock_path, 0o600)
+    os.link(lock_path, Path(temp) / "lock-peer")
+    try:
+        journal.begin(path, "hard-linked lock")
+    except journal.JournalError as exc:
+        assert "single-link" in str(exc)
+    else:
+        raise AssertionError("hard-linked lock was accepted")
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    real = root / "real"
+    real.mkdir(mode=0o700)
+    alias = root / "alias"
+    alias.symlink_to(real, target_is_directory=True)
+    try:
+        journal.begin(alias / "journal.json", "symlink parent")
+    except journal.JournalError as exc:
+        assert "safely open" in str(exc) or "symlink" in str(exc)
+    else:
+        raise AssertionError("symlink journal parent was accepted")
+
+# Replacing the journal pathname after the read snapshot fails the content/inode CAS.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal-cas.json"
+    run_id = journal.begin(path, "journal CAS")
+    with journal._locked(path) as directory_fd:
+        snapshot, revision = journal._read_at(directory_fd, path.name)
+        replacement = Path(temp) / "replacement.json"
+        replacement.write_text(json.dumps({"schema_version": 1, "runs": []}), encoding="utf-8")
+        os.chmod(replacement, 0o600)
+        os.replace(replacement, path)
+        try:
+            journal._write_at(directory_fd, path, snapshot, revision)
+        except journal.JournalError as exc:
+            assert "changed during write" in str(exc)
+        else:
+            raise AssertionError("replaced journal pathname passed revision CAS")
+
+# Replacing the parent with a symlink during the unlocked callback window is detected.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    parent = root / "state"
+    parent.mkdir(mode=0o700)
+    path = parent / "journal.json"
+    run_id = journal.begin(path, "parent CAS")
+    moved = root / "state-original"
+    other = root / "other"
+    other.mkdir(mode=0o700)
+
+    def replace_parent(_data):
+        parent.rename(moved)
+        parent.symlink_to(other, target_is_directory=True)
+        return "interrupted"
+
+    try:
+        journal._mutate(path, replace_parent)
+    except journal.JournalError as exc:
+        assert "parent" in str(exc) or "safely open" in str(exc)
+    else:
+        raise AssertionError("substituted journal parent passed descriptor identity check")
+    assert not (other / "journal.json").exists()
+    assert (moved / "journal.json").is_file()
+
+print("Extended+ execution journal tests passed.")

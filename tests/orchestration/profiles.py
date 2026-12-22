@@ -175,6 +175,11 @@ case "$*" in
   *"list-config-profiles"*)
     printf 'CONFIG PROFILES\\n  1. Production\\n  2. StealConfig\\n'
     ;;
+  *"extended_plus_journal.py"*)
+    if [[ "$*" == *" begin "* ]]; then
+      printf 'fixture-extended-plus-run\\n'
+    fi
+    ;;
   *"source_auto_update.py configure --enable"*)
     if [[ "$FAIL_AUTO_UPDATE" == "1" ]]; then exit 9; fi
     ;;
@@ -318,6 +323,32 @@ exit 2
         return rendered, commands
 
 
+def assert_extended_plus_journal_sequence(commands):
+    """The PTY fake journal must be called around, not after, component apply."""
+    expected = [
+        "install-preview",
+        "preview --profile-name StealConfig",
+        "nft_guard.py preview",
+        "begin --profile StealConfig",
+        "component-start fixture-extended-plus-run --component Client Whitelist",
+        "client_protection.py install-enable",
+        "component-success fixture-extended-plus-run --component Client Whitelist",
+        "component-start fixture-extended-plus-run --component Xray Server Guard",
+        "server_guard.py apply",
+        "component-success fixture-extended-plus-run --component Xray Server Guard",
+        "component-start fixture-extended-plus-run --component nftables Guard",
+        "nft_guard.py apply",
+        "component-success fixture-extended-plus-run --component nftables Guard",
+        "finish fixture-extended-plus-run",
+    ]
+    positions = []
+    for token in expected:
+        matches = [index for index, command in enumerate(commands) if token in command]
+        assert len(matches) == 1, (token, matches, commands)
+        positions.append(matches[0])
+    assert positions == sorted(positions), (expected, positions, commands)
+
+
 def run():
     # The explicit profile-stage entrypoint must preserve exit 10 from
     # modules/15-proxy-stack.sh so installer/main.sh can report a real skip.
@@ -417,6 +448,7 @@ def run():
         output_contains=("Установщик закрыт",),
     )
     disabled_output, disabled_commands = run_routing_protection_module("n")
+    assert_extended_plus_journal_sequence(disabled_commands)
     assert not any("source_auto_update.py configure --enable" in item for item in disabled_commands)
     assert "Автоматическое обновление источников оставлено выключенным" in disabled_output
 

@@ -1217,6 +1217,18 @@
         "python3"
       ],
       "notes": "Fail-closed immutable pinning of the backup/restore helper self-update URL with exact-anchor enforcement, atomic same-directory replacement, no-follow descriptor checks, hard-link/mode/owner/size checks and read-back. Does not execute the helper or perform restore."
+    },
+    {
+      "id": "extended-plus-journal",
+      "path": "tests/extended-plus-journal.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_filesystem_and_permissions",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Descriptor-relative, no-follow Extended+ execution journal. Covers symlink/FIFO/hardlink rejection, pinned-parent replacement, revision CAS, atomic publication/read-back, run lifecycle and interrupted-run recovery. Installer marks apply failures with uncertain rollback as RECOVERY_REQUIRED and blocks a new run until manual reconciliation. Fixture-only; no Panel, VPS, systemd or firewall mutation."
     }
   ],
   "required_coverage": [
