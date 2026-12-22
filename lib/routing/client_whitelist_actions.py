@@ -431,6 +431,8 @@ def _apply_enable(
             expected_lifecycle_state_sha256=expected_lifecycle_state_sha256,
             expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
             expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+            overrides_path=overrides_path,
+            provider_config_path=provider_config_path,
             enforce_current_sources=enforce_current_sources,
         )
     except Exception as exc:
