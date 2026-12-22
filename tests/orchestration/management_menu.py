@@ -304,12 +304,15 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n", nft
                 status_label = "Inspect nftables Guard state (read-only)" if language == "en" else "Проверить состояние nftables Guard (только чтение)"
                 assert status_label in plain, plain
                 assert "Disable nftables Guard" not in plain and "Restore nftables Guard" not in plain
-            assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" status' in manage_source
-            assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" disable-preview' in manage_source
-            assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" disable' in manage_source
-            assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" restore-preview --backup "$path"' in manage_source
-            assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" restore --backup "$path"' in manage_source
+            assert 'management_action protection.nftablesguard.status' in manage_source
+            assert 'management_action protection.nftablesguard.disablepreview' in manage_source
+            assert 'management_action protection.nftablesguard.restorepreview --backup "$path"' in manage_source
             assert 'management_action protection.nftablesguard.preview' in manage_source
+            assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" status' not in manage_source
+            assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" disable-preview' not in manage_source
+            assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" restore-preview' not in manage_source
+            assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" disable' in manage_source
+            assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" restore --backup "$path"' in manage_source
             assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" preview' not in manage_source
             assert "manage_nft_guard_disable_unavailable" not in manage_source
         if inputs.startswith(b"4"):
