@@ -1598,17 +1598,26 @@ def restore_nft_guard_backup(
             raise NftGuardError("nftables table changed after restore preview; no changes were made")
     elif current.table_exists:
         raise NftGuardError("an nftables table appeared after the recovery backup; no changes were made")
-    for present, wanted, label in (
-        (current.rules_file_exists, target.rules_file_exists, "RU Guard rules file"),
-        (current.hook_file_exists, target.hook_file_exists, "RU Guard if-up hook"),
+    for path, present, wanted, actual, expected, actual_mode, expected_mode, label in (
+        (rules_path, current.rules_file_exists, target.rules_file_exists,
+         current.rules_file_bytes, target.rules_file_bytes,
+         current.rules_file_mode, target.rules_file_mode, "RU Guard rules file"),
+        (hook_path, current.hook_file_exists, target.hook_file_exists,
+         current.hook_file_bytes, target.hook_file_bytes,
+         current.hook_file_mode, target.hook_file_mode, "RU Guard if-up hook"),
     ):
-        if present != wanted:
-            raise NftGuardError(f"{label} changed after restore preview; no changes were made")
-    for actual, expected, actual_mode, expected_mode, label in (
-        (current.rules_file_bytes, target.rules_file_bytes, current.rules_file_mode, target.rules_file_mode, "RU Guard rules file"),
-        (current.hook_file_bytes, target.hook_file_bytes, current.hook_file_mode, target.hook_file_mode, "RU Guard if-up hook"),
-    ):
-        if actual != expected or actual_mode != expected_mode:
+        path_present = present or path.is_symlink()
+        if path_present and not wanted:
+            raise NftGuardError(f"{label} appeared after restore preview; no changes were made")
+        # A missing destination is the normal post-Disable state and is safe
+        # to recreate. An existing destination must still match the exact
+        # recovery snapshot to avoid overwriting an external modification.
+        if path_present and (
+            path.is_symlink()
+            or not path.is_file()
+            or actual != expected
+            or actual_mode != expected_mode
+        ):
             raise NftGuardError(f"{label} changed after restore preview; no changes were made")
     rollback_backup = _backup_disable_state(Path(backup_dir), current)
     temp_dir = Path(state_dir) / "routing" / "staging"
