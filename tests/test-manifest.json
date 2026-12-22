@@ -548,7 +548,7 @@
       "area": "egamesapi",
       "lifecycle": "active",
       "suite": "fast",
-      "evidence_level": "isolated_git_and_filesystem_fixtures",
+      "evidence_level": "local_fixture_and_fault_injection",
       "requires": [
         "python3",
         "git",
