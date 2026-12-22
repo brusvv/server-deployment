@@ -97,7 +97,10 @@ status=$?
 set -e
 [[ "$status" -eq 12 ]] || { cat "$tmp/no-token.out" >&2; echo "No-token run must return 12, got $status" >&2; exit 1; }
 grep -qx "status" "$SD_TEST_API_CALLS"
-! grep -qx "inspect-config-profile" "$SD_TEST_API_CALLS"
+if grep -qx "inspect-config-profile" "$SD_TEST_API_CALLS"; then
+  echo "Config Profile inspection must be skipped when the API token is unavailable" >&2
+  exit 1
+fi
 
 # A stored-profile PASS is still only configuration evidence: even when the
 # GET-only picker succeeds, the adapter must end in MANUAL_REQUIRED (12).
