@@ -30,6 +30,13 @@ _LIB = _ROOT / "lib"
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
+import yaml
+
+_ROOT = Path(__file__).resolve().parents[2]
+_LIB = _ROOT / "lib"
+if str(_LIB) not in sys.path:
+    sys.path.insert(0, str(_LIB))
+
 import remnawave_api  # noqa: E402
 from routing import (  # noqa: E402
     client_protection,
@@ -43,6 +50,11 @@ from routing import (  # noqa: E402
     source_provider as source_provider_module,
     source_provider_transaction as source_provider_transaction_module,
 )
+from management import action_contracts as action_contracts_module  # noqa: E402
+from routing.whitelist import api as whitelist_api_module  # noqa: E402
+from routing.whitelist import dlc as whitelist_dlc_module  # noqa: E402
+from routing.whitelist import renderers as whitelist_renderers_module  # noqa: E402
+from routing.common import models as common_models_module  # noqa: E402
 from routing.server_guard import (  # noqa: E402
     DEFAULT_SOURCE_FILE as SERVER_GUARD_SOURCE,
     DEFAULT_ZONE_FILE as SERVER_GUARD_ZONE,
@@ -113,6 +125,32 @@ from routing.source_provider_transaction import (  # noqa: E402
     read_provider_selection_manifest,
     read_provider_selection_state,
 )
+
+DEFAULT_RU_ZONE = Path(
+    os.environ.get("SD_RU_ZONE_FILE", str(SERVER_GUARD_ZONE))
+)
+DEFAULT_DLC_REPO = (
+    remnawave_api.DEFAULT_STATE_DIR / "routing" / "sources" / "domain-list-community"
+)
+DEFAULT_WHITELIST_OUTPUT = (
+    remnawave_api.DEFAULT_STATE_DIR / "routing" / "generated" / "client-whitelist.txt"
+)
+DEFAULT_WHITELIST_API_STATE = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE
+ALLOWED_DLC_REPOSITORY = "https://github.com/v2fly/domain-list-community.git"
+
+
+class ProtectionManagerError(RuntimeError):
+    """Routing & Protection preflight or preview failed."""
+
+
+class DomainSourceRecoveryRequired(ProtectionManagerError):
+    """The override may have been published, but final verification failed."""
+
+    def __init__(self, recovery_reference: str, message: str):
+        super().__init__(message)
+        self.recovery_reference = recovery_reference
+
+
 
 DEFAULT_RU_ZONE = Path(
     os.environ.get("SD_RU_ZONE_FILE", str(SERVER_GUARD_ZONE))
