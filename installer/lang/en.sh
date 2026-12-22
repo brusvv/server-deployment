@@ -176,6 +176,7 @@ declare -gA MENU_TEXT=(
   [manage_routing_nft_guard_disable]="Disable nftables Guard (remove only the owned table and files)"
   [manage_routing_nft_guard_apply]="Enable nftables Guard (apply host-wide IPv4 policy)"
   [manage_routing_nft_guard_restore]="Restore nftables Guard from recovery backup"
+  [manage_routing_nft_guard_restore_preview]="Preview selected nftables Guard recovery backup"
   [manage_routing_nft_guard_no_backups]="No nftables Guard recovery backups were found."
   [manage_routing_nft_guard_backup_invalid]="The selected nftables Guard recovery backup is invalid."
   [manage_routing_nft_guard_restore_conflict]="Restore is blocked by external state conflicts; no changes were made."
