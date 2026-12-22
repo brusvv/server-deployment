@@ -86,6 +86,66 @@ manage_xray_server_guard_menu() {
   done
 }
 
+manage_nft_guard_restore_menu() {
+  local path preview can_restore conflicts current_status
+  path="$(installer_menu_read "$(_menu_t manage_backup_path_prompt)")" || { installer_menu_back_on_input_end $?; return $?; }
+  path="${path:-latest}"
+
+  # Resolve the default or a bare filename inside the private routing backup directory.
+  # Absolute paths and explicit relative paths remain exactly as entered and are
+  # subsequently checked by the fail-closed restore preview.
+  if [[ "$path" == "latest" || ( "$path" != /* && "$path" != */* ) ]]; then
+    path="$(python3 - "$ROOT_DIR" "$path" <<'PY'
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+requested = sys.argv[2]
+sys.path.insert(0, str(root / "lib" / "routing"))
+import nft_guard
+
+backup_dir = Path(nft_guard.DEFAULT_BACKUP_DIR)
+if requested == "latest":
+    candidates = [
+        item for item in backup_dir.glob("nft-ru-guard-disable-*.json")
+        if not item.is_symlink() and item.is_file()
+    ]
+    candidates.sort(key=lambda item: item.stat().st_mtime_ns, reverse=True)
+    if not candidates:
+        print("No nftables Guard recovery backups were found.", file=sys.stderr)
+        raise SystemExit(1)
+    print(candidates[0])
+else:
+    print(backup_dir / requested)
+PY
+    )" || {
+      _menu_warn "$(_menu_t manage_failed)"
+      manage_pause
+      return 1
+    }
+  fi
+
+  if ! preview="$(management_action protection.nftablesguard.restorepreview --backup "$path")"; then
+    _menu_warn "$(_menu_t manage_failed)"
+    manage_pause
+    return 1
+  fi
+
+  can_restore="$(manage_json_field "$preview" can_restore_without_overwriting_external_state 2>/dev/null || true)"
+  current_status="$(manage_json_field "$preview" current_status 2>/dev/null || true)"
+  printf '\\n  %s: %s\\n' "$(_menu_t manage_backup_path_prompt)" "$path"
+  printf '  Current nftables Guard state: %s\\n' "${current_status:-UNKNOWN}"
+  if [[ "$can_restore" != "true" ]]; then
+    conflicts="$(manage_json_field "$preview" conflicts 2>/dev/null || true)"
+    _menu_warn "$(_menu_t manage_routing_nft_guard_restore_conflict)"
+    [[ -n "$conflicts" ]] && printf '  %s\\n' "$conflicts"
+    manage_pause
+    return 1
+  fi
+
+  manage_run "$(_menu_t manage_routing_nft_guard_restore)" python3 "$ROOT_DIR/lib/routing/nft_guard.py" restore --backup "$path"
+}
+
 manage_nftables_guard_menu() {
   local choice data state
   while true; do
