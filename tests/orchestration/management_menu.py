@@ -305,6 +305,11 @@ else:
             assert ["select-profile"] in calls, calls
             assert any(call[:1] == ["list-backups"] and "--profile-name" in call and selected_profile_uuid in call for call in calls), calls
             assert any(call[:1] == ["inspect"] and "--profile-name" in call and selected_profile_uuid in call for call in calls), calls
+        if inputs.startswith(b"3\n3\n2\n3\n"):
+            assert "can_restore_without_overwriting_external_state" in plain, plain
+            assert "nft-restore-preview" not in plain
+            assert "restored" in plain, plain
+            assert "/tmp/server-deployment-test-nft-restore.json" in plain, plain
         if inputs.startswith(b"3\n3\n2"):
             manage_source = management_source()
             if nft_state == "ACTIVE":
@@ -390,6 +395,11 @@ def run():
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="UNKNOWN")
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="ACTIVE")
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="OFF")
+        run_management_menu(
+            language,
+            b"3\n3\n2\n3\n/tmp/server-deployment-test-nft-restore.json\n0\n0\n0\n0\n",
+            nft_state="OFF",
+        )
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="RECOVERY_REQUIRED")
     run_management_menu("ru_RU", b"0\n")
     run_management_menu(None, b"\x04")
