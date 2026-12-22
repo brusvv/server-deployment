@@ -23,7 +23,7 @@ The target topology is:
 
 The Panel and Exit Node intentionally share VPS B. The A → B transport is a separate, optional Shadowsocks bridge. The client-facing VLESS + XHTTP transport and the inter-node Shadowsocks transport are different layers.
 
-For the separate one-host eGamesAPI combined Panel + Node install used by Standard/Extended/Extended+, see [the Remnawave runtime runbook](docs/04_platform/REMNAWAVE_RUNTIME_AND_RECOVERY.md). In the pinned eGamesAPI 3.8.4 Compose, `remnanode` and `remnawave-nginx` use host networking: `rw-core` owns host TCP/443, `rw-node` uses TCP/2222, and Nginx uses `/dev/shm/nginx.sock`. Blank `PORTS` for those containers in `docker ps` is expected; do not assume the public 443 is free for HAProxy.
+For the one-host eGamesAPI combined Panel + Node install used by Standard/Extended/Extended+, see [the Remnawave runtime runbook](docs/04_platform/REMNAWAVE_RUNTIME_AND_RECOVERY.md). In the previously reviewed eGamesAPI 3.8.4 Compose, `remnanode` and `remnawave-nginx` use host networking: `rw-core` owns host TCP/443, `rw-node` uses TCP/2222, and Nginx uses `/dev/shm/nginx.sock`. The current installer resolves upstream dynamically, so re-check the resolved Compose before relying on exact port ownership. Blank `PORTS` for host-network containers in `docker ps` is expected; do not assume public 443 is free for HAProxy.
 
 ### Traffic model
 
@@ -106,7 +106,7 @@ Before changing an existing server, save the audit output and make an independen
 - Python 3 (installed by the System stage), Bash and the other utilities installed by the System stage.
 - DNS records for the configured domains.
 - Public TCP 80/443 available when deploying the B-side web/HAProxy stack.
-- Network access to GitHub for the pinned eGamesAPI source; an operator-reviewed local MTProxyL installer if that optional component is selected.
+- Network access to GitHub for resolving current eGamesAPI and MTProxyL upstream sources; an operator-reviewed local MTProxyL installer override is also supported.
 - For the A → B bridge: verified A source/egress address, B listener port availability and provider/firewall support for TCP and UDP.
 
 Do not assume A and B have a private network. Verify provider support, routes and MTU before choosing private addressing. If using public addresses, identify A's actual source address as seen by B (including NAT).
@@ -122,7 +122,7 @@ sudo apt-get update
 sudo apt-get install -y ca-certificates git
 
 sudo git clone --filter=blob:none --no-checkout --depth 1 --single-branch \
-  --branch feature/domain-route-inspector-mvp \
+  --branch reconcile/profile-readiness-inspector-2026-12-22 \
   https://github.com/brusvv/server-deployment.git \
   /opt/server-deployment
 
@@ -147,7 +147,7 @@ sudo git -C /opt/server-deployment sparse-checkout set --no-cone '/*' '!*.md' '!
 Future updates can use the filtered `origin` remote:
 
 ```bash
-sudo git -C /opt/server-deployment fetch --filter=blob:none origin feature/domain-route-inspector-mvp
+sudo git -C /opt/server-deployment fetch --filter=blob:none origin reconcile/profile-readiness-inspector-2026-12-22
 sudo git -C /opt/server-deployment merge --ff-only FETCH_HEAD
 ```
 
@@ -200,7 +200,7 @@ The menu exposes guarded operations: create/list project backups (restore remain
 
 ## Installation workflow
 
-When started with no arguments in an interactive terminal, `./install.sh` first asks for the interface language (English or Russian) on first launch and stores the choice in the invoking user’s `~/.config/server-deployment/selected_language` file with restrictive permissions. Later launches reuse that choice. The top-level menu separates **Install** from **Manage server**. The management menu provides backup creation/listing/restoration, shared Remnawave API authentication, WARP/MASQUE management, a read-only A/B cascade audit, the Shadowsocks Bridge settings wizard (local configuration only), and read-only preflight checks. The installation menu then offers:
+When started with no arguments in an interactive terminal, `./install.sh` first asks for the interface language (English or Russian) on first launch and stores the choice in the invoking user’s `~/.config/server-deployment/selected_language` file with restrictive permissions. Later launches reuse that choice. The top-level menu separates **Install** from **Manage server**. The management menu provides backup creation/listing/validation (Restore remains disabled), shared Remnawave API authentication, WARP/MASQUE management, a read-only A/B cascade audit, the explicit Shadowsocks Bridge settings wizard (local configuration only), and read-only preflight checks. The installation menu then offers:
 
 1. **Обычная установка Remnawave** — eGamesAPI combined Panel + local Node mode (also includes its subscription page/reverse proxy), followed by an optional shared API-token setup. Upstream warns this combined mode is not recommended for production.
 2. **Remnawave + дополнительные компоненты** — the extended single-host profile with shared API-token setup, one optional MTProxyL + HAProxy ingress stage (including Xray preparation) and optional WARP/MASQUE.
