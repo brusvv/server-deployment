@@ -133,11 +133,11 @@ def _open_parent_directory(path: Path | str, *, create: bool) -> int | None:
                 if index == len(parts) - 1:
                     if (
                         info.st_uid != os.geteuid()
-                        or mode & 0o077
+                        or mode & 0o022
                         or (mode & 0o700) != 0o700
                     ):
                         raise JournalError(
-                            "Extended+ journal parent must be owned by the current user and private mode 0700"
+                            "Extended+ journal parent must be owned by the current user, owner-accessible and not group/world writable"
                         )
             except Exception:
                 os.close(next_fd)
@@ -538,14 +538,11 @@ def update(
             run["reconciled_at"] = _now()
         elif action == "finish":
             states = [item["status"] for item in run["components"].values()]
-            if all(state == "APPLIED" for state in states):
-                run["status"] = "APPLIED"
-            elif any(state == "APPLIED" for state in states):
-                run["status"] = "PARTIALLY_APPLIED"
-            elif any(state == "FAILED" for state in states):
-                run["status"] = "FAILED"
-            else:
-                raise JournalError("cannot finish an Extended+ run without component results")
+            if not all(state == "APPLIED" for state in states):
+                raise JournalError(
+                    "cannot finish an Extended+ run until every component is APPLIED"
+                )
+            run["status"] = "APPLIED"
         else:
             raise JournalError("unknown journal action")
         run["updated_at"] = _now()

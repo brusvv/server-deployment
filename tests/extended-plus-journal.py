@@ -232,6 +232,43 @@ with tempfile.TemporaryDirectory() as temp:
 
 
 
+# Existing shared routing namespace directories may be 0755: the journal file
+# and lock remain 0600, while the parent must not be writable by other users.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "state"
+    state.mkdir(mode=0o700)
+    routing = state / "routing"
+    routing.mkdir(mode=0o755)
+    path = routing / "extended-plus-journal.json"
+    run_id = journal.begin(path, "Profile in shared routing namespace", owner_pid=os.getpid())
+    assert journal.status(path)["runs"][-1]["run_id"] == run_id
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+    os.chmod(routing, 0o775)
+    try:
+        journal.begin(routing / "must-refuse.json", "Profile unsafe shared namespace")
+    except journal.JournalError as exc:
+        assert "not group/world writable" in str(exc)
+    else:
+        raise AssertionError("group-writable journal parent was accepted")
+
+
+# finish is a successful completion marker, not a way to terminalize an
+# incomplete sequence while components are still PENDING or IN_PROGRESS.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal.json"
+    run_id = journal.begin(path, "Profile premature finish", owner_pid=os.getpid())
+    journal.update(path, run_id, "component-start", "Client Whitelist")
+    journal.update(path, run_id, "component-success", "Client Whitelist")
+    try:
+        journal.update(path, run_id, "finish")
+    except journal.JournalError as exc:
+        assert "every component is APPLIED" in str(exc)
+    else:
+        raise AssertionError("incomplete Extended+ run was incorrectly finalized")
+    assert journal.status(path)["runs"][-1]["status"] == "IN_PROGRESS"
+
+
 # Descriptor-relative journal storage rejects non-regular and multiply-linked objects.
 with tempfile.TemporaryDirectory() as temp:
     path = Path(temp) / "fifo-journal.json"
