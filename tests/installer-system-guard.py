@@ -106,15 +106,18 @@ def run_check_only(mode: str) -> None:
         for command in ("apt-get", "install"):
             executable = fake_bin / command
             executable.write_text(
-                f"#!/usr/bin/env bash\\nprintf '%s\\\\n' '{command}' >> \"$COMMAND_LOG\"\\n",
+                f"""#!/usr/bin/env bash
+printf '%s\\n' '{command}' >> "$COMMAND_LOG"
+""",
                 encoding="utf-8",
             )
             executable.chmod(0o755)
         dpkg_query = fake_bin / "dpkg-query"
         dpkg_query.write_text(
-            "#!/usr/bin/env bash\\n"
-            "printf '%s\\\\n' dpkg-query >> \"$COMMAND_LOG\"\\n"
-            "printf '%s\\\\n' not-installed\\n",
+            """#!/usr/bin/env bash
+printf '%s\\n' dpkg-query >> "$COMMAND_LOG"
+printf '%s\\n' not-installed
+""",
             encoding="utf-8",
         )
         dpkg_query.chmod(0o755)
@@ -125,6 +128,7 @@ def run_check_only(mode: str) -> None:
             SD_MODE="check" if mode == "check" else "run",
             SD_DRY_RUN="1" if mode == "dry-run" else "0",
             SD_ASSUME_YES="1",
+            SD_LANGUAGE="en",
             STATE_DIR=str(fixture / "state"),
             BACKUP_DIR=str(fixture / "backups"),
             COMMAND_LOG=str(command_log),
@@ -138,6 +142,7 @@ def run_check_only(mode: str) -> None:
                 f"SD_MODE={env['SD_MODE']}",
                 f"SD_DRY_RUN={env['SD_DRY_RUN']}",
                 "SD_ASSUME_YES=1",
+                "SD_LANGUAGE=en",
                 f"STATE_DIR={fixture / 'state'}",
                 f"BACKUP_DIR={fixture / 'backups'}",
                 f"COMMAND_LOG={command_log}",
