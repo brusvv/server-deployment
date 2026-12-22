@@ -466,7 +466,7 @@
         "bash",
         "sudo"
       ],
-      "notes": "Runs the real mandatory system-stage confirmation in a PTY with fake apt-get/install commands; declining must exit non-zero before either command runs."
+      "notes": "Runs the real mandatory system-stage confirmation in a PTY with fake apt-get/install commands; declining must stop before mutation. Also runs check and dry-run with a fake dpkg-query and asserts that apt-get/install/mkdir are not invoked and no state/backup/log directories are created."
     },
     {
       "id": "installer-source-contracts",
