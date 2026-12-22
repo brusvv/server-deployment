@@ -144,6 +144,7 @@ python3 -m unittest discover -s tests -p 'test_ingress_provider_contract.py' -v
 python3 -m unittest discover -s tests -p 'test_ingress_runtime_evidence.py' -v
 bash tests/cascade-audit-i18n.sh
 bash tests/remnawave-users-i18n.sh
+bash tests/backup-dry-run.sh
 python3 tests/backup-archive-validation.py
 python3 tests/configuration-contract.py
 python3 tests/ownership-schema.py
@@ -161,6 +162,7 @@ python3 tests/management-actions-contract.py
 python3 tests/management-action-contracts.py
 python3 tests/management-menu-catalog.py
 python3 tests/installer-contracts.py
+python3 tests/installer-system-guard.py
 python3 tests/egamesapi-prefill.py
 python3 tests/backup-restore-source-pin.py
 bash tests/egamesapi-install-state.sh
