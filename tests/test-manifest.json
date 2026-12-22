@@ -519,6 +519,18 @@
       "notes": "Mocks Docker Hub token, image index, platform manifest, config blob and approved CDN redirects; verifies immutable digest and linux/amd64 or linux/arm64 selection, and rejects untrusted redirects without forwarding bearer tokens, mutable/implicit refs, wrong digests, unsupported registry and ambiguous platforms. Tests make no live registry request and never pull or install images."
     },
     {
+      "id": "oci-image-resolver-ghcr",
+      "path": "tests/oci-image-resolver-ghcr.py",
+      "area": "dependencies",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Mocks the public GHCR token, image manifest, config blob and approved pkg-containers.githubusercontent.com redirect; verifies GHCR namespace, linux/amd64 config digest, immutable ghcr.io repository@sha256 reference, no bearer-token forwarding, and fail-closed behavior for untrusted redirects, wrong architectures and unapproved registries. No live registry request, pull or install."
+    },
+    {
       "id": "egamesapi-prefill",
       "path": "tests/egamesapi-prefill.py",
       "area": "egamesapi",
