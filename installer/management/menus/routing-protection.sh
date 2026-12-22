@@ -18,7 +18,7 @@ manage_xray_server_guard_state() {
 
 manage_xray_server_guard_menu() {
   local choice profile profile_name profile_selection selection_status state backup
-  if profile_selection="$(python3 "$ROOT_DIR/lib/routing/server_guard.py" select-profile)"; then
+  if profile_selection="$(management_action protection.xrayserverguard.profiles.select)"; then
     :
   else
     selection_status=$?
