@@ -73,7 +73,16 @@ assert remnawave_config_inspector.inspect_profile(
     make_profile([make_inbound()]), loopback_host="::1"
 )["status"] == "NOT_READY"
 assert remnawave_config_inspector.inspect_profile(
+    make_profile([make_inbound(listen="0.0.0.0")]), loopback_host="0.0.0.0"
+)["status"] == "NOT_READY"
+assert remnawave_config_inspector.inspect_profile(
+    make_profile([make_inbound(listen="192.0.2.10")]), loopback_host="192.0.2.10"
+)["status"] == "NOT_READY"
+assert remnawave_config_inspector.inspect_profile(
     make_profile([make_inbound()]), loopback_port=2443
+)["status"] == "NOT_READY"
+assert remnawave_config_inspector.inspect_profile(
+    make_profile([make_inbound()]), loopback_port=True
 )["status"] == "NOT_READY"
 
 # Exercise the integrated Server Guard inspector using only mocked Panel GETs.
