@@ -52,13 +52,13 @@ run_tty() {
       warn "Could not persist the failed $component state; the journal may remain IN_PROGRESS."
     fi
     if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
-      printf '\\nОШИБКА: этап «%s» завершился с кодом %s.\\n' "$label" "$result" >&2
+      printf '\nОШИБКА: этап «%s» завершился с кодом %s.\n' "$label" "$result" >&2
     else
-      printf '\\nERROR: %s failed (exit %s).\\n' "$label" "$result" >&2
+      printf '\nERROR: %s failed (exit %s).\n' "$label" "$result" >&2
     fi
     if (("${#applied_components[@]}" > 0)); then
-      printf '%s: %s\\n' "$(_sd_msg "Already applied successfully" "Уже успешно применено")" "${applied_components[*]}" >&2
-      printf '%s\\n' "$(_sd_msg "Review these components before retrying; this stage is not a cross-system transaction." "Перед повторным запуском проверь эти компоненты: этап не является транзакцией между разными системами.")" >&2
+      printf '%s: %s\n' "$(_sd_msg "Already applied successfully" "Уже успешно применено")" "${applied_components[*]}" >&2
+      printf '%s\n' "$(_sd_msg "Review these components before retrying; this stage is not a cross-system transaction." "Перед повторным запуском проверь эти компоненты: этап не является транзакцией между разными системами.")" >&2
     fi
     exit "$result"
   fi
@@ -220,7 +220,7 @@ python3 "$CLIENT_PROTECTION" install-preview --expanded-list "$GENERATED_LIST"
 python3 "$SERVER_GUARD" preview --profile-name "$PROFILE_NAME" --ru-zone "$ZONE_FILE"
 python3 "$NFT_GUARD" preview --ru-zone "$ZONE_FILE"
 
-printf '\\n%s\\n' "$(_sd_msg "All previews passed. Each apply below asks for the exact word APPLY." "Все предварительные проверки пройдены. Для каждого применения ниже потребуется ввести точное слово APPLY.")"
+printf '\n%s\n' "$(_sd_msg "All previews passed. Each apply below asks for the exact word APPLY." "Все предварительные проверки пройдены. Для каждого применения ниже потребуется ввести точное слово APPLY.")"
 
 RUN_ID="$(python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" begin --profile "$PROFILE_NAME" --owner-pid "$$")" || \
   die "Could not initialize the durable Extended+ execution journal; no component apply was started."
