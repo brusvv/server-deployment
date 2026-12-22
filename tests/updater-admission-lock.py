@@ -88,6 +88,32 @@ if mode == "run_update":
     result = updater.run_update(scheduled=True)
     print(result["mode"])
 
+elif mode == "scheduled_gate":
+    recovery_marker = marker.with_name(marker.name + ".recovery")
+    updater._capture_active_source_inputs = lambda: ({}, {})
+
+    def unexpected_recovery():
+        recovery_marker.write_text("reached", encoding="utf-8")
+        return {"mode": "NO_PENDING_RECOVERY", "recovered": []}
+
+    updater.recover_incomplete_promotions = unexpected_recovery
+
+    class InactiveOwnership:
+        def __init__(self, store, systemd_dir=None):
+            pass
+
+        def verify_active(self, specs):
+            mark("ownership-gate")
+            raise updater.UpdateError("Ownership ledger is not ACTIVE")
+
+    updater.SystemdUnitLifecycle = InactiveOwnership
+    try:
+        updater.run_update(scheduled=True)
+    except updater.UpdateError as exc:
+        print("EXPECTED_BLOCKED:" + str(exc))
+    else:
+        raise SystemExit("scheduled source update bypassed the ACTIVE Ownership gate")
+
 elif mode == "configure":
     original_read = updater.read_config
     def tracked_read():
@@ -398,6 +424,34 @@ updated_at: null
     def test_public_run_update_waits_before_reading_config(self):
         self.assert_public_entrypoint_waits(
             "run_update", enabled=False, expected="SKIPPED_DISABLED"
+        )
+
+    @unittest.skipUnless(os.geteuid() == 0, "scheduled Ownership gate test requires root; CI runs this suite via sudo")
+    def test_scheduled_recovery_requires_live_active_ownership(self):
+        state, _config = self.state_fixture(
+            enabled=True,
+            name="scheduled-ownership-gate",
+        )
+        marker = self.root / "scheduled-ownership-gate.entered"
+        recovery_marker = marker.with_name(marker.name + ".recovery")
+        with updater.state_lock():
+            process = self.public_child("scheduled_gate", state, marker)
+            time.sleep(0.2)
+            self.assertIsNone(
+                process.poll(),
+                "scheduled run bypassed the canonical admission lease",
+            )
+            self.assertFalse(
+                marker.exists(),
+                "scheduled run inspected Ownership before acquiring admission",
+            )
+        output = self.finish(process)
+        self.assertIn("EXPECTED_BLOCKED:Ownership ledger is not ACTIVE", output)
+        self.assertTrue(marker.is_file(), "scheduled run did not reach the live Ownership gate")
+        self.assertEqual(marker.read_text(encoding="utf-8"), "ownership-gate")
+        self.assertFalse(
+            recovery_marker.exists(),
+            "scheduled run attempted source-journal recovery without ACTIVE Ownership",
         )
 
     @unittest.skipUnless(os.geteuid() == 0, "public entrypoint tests require root; CI runs this suite via sudo")
