@@ -85,10 +85,16 @@ source "$ROOT/profiles/remnawave-cascade/exit-panel.sh"
 
 printf 'Installer profile stage declarations passed.\n'
  
-# The adapter helper is manual guidance, not a configured network adapter.
+# The adapter is a required manual runtime hand-off, never a successful configuration.
 adapter_helper="$ROOT/modules/03-network-adapter.sh"
-grep -Fq 'Status: NOT_CONFIGURED' "$adapter_helper"
+grep -Fq 'MANUAL RUNTIME HAND-OFF REQUIRED' "$adapter_helper"
 last_adapter_command="$(tail -n 1 "$adapter_helper")"
-[[ "$last_adapter_command" == "exit 10" ]]
+[[ "$last_adapter_command" == "exit 12" ]]
 grep -Fq 'adapter) run_stage "$STAGE" 03-network-adapter.sh;;' "$ROOT/install.sh"
-grep -Fq 'Network adapter guidance (NOT_CONFIGURED)' "$ROOT/install.sh"
+grep -Fq 'Network adapter manual hand-off (MANUAL_REQUIRED)' "$ROOT/install.sh"
+grep -Fq 'Network adapter manual hand-off (MANUAL_REQUIRED)' "$ROOT/installer/main.sh"
+grep -Fq 'Ручная проверка сетевого адаптера (MANUAL_REQUIRED)' "$ROOT/installer/main.sh"
+grep -Fq 'elif (( result == 12 )); then' "$ROOT/installer/main.sh"
+grep -Fq '_installer_stage_result manual_required "$stage"' "$ROOT/installer/main.sh"
+grep -Fq 'later stages were not started' "$ROOT/installer/main.sh"
+
