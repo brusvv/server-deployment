@@ -56,6 +56,13 @@ else:
 # The active editor writer must use the same private single-inode lock contract
 # as ordered_lock_lease and provider selection. Unsafe pre-existing lock files
 # are rejected without chmod/chown repair or override publication.
+lock_test_document = {
+    **active_override_document,
+    "client_whitelist": {
+        "extra_domains": ["domain:lock-test.example"],
+        "extra_cidrs": ["198.51.100.0/24"],
+    },
+}
 for lock_case in ("mode", "hardlink", "owner"):
     if lock_case == "owner" and os.geteuid() != 0:
         continue
@@ -91,7 +98,7 @@ for lock_case in ("mode", "hardlink", "owner"):
                 with patch.object(pm.os, "open", side_effect=capture_lock_open):
                     try:
                         pm.save_domain_source_overrides(
-                            active_override_document,
+                            lock_test_document,
                             confirmed=True,
                             override_file=override_path,
                             backup_dir=root / "backups",
