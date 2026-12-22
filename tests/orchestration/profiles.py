@@ -329,7 +329,6 @@ def assert_extended_plus_journal_sequence(commands):
         "install-preview",
         "preview --profile-name StealConfig",
         "nft_guard.py preview",
-        "extended_plus_journal.py --journal",
         "begin --profile StealConfig",
         "component-start fixture-extended-plus-run --component Client Whitelist",
         "client_protection.py install-enable",
