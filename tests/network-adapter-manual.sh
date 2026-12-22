@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-ROOT="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")/.." && pwd -P)"
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp/lib" "$tmp/bin"
@@ -12,7 +12,7 @@ require_root() { :; }
 info() { printf 'INFO: %s\n' "$*"; }
 warn() { printf 'WARN: %s\n' "$*"; }
 sd_msg() {
-  if [[ "\${SD_LANGUAGE:-ru}" == ru* ]]; then printf '%s' "$2"; else printf '%s' "$1"; fi
+  if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then printf '%s' "$2"; else printf '%s' "$1"; fi
 }
 _ui_color() { printf '%s' "$2"; }
 COMMON
@@ -22,26 +22,26 @@ load_config() {
   XRAY_LOOPBACK_HOST=127.0.0.1
   XRAY_LOOPBACK_PORT=1443
   NGINX_SOCKET=/dev/shm/nginx.sock
-  SD_PORT_PLAN_FILE="\${TMP_ADAPTER}/missing-port-plan.json"
+  SD_PORT_PLAN_FILE="${TMP_ADAPTER}/missing-port-plan.json"
 }
 CONFIG
 : > "$tmp/lib/port-discovery.sh"
 
 cat > "$tmp/bin/python3" <<'PYTHON'
 #!/usr/bin/env bash
-if [[ "\${1:-}" == "$SD_ROOT/lib/remnawave_api.py" ]]; then
-  action="\${2:-}"
+if [[ "${1:-}" == "$SD_ROOT/lib/remnawave_api.py" ]]; then
+  action="${2:-}"
   printf '%s\n' "$action" >> "$SD_TEST_API_CALLS"
   case "$action" in
     status)
-      exit "\${SD_TEST_STATUS_EXIT:-10}"
+      exit "${SD_TEST_STATUS_EXIT:-10}"
       ;;
     inspect-config-profile)
       [[ -t 0 ]] || { echo "Config Profile picker stdin must remain a TTY" >&2; exit 97; }
       IFS= read -r selection || selection="<EOF>"
       printf '%s\n' "$selection" > "$SD_TEST_SELECTION"
       printf 'Config Profile inspection fixture: %s\n' "$selection"
-      exit "\${SD_TEST_INSPECT_EXIT:-0}"
+      exit "${SD_TEST_INSPECT_EXIT:-0}"
       ;;
   esac
 fi
@@ -58,8 +58,8 @@ run_stage_pty() {
   printf '1\n' | env \
     SD_ROOT="$tmp" TMP_ADAPTER="$tmp" \
     SD_TEST_API_CALLS="$SD_TEST_API_CALLS" SD_TEST_SELECTION="$SD_TEST_SELECTION" \
-    SD_TEST_STATUS_EXIT="\${SD_TEST_STATUS_EXIT:-10}" \
-    SD_TEST_INSPECT_EXIT="\${SD_TEST_INSPECT_EXIT:-0}" \
+    SD_TEST_STATUS_EXIT="${SD_TEST_STATUS_EXIT:-10}" \
+    SD_TEST_INSPECT_EXIT="${SD_TEST_INSPECT_EXIT:-0}" \
     SD_LANGUAGE=en PATH="$PATH" SD_MODE="$mode" SD_DRY_RUN="$dry_run" \
     script -q -e -c "bash \"$tmp/adapter.sh\"" /dev/null > "$tmp/$label.out" 2>&1
 }
