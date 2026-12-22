@@ -1,6 +1,6 @@
 # Ownership VM Acceptance Test Runner
 
-**Development status: implemented for local/CI validation; not executed on a disposable VM.**  
+**Development status: implemented for local/CI validation; not executed on a disposable VM.**\
 This document is operational guidance for a test tool. It does not accept Ownership lifecycle and does not authorize live execution.
 
 ## 1. Responsibility boundaries
