@@ -543,6 +543,20 @@
       "notes": "Applies verified language/domain prefill patches and pinned-source-only guards to a disposable fixture; checks exact upstream anchors, bundled language presence, missing-module/language fail-closed behavior and no downloader fallback. The installer hand-off verifies both pinned eGamesAPI commit and Git tree. Live pinned-upstream PTY acceptance remains required."
     },
     {
+      "id": "egamesapi-digest-admission",
+      "path": "tests/egamesapi-digest-admission.py",
+      "area": "egamesapi",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "isolated_git_and_filesystem_fixtures",
+      "requires": [
+        "python3",
+        "git",
+        "bash"
+      ],
+      "notes": "Behaviorally tests exact upstream commit/tree/blob admission, seven mocked OCI image resolutions, atomic private lock publication, expected occurrence counts across all four Nginx Compose variants and TinyAuth, digest-only images, replacement of all six Compose up call sites, and fail-closed source drift. Executes the generated Bash wrapper with fake Docker/gate processes to prove the exact JSON bytes admitted are the same bytes passed to Compose and that a gate rejection/unknown project blocks deployment. No live registry request, Docker daemon, installed service or host mutation."
+    },
+    {
       "id": "uninstall-contracts",
       "path": "tests/uninstall-contracts.py",
       "area": "installer",

@@ -118,13 +118,19 @@ SUB_DOMAIN="$SUBSCRIPTION_DOMAIN"
 SERVER_DEPLOYMENT_API_HELPER="$SD_ROOT/lib/remnawave_api.py"
 SERVER_DEPLOYMENT_SECRET_HELPER="$SD_ROOT/lib/remnanode-secret.py"
 SERVER_DEPLOYMENT_BACKUP_HELPER_PIN="$SD_ROOT/lib/backup-restore-source-pin.py"
+SERVER_DEPLOYMENT_COMPOSE_GATE="$SD_ROOT/lib/dependency_lock_gate.py"
+SERVER_DEPLOYMENT_DIGEST_HELPER="$SD_ROOT/lib/egamesapi-digest-admission.py"
 [[ -s "$SERVER_DEPLOYMENT_BACKUP_HELPER_PIN" ]] ||
   die "$(sd_msg "Server Deployment backup/restore source pin helper is missing." "Не найден модуль Server Deployment для закрепления источника Backup/Restore.")"
 [[ -s "$SERVER_DEPLOYMENT_SECRET_HELPER" ]] ||
   die "$(sd_msg "Server Deployment Node secret helper is missing." "Не найден модуль Server Deployment для безопасной настройки SECRET_KEY Node.")"
 [[ -s "$SERVER_DEPLOYMENT_API_HELPER" ]] ||
   die "$(sd_msg "Server Deployment Remnawave API helper is missing." "Не найден модуль Server Deployment для работы с API Remnawave.")"
-export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE SERVER_DEPLOYMENT_API_HELPER SERVER_DEPLOYMENT_SECRET_HELPER SERVER_DEPLOYMENT_BACKUP_HELPER_PIN
+[[ -s "$SERVER_DEPLOYMENT_COMPOSE_GATE" ]] ||
+  die "$(sd_msg "Server Deployment Compose digest gate is missing." "Не найден модуль Server Deployment для проверки digest в Compose.")"
+[[ -s "$SERVER_DEPLOYMENT_DIGEST_HELPER" ]] ||
+  die "$(sd_msg "Server Deployment eGamesAPI digest admission helper is missing." "Не найден модуль Server Deployment для закрепления образов eGamesAPI.")"
+export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE SERVER_DEPLOYMENT_API_HELPER SERVER_DEPLOYMENT_SECRET_HELPER SERVER_DEPLOYMENT_BACKUP_HELPER_PIN SERVER_DEPLOYMENT_COMPOSE_GATE SERVER_DEPLOYMENT_DIGEST_HELPER
 
 have git || die "$(sd_msg "git is required to retrieve the pinned eGamesAPI source." "Для загрузки закреплённой версии eGamesAPI требуется git.")"
 
@@ -151,9 +157,28 @@ grep -Fq "SCRIPT_VERSION=\"$EGAMES_VERSION\"" "$installer" ||
   die "$(sd_msg "Pinned eGamesAPI installer version does not match expected $EGAMES_VERSION." "Версия установщика eGamesAPI не совпадает с ожидаемой $EGAMES_VERSION.")"
 head -n 1 "$installer" | grep -q '^#!/bin/bash$' ||
   die "$(sd_msg "Downloaded eGamesAPI installer has an unexpected file header." "У загруженного установщика eGamesAPI неожиданный заголовок файла.")"
+dependency_lock_dir="/var/lib/server-deployment/dependency-locks"
+install -d -o root -g root -m 0700 "$dependency_lock_dir" ||
+  die "$(sd_msg "Could not prepare the private dependency lock directory." "Не удалось подготовить закрытый каталог dependency lock.")"
+dependency_lock_path="$(python3 "$SERVER_DEPLOYMENT_DIGEST_HELPER" "$work_dir" "$EGAMES_COMMIT" "$EGAMES_TREE_SHA" --lock-dir "$dependency_lock_dir")" ||
+  die "$(sd_msg "Could not resolve and pin every eGamesAPI container image; installation is blocked before upstream execution." "Не удалось разрешить и закрепить все образы контейнеров eGamesAPI; установка остановлена до запуска upstream.")"
+[[ -s "$dependency_lock_path" ]] ||
+  die "$(sd_msg "The eGamesAPI dependency lock was not published." "Dependency lock eGamesAPI не был опубликован.")"
+SERVER_DEPLOYMENT_DEPENDENCY_LOCK="$dependency_lock_path"
+export SERVER_DEPLOYMENT_DEPENDENCY_LOCK SERVER_DEPLOYMENT_COMPOSE_GATE
+
 python3 "$SD_ROOT/lib/egamesapi-prefill.py" "$work_dir" "$EGAMES_COMMIT" ||
   die "$(sd_msg "Could not safely prepare eGamesAPI language/domain prefill." "Не удалось безопасно подготовить язык и предварительное заполнение доменов eGamesAPI.")"
-bash -n "$installer" || die "$(sd_msg "Patched eGamesAPI installer failed Bash syntax validation." "Установщик eGamesAPI после внесения изменений не прошёл проверку синтаксиса Bash.")"
+for upstream_shell in \
+  "$installer" \
+  "$work_dir/src/nginx/install_panel_node.sh" \
+  "$work_dir/src/nginx/install_panel.sh" \
+  "$work_dir/src/nginx/install_node.sh" \
+  "$work_dir/src/nginx/install_sub.sh" \
+  "$work_dir/src/modules/tinyauth.sh"; do
+  bash -n "$upstream_shell" ||
+    die "$(sd_msg "Patched eGamesAPI shell source failed syntax validation." "Изменённый shell-код eGamesAPI не прошёл проверку синтаксиса.")"
+done
 
 info "$(sd_msg "Launching eGamesAPI $EGAMES_VERSION ($EGAMES_COMMIT)." "Запускается eGamesAPI $EGAMES_VERSION ($EGAMES_COMMIT).")"
 info "$ui_choice_hint"
