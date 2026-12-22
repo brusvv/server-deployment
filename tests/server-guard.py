@@ -220,6 +220,7 @@ class FakePanel:
     def __init__(self):
         self.profile_uuid = str(uuidlib.uuid5(uuidlib.NAMESPACE_URL, "server-guard-test-profile"))
         self.profile_name = "Production Foreign Node"
+        self.profiles = [{"uuid": self.profile_uuid, "name": self.profile_name}]
         self.config = profile_config()
         self.original_config = copy.deepcopy(self.config)
         self.calls = []
@@ -233,11 +234,7 @@ class FakePanel:
     def __call__(self, panel, method, path, body=None):
         self.calls.append((method, path, copy.deepcopy(body)))
         if method == "GET" and path == "/api/config-profiles":
-            return {
-                "configProfiles": [
-                    {"uuid": self.profile_uuid, "name": self.profile_name}
-                ]
-            }
+            return {"configProfiles": copy.deepcopy(self.profiles)}
         if method == "GET" and path == PROFILE_LIST_PATH + "/" + self.profile_uuid:
             self.profile_get_count += 1
             if self.concurrent_change_on_second_get and self.profile_get_count == 2:
@@ -278,6 +275,90 @@ def setup_state(root: Path) -> Path:
         path,
     )
     return path
+
+
+# Numbered selection preserves UUID identity when Config Profile names repeat.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state = setup_state(root)
+    fake = FakePanel()
+    second_uuid = str(uuidlib.uuid5(uuidlib.NAMESPACE_URL, "server-guard-test-profile-second"))
+    fake.profiles = [
+        {"uuid": fake.profile_uuid, "name": fake.profile_name},
+        {"uuid": second_uuid, "name": fake.profile_name},
+    ]
+    listed_profiles = list_server_guard_profiles(state, api_call_fn=fake)
+    assert listed_profiles == [
+        {"name": fake.profile_name, "uuid": fake.profile_uuid},
+        {"name": fake.profile_name, "uuid": second_uuid},
+    ]
+    displayed = []
+    selected = select_server_guard_profile(
+        state, api_call_fn=fake, input_fn=lambda _prompt: "2",
+        output_fn=displayed.append,
+    )
+    assert selected == {"name": fake.profile_name, "uuid": second_uuid}
+    assert len(displayed) == 3 and second_uuid in displayed[2]
+    assert select_server_guard_profile(
+        state, api_call_fn=fake, input_fn=lambda _prompt: "0",
+        output_fn=lambda _line: None,
+    ) is None
+    assert select_server_guard_profile(
+        state, api_call_fn=fake,
+        input_fn=lambda _prompt: (_ for _ in ()).throw(KeyboardInterrupt()),
+        output_fn=lambda _line: None,
+    ) is None
+    for invalid_selection in ("3", "999999999999999999999", "١"):
+        raises(
+            ServerGuardAPIError,
+            select_server_guard_profile,
+            state,
+            api_call_fn=fake,
+            input_fn=lambda _prompt, value=invalid_selection: value,
+            output_fn=lambda _line: None,
+        )
+    fake.profiles.append({"uuid": second_uuid, "name": "Duplicate UUID"})
+    raises(ServerGuardAPIError, list_server_guard_profiles, state, api_call_fn=fake)
+    assert all(method == "GET" for method, _path, _body in fake.calls)
+
+
+# The CLI keeps the profile choice prompt on stderr and emits JSON only to stdout.
+with tempfile.TemporaryDirectory() as temp:
+    state = setup_state(Path(temp))
+
+    class _TTYTextStream(io.StringIO):
+        def isatty(self):
+            return True
+
+    previous_stdin, previous_stdout, previous_stderr = (
+        server_guard_cli.sys.stdin,
+        server_guard_cli.sys.stdout,
+        server_guard_cli.sys.stderr,
+    )
+    server_guard_cli.sys.stdin = _TTYTextStream("1\n")
+    server_guard_cli.sys.stdout = io.StringIO()
+    server_guard_cli.sys.stderr = _TTYTextStream()
+
+    def fake_cli_selection(**kwargs):
+        kwargs["output_fn"]("CONFIG PROFILES")
+        assert kwargs["input_fn"]("Select Config Profile: ") == "1"
+        return {"name": "Production Foreign Node", "uuid": "550e8400-e29b-41d4-a716-446655440000"}
+
+    try:
+        with patch.object(server_guard_cli, "select_server_guard_profile", side_effect=fake_cli_selection):
+            cli_code = server_guard_cli.main(["select-profile", "--state-file", str(state)])
+        cli_stdout = server_guard_cli.sys.stdout.getvalue()
+        cli_stderr = server_guard_cli.sys.stderr.getvalue()
+    finally:
+        server_guard_cli.sys.stdin = previous_stdin
+        server_guard_cli.sys.stdout = previous_stdout
+        server_guard_cli.sys.stderr = previous_stderr
+    assert cli_code == 0
+    assert json.loads(cli_stdout) == {
+        "name": "Production Foreign Node",
+        "uuid": "550e8400-e29b-41d4-a716-446655440000",
+    }
+    assert "CONFIG PROFILES" in cli_stderr and "Select Config Profile:" in cli_stderr
 
 
 # Source migration and exact rule contract.
