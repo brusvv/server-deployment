@@ -18,7 +18,7 @@
       "suite": "fast",
       "evidence_level": "static_and_source_contract",
       "requires": [],
-      "notes": "Checks Standard/Extended/Extended+ and cascade profile stage declarations, plus the real installer dispatcher contract: optional status 10 is SKIPPED, status 11 is WARNING/FAILED, and either state prevents a fully-deployed success message. Keep executable PTY acceptance for end-to-end optional-stage orchestration as a separate follow-up."
+      "notes": "Checks Standard/Extended/Extended+ and cascade profile stage declarations, optional status 10/11 handling, and MANUAL_REQUIRED status 12 accumulation. Manual work must be listed, safe later stages continue, and the final summary must remain incomplete."
     },
     {
       "id": "cascade-entry-preflight",
@@ -1240,7 +1240,7 @@
       "requires": [
         "python3"
       ],
-      "notes": "Tests the read-only Xray loopback inbound summary (unique 1443 listener, loopback bind and acceptProxyProtocol=true) and its integration into Server Guard inspect. Panel calls are mocked and asserted GET-only; full client/security settings are not emitted. Does not prove the live Node loaded the profile or that HAProxy traffic succeeds."
+      "notes": "Tests the read-only Xray loopback inbound summary (unique 1443 listener, loopback bind and acceptProxyProtocol=true) and integration into Server Guard inspect. Mocked Panel calls are GET-only; the actual API transport is also checked for UUID-bound URL and empty request body. Full client/security settings are not emitted. Does not prove live Node rollout or HAProxy traffic."
     },
     {
       "id": "profile-acceptance",
@@ -1267,6 +1267,32 @@
         "python3"
       ],
       "notes": "Runs the real Network Adapter stage in non-TTY and PTY fixtures. Verifies read-only check/dry-run skip Panel calls, missing API token skips the profile picker, numbered profile selection uses the TTY, a stored-profile PASS never becomes runtime PASS, and the stage always returns MANUAL_REQUIRED (12). No real Panel, Node, service or firewall is touched."
+    },
+    {
+      "id": "installer-check-only",
+      "path": "tests/install-check-only.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3",
+        "bash"
+      ],
+      "notes": "Runs the actual direct install.sh --check entrypoint against disposable fake stage modules. Confirms only the documented read-only preflight stage runs, failures propagate, and no deployment state or backup directory is created."
+    },
+    {
+      "id": "installer-run-policy",
+      "path": "tests/install-run-policy.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3",
+        "bash"
+      ],
+      "notes": "Runs the actual legacy direct install.sh --run entrypoint against fake stage modules. Covers stage order, optional skip/failure, MANUAL_REQUIRED status 12 propagation into a truthful incomplete summary, safe continuation, and required-stage failure stopping."
     }
   ],
   "required_coverage": [
