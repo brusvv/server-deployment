@@ -1595,15 +1595,6 @@
       "entrypoints": [
         "tui"
       ],
-      "cli": {
-        "argv": [
-          "routing",
-          "protection",
-          "xray-server-guard",
-          "inspect"
-        ],
-        "aliases": []
-      },
       "arguments": [
         {
           "name": "profile_name",
