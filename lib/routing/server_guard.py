@@ -854,7 +854,7 @@ def select_server_guard_profile(
             "Select Config Profile number [0 to cancel]: ",
             "Выбери номер Config Profile [0 — отмена]: ",
         )).strip()
-    except (EOFError, UnicodeDecodeError):
+    except (EOFError, UnicodeDecodeError, KeyboardInterrupt):
         output_fn(_operator_text(
             "Config Profile selection cancelled: terminal input unavailable.",
             "Выбор Config Profile отменён: ввод терминала недоступен.",
@@ -862,9 +862,17 @@ def select_server_guard_profile(
         return None
     if selected == "0":
         return None
-    if not selected.isdigit() or not 1 <= int(selected) <= len(profiles):
+    maximum_digits = len(str(len(profiles)))
+    if (
+        not selected.isascii()
+        or not selected.isdecimal()
+        or len(selected) > maximum_digits
+    ):
         raise ServerGuardAPIError("Invalid Config Profile selection")
-    return profiles[int(selected) - 1]
+    selected_index = int(selected)
+    if not 1 <= selected_index <= len(profiles):
+        raise ServerGuardAPIError("Invalid Config Profile selection")
+    return profiles[selected_index - 1]
 
 
 def _discover_profile(
