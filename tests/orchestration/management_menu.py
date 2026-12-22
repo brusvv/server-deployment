@@ -52,6 +52,23 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n"):
         env = os.environ.copy()
         fake_bin = fixture / "bin"
         fake_bin.mkdir()
+        real_python3 = shutil.which("python3")
+        assert real_python3 is not None, "python3 is required for management-menu tests"
+        env["REAL_PYTHON3"] = real_python3
+        python_wrapper = fake_bin / "python3"
+        python_wrapper.write_text(
+            "\n".join([
+                "#!/usr/bin/env bash",
+                'if [[ "${1:-}" == */lib/routing/server_guard.py && "${2:-}" == "select-profile" ]]; then',
+                '  printf "%s\\n" \'{"uuid":"550e8400-e29b-41d4-a716-446655440000","name":"Test Config Profile"}\'',
+                "  exit 0",
+                "fi",
+                'exec "$REAL_PYTHON3" "$@"',
+                "",
+            ]),
+            encoding="utf-8",
+        )
+        python_wrapper.chmod(0o755)
         docker = fake_bin / "docker"
         docker.write_text("#!/usr/bin/env bash\nif [[ \"$1 $2\" == \"info --format\" ]]; then echo 27.1.0; else echo 2.29.1; fi\n", encoding="utf-8")
         docker.chmod(0o755)
@@ -251,7 +268,12 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n"):
                       "Статус ручных ALLOW: приоритет правил и DNS"]
             )
             assert all(label in plain for label in xray_labels), plain
+            assert "Test Config Profile" in plain, plain
             manage_source = management_source()
+            assert 'server_guard.py" select-profile' in manage_source
+            assert 'manage_json_field "$profile_selection" uuid' in manage_source
+            assert 'manage_json_field "$profile_selection" name' in manage_source
+            assert 'manage_xray_server_guard_state "$profile"' in manage_source
             assert 'manage_run "$(_menu_t manage_routing_server_guard_allowlist_status)" management_action protection.xrayserverguard.allowlist.inspect' in manage_source
             assert 'manage_run "$(_menu_t manage_routing_server_guard_backups)" management_action protection.xrayserverguard.backups.list' in manage_source
             assert 'management_action protection.xrayserverguard.rollbackpreview' in manage_source
