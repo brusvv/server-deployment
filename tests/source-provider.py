@@ -214,6 +214,92 @@ class ChangedRules:
 assert auto.compare(ChangedRules())["review_required"] is True
 
 
+# Preparation must parse provider and override inputs from the exact captured
+# bytes, even if both active files are changed and restored during the run.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    old_provider_path = auto.DEFAULT_PROVIDER_FILE
+    old_override_path = auto.DEFAULT_OVERRIDE_FILE
+    source_dir = root / "state" / "routing" / "sources"
+    source_dir.mkdir(parents=True, mode=0o700)
+    auto.DEFAULT_PROVIDER_FILE = source_dir / "domain-provider.yaml"
+    auto.DEFAULT_OVERRIDE_FILE = source_dir / "client-whitelist-overrides.yaml"
+
+    original_provider = {
+        "schema_version": 1,
+        "provider_id": "v2fly",
+        "repository": "https://github.com/v2fly/domain-list-community.git",
+        "ref": "refs/heads/master",
+        "commit": "a" * 40,
+        "tags": ["youtube", "google"],
+    }
+    original_override = {
+        "schema_version": 1,
+        "dlc": {"tags": ["youtube"]},
+        "client_whitelist": {
+            "extra_domains": ["snapshot.example"],
+            "extra_cidrs": ["198.51.100.0/24"],
+        },
+    }
+    provider_bytes = yaml.safe_dump(original_provider, sort_keys=False).encode("utf-8")
+    override_bytes = yaml.safe_dump(original_override, sort_keys=False).encode("utf-8")
+    auto.DEFAULT_PROVIDER_FILE.write_bytes(provider_bytes)
+    auto.DEFAULT_PROVIDER_FILE.chmod(0o600)
+    auto.DEFAULT_OVERRIDE_FILE.write_bytes(override_bytes)
+    auto.DEFAULT_OVERRIDE_FILE.chmod(0o600)
+
+    try:
+        baseline, snapshot = auto._capture_active_source_inputs()
+        assert snapshot == {
+            "provider_config": provider_bytes,
+            "operator_overrides": override_bytes,
+        }
+        assert baseline["provider_config"]["sha256"] == hashlib.sha256(provider_bytes).hexdigest()
+        assert baseline["operator_overrides"]["sha256"] == hashlib.sha256(override_bytes).hexdigest()
+
+        transient_provider = dict(original_provider, commit="c" * 40, tags=["google"])
+        transient_override = {
+            "schema_version": 1,
+            "dlc": {"tags": ["google"]},
+            "client_whitelist": {
+                "extra_domains": ["transient.example"],
+                "extra_cidrs": ["203.0.113.0/24"],
+            },
+        }
+        auto.DEFAULT_PROVIDER_FILE.write_bytes(
+            yaml.safe_dump(transient_provider, sort_keys=False).encode("utf-8")
+        )
+        auto.DEFAULT_OVERRIDE_FILE.write_bytes(
+            yaml.safe_dump(transient_override, sort_keys=False).encode("utf-8")
+        )
+
+        parsed_provider, active_manifest = auto._load_active_source_snapshot(snapshot)
+        assert parsed_provider == original_provider
+        assert active_manifest["dlc"]["commit"] == original_provider["commit"]
+        assert active_manifest["dlc"]["tags"] == ["youtube"]
+        assert "snapshot.example" in active_manifest["client_whitelist"]["extra_domains"]
+        assert "transient.example" not in active_manifest["client_whitelist"]["extra_domains"]
+
+        candidate_dir = root / "candidate"
+        candidate_dir.mkdir(mode=0o700)
+        candidate_provider = dict(original_provider, commit="b" * 40)
+        candidate_provider_file = candidate_dir / "provider.yaml"
+        auto.write_provider_config(candidate_provider, path=candidate_provider_file)
+        candidate_manifest = auto._load_candidate_source_manifest(candidate_provider_file, snapshot)
+        assert candidate_manifest["dlc"]["commit"] == candidate_provider["commit"]
+        assert candidate_manifest["dlc"]["tags"] == ["youtube"]
+        assert "snapshot.example" in candidate_manifest["client_whitelist"]["extra_domains"]
+        assert "transient.example" not in candidate_manifest["client_whitelist"]["extra_domains"]
+
+        # Restoring the active files makes the final CAS pass, while both
+        # manifests above still prove they were built from the captured bytes.
+        auto.DEFAULT_PROVIDER_FILE.write_bytes(provider_bytes)
+        auto.DEFAULT_OVERRIDE_FILE.write_bytes(override_bytes)
+        auto._assert_active_source_inputs_match(baseline)
+    finally:
+        auto.DEFAULT_PROVIDER_FILE = old_provider_path
+        auto.DEFAULT_OVERRIDE_FILE = old_override_path
+
 
 # Enabling the timer is fail-closed: a systemd failure leaves config disabled.
 with tempfile.TemporaryDirectory(dir=os.environ.get("OWNERSHIP_TEST_ROOT", str(ROOT))) as temp:
