@@ -795,7 +795,7 @@
       ],
       "tui": {
         "screen": "manage_nftables_guard_menu",
-        "translation_key": "manage_routing_nft_guard_restore",
+        "translation_key": "manage_routing_nft_guard_restore_preview",
         "purpose": "Validate a selected nftables RU Guard recovery backup and check for external-state conflicts before restore."
       },
       "adapter": {
