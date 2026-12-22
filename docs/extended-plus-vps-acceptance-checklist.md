@@ -57,9 +57,13 @@ sudo git -C /opt/server-deployment sparse-checkout init --no-cone
 sudo git -C /opt/server-deployment sparse-checkout set --no-cone '/*' '!*.md' '!/docs/'
 ```
 
-Будущие обновления можно получать через filtered remote `origin`:
+Будущие обновления можно получать через filtered remote `origin`. Выполняйте весь блок в одной shell-сессии; переменные объявляются повторно, поэтому он не зависит от состояния shell из шага клонирования:
 
 ```bash
+set -euo pipefail
+CANDIDATE_BRANCH="reconcile/ownership-whitelist-lifecycle-2026-12-22"
+EXPECTED_CODE_BASELINE="7ff6dbf62a8a295f90e6e0903f00737ef419fe7c"
+
 sudo git -C /opt/server-deployment fetch --filter=blob:none origin "$CANDIDATE_BRANCH"
 sudo git -C /opt/server-deployment merge --ff-only FETCH_HEAD
 sudo git -C /opt/server-deployment merge-base --is-ancestor "$EXPECTED_CODE_BASELINE" HEAD || {
