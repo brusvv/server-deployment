@@ -159,19 +159,6 @@ def main() -> None:
             assert 'python3 "$ROOT_DIR/lib/routing/server_guard.py" select-profile' not in tui
             assert "protection.xrayserverguard.profiles.select" not in cli
 
-        if action_id == "protection.xrayserverguard.profiles.select":
-            assert adapter_type == "python_cli"
-            assert adapter_path == "lib/routing/server_guard.py"
-            assert adapter.get("argv") == ["select-profile"]
-            assert entrypoints == {"tui"}
-            assert action.get("requires_root") is True and action.get("requires_tty") is True
-            assert action.get("result", {}).get("cancel_exit_codes") == [10]
-            assert 'python3 "$ROOT_DIR/lib/routing/server_guard.py" select-profile' in dispatcher
-            assert "[[ -t 0 && -t 2 ]]" in dispatcher
-            assert "management_action protection.xrayserverguard.profiles.select" in tui
-            assert 'python3 "$ROOT_DIR/lib/routing/server_guard.py" select-profile' not in tui
-            assert "protection.xrayserverguard.profiles.select" not in cli
-
         if action_id == "remnawave.users.audit":
             assert adapter_type == "shell_script"
             assert action.get("requires_root") is True and action.get("requires_tty") is True
