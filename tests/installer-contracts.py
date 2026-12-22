@@ -51,6 +51,13 @@ def main() -> None:
     # Mandatory stages must fail closed when the operator declines.
     require("modules/01-system.sh", "gettext-base python3", "required system packages must remain explicit")
     require("modules/01-system.sh", "apt-get -o Dpkg::Use-Pty=0 update -qq", "system package output must remain compact")
+    require("modules/01-system.sh", 'if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then', "direct system check/dry-run must branch before any mutation")
+    require("modules/01-system.sh", "Check-only: apt indexes, packages and directories were not changed.", "system check/dry-run must explicitly report its read-only boundary")
+    require_order(
+        "modules/01-system.sh",
+        ['if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then', "exit 0", "apt-get -o Dpkg::Use-Pty=0 update -qq"],
+        "system read-only inspection must exit before apt package-index or package mutation",
+    )
     require("installer/main.sh", "_installer_stage_header", "profile stages must have a consistent numbered heading")
     require("installer/main.sh", "bar_width=10", "profile runner must display per-stage progress")
     require("installer/main.sh", "Stage $stage_label: completed.", "profile runner must localize stage results to English")
