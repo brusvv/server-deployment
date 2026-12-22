@@ -391,13 +391,13 @@ def run():
         run_management_menu(language, b"3\n2\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n1\n\n0\n0\n0\n0\n")
-        run_management_menu(language, b"3\n3\n1\n1\n3\n1\n0\n0\n0\n0\n")
+        run_management_menu(language, b"3\n3\n1\n1\n3\n1\n0\n0\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="UNKNOWN")
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="ACTIVE")
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="OFF")
         run_management_menu(
             language,
-            b"3\n3\n2\n3\n/tmp/server-deployment-test-nft-restore.json\n0\n0\n0\n0\n",
+            b"3\n3\n2\n3\n/tmp/server-deployment-test-nft-restore.json\n0\n0\n0\n0\n0\n",
             nft_state="OFF",
         )
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="RECOVERY_REQUIRED")
