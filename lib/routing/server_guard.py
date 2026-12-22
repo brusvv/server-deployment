@@ -2165,13 +2165,24 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(_operator_text("--profile-name is required for this action", "для этого действия требуется параметр --profile-name"))
     try:
         if args.action == "select-profile":
-            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            # The management menu captures stdout with command substitution:
+            # stdin/stderr must stay interactive, while stdout is a JSON pipe.
+            if not (sys.stdin.isatty() and sys.stderr.isatty()):
                 raise ServerGuardApplyCancelled(_operator_text(
-                    "Config Profile selection requires an interactive TTY.",
+                    "Config Profile selection requires an interactive terminal.",
                     "Выбор Config Profile требует интерактивного терминала.",
                 ))
+
+            def _read_selection(prompt: str) -> str:
+                print(prompt, file=sys.stderr, end="", flush=True)
+                line = sys.stdin.readline()
+                if line == "":
+                    raise EOFError
+                return line.rstrip("\\r\\n")
+
             selected = select_server_guard_profile(
                 state_file=args.state_file,
+                input_fn=_read_selection,
                 output_fn=lambda line: print(line, file=sys.stderr),
             )
             if selected is None:
