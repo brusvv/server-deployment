@@ -214,6 +214,38 @@ class ChangedRules:
 assert auto.compare(ChangedRules())["review_required"] is True
 
 
+# A clean Extended+ install may have neither provider config nor overrides.
+# The shared source-input lock directory must be created before observing the
+# explicit absent state, so the built-in reviewed v2fly manifest remains usable.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    old_provider_path = auto.DEFAULT_PROVIDER_FILE
+    old_override_path = auto.DEFAULT_OVERRIDE_FILE
+    source_dir = root / "state" / "routing" / "sources"
+    auto.DEFAULT_PROVIDER_FILE = source_dir / "domain-provider.yaml"
+    auto.DEFAULT_OVERRIDE_FILE = source_dir / "client-whitelist-overrides.yaml"
+    try:
+        assert not source_dir.exists()
+        baseline, snapshot = auto._capture_active_source_inputs()
+        assert source_dir.is_dir()
+        assert stat.S_IMODE(source_dir.stat().st_mode) == 0o700
+        assert baseline["provider_config"]["state"] == "absent"
+        assert baseline["provider_config"]["sha256"] is None
+        assert baseline["operator_overrides"]["state"] == "absent"
+        assert baseline["operator_overrides"]["sha256"] is None
+        assert snapshot == {"provider_config": None, "operator_overrides": None}
+        assert (source_dir / ".domain-provider.yaml.lock").is_file()
+        assert (source_dir / ".client-whitelist-overrides.lock").is_file()
+
+        provider, manifest = auto._load_active_source_snapshot(snapshot)
+        assert provider is None
+        assert manifest["dlc"]["repository"] == "https://github.com/v2fly/domain-list-community.git"
+        auto._assert_active_source_inputs_match(baseline)
+    finally:
+        auto.DEFAULT_PROVIDER_FILE = old_provider_path
+        auto.DEFAULT_OVERRIDE_FILE = old_override_path
+
+
 # Preparation must parse provider and override inputs from the exact captured
 # bytes, even if both active files are changed and restored during the run.
 with tempfile.TemporaryDirectory() as temp:
