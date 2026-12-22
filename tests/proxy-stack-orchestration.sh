@@ -197,7 +197,7 @@ EOF
   output="$(PATH="$repo/bin:$PATH" SD_ROOT="$repo" SD_MODE=run MTProxyL_DIR="$mtproxyl" MTPROXYL_SETTINGS="$settings" HAPROXY_CONFIG="$cfg" HAPROXY_BIN="$bin" START_MARKER="$start_marker" bash "$repo/modules/15-proxy-stack.sh" 2>&1)"
   status=$?
   set -e
-  if [[ "$status" -ne 0 ]] || ! grep -Fq "SNI bootstrap remains OFF" <<< "$output" || [[ -e "$start_marker" ]]; then
+  if [[ "$status" -ne 0 ]] || ! grep -Fq "SNI bootstrap stays OFF" <<< "$output" || [[ -e "$start_marker" ]]; then
     printf 'FAIL deferred SNI without loopback: exit=%s\n%s\n' "$status" "$output" >&2
     rm -rf "$tmp"
     return 1
