@@ -22,7 +22,7 @@ source "$ROOT/profiles/remnawave-extended/profile.sh"
 source "$ROOT/profiles/remnawave-extended-plus/profile.sh"
 [[ "$PROFILE_ID" == "remnawave-extended-plus" ]]
 [[ "${PROFILE_STAGES[*]}" == "preflight backup system remnawave api proxy-stack validate routing-protection warp-masque" ]]
-[[ "${PROFILE_OPTIONAL_STAGES[*]}" == "proxy-stack warp-masque" ]]
+[[ "${PROFILE_OPTIONAL_STAGES[*]}" == "backup proxy-stack warp-masque" ]]
 routing_decline_block="$(sed -n '/^confirm .*nftables scope/,/^}/p' "$ROOT/modules/12-routing-protection.sh")"
 grep -Fq 'Extended+ Routing & Protection declined' <<< "$routing_decline_block"
 grep -Fq 'Настройка защиты Extended+ отменена' <<< "$routing_decline_block"
