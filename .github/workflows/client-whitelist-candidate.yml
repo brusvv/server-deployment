@@ -42,7 +42,11 @@ jobs:
         run: python3 tests/routing-protection-manager.py
 
       - name: Run source provider transaction regressions
-        run: python3 tests/source-provider.py
+        run: |
+          ownership_root="$(mktemp -d)"
+          sudo install -d -o root -g root -m 0700 "$ownership_root"
+          trap 'sudo rm -rf "$ownership_root"' EXIT
+          sudo env OWNERSHIP_TEST_ROOT="$ownership_root" "$(command -v python3)" tests/source-provider.py
 
       - name: Run scheduled updater admission race regression
         run: python3 tests/updater-config-admission-race.py
