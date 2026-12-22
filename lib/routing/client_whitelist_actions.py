@@ -236,8 +236,6 @@ def _preview_enable(
             enforce_current_sources=enforce_current_sources,
             overrides_path=overrides_path,
             provider_config_path=provider_config_path,
-            overrides_path=overrides_path,
-            provider_config_path=provider_config_path,
         )
         if report.get("status") != "READY":
             return report
