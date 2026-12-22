@@ -17,13 +17,24 @@ manage_xray_server_guard_state() {
 }
 
 manage_xray_server_guard_menu() {
-  local choice profile state backup
-  profile="$(installer_menu_read "  $(_menu_t manage_routing_profile_name) [StealConfig]: ")" || { installer_menu_back_on_input_end $?; return $?; }
-  profile="${profile:-StealConfig}"
+  local choice profile profile_name profile_selection selection_status state backup
+  if profile_selection="$(python3 "$ROOT_DIR/lib/routing/server_guard.py" select-profile)"; then
+    :
+  else
+    selection_status=$?
+    if [[ "$selection_status" == "10" ]]; then return 0; fi
+    return "$selection_status"
+  fi
+  profile="$(manage_json_field "$profile_selection" uuid 2>/dev/null || true)"
+  profile_name="$(manage_json_field "$profile_selection" name 2>/dev/null || true)"
+  if [[ -z "$profile" || -z "$profile_name" ]]; then
+    _menu_warn "$(_menu_t manage_invalid)"
+    return 1
+  fi
   while true; do
     state="$(manage_xray_server_guard_state "$profile")"
     _menu_title "$(_menu_t manage_xray_server_guard)" "$(_menu_t manage_xray_server_guard_notice)"
-    printf '  %s: %s\n' "$(_menu_t manage_routing_profile_name)" "$profile"
+    printf '  %s: %s\n' "$(_menu_t manage_routing_profile_name)" "$profile_name"
     manage_component_status_line "$state"
     case "$state" in
       ACTIVE)
@@ -73,46 +84,6 @@ manage_xray_server_guard_menu() {
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
   done
-}
-
-manage_nft_guard_restore_menu() {
-  local backup_dir="$STATE_DIR/routing/backups" choice preview can_restore path
-  local -a backups=()
-  if [[ -d "$backup_dir" ]]; then
-    mapfile -t backups < <(find "$backup_dir" -maxdepth 1 -type f -name 'nft-ru-guard-disable-*.json' -printf '%T@ %p\n' | sort -rn | cut -d' ' -f2-)
-  fi
-  if (( ${#backups[@]} == 0 )); then
-    _menu_warn "$(_menu_t manage_routing_nft_guard_no_backups)"
-    manage_pause
-    return 0
-  fi
-
-  printf '\\n  %s\\n\\n' "$(_menu_t manage_routing_nft_guard_restore)"
-  local index=1
-  for path in "${backups[@]}"; do
-    printf '  %s. %s\\n' "$index" "$(basename -- "$path")"
-    ((index+=1))
-  done
-  printf '\\n'
-  choice="$(installer_menu_read "  $(_menu_t choice) [0–${#backups[@]}]: ")" || { installer_menu_back_on_input_end $?; return $?; }
-  [[ "$choice" =~ ^[0-9]+$ ]] || { _menu_warn "$(_menu_t manage_invalid)"; return 0; }
-  (( 10#$choice == 0 )) && return 0
-  (( 10#$choice >= 1 && 10#$choice <= ${#backups[@]} )) || { _menu_warn "$(_menu_t manage_invalid)"; return 0; }
-  path="${backups[$((10#$choice-1))]}"
-
-  if ! preview="$(management_action protection.nftablesguard.restorepreview --backup "$path")"; then
-    _menu_warn "$(_menu_t manage_routing_nft_guard_backup_invalid)"
-    manage_pause
-    return 0
-  fi
-  printf '\\n%s\\n%s\\n' "$(_menu_t manage_routing_nft_guard_restore_preview)" "$preview"
-  can_restore="$(manage_json_field "$preview" can_restore_without_overwriting_external_state 2>/dev/null || true)"
-  if [[ "$can_restore" != true ]]; then
-    _menu_warn "$(_menu_t manage_routing_nft_guard_restore_conflict)"
-    manage_pause
-    return 0
-  fi
-  manage_run "$(_menu_t manage_routing_nft_guard_restore)" python3 "$ROOT_DIR/lib/routing/nft_guard.py" restore --backup "$path"
 }
 
 manage_nftables_guard_menu() {
