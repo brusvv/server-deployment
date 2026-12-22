@@ -203,7 +203,12 @@ def enable_test_lifecycle(root: Path, expanded_list_path, **kwargs):
     def run(_overrides, _provider):
         lifecycle.whitelist_api.load_generated_expansion = fixture_loader
         try:
-            return lifecycle.enable_all_formats(expanded_list_path, **kwargs)
+            return lifecycle.enable_all_formats(
+                expanded_list_path,
+                overrides_path=_overrides,
+                provider_config_path=_provider,
+                **kwargs,
+            )
         finally:
             lifecycle.whitelist_api.load_generated_expansion = original_loader
 
