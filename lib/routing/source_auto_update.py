@@ -20,6 +20,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import uuid
 from contextlib import contextmanager
 
 import yaml
@@ -34,9 +35,19 @@ from routing.source_provider import (  # noqa: E402
     DEFAULT_PROVIDER_FILE, checkout_path, load_provider_config,
     resolve_remote_commit, validate_provider_document, write_provider_config,
 )
+from routing.domain_sources import DEFAULT_OVERRIDE_FILE  # noqa: E402
+from routing.client_whitelist_candidate import (  # noqa: E402
+    CandidateError,
+    observe_file,
+    ordered_lock_lease,
+)
 from routing.whitelist.dlc import (  # noqa: E402
     expand_client_whitelist, load_generated_expansion, load_source_manifest,
     verify_dlc_checkout, write_expansion,
+)
+from ownership.systemd_lifecycle import (  # noqa: E402
+    SystemdUnitLifecycle, initialize_empty_ownership_store,
+    open_or_initialize_ownership_store,
 )
 
 STATE = Path(os.environ.get("STATE_DIR", "/var/lib/server-deployment"))
@@ -54,6 +65,49 @@ SERVICE = "server-deployment-routing-sources.service"
 TIMER = "server-deployment-routing-sources.timer"
 IPDENY = "https://www.ipdeny.com/ipblocks/data/countries/ru.zone"
 IPVERSE_IPV6 = "https://raw.githubusercontent.com/ipverse/geo-ip-blocks/master/country/ru/ru-ipv6.txt"
+BUNDLE_MANIFEST_NAME = "candidate-manifest.json"
+BUNDLE_PAYLOAD_FILES = (
+    "provider.yaml",
+    "ru.zone",
+    "ru6.zone",
+    "client-whitelist.txt",
+    "client-whitelist.txt.manifest.json",
+)
+BUNDLE_MAX_FILE_BYTES = 64 * 1024 * 1024
+
+
+def _managed_resource_lock_paths(*checkouts: Path) -> tuple[Path, ...]:
+    """Use the exact per-resource lock names shared with Client Whitelist apply."""
+    lifecycle_state = STATE / "routing" / "client-whitelist-lifecycle.json"
+    provider_locks = (
+        DEFAULT_PROVIDER_FILE.parent / ("." + DEFAULT_PROVIDER_FILE.name + ".lock"),
+        DEFAULT_PROVIDER_FILE.parent / ".client-whitelist-overrides.lock",
+    )
+    paths = [
+        *provider_locks,
+        STATE / "routing" / "locks" / ".ru-zone.lock",
+        STATE / "routing" / "locks" / ".ru6-zone.lock",
+        GENERATED.parent / ("." + GENERATED.name + ".lock"),
+        lifecycle_state.parent / ".client-whitelist-lifecycle.lock",
+    ]
+    for checkout in checkouts:
+        paths.append(checkout.parent / ("." + checkout.name + ".lock"))
+    unique = tuple(sorted(set(path.expanduser().absolute() for path in paths), key=lambda item: str(item)))
+    for lock_path in unique:
+        parent = lock_path.parent
+        for component in (parent, *parent.parents):
+            if component.is_symlink():
+                raise UpdateError(f"symlink in managed-resource lock directory: {component}")
+        try:
+            parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            info = parent.stat(follow_symlinks=False)
+        except OSError as exc:
+            raise UpdateError(f"cannot prepare managed-resource lock directory {parent}: {exc}") from exc
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+            raise UpdateError(f"managed-resource lock directory is not owned by the current operator: {parent}")
+        if stat.S_IMODE(info.st_mode) != 0o700:
+            os.chmod(parent, 0o700)
+    return unique
 
 
 def _operator_text(english: str, russian: str) -> str:
@@ -64,6 +118,14 @@ MAX_ZONE_BYTES = 32 * 1024 * 1024
 
 class UpdateError(RuntimeError):
     pass
+
+
+class UpdateRecoveryRequired(UpdateError):
+    """A source or Panel promotion result is not known to be safe."""
+
+
+class UpdatePartialRequired(UpdateError):
+    """Local source promotion is complete, but Panel synchronization is pending."""
 
 
 def atomic(path: Path, data: bytes, mode: int = 0o600) -> None:
@@ -82,6 +144,11 @@ def atomic(path: Path, data: bytes, mode: int = 0o600) -> None:
             os.fsync(stream.fileno())
         os.replace(temp, path)
         os.chmod(path, mode)
+        directory_fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
     except Exception:
         try:
             os.unlink(temp)
@@ -120,29 +187,10 @@ def systemctl(*args: str, check: bool = True):
     return result
 
 
-def configure(enabled: bool, schedule: str) -> dict:
-    if os.geteuid() != 0:
-        raise UpdateError("run as root")
-    if schedule not in {"daily", "weekly"}:
-        raise UpdateError("schedule must be daily or weekly")
-
-    disabled_settings = {
-        "schema_version": 1, "enabled": False, "schedule": schedule,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-    }
-    enabled_settings = {**disabled_settings, "enabled": True}
-    service_path, timer_path = SYSTEMD / SERVICE, SYSTEMD / TIMER
-
-    # Fail closed: scheduled-run must see disabled=true/false before touching
-    # systemd. The enabled state is persisted only after enable --now succeeds.
-    try:
-        atomic(CONFIG, yaml.safe_dump(disabled_settings, sort_keys=False).encode())
-        SYSTEMD.mkdir(parents=True, exist_ok=True)
-        if service_path.is_symlink() or timer_path.is_symlink():
-            raise UpdateError("refusing symlinked systemd unit")
-
-        py = shutil.which("python3") or "/usr/bin/python3"
-        service = f"""[Unit]
+def _systemd_unit_specs(schedule: str) -> list[dict[str, str]]:
+    py = shutil.which("python3") or "/usr/bin/python3"
+    service_exec = f"{py} {Path(__file__).resolve()} scheduled-run"
+    service = f"""[Unit]
 Description=Refresh Server Deployment routing source snapshots
 Wants=network-online.target
 After=network-online.target
@@ -155,7 +203,7 @@ WorkingDirectory={ROOT}
 Environment=STATE_DIR={STATE}
 Environment=SD_RU_ZONE_FILE={ZONE}
 Environment=SD_RU_IPV6_ZONE_FILE={IPV6_ZONE}
-ExecStart={py} {Path(__file__).resolve()} scheduled-run
+ExecStart={service_exec}
 UMask=0077
 NoNewPrivileges=yes
 PrivateTmp=yes
@@ -165,8 +213,8 @@ ProtectControlGroups=yes
 ReadOnlyPaths={ROOT}
 ReadWritePaths={STATE} {ZONE.parent} {IPV6_ZONE.parent}
 """
-        calendar = "Mon *-*-* 04:23:00 UTC" if schedule == "weekly" else "*-*-* 04:23:00 UTC"
-        timer = f"""[Unit]
+    calendar = "Mon *-*-* 04:23:00 UTC" if schedule == "weekly" else "*-*-* 04:23:00 UTC"
+    timer = f"""[Unit]
 Description=Scheduled routing source refresh
 
 [Timer]
@@ -178,35 +226,248 @@ Unit={SERVICE}
 [Install]
 WantedBy=timers.target
 """
-        atomic(service_path, service.encode(), 0o644)
-        atomic(timer_path, timer.encode(), 0o644)
-        systemctl("daemon-reload")
-        if enabled:
-            systemctl("enable", "--now", TIMER)
-            atomic(CONFIG, yaml.safe_dump(enabled_settings, sort_keys=False).encode())
-        else:
-            disabled = systemctl("disable", "--now", TIMER, check=False)
-            if disabled.returncode:
-                raise UpdateError((disabled.stderr or disabled.stdout or "could not disable timer").strip())
-    except Exception as exc:
-        # A failed enable/reconfigure must never leave the YAML claiming that
-        # scheduling is enabled. Even if systemd cannot stop the timer, the
-        # scheduled-run guard observes enabled=false and exits without updates.
-        try:
-            systemctl("disable", "--now", TIMER, check=False)
-        except Exception:
-            pass
-        try:
-            atomic(CONFIG, yaml.safe_dump(disabled_settings, sort_keys=False).encode())
-        except Exception as config_exc:
-            raise UpdateError(
-                f"configuration failed ({exc}); failed to persist disabled state ({config_exc})"
-            ) from exc
-        raise UpdateError(f"configuration failed; auto-update remains disabled: {exc}") from exc
+    return [
+        {
+            "name": SERVICE,
+            "content": service,
+            "directive_name": "ExecStart",
+            "directive_value": service_exec,
+        },
+        {
+            "name": TIMER,
+            "content": timer,
+            "directive_name": "OnCalendar",
+            "directive_value": calendar,
+        },
+    ]
 
-    return {"mode": "AUTO_UPDATE_ENABLED" if enabled else "AUTO_UPDATE_DISABLED",
-            "enabled": enabled, "schedule": schedule,
-            "panel_changed": False, "firewall_changed": False}
+
+def _systemd_lifecycle(specs: list[dict[str, str]]) -> SystemdUnitLifecycle:
+    store = open_or_initialize_ownership_store(
+        STATE, SYSTEMD, tuple(spec["name"] for spec in specs)
+    )
+    return SystemdUnitLifecycle(store, systemd_dir=SYSTEMD, systemctl=systemctl)
+
+
+def _require_typed_tty_confirmation(expected: str, prompt: str) -> bool:
+    if os.geteuid() != 0:
+        raise UpdateError("run as root")
+    try:
+        tty = open("/dev/tty", "r+", encoding="utf-8")
+    except OSError as exc:
+        raise UpdateError("this ownership operation requires an interactive controlling TTY") from exc
+    try:
+        tty.write(prompt)
+        tty.write(chr(10))
+        tty.flush()
+        answer = tty.readline()
+    finally:
+        tty.close()
+    return answer.rstrip(chr(13) + chr(10)) == expected
+
+def initialize_ownership_ledger() -> dict:
+    if os.geteuid() != 0:
+        raise UpdateError("run as root")
+    with state_lock():
+        return _initialize_ownership_ledger_under_admission()
+
+
+def _initialize_ownership_ledger_under_admission() -> dict:
+    if not _require_typed_tty_confirmation(
+        "INITIALIZE SERVER DEPLOYMENT OWNERSHIP LEDGER",
+        "This creates an empty ownership ledger only; it does not adopt or modify any resource. Type exactly: INITIALIZE SERVER DEPLOYMENT OWNERSHIP LEDGER",
+    ):
+        return {"mode": "CANCELLED", "ownership_changed": False}
+    initialize_empty_ownership_store(STATE)
+    return {"mode": "OWNERSHIP_LEDGER_INITIALIZED", "ownership_changed": True}
+
+def _recover_existing_units_under_admission(enabled: bool) -> dict:
+    settings = read_config()
+    specs = _systemd_unit_specs(settings["schedule"])
+    target = "ENABLE" if enabled else "DISABLE"
+    confirmation = f"RECOVER server-deployment-routing-sources.timer {target}"
+    if not _require_typed_tty_confirmation(
+        confirmation,
+        f"This explicitly reconciles the recorded service/timer operation to {target.lower()}. Conflicting or drifted units will be preserved. Type exactly: {confirmation}",
+    ):
+        return {"mode": "CANCELLED", "ownership_changed": False}
+    from ownership.store import OwnershipLedgerStore
+    store = OwnershipLedgerStore(STATE / "ownership")
+    lifecycle = SystemdUnitLifecycle(store, systemd_dir=SYSTEMD)
+    if enabled:
+        result = lifecycle.recover(
+            specs,
+            persist_enabled=lambda: atomic(
+                CONFIG,
+                yaml.safe_dump(
+                    {
+                        "schema_version": 1,
+                        "enabled": True,
+                        "schedule": settings["schedule"],
+                        "updated_at": datetime.now(timezone.utc).isoformat(),
+                    },
+                    sort_keys=False,
+                ).encode(),
+            ),
+            persist_disabled=lambda: atomic(
+                CONFIG,
+                yaml.safe_dump(
+                    {
+                        "schema_version": 1,
+                        "enabled": False,
+                        "schedule": settings["schedule"],
+                        "updated_at": datetime.now(timezone.utc).isoformat(),
+                    },
+                    sort_keys=False,
+                ).encode(),
+            ),
+            verify_disabled=lambda: (
+                read_config()["enabled"] is False
+                and read_config()["schedule"] == settings["schedule"]
+            ),
+            confirmation=confirmation,
+        )
+    else:
+        result = lifecycle.recover_disable(
+            specs,
+            persist_disabled=lambda: atomic(
+                CONFIG,
+                yaml.safe_dump(
+                    {
+                        "schema_version": 1,
+                        "enabled": False,
+                        "schedule": settings["schedule"],
+                        "updated_at": datetime.now(timezone.utc).isoformat(),
+                    },
+                    sort_keys=False,
+                ).encode(),
+            ),
+            confirmation=confirmation,
+        )
+    return {"mode": result["status"], "ownership_changed": True, **result}
+
+
+def recover_existing_units(enabled: bool) -> dict:
+    if os.geteuid() != 0:
+        raise UpdateError("run as root")
+    with state_lock():
+        return _recover_existing_units_under_admission(enabled)
+
+
+
+
+def _adopt_existing_units_under_admission() -> dict:
+    settings = read_config()
+    specs = _systemd_unit_specs(settings["schedule"])
+    if not _require_typed_tty_confirmation(
+        "ADOPT server-deployment-routing-sources.timer",
+        "Review the exact service/timer pair and their unit files. This records ownership only; it does not start, stop, replace or remove them. Type exactly: ADOPT server-deployment-routing-sources.timer",
+    ):
+        return {"mode": "CANCELLED", "ownership_changed": False}
+    ownership_dir = STATE / "ownership"
+    if ownership_dir.exists() or ownership_dir.is_symlink():
+        from ownership.store import OwnershipLedgerStore
+        store = OwnershipLedgerStore(ownership_dir)
+        store.load()
+    else:
+        store = initialize_empty_ownership_store(STATE)
+    lifecycle = SystemdUnitLifecycle(store, systemd_dir=SYSTEMD)
+    result = lifecycle.adopt(
+        specs,
+        attestation_id=str(uuid.uuid4()),
+        confirmation="ADOPT server-deployment-routing-sources.timer",
+    )
+    return {"mode": result["status"], "ownership_changed": True, **result}
+
+
+def adopt_existing_units() -> dict:
+    if os.geteuid() != 0:
+        raise UpdateError("run as root")
+    with state_lock():
+        return _adopt_existing_units_under_admission()
+
+
+
+
+def _configure_under_admission(enabled: bool, schedule: str | None = None) -> dict:
+    if os.geteuid() != 0:
+        raise UpdateError("run as root")
+    current_settings = read_config()
+    current_schedule = current_settings["schedule"]
+
+    if not enabled:
+        if schedule is not None and schedule != current_schedule:
+            raise UpdateError("disabling preserves the existing schedule; omit --schedule")
+        schedule = current_schedule
+    else:
+        schedule = schedule or current_schedule
+        if schedule != current_schedule:
+            ownership_dir = STATE / "ownership"
+            if ownership_dir.exists() or ownership_dir.is_symlink():
+                from ownership.store import OwnershipLedgerStore
+                ledger, _revision = OwnershipLedgerStore(ownership_dir).load()
+                has_pilot_records = any(
+                    item["component"] == "routing_source_auto_update"
+                    for item in ledger["resources"]
+                )
+                if has_pilot_records:
+                    raise UpdateError(
+                        "changing an owned routing-source timer schedule requires a dedicated transactional reconfiguration; "
+                        "the current schedule and units were left unchanged"
+                    )
+
+    if schedule not in {"daily", "weekly"}:
+        raise UpdateError("schedule must be daily or weekly")
+
+    disabled_settings = {
+        "schema_version": 1, "enabled": False, "schedule": schedule,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    enabled_settings = {**disabled_settings, "enabled": True}
+    specs = _systemd_unit_specs(schedule)
+
+    # Disable the scheduler guard before ledger inspection or any systemd
+    # operation. Unmanaged units are preserved, but scheduled-run stays off.
+    atomic(CONFIG, yaml.safe_dump(disabled_settings, sort_keys=False).encode())
+    lifecycle = _systemd_lifecycle(specs)
+    if enabled:
+        result = lifecycle.activate(
+            specs,
+            persist_enabled=lambda: atomic(
+                CONFIG, yaml.safe_dump(enabled_settings, sort_keys=False).encode()
+            ),
+            persist_disabled=lambda: atomic(
+                CONFIG, yaml.safe_dump(disabled_settings, sort_keys=False).encode()
+            ),
+            verify_disabled=lambda: (
+                read_config()["enabled"] is False
+                and read_config()["schedule"] == schedule
+            ),
+        )
+        mode = "AUTO_UPDATE_ENABLED"
+    else:
+        result = lifecycle.disable(specs, persist_disabled=lambda: None)
+        mode = "AUTO_UPDATE_DISABLED"
+
+    return {
+        "mode": mode,
+        "enabled": enabled,
+        "schedule": schedule,
+        "ownership_lifecycle": result.get("ownership_lifecycle", result["status"]),
+        "systemd_state": result.get("scheduler_state", result["status"]),
+        "resources": result.get("resources", []),
+        "panel_changed": False,
+        "firewall_changed": False,
+    }
+
+def configure(enabled: bool, schedule: str | None = None) -> dict:
+    if os.geteuid() != 0:
+        raise UpdateError("run as root")
+    with state_lock():
+        return _configure_under_admission(enabled, schedule)
+
+
+
 
 def file_sha256(path: Path) -> str:
     digest = hashlib.sha256()
@@ -218,16 +479,41 @@ def file_sha256(path: Path) -> str:
 
 @contextmanager
 def state_lock():
+    """Shared updater/Ownership admission lease.
+
+    Lock order: admission lock -> systemd lifecycle lock -> ownership ledger
+    lock. Callers must never reacquire this flock while already holding it.
+    """
     LOCK.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if LOCK.is_symlink():
-        raise UpdateError("lock file must not be a symlink")
-    with LOCK.open("a+") as lock:
-        os.chmod(LOCK, 0o600)
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+    owner_uid = os.geteuid()
+    try:
+        parent_info = LOCK.parent.stat(follow_symlinks=False)
+    except OSError as exc:
+        raise UpdateError(f"cannot inspect updater admission directory: {exc}") from exc
+    if (
+        not stat.S_ISDIR(parent_info.st_mode)
+        or parent_info.st_uid != owner_uid
+        or stat.S_IMODE(parent_info.st_mode) & 0o077
+    ):
+        raise UpdateError("updater admission directory must be owned by the executing trusted user and deny group/other access")
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(LOCK, flags, 0o600)
+    except OSError as exc:
+        raise UpdateError(f"cannot safely open updater admission lock: {exc}") from exc
+    try:
+        info = os.fstat(fd)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != owner_uid
+            or info.st_nlink != 1
+            or stat.S_IMODE(info.st_mode) != 0o600
+        ):
+            raise UpdateError("updater admission lock must be a single-link 0600 regular file owned by the executing trusted user")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
 
 
 def git(args: list[str], cwd: Path | None = None, timeout: int = 300) -> str:
@@ -356,7 +642,767 @@ def compare(expanded) -> dict:
 def copy_private(source: Path, target: Path) -> None:
     if source.is_symlink() or not source.is_file():
         raise UpdateError(f"candidate file is missing or unsafe: {source}")
-    atomic(target, source.read_bytes())
+    fingerprint, raw = observe_file(
+        "source-update-copy." + source.name,
+        source,
+        max_bytes=BUNDLE_MAX_FILE_BYTES,
+    )
+    if fingerprint.state != "present" or raw is None:
+        raise UpdateError(f"candidate file is missing or unsafe: {source}")
+    atomic(target, raw)
+
+
+def _preview_source_candidate_panel(candidate: Path) -> dict:
+    """Capture the active Panel template plan against the exact temporary candidate bytes."""
+    from routing import client_protection, client_whitelist_lifecycle
+    from routing.whitelist import api as whitelist_api
+
+    lifecycle_path = Path(client_whitelist_lifecycle.DEFAULT_STATE_FILE)
+    before, _raw_before = observe_file(
+        "source-update-lifecycle-state",
+        lifecycle_path,
+        max_bytes=1024 * 1024,
+    )
+    lifecycle = client_whitelist_lifecycle.status(lifecycle_path)
+    status = lifecycle.get("status", "UNKNOWN")
+    base = {
+        "schema_version": 1,
+        "lifecycle_status": status,
+        "lifecycle_state_sha256": before.sha256 if before.state == "present" else None,
+        "delivery_fingerprint": None,
+        "plan_sha256": None,
+        "formats": [],
+    }
+    if status == "OFF":
+        after, _raw_after = observe_file(
+            "source-update-lifecycle-state",
+            lifecycle_path,
+            max_bytes=1024 * 1024,
+        )
+        if after.to_dict() != before.to_dict():
+            raise UpdateError("Client Whitelist lifecycle state changed while source candidate was prepared")
+        return base
+    if status != "ACTIVE":
+        raise UpdateRecoveryRequired(
+            f"cannot prepare source candidate while Client Whitelist lifecycle is {status!r}"
+        )
+    if before.state != "present" or not before.sha256:
+        raise UpdateRecoveryRequired("ACTIVE Client Whitelist lifecycle has no fingerprinted state file")
+
+    artifact = candidate / "client-whitelist.txt"
+    sidecar = candidate / "client-whitelist.txt.manifest.json"
+    # The candidate manifest fingerprints the proposed artifact; it is not the
+    # managed Sing-box ownership sidecar consumed by the Panel template planner.
+    managed_sidecar = client_protection.DEFAULT_SIDECAR_FILE
+    artifact_fp, _ = observe_file(
+        "source-update-panel-artifact",
+        artifact,
+        max_bytes=BUNDLE_MAX_FILE_BYTES,
+    )
+    sidecar_fp, _ = observe_file(
+        "source-update-panel-sidecar",
+        sidecar,
+        max_bytes=BUNDLE_MAX_FILE_BYTES,
+    )
+    if artifact_fp.state != "present" or sidecar_fp.state != "present":
+        raise UpdateError("source candidate is missing its exact artifact/sidecar pair")
+
+    explicit_modes = {
+        "EXPLICIT_ALL_FIVE_FORMATS",
+        "ALL_FIVE_FORMATS_INSTALL_PROFILE",
+    }
+    if lifecycle.get("scope_mode") in explicit_modes:
+        formats = lifecycle.get("formats")
+        if (
+            not isinstance(formats, list)
+            or not formats
+            or set(formats) != set(whitelist_api.FORMATS)
+            or len(formats) != len(set(formats))
+        ):
+            raise UpdateRecoveryRequired("explicit Client Whitelist lifecycle has an invalid format scope")
+        plan = whitelist_api.preview_client_whitelist(
+            artifact,
+            formats=formats,
+            state_file=client_protection.DEFAULT_CLIENT_WHITELIST_STATE,
+            host_state_file=client_protection.DEFAULT_HOST_INSPECTOR_STATE,
+            selectors_file=client_protection.DEFAULT_SELECTORS_FILE,
+            sidecar_file=managed_sidecar,
+            expected_candidate_artifact_sha256=artifact_fp.sha256,
+            expected_candidate_sidecar_sha256=sidecar_fp.sha256,
+            enforce_current_sources=False,
+        )
+        delivery_fingerprint = "EXPLICIT_ALL_FIVE_FORMATS"
+    else:
+        preview = client_protection.preview_active_client_protection(
+            artifact,
+            client_whitelist_state_file=client_protection.DEFAULT_CLIENT_WHITELIST_STATE,
+            host_inspector_state_file=client_protection.DEFAULT_HOST_INSPECTOR_STATE,
+            selectors_file=client_protection.DEFAULT_SELECTORS_FILE,
+            sidecar_file=managed_sidecar,
+            expected_candidate_artifact_sha256=artifact_fp.sha256,
+            expected_candidate_sidecar_sha256=sidecar_fp.sha256,
+            enforce_current_sources=False,
+        )
+        if preview.get("status") != "READY":
+            raise UpdatePartialRequired(
+                "active Client Whitelist Panel preview is not READY for the source candidate: "
+                + str(preview.get("status"))
+            )
+        plan = preview.get("client_whitelist_preview")
+        delivery_fingerprint = preview.get("delivery_fingerprint")
+
+    if (
+        not isinstance(plan, dict)
+        or not isinstance(plan.get("plan_sha256"), str)
+        or not re.fullmatch(r"[0-9a-f]{64}", plan["plan_sha256"])
+    ):
+        raise UpdateError("source candidate Panel preview did not produce a valid plan fingerprint")
+    if plan.get("total_templates") != len(lifecycle.get("formats", [])) and lifecycle.get("scope_mode") not in explicit_modes:
+        raise UpdateError("source candidate Panel preview did not cover the active lifecycle format scope")
+
+    after, _raw_after = observe_file(
+        "source-update-lifecycle-state",
+        lifecycle_path,
+        max_bytes=1024 * 1024,
+    )
+    if after.state != before.state or after.sha256 != before.sha256:
+        raise UpdateError("Client Whitelist lifecycle state changed while Panel candidate plan was prepared")
+    return {
+        **base,
+        "delivery_fingerprint": delivery_fingerprint,
+        "plan_sha256": plan["plan_sha256"],
+        "formats": list(lifecycle.get("formats", [])),
+    }
+
+
+def _verify_source_candidate_panel_binding(candidate: Path, bundle: dict) -> None:
+    expected = bundle.get("panel_binding")
+    if not isinstance(expected, dict):
+        raise UpdateError("source candidate has no sealed Panel plan binding")
+    actual = _preview_source_candidate_panel(candidate)
+    if actual != expected:
+        raise UpdateError(
+            "active Client Whitelist lifecycle or Panel template plan changed after source candidate preview"
+        )
+
+
+def _verify_lifecycle_binding_under_resource_locks(panel_binding: dict) -> dict:
+    from routing import client_whitelist_lifecycle
+
+    state_path = Path(client_whitelist_lifecycle.DEFAULT_STATE_FILE)
+    fingerprint, _raw = observe_file(
+        "source-update-lifecycle-state",
+        state_path,
+        max_bytes=1024 * 1024,
+    )
+    state = client_whitelist_lifecycle._load_state(state_path)
+    status = state.get("status") if isinstance(state, dict) else "OFF"
+    actual_sha = fingerprint.sha256 if fingerprint.state == "present" else None
+    if (
+        status != panel_binding.get("lifecycle_status")
+        or actual_sha != panel_binding.get("lifecycle_state_sha256")
+    ):
+        raise UpdateError("Client Whitelist lifecycle state changed while source promotion was acquiring locks")
+    baseline_sha = (
+        _lifecycle_disable_baseline_sha256(state)
+        if status == "ACTIVE" and isinstance(state, dict)
+        else None
+    )
+    return {"state_sha256": actual_sha, "baseline_sha256": baseline_sha}
+
+
+
+def _lifecycle_disable_baseline_sha256(state: dict) -> str:
+    """Fingerprint only the first pre-Whitelist restore baseline, not mutable active fields."""
+    records = state.get("templates")
+    if not isinstance(records, list):
+        raise UpdateRecoveryRequired("Client Whitelist lifecycle has no valid template baseline")
+    immutable_records = []
+    for record in records:
+        if not isinstance(record, dict):
+            raise UpdateRecoveryRequired("Client Whitelist lifecycle template baseline is malformed")
+        keys = (
+            "format", "template_type", "name", "uuid", "field",
+            "original_payload", "original_sha256",
+        )
+        if any(key not in record for key in keys):
+            raise UpdateRecoveryRequired("Client Whitelist lifecycle template baseline is incomplete")
+        immutable_records.append({key: record[key] for key in keys})
+    baseline = {
+        "created_at": state.get("created_at"),
+        "baseline_sidecar": state.get("baseline_sidecar"),
+        "baseline_sidecar_existed": state.get("baseline_sidecar_existed"),
+        "templates": immutable_records,
+    }
+    return hashlib.sha256(_canonical_bundle_bytes(baseline)).hexdigest()
+
+
+
+def _verify_panel_recovery_bundle(backup: Path, index: dict, new_checkout: Path) -> dict:
+    """Revalidate the original sealed bundle before retrying an uncertain Panel operation.
+
+    The journal is not sufficient by itself: the backup manifest, provider snapshot,
+    all five active payloads, the candidate checkout and the original Panel plan must
+    still describe the exact promotion that reached LOCAL_COMMITTED_PANEL_PENDING.
+    Caller holds the updater admission lease and the ordered managed-resource lease.
+    """
+    if backup.is_symlink() or not backup.is_dir() or backup.parent != BACKUPS:
+        raise UpdateRecoveryRequired("Panel recovery backup directory is missing or unsafe")
+
+    manifest_path = backup / BUNDLE_MANIFEST_NAME
+    try:
+        manifest_fp, manifest_raw = observe_file(
+            "source-update-recovery-manifest",
+            manifest_path,
+            max_bytes=1024 * 1024,
+        )
+    except Exception as exc:
+        raise UpdateRecoveryRequired(f"cannot safely inspect sealed candidate manifest: {exc}") from exc
+    if manifest_fp.state != "present" or manifest_raw is None:
+        raise UpdateRecoveryRequired("Panel recovery has no original sealed candidate manifest")
+
+    try:
+        document = json.loads(manifest_raw.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise UpdateRecoveryRequired(f"original candidate manifest is invalid: {exc}") from exc
+
+    required_manifest_fields = {
+        "schema_version", "kind", "checked_at", "provider_id", "repository",
+        "ref", "commit", "files", "checkout_origin", "checkout_head",
+        "checkout_clean", "panel_binding", "bundle_sha256",
+    }
+    if (
+        not isinstance(document, dict)
+        or set(document) != required_manifest_fields
+        or document.get("schema_version") != 2
+        or document.get("kind") != "server-deployment-routing-source-update-candidate"
+        or not isinstance(document.get("checked_at"), str)
+        or not document["checked_at"]
+        or not isinstance(document.get("provider_id"), str)
+        or not isinstance(document.get("repository"), str)
+        or not isinstance(document.get("ref"), str)
+        or not isinstance(document.get("commit"), str)
+        or not re.fullmatch(r"[0-9a-f]{40}", document["commit"])
+        or document.get("checkout_clean") is not True
+        or document.get("checkout_origin") != document.get("repository")
+        or document.get("checkout_head") != document.get("commit")
+        or not isinstance(document.get("files"), dict)
+        or set(document["files"]) != set(BUNDLE_PAYLOAD_FILES)
+    ):
+        raise UpdateRecoveryRequired("original candidate manifest has an unsupported or incomplete schema")
+
+    for name in BUNDLE_PAYLOAD_FILES:
+        digest = document["files"].get(name)
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise UpdateRecoveryRequired(f"original candidate manifest has an invalid payload digest: {name}")
+
+    panel_binding = document.get("panel_binding")
+    if not isinstance(panel_binding, dict):
+        raise UpdateRecoveryRequired("original candidate Panel binding is missing or malformed")
+    journal_baseline = index.get("panel_lifecycle_baseline_sha256")
+    if panel_binding.get("lifecycle_status") == "ACTIVE":
+        if journal_baseline is not None and (
+            not isinstance(journal_baseline, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", journal_baseline)
+        ):
+            raise UpdateRecoveryRequired("promotion journal Client Whitelist baseline fingerprint is invalid")
+    elif journal_baseline is not None:
+        raise UpdateRecoveryRequired("OFF promotion journal contains an unexpected Client Whitelist baseline")
+    panel_fields = {
+        "schema_version", "lifecycle_status", "lifecycle_state_sha256",
+        "delivery_fingerprint", "plan_sha256", "formats",
+    }
+    if (
+        not isinstance(panel_binding, dict)
+        or set(panel_binding) != panel_fields
+        or panel_binding.get("schema_version") != 1
+        or panel_binding.get("lifecycle_status") not in {"OFF", "ACTIVE"}
+        or not isinstance(panel_binding.get("formats"), list)
+        or any(not isinstance(item, str) or not item for item in panel_binding["formats"])
+        or len(panel_binding["formats"]) != len(set(panel_binding["formats"]))
+    ):
+        raise UpdateRecoveryRequired("original candidate Panel binding has an invalid schema")
+    lifecycle_sha = panel_binding.get("lifecycle_state_sha256")
+    plan_sha = panel_binding.get("plan_sha256")
+    delivery = panel_binding.get("delivery_fingerprint")
+    if lifecycle_sha is not None and (
+        not isinstance(lifecycle_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", lifecycle_sha)
+    ):
+        raise UpdateRecoveryRequired("original candidate lifecycle fingerprint is invalid")
+    if panel_binding["lifecycle_status"] == "OFF":
+        if delivery is not None or plan_sha is not None or panel_binding["formats"]:
+            raise UpdateRecoveryRequired("OFF candidate Panel binding contains ACTIVE-only fields")
+    elif (
+        lifecycle_sha is None
+        or not isinstance(delivery, str)
+        or not delivery
+        or not isinstance(plan_sha, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", plan_sha)
+        or not panel_binding["formats"]
+    ):
+        raise UpdateRecoveryRequired("ACTIVE candidate Panel binding is incomplete")
+
+    payload = {key: value for key, value in document.items() if key != "bundle_sha256"}
+    actual_bundle_sha = hashlib.sha256(_canonical_bundle_bytes(payload)).hexdigest()
+    if (
+        document.get("bundle_sha256") != actual_bundle_sha
+        or index.get("candidate_bundle_sha256") != actual_bundle_sha
+    ):
+        raise UpdateRecoveryRequired("original candidate bundle SHA-256 does not match the promotion journal")
+
+    promoted = index.get("promoted_sha256")
+    if (
+        not isinstance(promoted, dict)
+        or set(promoted) != set(BUNDLE_PAYLOAD_FILES)
+        or promoted != document["files"]
+        or index.get("candidate_artifact_sha256") != document["files"]["client-whitelist.txt"]
+        or index.get("candidate_sidecar_sha256") != document["files"]["client-whitelist.txt.manifest.json"]
+        or index.get("panel_binding") != panel_binding
+    ):
+        raise UpdateRecoveryRequired("promotion journal payload or Panel binding differs from the original sealed bundle")
+
+    provider_snapshot = backup / "candidate-provider.yaml"
+    try:
+        provider_fp, provider_raw = observe_file(
+            "source-update-recovery-provider",
+            provider_snapshot,
+            max_bytes=1024 * 1024,
+        )
+    except Exception as exc:
+        raise UpdateRecoveryRequired(f"cannot safely inspect candidate provider snapshot: {exc}") from exc
+    if (
+        provider_fp.state != "present"
+        or provider_raw is None
+        or provider_fp.sha256 != document["files"]["provider.yaml"]
+    ):
+        raise UpdateRecoveryRequired("candidate provider snapshot does not match the original bundle seal")
+    try:
+        provider = validate_provider_document(yaml.safe_load(provider_raw.decode("utf-8")))
+    except Exception as exc:
+        raise UpdateRecoveryRequired(f"candidate provider snapshot is invalid: {exc}") from exc
+    if any(
+        provider[key] != document[manifest_key]
+        for key, manifest_key in (
+            ("provider_id", "provider_id"),
+            ("repository", "repository"),
+            ("ref", "ref"),
+            ("commit", "commit"),
+        )
+    ):
+        raise UpdateRecoveryRequired("candidate provider snapshot identity differs from the sealed manifest")
+
+    try:
+        expected_checkout = checkout_path(
+            document["provider_id"], document["commit"], state_dir=STATE
+        )
+        actual_checkout = Path(new_checkout).expanduser().absolute()
+        if (
+            actual_checkout != expected_checkout
+            or actual_checkout != Path(index.get("new_checkout", "")).expanduser().absolute()
+            or actual_checkout.is_symlink()
+            or not actual_checkout.is_dir()
+        ):
+            raise UpdateRecoveryRequired("candidate checkout path does not match the sealed provider identity")
+        origin = git(["remote", "get-url", "origin"], cwd=actual_checkout)
+        head = git(["rev-parse", "--verify", "HEAD"], cwd=actual_checkout)
+        status = git(["status", "--porcelain", "--untracked-files=all"], cwd=actual_checkout)
+    except UpdateRecoveryRequired:
+        raise
+    except Exception as exc:
+        raise UpdateRecoveryRequired(f"cannot verify sealed candidate checkout: {exc}") from exc
+    if (
+        origin != document["checkout_origin"]
+        or origin != document["repository"]
+        or head != document["checkout_head"]
+        or head != document["commit"]
+        or status
+    ):
+        raise UpdateRecoveryRequired("candidate checkout no longer matches the original clean pinned snapshot")
+
+    targets = _rollback_targets(include_ipv6=True)
+    if set(targets) != set(BUNDLE_PAYLOAD_FILES):
+        raise UpdateRecoveryRequired("managed source target map does not match the sealed bundle schema")
+    for name, target in targets.items():
+        try:
+            fingerprint, raw = observe_file(
+                "source-update-recovery-active." + name,
+                target,
+                max_bytes=BUNDLE_MAX_FILE_BYTES,
+            )
+        except Exception as exc:
+            raise UpdateRecoveryRequired(f"cannot safely inspect active promoted payload {name}: {exc}") from exc
+        if (
+            fingerprint.state != "present"
+            or raw is None
+            or fingerprint.sha256 != document["files"][name]
+            or fingerprint.sha256 != promoted[name]
+        ):
+            raise UpdateRecoveryRequired(
+                f"active promoted payload no longer matches the original sealed bundle: {name}"
+            )
+
+    return document
+
+
+
+def _verify_lifecycle_checkpoint_for_recovery_under_resource_locks(
+    panel_binding: dict,
+    index: dict,
+) -> dict:
+    """Classify the exact pre-sync or already-durable post-sync lifecycle checkpoint."""
+    from routing import client_whitelist_lifecycle
+
+    state_path = Path(client_whitelist_lifecycle.DEFAULT_STATE_FILE)
+    fingerprint, _raw = observe_file(
+        "source-update-lifecycle-state",
+        state_path,
+        max_bytes=1024 * 1024,
+    )
+    state = client_whitelist_lifecycle._load_state(state_path)
+    status = state.get("status") if isinstance(state, dict) else "OFF"
+    actual_sha = fingerprint.sha256 if fingerprint.state == "present" else None
+    original_status = panel_binding.get("lifecycle_status")
+    original_sha = panel_binding.get("lifecycle_state_sha256")
+    baseline_sha = (
+        _lifecycle_disable_baseline_sha256(state)
+        if status == "ACTIVE" and isinstance(state, dict)
+        else None
+    )
+    journal_baseline = index.get("panel_lifecycle_baseline_sha256")
+    has_journal_baseline = "panel_lifecycle_baseline_sha256" in index
+
+    if has_journal_baseline:
+        if original_status == "ACTIVE":
+            if (
+                not isinstance(journal_baseline, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", journal_baseline)
+            ):
+                raise UpdateRecoveryRequired("promotion journal has no valid immutable Client Whitelist disable baseline")
+        elif journal_baseline is not None:
+            raise UpdateRecoveryRequired("OFF promotion journal unexpectedly contains an ACTIVE disable baseline")
+
+    # Exact original bytes are always an acceptable precondition. This also
+    # retains compatibility with older schema-v5 journals that predate the
+    # separately recorded baseline fingerprint.
+    if status == original_status and actual_sha == original_sha:
+        if (
+            original_status == "ACTIVE"
+            and has_journal_baseline
+            and baseline_sha != journal_baseline
+        ):
+            raise UpdateRecoveryRequired("original Client Whitelist disable baseline differs from the promotion journal")
+        return {
+            "state_sha256": actual_sha,
+            "state_record_sha256": state.get("state_sha256") if isinstance(state, dict) else None,
+            "baseline_sha256": baseline_sha,
+            "checkpoint": "PRE_SYNC",
+        }
+
+    # enable_or_update() writes ACTIVE only after its Panel PATCH/read-back and
+    # sidecar verification complete. A crash may therefore leave a durable
+    # post-sync checkpoint while the promotion journal is still pending. Accept
+    # it only when the immutable pre-Whitelist restore baseline and every
+    # candidate-bound lifecycle field still match the sealed journal.
+    if (
+        original_status == "ACTIVE"
+        and status == "ACTIVE"
+        and isinstance(state, dict)
+        and isinstance(actual_sha, str)
+        and actual_sha
+        and has_journal_baseline
+        and baseline_sha == journal_baseline
+        and state.get("artifact_sha256") == index.get("candidate_artifact_sha256")
+        and state.get("delivery_fingerprint") == panel_binding.get("delivery_fingerprint")
+        and state.get("plan_sha256") == panel_binding.get("plan_sha256")
+        and state.get("formats") == panel_binding.get("formats")
+    ):
+        return {
+            "state_sha256": actual_sha,
+            "state_record_sha256": state.get("state_sha256"),
+            "baseline_sha256": baseline_sha,
+            "checkpoint": "POST_SYNC",
+        }
+
+    raise UpdateRecoveryRequired(
+        "Client Whitelist lifecycle is neither the original pre-sync checkpoint nor a verified post-sync checkpoint"
+    )
+
+
+
+def _verify_lifecycle_after_panel_sync_under_resource_locks(
+    panel_binding: dict,
+    before: dict,
+    index: dict,
+) -> str:
+    """Verify a completed lifecycle transition without demanding its old state SHA.
+
+    A successful enable_or_update deliberately writes a new lifecycle checkpoint.
+    The original candidate SHA is a precondition for entering the Panel call, not
+    the expected post-commit SHA. The immutable disable baseline must nevertheless
+    remain byte-for-byte equivalent at the semantic-field level.
+    """
+    from routing import client_whitelist_lifecycle
+
+    state_path = Path(client_whitelist_lifecycle.DEFAULT_STATE_FILE)
+    fingerprint, _raw = observe_file(
+        "source-update-lifecycle-state",
+        state_path,
+        max_bytes=1024 * 1024,
+    )
+    state = client_whitelist_lifecycle._load_state(state_path)
+    status = state.get("status") if isinstance(state, dict) else "OFF"
+    actual_sha = fingerprint.sha256 if fingerprint.state == "present" else None
+
+    if before.get("checkpoint") == "POST_SYNC":
+        if (
+            status != "ACTIVE"
+            or actual_sha != before.get("state_sha256")
+            or not isinstance(state, dict)
+            or state.get("artifact_sha256") != index.get("candidate_artifact_sha256")
+            or state.get("delivery_fingerprint") != panel_binding.get("delivery_fingerprint")
+            or state.get("plan_sha256") != panel_binding.get("plan_sha256")
+            or state.get("formats") != panel_binding.get("formats")
+            or _lifecycle_disable_baseline_sha256(state) != before.get("baseline_sha256")
+        ):
+            raise UpdateRecoveryRequired("verified post-sync Client Whitelist checkpoint changed before journal finalization")
+        return "UPDATED"
+
+    if panel_binding.get("lifecycle_status") == "OFF":
+        if status != "OFF" or actual_sha != before.get("state_sha256"):
+            raise UpdateRecoveryRequired("OFF Client Whitelist lifecycle changed during source recovery")
+        return "UNCHANGED"
+
+    if status == "ACTIVE" and actual_sha == before.get("state_sha256"):
+        return "UNCHANGED"
+    if status != "ACTIVE" or not isinstance(state, dict) or not actual_sha:
+        raise UpdateRecoveryRequired("Client Whitelist lifecycle is not verifiably ACTIVE after Panel synchronization")
+    if (
+        state.get("artifact_sha256") != index.get("candidate_artifact_sha256")
+        or state.get("delivery_fingerprint") != panel_binding.get("delivery_fingerprint")
+        or state.get("plan_sha256") != panel_binding.get("plan_sha256")
+        or state.get("formats") != panel_binding.get("formats")
+        or _lifecycle_disable_baseline_sha256(state) != before.get("baseline_sha256")
+    ):
+        raise UpdateRecoveryRequired(
+            "post-sync lifecycle does not match the sealed artifact/plan or changed the original disable baseline"
+        )
+    return "UPDATED"
+
+
+def _canonical_bundle_bytes(document: dict) -> bytes:
+    return json.dumps(
+        document,
+        ensure_ascii=True,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+
+
+def _seal_candidate_bundle(
+    candidate: Path,
+    *,
+    checked_at: str,
+    provider_id: str,
+    repository: str,
+    ref: str,
+    commit: str,
+    panel_binding: dict | None = None,
+) -> dict:
+    """Bind source snapshots, generated bytes, clean checkout and Panel plan."""
+
+    checkout = candidate / "checkout"
+    if checkout.is_symlink() or not checkout.is_dir():
+        raise UpdateError("candidate checkout is missing or unsafe")
+    origin = git(["remote", "get-url", "origin"], cwd=checkout)
+    head = git(["rev-parse", "--verify", "HEAD"], cwd=checkout)
+    status = git(["status", "--porcelain", "--untracked-files=all"], cwd=checkout)
+    if origin != repository or head != commit or status:
+        raise UpdateError("candidate checkout identity or clean-worktree seal failed")
+
+    files: dict[str, str] = {}
+    for name in BUNDLE_PAYLOAD_FILES:
+        fingerprint, raw = observe_file(
+            "source-update-candidate." + name,
+            candidate / name,
+            max_bytes=BUNDLE_MAX_FILE_BYTES,
+        )
+        if fingerprint.state != "present" or raw is None or not fingerprint.sha256:
+            raise UpdateError(f"candidate bundle is incomplete: {name}")
+        files[name] = fingerprint.sha256
+
+    provider = validate_provider_document(
+        yaml.safe_load((candidate / "provider.yaml").read_text(encoding="utf-8"))
+    )
+    if (
+        provider["provider_id"] != provider_id
+        or provider["repository"] != repository
+        or provider["ref"] != ref
+        or provider["commit"] != commit
+    ):
+        raise UpdateError("candidate provider document does not match the reviewed source snapshot")
+
+    if panel_binding is None:
+        panel_binding = {
+            "schema_version": 1,
+            "lifecycle_status": "OFF",
+            "lifecycle_state_sha256": None,
+            "delivery_fingerprint": None,
+            "plan_sha256": None,
+            "formats": [],
+        }
+    if (
+        not isinstance(panel_binding, dict)
+        or set(panel_binding) != {
+            "schema_version", "lifecycle_status", "lifecycle_state_sha256",
+            "delivery_fingerprint", "plan_sha256", "formats",
+        }
+        or panel_binding.get("schema_version") != 1
+        or panel_binding.get("lifecycle_status") not in {"OFF", "ACTIVE"}
+        or not isinstance(panel_binding.get("formats"), list)
+        or (
+            panel_binding.get("lifecycle_state_sha256") is not None
+            and not re.fullmatch(r"[0-9a-f]{64}", str(panel_binding["lifecycle_state_sha256"]))
+        )
+        or (
+            panel_binding.get("lifecycle_status") == "OFF"
+            and (
+                panel_binding.get("delivery_fingerprint") is not None
+                or panel_binding.get("plan_sha256") is not None
+                or panel_binding.get("formats") != []
+            )
+        )
+        or (
+            panel_binding.get("lifecycle_status") == "ACTIVE"
+            and (
+                panel_binding.get("lifecycle_state_sha256") is None
+                or not isinstance(panel_binding.get("delivery_fingerprint"), str)
+                or not isinstance(panel_binding.get("plan_sha256"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", panel_binding["plan_sha256"])
+                or not panel_binding.get("formats")
+            )
+        )
+    ):
+        raise UpdateError("candidate Panel binding has an invalid schema")
+    payload = {
+        "schema_version": 2,
+        "kind": "server-deployment-routing-source-update-candidate",
+        "checked_at": checked_at,
+        "provider_id": provider_id,
+        "repository": repository,
+        "ref": ref,
+        "commit": commit,
+        "files": files,
+        "checkout_origin": origin,
+        "checkout_head": head,
+        "checkout_clean": True,
+        "panel_binding": panel_binding,
+    }
+    document = {
+        **payload,
+        "bundle_sha256": hashlib.sha256(_canonical_bundle_bytes(payload)).hexdigest(),
+    }
+    atomic(
+        candidate / BUNDLE_MANIFEST_NAME,
+        (json.dumps(document, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8"),
+    )
+    return document
+
+
+def _read_candidate_bundle(
+    candidate: Path,
+    *,
+    expected_bundle_sha256: str | None = None,
+) -> tuple[dict, dict[str, bytes]]:
+    """Read and verify a sealed candidate once; callers publish only these bytes."""
+    if candidate.is_symlink() or not candidate.is_dir():
+        raise UpdateError("pending candidate directory is missing or unsafe")
+    manifest_fingerprint, raw_manifest = observe_file(
+        "source-update-candidate-manifest",
+        candidate / BUNDLE_MANIFEST_NAME,
+        max_bytes=1024 * 1024,
+    )
+    if manifest_fingerprint.state != "present" or raw_manifest is None:
+        raise UpdateError("pending source candidate has no immutable bundle manifest")
+    try:
+        document = json.loads(raw_manifest.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise UpdateError(f"pending candidate bundle manifest is invalid: {exc}") from exc
+    required = {
+        "schema_version", "kind", "checked_at", "provider_id", "repository",
+        "ref", "commit", "files", "checkout_origin", "checkout_head",
+        "checkout_clean", "panel_binding", "bundle_sha256",
+    }
+    if (
+        not isinstance(document, dict)
+        or set(document) != required
+        or document.get("schema_version") != 2
+        or document.get("kind") != "server-deployment-routing-source-update-candidate"
+        or not isinstance(document.get("panel_binding"), dict)
+        or set(document["panel_binding"]) != {
+            "schema_version", "lifecycle_status", "lifecycle_state_sha256",
+            "delivery_fingerprint", "plan_sha256", "formats",
+        }
+        or document["panel_binding"].get("schema_version") != 1
+        or document["panel_binding"].get("lifecycle_status") not in {"OFF", "ACTIVE"}
+        or not isinstance(document.get("files"), dict)
+        or set(document["files"]) != set(BUNDLE_PAYLOAD_FILES)
+        or document.get("checkout_clean") is not True
+    ):
+        raise UpdateError("pending candidate bundle manifest has an unsupported schema")
+    payload = {key: value for key, value in document.items() if key != "bundle_sha256"}
+    actual_bundle_sha256 = hashlib.sha256(_canonical_bundle_bytes(payload)).hexdigest()
+    if (
+        document.get("bundle_sha256") != actual_bundle_sha256
+        or (expected_bundle_sha256 is not None and expected_bundle_sha256 != actual_bundle_sha256)
+    ):
+        raise UpdateError("pending candidate bundle fingerprint does not match its sealed manifest")
+
+    files: dict[str, bytes] = {}
+    for name in BUNDLE_PAYLOAD_FILES:
+        expected = document["files"].get(name)
+        if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+            raise UpdateError(f"pending candidate bundle has an invalid fingerprint for {name}")
+        fingerprint, raw = observe_file(
+            "source-update-candidate." + name,
+            candidate / name,
+            max_bytes=BUNDLE_MAX_FILE_BYTES,
+        )
+        if fingerprint.state != "present" or raw is None or fingerprint.sha256 != expected:
+            raise UpdateError(f"pending source candidate changed after it was sealed: {name}")
+        files[name] = raw
+
+    try:
+        provider = validate_provider_document(
+            yaml.safe_load(files["provider.yaml"].decode("utf-8"))
+        )
+    except (UnicodeError, yaml.YAMLError, ValueError) as exc:
+        raise UpdateError(f"pending candidate provider document is invalid: {exc}") from exc
+    if any(
+        provider[key] != document[provider_key]
+        for key, provider_key in (
+            ("provider_id", "provider_id"),
+            ("repository", "repository"),
+            ("ref", "ref"),
+            ("commit", "commit"),
+        )
+    ):
+        raise UpdateError("pending candidate provider does not match its bundle manifest")
+
+    checkout = candidate / "checkout"
+    if checkout.is_symlink() or not checkout.is_dir():
+        raise UpdateError("pending candidate Git checkout is missing or unsafe")
+    origin = git(["remote", "get-url", "origin"], cwd=checkout)
+    head = git(["rev-parse", "--verify", "HEAD"], cwd=checkout)
+    status = git(["status", "--porcelain", "--untracked-files=all"], cwd=checkout)
+    if (
+        origin != document["checkout_origin"]
+        or origin != document["repository"]
+        or head != document["checkout_head"]
+        or head != document["commit"]
+        or status
+    ):
+        raise UpdateError("pending candidate Git snapshot changed after it was sealed")
+    return document, files
 
 
 def make_report(result: dict) -> str:
@@ -369,6 +1415,9 @@ def make_report(result: dict) -> str:
         f"- {_operator_text('Repository', 'Репозиторий')}: {result.get('repository')}",
         f"- {_operator_text('Previous commit', 'Предыдущий commit')}: {result.get('previous_commit')}",
         f"- {_operator_text('Candidate commit', 'Commit-кандидат')}: {result.get('candidate_commit')}",
+        f"- {_operator_text('Candidate bundle SHA-256', 'SHA-256 bundle-кандидата')}: {result.get('candidate_bundle_sha256')}",
+        f"- {_operator_text('Candidate artifact SHA-256', 'SHA-256 artifact-кандидата')}: {result.get('candidate_artifact_sha256')}",
+        f"- {_operator_text('Candidate sidecar SHA-256', 'SHA-256 sidecar-кандидата')}: {result.get('candidate_sidecar_sha256')}",
         f"- {_operator_text('Previous ru.zone SHA-256', 'Предыдущий SHA-256 ru.zone')}: {result.get('previous_ru_zone_sha256')}",
         f"- {_operator_text('Candidate ru.zone SHA-256', 'SHA-256 ru.zone кандидата')}: {result.get('candidate_ru_zone_sha256')}",
         f"- {_operator_text('Previous ru6.zone SHA-256', 'Предыдущий SHA-256 ru6.zone')}: {result.get('previous_ru6_zone_sha256')}",
@@ -414,7 +1463,7 @@ def make_report(result: dict) -> str:
         ])
         if template_sync.get("error"):
             lines.extend([f"- {_operator_text('Error', 'Ошибка')}: {template_sync.get('error')}", ""])
-    if result.get("mode") == "TEMPLATE_SYNC_FAILED":
+    if result.get("template_sync_required") or result.get("mode") in {"PARTIAL", "RECOVERY_REQUIRED", "TEMPLATE_SYNC_FAILED"}:
         lines.extend([
             "## " + _operator_text("Template synchronization failed", "Ошибка синхронизации шаблонов"), "",
             _operator_text("The local source state remains in place. If this operation promoted a candidate, its rollback backup is retained.", "Локальное состояние источников сохранено. Если операция применила кандидата, его резервная копия для отката оставлена."),
@@ -434,28 +1483,206 @@ def persist(result: dict) -> None:
     atomic(REPORT, make_report(result).encode())
 
 
-def promote(candidate: Path) -> dict:
-    if candidate.is_symlink() or not candidate.is_dir():
-        raise UpdateError("pending candidate directory is missing or unsafe")
-    provider_file = candidate / "provider.yaml"
-    zone_file = candidate / "ru.zone"
-    ipv6_zone_file = candidate / "ru6.zone"
-    list_file = candidate / "client-whitelist.txt"
-    sidecar = candidate / "client-whitelist.txt.manifest.json"
-    checkout = candidate / "checkout"
-    for path in (provider_file, zone_file, ipv6_zone_file, list_file, sidecar):
-        if path.is_symlink() or not path.is_file():
-            raise UpdateError(f"candidate is incomplete: {path.name}")
-    if checkout.is_symlink() or not (checkout / ".git").is_dir():
-        raise UpdateError("candidate Git checkout is missing or unsafe")
+def _write_promotion_journal(index_path: Path, index: dict) -> None:
+    atomic(
+        index_path,
+        (json.dumps(index, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8"),
+    )
 
-    proposed = validate_provider_document(yaml.safe_load(provider_file.read_text(encoding="utf-8")))
+
+def _safe_file_hash(path: Path) -> str | None:
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise UpdateError(f"promotion target is not a regular file: {path}")
+    return file_sha256(path) if path.is_file() else None
+
+
+def _durable_unlink(path: Path) -> None:
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise UpdateError(f"refusing to unlink unsafe promotion target: {path}")
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        return
+    directory_fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(directory_fd)
+    finally:
+        os.close(directory_fd)
+
+
+def _restore_promotion_snapshot_under_locks(backup: Path, index: dict) -> None:
+    """Restore a PREPARED/APPLYING local promotion using its durable journal."""
+    if backup.is_symlink() or not backup.is_dir() or backup.parent != BACKUPS:
+        raise UpdateError("promotion recovery backup directory is missing or unsafe")
+    required = {
+        "schema_version", "phase", "created_at", "files_existed",
+        "previous_sha256", "previous_modes", "previous_checkout", "new_checkout",
+        "previous_checkout_existed", "new_checkout_existed_before",
+        "previous_checkout_moved", "new_checkout_installed",
+        "previous_provider_id", "previous_commit", "new_provider_id", "new_commit",
+        "promoted_sha256", "candidate_bundle_sha256", "candidate_artifact_sha256",
+        "candidate_sidecar_sha256", "candidate_directory", "published_targets",
+    }
+    if (
+        not isinstance(index, dict)
+        or index.get("schema_version") != 5
+        or not required.issubset(index)
+    ):
+        raise UpdateRecoveryRequired(f"promotion journal is invalid; inspect {backup / 'backup-index.json'}")
+
+    targets = _rollback_targets(include_ipv6=True)
+    existed = index["files_existed"]
+    before_hashes = index["previous_sha256"]
+    before_modes = index["previous_modes"]
+    after_hashes = index["promoted_sha256"]
+    if any(not isinstance(value, bool) for value in existed.values()) or set(existed) != set(targets):
+        raise UpdateRecoveryRequired("promotion journal has an invalid previous-file map")
+    if set(before_hashes) != set(targets) or set(before_modes) != set(targets) or set(after_hashes) != set(targets):
+        raise UpdateRecoveryRequired("promotion journal file fingerprints do not match managed targets")
+
+    for name, target in targets.items():
+        current_hash = _safe_file_hash(target)
+        previous_hash = before_hashes[name]
+        promoted_hash = after_hashes[name]
+        if current_hash not in {None, previous_hash, promoted_hash}:
+            raise UpdateRecoveryRequired(
+                f"active {name} has a third-party fingerprint; refusing automatic recovery"
+            )
+        if current_hash == previous_hash:
+            continue
+        if existed[name]:
+            snapshot = backup / name
+            fingerprint, raw = observe_file(
+                "promotion-recovery-snapshot." + name,
+                snapshot,
+                max_bytes=BUNDLE_MAX_FILE_BYTES,
+            )
+            if (
+                fingerprint.state != "present"
+                or raw is None
+                or fingerprint.sha256 != previous_hash
+            ):
+                raise UpdateRecoveryRequired(f"promotion recovery snapshot is invalid: {name}")
+            mode = before_modes[name]
+            if type(mode) is not int or mode < 0 or mode > 0o777:
+                raise UpdateRecoveryRequired(f"promotion recovery mode is invalid: {name}")
+            atomic(target, raw, mode)
+        elif current_hash is not None:
+            _durable_unlink(target)
+
+    for name, target in targets.items():
+        if _safe_file_hash(target) != before_hashes[name]:
+            raise UpdateRecoveryRequired(f"previous {name} state could not be verified after recovery")
+
+    previous_provider_file = backup / "provider.yaml"
+    candidate_provider_file = backup / "candidate-provider.yaml"
+    if previous_provider_file.is_symlink() or candidate_provider_file.is_symlink():
+        raise UpdateRecoveryRequired("promotion recovery provider snapshot is unsafe")
+    try:
+        previous_provider, _ = load_provider_config(previous_provider_file)
+        previous_id = previous_provider["provider_id"] if previous_provider else "v2fly"
+        previous_manifest = load_source_manifest(provider_config_path=previous_provider_file)
+        candidate_provider, _ = load_provider_config(candidate_provider_file)
+        if candidate_provider is None:
+            raise UpdateError("candidate provider snapshot is missing")
+        candidate_manifest = load_source_manifest(provider_config_path=candidate_provider_file)
+    except Exception as exc:
+        raise UpdateRecoveryRequired(f"promotion recovery provider snapshots are invalid: {exc}") from exc
+    if (
+        previous_id != index["previous_provider_id"]
+        or previous_manifest["dlc"]["commit"] != index["previous_commit"]
+        or candidate_provider["provider_id"] != index["new_provider_id"]
+        or candidate_manifest["dlc"]["commit"] != index["new_commit"]
+    ):
+        raise UpdateRecoveryRequired("promotion recovery provider identities do not match the journal")
+
+    previous_checkout = checkout_path(
+        previous_id,
+        previous_manifest["dlc"]["commit"],
+        state_dir=STATE,
+    )
+    new_checkout = checkout_path(
+        candidate_provider["provider_id"],
+        candidate_manifest["dlc"]["commit"],
+        state_dir=STATE,
+    )
+    if (
+        previous_checkout != Path(index["previous_checkout"]).expanduser().absolute()
+        or new_checkout != Path(index["new_checkout"]).expanduser().absolute()
+    ):
+        raise UpdateRecoveryRequired("promotion recovery checkout paths do not match provider identities")
+
+    previous_existed = index["previous_checkout_existed"]
+    new_existed_before = index["new_checkout_existed_before"]
+    if type(previous_existed) is not bool or type(new_existed_before) is not bool:
+        raise UpdateRecoveryRequired("promotion journal checkout existence flags are invalid")
+
+    previous_snapshot = backup / "previous-checkout"
+    if previous_existed:
+        if previous_snapshot.is_symlink() or not previous_snapshot.is_dir():
+            raise UpdateRecoveryRequired("previous DLC checkout snapshot is missing or unsafe")
+        verify_dlc_checkout(previous_snapshot, previous_manifest)
+        if not previous_checkout.exists():
+            previous_checkout.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            shutil.copytree(previous_snapshot, previous_checkout, symlinks=True)
+        verify_dlc_checkout(previous_checkout, previous_manifest)
+    elif previous_checkout.exists():
+        raise UpdateRecoveryRequired("an unexpected previous DLC checkout appeared during recovery")
+
+    if new_checkout != previous_checkout and not new_existed_before and new_checkout.exists():
+        verify_dlc_checkout(new_checkout, candidate_manifest)
+        candidate_directory = Path(index["candidate_directory"]).expanduser().absolute()
+        candidate_checkout = candidate_directory / "checkout"
+        if candidate_directory.is_dir() and not candidate_directory.is_symlink() and not candidate_checkout.exists():
+            os.replace(new_checkout, candidate_checkout)
+        else:
+            shutil.rmtree(new_checkout)
+
+    index["phase"] = "ROLLED_BACK"
+    index["recovered_at"] = datetime.now(timezone.utc).isoformat()
+    index.pop("recovery_error", None)
+    _write_promotion_journal(backup / "backup-index.json", index)
+
+
+def _promote_under_resource_locks(
+    candidate: Path,
+    *,
+    expected_old_checkout: Path,
+    expected_new_checkout: Path,
+    expected_candidate_provider_sha256: str,
+    expected_candidate_bundle_sha256: str,
+) -> dict:
+    """Promote one sealed source bundle with a durable, recoverable journal."""
+    bundle, bundle_files = _read_candidate_bundle(
+        candidate,
+        expected_bundle_sha256=expected_candidate_bundle_sha256,
+    )
+    if hashlib.sha256(bundle_files["provider.yaml"]).hexdigest() != expected_candidate_provider_sha256:
+        raise UpdateError("pending provider candidate changed while acquiring promotion locks")
+    lifecycle_checkpoint = _verify_lifecycle_binding_under_resource_locks(bundle["panel_binding"])
+
+    provider_file = candidate / "provider.yaml"
+    checkout = candidate / "checkout"
+    proposed = validate_provider_document(
+        yaml.safe_load(bundle_files["provider.yaml"].decode("utf-8"))
+    )
     active_manifest = load_source_manifest()
     active_provider, _ = load_provider_config()
     old_id = active_provider["provider_id"] if active_provider else "v2fly"
-    new_manifest = load_source_manifest(provider_config_path=provider_file)
+    new_manifest = load_source_manifest(
+        provider_config_path=provider_file,
+        provider_config_raw=bundle_files["provider.yaml"],
+    )
     old_checkout = checkout_path(old_id, active_manifest["dlc"]["commit"], state_dir=STATE)
     new_checkout = checkout_path(proposed["provider_id"], new_manifest["dlc"]["commit"], state_dir=STATE)
+    if old_checkout != expected_old_checkout or new_checkout != expected_new_checkout:
+        raise UpdateError("active provider/checkout identity changed while acquiring the promotion locks")
+    if (
+        bundle["provider_id"] != proposed["provider_id"]
+        or bundle["repository"] != new_manifest["dlc"]["repository"]
+        or bundle["commit"] != new_manifest["dlc"]["commit"]
+    ):
+        raise UpdateError("sealed source bundle does not match the effective provider manifest")
     verify_dlc_checkout(checkout, new_manifest)
 
     BACKUPS.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -464,106 +1691,272 @@ def promote(candidate: Path) -> dict:
     os.chmod(BACKUPS, 0o700)
     backup = BACKUPS / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     backup.mkdir(mode=0o700)
-    targets = {
-        "provider.yaml": DEFAULT_PROVIDER_FILE,
-        "ru.zone": ZONE,
-        "ru6.zone": IPV6_ZONE,
-        "client-whitelist.txt": GENERATED,
-        "client-whitelist.txt.manifest.json": Path(str(GENERATED) + ".manifest.json"),
-    }
-    existed = {}
-    for name, source in targets.items():
-        if source.is_symlink() or (source.exists() and not source.is_file()):
-            raise UpdateError(f"active target is not a regular file: {source}")
-        existed[name] = source.is_file()
-        if existed[name]:
-            copy_private(source, backup / name)
+    targets = _rollback_targets(include_ipv6=True)
+    existed: dict[str, bool] = {}
+    previous_hashes: dict[str, str | None] = {}
+    previous_modes: dict[str, int | None] = {}
+    for name, target in targets.items():
+        current_hash = _safe_file_hash(target)
+        existed[name] = current_hash is not None
+        previous_hashes[name] = current_hash
+        previous_modes[name] = stat.S_IMODE(target.stat().st_mode) if current_hash is not None else None
+        if current_hash is not None:
+            copy_private(target, backup / name)
 
-    old_moved = False
-    new_installed = False
+    previous_checkout_existed = old_checkout.exists()
+    if previous_checkout_existed:
+        if old_checkout.is_symlink() or not old_checkout.is_dir():
+            raise UpdateError("active DLC checkout is not a safe directory")
+        shutil.copytree(old_checkout, backup / "previous-checkout", symlinks=True)
+        verify_dlc_checkout(backup / "previous-checkout", active_manifest)
+
+    new_checkout_existed_before = new_checkout.exists()
+    if new_checkout_existed_before and new_checkout != old_checkout:
+        if new_checkout.is_symlink() or not new_checkout.is_dir():
+            raise UpdateError("pre-existing candidate checkout path is unsafe")
+        verify_dlc_checkout(new_checkout, new_manifest)
+
+    candidate_manifest_fingerprint, candidate_manifest_raw = observe_file(
+        "source-update-bundle-manifest",
+        candidate / BUNDLE_MANIFEST_NAME,
+        max_bytes=1024 * 1024,
+    )
+    if candidate_manifest_fingerprint.state != "present" or candidate_manifest_raw is None:
+        raise UpdateError("sealed candidate manifest disappeared before backup")
+    atomic(backup / BUNDLE_MANIFEST_NAME, candidate_manifest_raw)
+    atomic(backup / "candidate-provider.yaml", bundle_files["provider.yaml"])
+
+    index = {
+        "schema_version": 5,
+        "phase": "PREPARED",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "files_existed": existed,
+        "previous_sha256": previous_hashes,
+        "previous_modes": previous_modes,
+        "previous_checkout": str(old_checkout),
+        "new_checkout": str(new_checkout),
+        "previous_checkout_existed": previous_checkout_existed,
+        "new_checkout_existed_before": new_checkout_existed_before,
+        "previous_checkout_moved": False,
+        "new_checkout_installed": False,
+        "previous_provider_id": old_id,
+        "previous_commit": active_manifest["dlc"]["commit"],
+        "new_provider_id": proposed["provider_id"],
+        "new_commit": new_manifest["dlc"]["commit"],
+        "promoted_sha256": dict(bundle["files"]),
+        "candidate_bundle_sha256": bundle["bundle_sha256"],
+        "candidate_artifact_sha256": bundle["files"]["client-whitelist.txt"],
+        "candidate_sidecar_sha256": bundle["files"]["client-whitelist.txt.manifest.json"],
+        "panel_binding": bundle["panel_binding"],
+        "panel_lifecycle_baseline_sha256": lifecycle_checkpoint["baseline_sha256"],
+        "candidate_directory": str(candidate),
+        "published_targets": [],
+    }
     index_path = backup / "backup-index.json"
     try:
-        if new_checkout.exists() and new_checkout != old_checkout:
-            verify_dlc_checkout(new_checkout, new_manifest)
-        if old_checkout.exists():
-            if old_checkout.is_symlink() or not old_checkout.is_dir():
-                raise UpdateError("active DLC checkout is not a safe directory")
-            shutil.move(str(old_checkout), str(backup / "previous-checkout"))
-            old_moved = True
-        if not new_checkout.exists():
+        # The recovery record is durable before the first active-state change.
+        _write_promotion_journal(index_path, index)
+        index["phase"] = "APPLYING"
+        _write_promotion_journal(index_path, index)
+
+        if not new_checkout_existed_before:
             new_checkout.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             os.replace(checkout, new_checkout)
-            new_installed = True
-        for source, target, mode in (
-            (provider_file, DEFAULT_PROVIDER_FILE, 0o600),
-            (zone_file, ZONE, 0o644),
-            (ipv6_zone_file, IPV6_ZONE, 0o644),
-            (list_file, GENERATED, 0o600),
-            (sidecar, Path(str(GENERATED) + ".manifest.json"), 0o600),
+            index["new_checkout_installed"] = True
+            _write_promotion_journal(index_path, index)
+
+        for name, target, mode in (
+            ("provider.yaml", DEFAULT_PROVIDER_FILE, 0o600),
+            ("ru.zone", ZONE, 0o644),
+            ("ru6.zone", IPV6_ZONE, 0o644),
+            ("client-whitelist.txt", GENERATED, 0o600),
+            ("client-whitelist.txt.manifest.json", Path(str(GENERATED) + ".manifest.json"), 0o600),
         ):
-            atomic(target, source.read_bytes(), mode)
+            atomic(target, bundle_files[name], mode)
+            fingerprint, raw = observe_file(
+                "source-update-published." + name,
+                target,
+                max_bytes=BUNDLE_MAX_FILE_BYTES,
+            )
+            if (
+                fingerprint.state != "present"
+                or raw is None
+                or fingerprint.sha256 != bundle["files"][name]
+            ):
+                raise UpdateError(f"published source bundle read-back mismatch: {name}")
+            index["published_targets"].append(name)
+            _write_promotion_journal(index_path, index)
 
         active = load_source_manifest()
         verify_dlc_checkout(new_checkout, active)
         load_ru_zone(ZONE)
         load_ru_ipv6_zone(IPV6_ZONE)
-        load_generated_expansion(GENERATED)
-        promoted_hashes = {
-            name: file_sha256(target) if target.is_file() else None
-            for name, target in targets.items()
-        }
-        index = {
-            "schema_version": 3,
-            "created_at": datetime.now(timezone.utc).isoformat(),
-            "files_existed": existed,
-            "previous_checkout": str(old_checkout),
-            "new_checkout": str(new_checkout),
-            "previous_checkout_moved": old_moved,
-            "new_checkout_installed": new_installed,
-            "previous_provider_id": old_id,
-            "previous_commit": active_manifest["dlc"]["commit"],
-            "new_provider_id": proposed["provider_id"],
-            "new_commit": new_manifest["dlc"]["commit"],
-            "promoted_sha256": promoted_hashes,
-        }
-        # The index is part of the promotion transaction. Without it this
-        # backup is not advertised as a completed rollback point.
-        atomic(index_path, (json.dumps(index, indent=2) + "\n").encode())
+        load_generated_expansion(
+            GENERATED,
+            expected_artifact_sha256=bundle["files"]["client-whitelist.txt"],
+            expected_sidecar_sha256=bundle["files"]["client-whitelist.txt.manifest.json"],
+            enforce_current_sources=False,
+        )
+        index["phase"] = "LOCAL_COMMITTED_PANEL_PENDING"
+        index["local_committed_at"] = datetime.now(timezone.utc).isoformat()
+        _write_promotion_journal(index_path, index)
     except Exception as exc:
         try:
-            if index_path.exists():
-                index_path.unlink()
-            if new_installed and new_checkout.exists():
-                if new_checkout.is_symlink():
-                    raise UpdateError("unsafe new checkout during rollback")
-                shutil.rmtree(new_checkout)
-            if old_moved:
-                old_checkout.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                if old_checkout.exists():
-                    raise UpdateError("old checkout destination occupied during rollback")
-                os.replace(backup / "previous-checkout", old_checkout)
-            for name, target in targets.items():
-                if existed.get(name):
-                    atomic(target, (backup / name).read_bytes(),
-                           0o644 if name in {"ru.zone", "ru6.zone"} else 0o600)
-                elif target.exists():
-                    target.unlink()
+            if index_path.is_file() and not index_path.is_symlink():
+                _restore_promotion_snapshot_under_locks(backup, index)
+            else:
+                raise UpdateError("promotion journal was not durably created")
         except Exception as rollback_exc:
-            raise UpdateError(
-                f"promotion failed ({exc}); rollback failed ({rollback_exc}); backup: {backup}"
+            try:
+                index["phase"] = "LOCAL_RECOVERY_REQUIRED"
+                index["recovery_error"] = str(rollback_exc)
+                _write_promotion_journal(index_path, index)
+            except Exception:
+                pass
+            raise UpdateRecoveryRequired(
+                f"promotion failed ({exc}); recovery failed ({rollback_exc}); backup: {backup}"
             ) from exc
         raise UpdateError(f"promotion failed; previous local state was restored: {exc}") from exc
 
-    return {"backup": str(backup), "checkout": str(new_checkout)}
+    return {
+        "backup": str(backup),
+        "checkout": str(new_checkout),
+        "candidate_bundle_sha256": bundle["bundle_sha256"],
+        "candidate_artifact_sha256": bundle["files"]["client-whitelist.txt"],
+        "candidate_sidecar_sha256": bundle["files"]["client-whitelist.txt.manifest.json"],
+    }
 
 
+def promote(candidate: Path) -> dict:
+    """Promote local source resources under the same ordered lease as Client Whitelist apply."""
+    candidate = Path(candidate).expanduser().absolute()
+    bundle, bundle_files = _read_candidate_bundle(candidate)
+    _verify_source_candidate_panel_binding(candidate, bundle)
+    provider_file = candidate / "provider.yaml"
+    proposed = validate_provider_document(
+        yaml.safe_load(bundle_files["provider.yaml"].decode("utf-8"))
+    )
+    active_manifest = load_source_manifest()
+    active_provider, _ = load_provider_config()
+    old_id = active_provider["provider_id"] if active_provider else "v2fly"
+    new_manifest = load_source_manifest(
+        provider_config_path=provider_file,
+        provider_config_raw=bundle_files["provider.yaml"],
+    )
+    old_checkout = checkout_path(old_id, active_manifest["dlc"]["commit"], state_dir=STATE)
+    new_checkout = checkout_path(proposed["provider_id"], new_manifest["dlc"]["commit"], state_dir=STATE)
+    lock_paths = _managed_resource_lock_paths(old_checkout, new_checkout)
+    with ordered_lock_lease(lock_paths):
+        return _promote_under_resource_locks(
+            candidate,
+            expected_old_checkout=old_checkout,
+            expected_new_checkout=new_checkout,
+            expected_candidate_provider_sha256=bundle["files"]["provider.yaml"],
+            expected_candidate_bundle_sha256=bundle["bundle_sha256"],
+        )
 
-def synchronize_active_client_templates() -> dict:
-    """Sync promoted whitelist data when lifecycle is ACTIVE; never enable it."""
+
+def _active_whitelist_pair_hashes() -> tuple[str, str]:
+    artifact_fingerprint, artifact_raw = observe_file(
+        "source-update-active-artifact",
+        GENERATED,
+        max_bytes=BUNDLE_MAX_FILE_BYTES,
+    )
+    sidecar_path = Path(str(GENERATED) + ".manifest.json")
+    sidecar_fingerprint, sidecar_raw = observe_file(
+        "source-update-active-sidecar",
+        sidecar_path,
+        max_bytes=BUNDLE_MAX_FILE_BYTES,
+    )
+    if (
+        artifact_fingerprint.state != "present"
+        or artifact_raw is None
+        or sidecar_fingerprint.state != "present"
+        or sidecar_raw is None
+        or not artifact_fingerprint.sha256
+        or not sidecar_fingerprint.sha256
+    ):
+        raise UpdateError("active Client Whitelist artifact/provenance pair is incomplete")
+    return artifact_fingerprint.sha256, sidecar_fingerprint.sha256
+
+
+def synchronize_active_client_templates(
+    *,
+    expected_artifact_sha256: str | None = None,
+    expected_sidecar_sha256: str | None = None,
+    panel_binding: dict | None = None,
+) -> dict:
+    """Sync only the exact promoted artifact pair through the active lifecycle."""
     from routing import client_protection, client_whitelist_lifecycle
 
     try:
-        return client_protection.sync_active_client_whitelist(GENERATED)
+        active_artifact_sha256, active_sidecar_sha256 = _active_whitelist_pair_hashes()
+        expected_artifact_sha256 = expected_artifact_sha256 or active_artifact_sha256
+        expected_sidecar_sha256 = expected_sidecar_sha256 or active_sidecar_sha256
+        if (
+            active_artifact_sha256 != expected_artifact_sha256
+            or active_sidecar_sha256 != expected_sidecar_sha256
+        ):
+            raise UpdateError("active Client Whitelist artifact pair no longer matches the promoted candidate")
+        lifecycle_status = client_whitelist_lifecycle.status().get("status", "UNKNOWN")
+        if panel_binding is not None:
+            lifecycle_path = Path(client_whitelist_lifecycle.DEFAULT_STATE_FILE)
+            lifecycle_fp, _ = observe_file(
+                "source-update-lifecycle-state",
+                lifecycle_path,
+                max_bytes=1024 * 1024,
+            )
+            current_lifecycle_sha = lifecycle_fp.sha256 if lifecycle_fp.state == "present" else None
+            if (
+                lifecycle_status != panel_binding.get("lifecycle_status")
+                or current_lifecycle_sha != panel_binding.get("lifecycle_state_sha256")
+            ):
+                raise UpdateError("Client Whitelist lifecycle state no longer matches the sealed source candidate")
+        if lifecycle_status == "OFF":
+            return {
+                "mode": "SKIPPED_INACTIVE",
+                "status": "OFF",
+                "changed_templates": 0,
+                "panel_changed": False,
+                "candidate_artifact_sha256": expected_artifact_sha256,
+                "candidate_sidecar_sha256": expected_sidecar_sha256,
+                "plan_sha256": None,
+                "delivery_fingerprint": None,
+                "lifecycle_state_sha256": panel_binding.get("lifecycle_state_sha256") if panel_binding else None,
+            }
+        if lifecycle_status != "ACTIVE":
+            return {
+                "mode": "FAILED",
+                "status": lifecycle_status,
+                "error": "Client Whitelist lifecycle is not ACTIVE; Panel synchronization was not attempted.",
+                "panel_changed": None,
+                "candidate_artifact_sha256": expected_artifact_sha256,
+                "candidate_sidecar_sha256": expected_sidecar_sha256,
+            }
+        sync_result = client_protection.sync_active_client_whitelist(
+            GENERATED,
+            expected_plan_fingerprint=(
+                panel_binding.get("plan_sha256") if panel_binding else None
+            ),
+            expected_delivery_fingerprint=(
+                panel_binding.get("delivery_fingerprint") if panel_binding else None
+            ),
+            expected_lifecycle_state_sha256=(
+                panel_binding.get("lifecycle_state_sha256") if panel_binding else None
+            ),
+            expected_candidate_artifact_sha256=expected_artifact_sha256,
+            expected_candidate_sidecar_sha256=expected_sidecar_sha256,
+            enforce_current_sources=False,
+        )
+        if not isinstance(sync_result, dict):
+            raise UpdateError("Client Whitelist lifecycle returned an invalid synchronization result")
+        sync_result["candidate_artifact_sha256"] = expected_artifact_sha256
+        sync_result["candidate_sidecar_sha256"] = expected_sidecar_sha256
+        if panel_binding is not None:
+            sync_result["plan_sha256"] = panel_binding.get("plan_sha256")
+            sync_result["delivery_fingerprint"] = panel_binding.get("delivery_fingerprint")
+            sync_result["lifecycle_state_sha256"] = panel_binding.get("lifecycle_state_sha256")
+        return sync_result
     except Exception as exc:
         try:
             lifecycle_state = client_whitelist_lifecycle.status().get("status", "UNKNOWN")
@@ -573,40 +1966,455 @@ def synchronize_active_client_templates() -> dict:
             "mode": "FAILED",
             "status": lifecycle_state,
             "error": str(exc),
-            # ACTIVE means the lifecycle transaction restored the prior template
-            # payloads; a recovery marker means the Panel result is uncertain.
             "panel_changed": False if lifecycle_state == "ACTIVE" else None,
         }
 
 
+def _read_promotion_index(backup: Path) -> dict:
+    index_path = backup / "backup-index.json"
+    if (
+        backup.is_symlink()
+        or not backup.is_dir()
+        or backup.parent != BACKUPS
+        or index_path.is_symlink()
+        or not index_path.is_file()
+    ):
+        raise UpdateRecoveryRequired(f"unsafe source-promotion journal: {backup}")
+    try:
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise UpdateRecoveryRequired(f"cannot read source-promotion journal {index_path}: {exc}") from exc
+    if not isinstance(index, dict):
+        raise UpdateRecoveryRequired(f"source-promotion journal is not an object: {index_path}")
+    return index
+
+
+def _write_index_phase(backup: Path, index: dict, phase: str, **fields: Any) -> None:
+    if backup.is_symlink() or backup.parent != BACKUPS or not backup.is_dir():
+        raise UpdateRecoveryRequired("source-promotion journal path is unsafe")
+    index.update(fields)
+    index["phase"] = phase
+    index["updated_at"] = datetime.now(timezone.utc).isoformat()
+    _write_promotion_journal(backup / "backup-index.json", index)
+
+
+def _promotion_lock_paths(index: dict) -> tuple[Path, Path]:
+    previous_id = index.get("previous_provider_id")
+    previous_commit = index.get("previous_commit")
+    new_id = index.get("new_provider_id")
+    new_commit = index.get("new_commit")
+    if (
+        not isinstance(previous_id, str)
+        or not isinstance(previous_commit, str)
+        or not re.fullmatch(r"[0-9a-f]{40}", previous_commit)
+        or not isinstance(new_id, str)
+        or not isinstance(new_commit, str)
+        or not re.fullmatch(r"[0-9a-f]{40}", new_commit)
+    ):
+        raise UpdateRecoveryRequired("source-promotion journal provider identity is invalid")
+    return (
+        checkout_path(previous_id, previous_commit, state_dir=STATE),
+        checkout_path(new_id, new_commit, state_dir=STATE),
+    )
+
+
+def _mark_promotion_panel_result(result: dict, sync: dict) -> None:
+    backup_value = result.get("backup")
+    if not isinstance(backup_value, str) or not backup_value:
+        return
+    backup = Path(backup_value).expanduser().absolute()
+    if backup.parent != BACKUPS:
+        raise UpdateRecoveryRequired("promotion backup reference is outside the managed backup directory")
+    index = _read_promotion_index(backup)
+    for result_key, index_key in (
+        ("candidate_bundle_sha256", "candidate_bundle_sha256"),
+        ("candidate_artifact_sha256", "candidate_artifact_sha256"),
+        ("candidate_sidecar_sha256", "candidate_sidecar_sha256"),
+        ("panel_binding", "panel_binding"),
+    ):
+        expected = index.get(index_key)
+        actual = result.get(result_key)
+        if expected is not None and actual != expected:
+            raise UpdateRecoveryRequired("Panel result is not bound to the committed source candidate")
+    mode = sync.get("mode")
+    lifecycle_status = sync.get("status")
+    panel_binding = index.get("panel_binding")
+    if (
+        isinstance(panel_binding, dict)
+        and panel_binding.get("lifecycle_status") == "ACTIVE"
+        and mode == "SYNCHRONIZED"
+        and (
+            sync.get("plan_sha256") != panel_binding.get("plan_sha256")
+            or sync.get("delivery_fingerprint") != panel_binding.get("delivery_fingerprint")
+            or sync.get("lifecycle_state_sha256") != panel_binding.get("lifecycle_state_sha256")
+        )
+    ):
+        raise UpdateRecoveryRequired("Panel synchronization did not confirm the sealed candidate plan")
+    if mode in {"SYNCHRONIZED", "SKIPPED_INACTIVE"}:
+        _write_index_phase(
+            backup,
+            index,
+            "COMMITTED",
+            panel_result={
+                "mode": mode,
+                "status": lifecycle_status,
+                "panel_changed": sync.get("panel_changed"),
+                "changed_templates": sync.get("changed_templates", 0),
+                "delivery_fingerprint": sync.get("delivery_fingerprint"),
+                "plan_sha256": sync.get("plan_sha256"),
+            },
+        )
+        return
+    if lifecycle_status in {"APPLYING", "DISABLING", "RECOVERY_REQUIRED", "UNKNOWN"} or sync.get("panel_changed") is None:
+        _write_index_phase(
+            backup,
+            index,
+            "PANEL_RECOVERY_REQUIRED",
+            panel_error=str(sync.get("error") or sync.get("mode") or "Panel synchronization outcome is uncertain"),
+        )
+        return
+    _write_index_phase(
+        backup,
+        index,
+        "PANEL_SYNC_FAILED",
+        panel_error=str(sync.get("error") or sync.get("mode") or "Panel synchronization was not completed"),
+    )
+
+
+def recover_incomplete_promotions() -> dict:
+    """Recover local crash journals and reconcile exact pending Panel generations.
+
+    The caller must hold the updater admission lease. Local recovery is performed
+    under the ordered resource lease. Panel lifecycle work is deliberately run
+    after releasing that lease because its action/lifecycle path acquires the same
+    resource locks itself. The lease is reacquired and the full sealed bundle is
+    revalidated before the journal may be marked COMMITTED.
+    """
+    if BACKUPS.is_symlink():
+        raise UpdateRecoveryRequired("source-update backup directory must not be a symlink")
+    if not BACKUPS.exists():
+        return {"mode": "NO_PENDING_RECOVERY", "recovered": []}
+    if not BACKUPS.is_dir():
+        raise UpdateRecoveryRequired("source-update backup path is not a directory")
+
+    recovered: list[dict[str, Any]] = []
+    entries = sorted(
+        (
+            item for item in BACKUPS.iterdir()
+            if item.is_dir() and not item.is_symlink()
+            and (item / "backup-index.json").is_file()
+            and not (item / "backup-index.json").is_symlink()
+        ),
+        key=lambda item: item.name,
+    )
+    for backup in entries:
+        index = _read_promotion_index(backup)
+        if index.get("schema_version") != 5:
+            continue
+        phase = index.get("phase")
+        if phase in {"COMMITTED", "ROLLED_BACK"}:
+            continue
+        old_checkout, new_checkout = _promotion_lock_paths(index)
+
+        with ordered_lock_lease(_managed_resource_lock_paths(old_checkout, new_checkout)):
+            index = _read_promotion_index(backup)
+            phase = index.get("phase")
+            if phase in {"COMMITTED", "ROLLED_BACK"}:
+                continue
+            if phase in {"PREPARED", "APPLYING", "LOCAL_RECOVERY_REQUIRED"}:
+                try:
+                    _restore_promotion_snapshot_under_locks(backup, index)
+                except Exception as exc:
+                    try:
+                        _write_index_phase(
+                            backup,
+                            index,
+                            "LOCAL_RECOVERY_REQUIRED",
+                            recovery_error=str(exc),
+                        )
+                    except Exception:
+                        pass
+                    raise UpdateRecoveryRequired(
+                        f"source promotion recovery is incomplete; inspect {backup}"
+                    ) from exc
+                recovered.append({"backup": str(backup), "phase": "ROLLED_BACK"})
+                continue
+
+            if phase not in {"LOCAL_COMMITTED_PANEL_PENDING", "PANEL_SYNC_FAILED", "PANEL_RECOVERY_REQUIRED"}:
+                raise UpdateRecoveryRequired(f"unsupported source-promotion journal phase {phase!r}: {backup}")
+
+            try:
+                _verify_panel_recovery_bundle(backup, index, new_checkout)
+                lifecycle_before = _verify_lifecycle_checkpoint_for_recovery_under_resource_locks(
+                    index["panel_binding"],
+                    index,
+                )
+                recovery_phase = phase
+                recovery_baseline_present = "panel_lifecycle_baseline_sha256" in index
+                recovery_baseline_sha256 = index.get("panel_lifecycle_baseline_sha256")
+            except Exception as exc:
+                try:
+                    _write_index_phase(
+                        backup,
+                        index,
+                        "PANEL_RECOVERY_REQUIRED",
+                        recovery_error=str(exc),
+                    )
+                except Exception:
+                    pass
+                raise UpdateRecoveryRequired(
+                    f"sealed source candidate failed recovery verification; Panel sync was not attempted; inspect {backup}"
+                ) from exc
+
+        # Do not hold the updater's full resource set here. The Client Whitelist
+        # action registry and lifecycle manager acquire overlapping locks as part
+        # of their own validated transaction; nesting those flocks deadlocks.
+        already_synced = lifecycle_before.get("checkpoint") == "POST_SYNC"
+        if already_synced:
+            # Read-only Panel verification is sufficient to finalize a durable
+            # ACTIVE checkpoint. Do not retry the mutating lifecycle transaction.
+            try:
+                from routing import client_whitelist_lifecycle
+
+                readback = client_whitelist_lifecycle.preview_disable()
+                if (
+                    readback.get("status") != "READY"
+                    or readback.get("state_sha256") != lifecycle_before.get("state_record_sha256")
+                ):
+                    raise UpdateRecoveryRequired(
+                        "post-sync ACTIVE checkpoint does not match the live Panel template read-back"
+                    )
+                sync = {
+                    "mode": "SYNCHRONIZED",
+                    "status": "ACTIVE",
+                    # This recovery invocation performs only a read-only Panel
+                    # verification; the prior mutation is evidenced by the
+                    # durable ACTIVE checkpoint and live template read-back.
+                    "panel_changed": False,
+                    "changed_templates": 0,
+                    "plan_sha256": index["panel_binding"].get("plan_sha256"),
+                    "delivery_fingerprint": index["panel_binding"].get("delivery_fingerprint"),
+                    # Preserve the original pre-sync binding in the journal result.
+                    "lifecycle_state_sha256": index["panel_binding"].get("lifecycle_state_sha256"),
+                    "reconciled_existing_checkpoint": True,
+                }
+            except Exception as exc:
+                sync = {
+                    "mode": "FAILED",
+                    "status": "UNKNOWN",
+                    "panel_changed": None,
+                    "error": str(exc),
+                    "reconciled_existing_checkpoint": True,
+                }
+        else:
+            try:
+                sync = synchronize_active_client_templates(
+                    expected_artifact_sha256=index.get("candidate_artifact_sha256"),
+                    expected_sidecar_sha256=index.get("candidate_sidecar_sha256"),
+                    panel_binding=index.get("panel_binding"),
+                )
+            except Exception as exc:
+                sync = {
+                    "mode": "FAILED",
+                    "status": "UNKNOWN",
+                    "panel_changed": None,
+                    "error": str(exc),
+                }
+
+        with ordered_lock_lease(_managed_resource_lock_paths(old_checkout, new_checkout)):
+            latest = _read_promotion_index(backup)
+            latest_baseline_present = "panel_lifecycle_baseline_sha256" in latest
+            if (
+                latest.get("phase") != recovery_phase
+                or latest.get("candidate_bundle_sha256") != index.get("candidate_bundle_sha256")
+                or latest.get("panel_binding") != index.get("panel_binding")
+                or latest_baseline_present != recovery_baseline_present
+                or (
+                    recovery_baseline_present
+                    and latest.get("panel_lifecycle_baseline_sha256") != recovery_baseline_sha256
+                )
+            ):
+                raise UpdateRecoveryRequired(
+                    f"source promotion journal changed while Panel synchronization was running; inspect {backup}"
+                )
+            try:
+                _verify_panel_recovery_bundle(backup, latest, new_checkout)
+                lifecycle_after = _verify_lifecycle_after_panel_sync_under_resource_locks(
+                    latest["panel_binding"],
+                    lifecycle_before,
+                    latest,
+                )
+            except Exception as exc:
+                try:
+                    _write_index_phase(
+                        backup,
+                        latest,
+                        "PANEL_RECOVERY_REQUIRED",
+                        recovery_error=str(exc),
+                    )
+                except Exception:
+                    pass
+                raise UpdateRecoveryRequired(
+                    f"source candidate or lifecycle changed during Panel synchronization; inspect {backup}"
+                ) from exc
+
+            if sync.get("mode") in {"SYNCHRONIZED", "SKIPPED_INACTIVE"}:
+                panel_binding = latest.get("panel_binding", {})
+                if (
+                    (panel_binding.get("lifecycle_status") == "ACTIVE" and lifecycle_after != "UPDATED")
+                    or (panel_binding.get("lifecycle_status") == "OFF" and lifecycle_after != "UNCHANGED")
+                ):
+                    _write_index_phase(
+                        backup,
+                        latest,
+                        "PANEL_RECOVERY_REQUIRED",
+                        recovery_error="Panel reported success without the expected durable lifecycle checkpoint",
+                    )
+                    raise UpdateRecoveryRequired(
+                        f"Panel reported success without the expected durable lifecycle checkpoint; inspect {backup}"
+                    )
+                if (
+                    panel_binding.get("lifecycle_status") == "ACTIVE"
+                    and sync.get("mode") == "SYNCHRONIZED"
+                    and (
+                        sync.get("plan_sha256") != panel_binding.get("plan_sha256")
+                        or sync.get("delivery_fingerprint") != panel_binding.get("delivery_fingerprint")
+                        or sync.get("lifecycle_state_sha256") != panel_binding.get("lifecycle_state_sha256")
+                    )
+                ):
+                    _write_index_phase(
+                        backup,
+                        latest,
+                        "PANEL_RECOVERY_REQUIRED",
+                        recovery_error="Panel result does not match the original sealed plan binding",
+                    )
+                    raise UpdateRecoveryRequired(
+                        f"Panel result does not match the original sealed plan binding; inspect {backup}"
+                    )
+                _write_index_phase(
+                    backup,
+                    latest,
+                    "COMMITTED",
+                    panel_result={
+                        "mode": sync.get("mode"),
+                        "status": sync.get("status"),
+                        "panel_changed": sync.get("panel_changed"),
+                        "changed_templates": sync.get("changed_templates", 0),
+                        "delivery_fingerprint": sync.get("delivery_fingerprint"),
+                        "plan_sha256": sync.get("plan_sha256"),
+                        "reconciled_existing_checkpoint": sync.get("reconciled_existing_checkpoint") is True,
+                    },
+                )
+                recovered.append({"backup": str(backup), "phase": "COMMITTED"})
+                continue
+
+            known_failure = (
+                sync.get("status") == "ACTIVE"
+                and sync.get("panel_changed") is False
+                and lifecycle_after == "UNCHANGED"
+            )
+            next_phase = "PANEL_SYNC_FAILED" if known_failure else "PANEL_RECOVERY_REQUIRED"
+            _write_index_phase(
+                backup,
+                latest,
+                next_phase,
+                panel_error=str(sync.get("error") or sync.get("mode") or "Panel synchronization failed"),
+            )
+            if known_failure:
+                raise UpdatePartialRequired(
+                    f"local source promotion is committed but Client Whitelist Panel synchronization is pending; inspect {backup}"
+                )
+            raise UpdateRecoveryRequired(
+                f"source promotion Panel outcome is uncertain; inspect lifecycle state and {backup}"
+            )
+
+    return {"mode": "RECOVERY_COMPLETED", "recovered": recovered}
+
+
 def attach_template_sync(result: dict) -> dict:
-    """Add an honest template-sync result to a successful source operation."""
-    sync = synchronize_active_client_templates()
+    """Bind the Panel lifecycle operation to the exact source-bundle artifact bytes."""
+    from routing import client_whitelist_lifecycle
+
+    source_mode = result.get("mode")
+    bundle_sha256 = result.get("candidate_bundle_sha256")
+    artifact_sha256 = result.get("candidate_artifact_sha256")
+    sidecar_sha256 = result.get("candidate_sidecar_sha256")
+    panel_binding = result.get("panel_binding")
+    sync = synchronize_active_client_templates(
+        expected_artifact_sha256=artifact_sha256,
+        expected_sidecar_sha256=sidecar_sha256,
+        panel_binding=panel_binding,
+    )
+    if artifact_sha256 is None:
+        artifact_sha256 = sync.get("candidate_artifact_sha256")
+    if sidecar_sha256 is None:
+        sidecar_sha256 = sync.get("candidate_sidecar_sha256")
+    if bundle_sha256:
+        sync["candidate_bundle_sha256"] = bundle_sha256
+    if artifact_sha256:
+        sync["candidate_artifact_sha256"] = artifact_sha256
+        result["candidate_artifact_sha256"] = artifact_sha256
+    if sidecar_sha256:
+        sync["candidate_sidecar_sha256"] = sidecar_sha256
+        result["candidate_sidecar_sha256"] = sidecar_sha256
+    if bundle_sha256:
+        result["candidate_bundle_sha256"] = bundle_sha256
     result["template_sync"] = sync
     if sync.get("mode") == "FAILED":
-        result["source_update_mode"] = result.get("mode")
-        result["mode"] = "TEMPLATE_SYNC_FAILED"
-        result["panel_changed"] = sync.get("panel_changed")
+        result["source_update_mode"] = source_mode
         result["template_sync_required"] = True
         result["follow_up"] = (
             "Resolve the reported Client Whitelist/lifecycle issue, then run "
             "protection_manager.py client-update to reconcile templates."
         )
+        if (
+            sync.get("status") in {"APPLYING", "DISABLING", "RECOVERY_REQUIRED", "UNKNOWN"}
+            or sync.get("panel_changed") is None
+        ):
+            result["mode"] = "RECOVERY_REQUIRED"
+            result["status"] = "RECOVERY_REQUIRED"
+            result["recovery_reference"] = str(client_whitelist_lifecycle.DEFAULT_STATE_FILE)
+        else:
+            result["mode"] = "PARTIAL"
+            result["status"] = "PARTIAL"
+        result["panel_changed"] = sync.get("panel_changed")
     else:
         result["panel_changed"] = bool(sync.get("panel_changed"))
+
+    if result.get("backup") and result.get("candidate_bundle_sha256"):
+        try:
+            _mark_promotion_panel_result(result, sync)
+        except Exception as exc:
+            result["mode"] = "RECOVERY_REQUIRED"
+            result["status"] = "RECOVERY_REQUIRED"
+            result["panel_changed"] = None
+            result["recovery_reference"] = str(result.get("backup"))
+            result["journal_error"] = str(exc)
     return result
+
+
 def run_update(scheduled: bool = False) -> dict:
-    settings = read_config()
-    if scheduled and not settings["enabled"]:
-        return {"mode": "SKIPPED_DISABLED", "panel_changed": False, "firewall_changed": False}
     if os.geteuid() != 0:
         raise UpdateError("run as root")
-    LOCK.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if LOCK.is_symlink():
-        raise UpdateError("lock file must not be a symlink")
-    with LOCK.open("a+") as lock:
-        os.chmod(LOCK, 0o600)
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+    # Admission is acquired before config or Ownership state is observed.
+    # It remains held through source I/O, promotion, recovery, Panel sync and
+    # final status publication, so Disable waits for every admitted run.
+    with state_lock():
+        settings = read_config()
+        if scheduled and not settings["enabled"]:
+            return {"mode": "SKIPPED_DISABLED", "panel_changed": False, "firewall_changed": False}
+        if scheduled:
+            from ownership.store import OwnershipLedgerStore
+            specs = _systemd_unit_specs(settings["schedule"])
+            store = OwnershipLedgerStore(STATE / "ownership")
+            SystemdUnitLifecycle(store, systemd_dir=SYSTEMD).verify_active(specs)
+        # Read the scheduler flag only after admission. A scheduled process
+        # that waited behind Disable must observe the committed disabled state,
+        # not a stale enabled=True value captured before acquiring this lock.
+        settings = read_config()
+        if scheduled and not settings["enabled"]:
+            return {"mode": "SKIPPED_DISABLED", "panel_changed": False, "firewall_changed": False}
+        recover_incomplete_promotions()
         if PENDING.exists():
             result = {"mode": "REVIEW_ALREADY_PENDING", "pending_candidate": str(PENDING),
                       "panel_changed": False, "firewall_changed": False}
@@ -665,7 +2473,6 @@ def run_update(scheduled: bool = False) -> dict:
                     "ru6_zone": ipv6_zone_info,
                     "panel_changed": False, "firewall_changed": False,
                 }
-                result = attach_template_sync(result)
                 persist(result)
                 return result
 
@@ -679,6 +2486,16 @@ def run_update(scheduled: bool = False) -> dict:
             ):
                 copy_private(source, candidate / name)
             shutil.copytree(repo, candidate / "checkout", symlinks=True)
+            panel_binding = _preview_source_candidate_panel(candidate)
+            bundle = _seal_candidate_bundle(
+                candidate,
+                checked_at=checked,
+                provider_id=pin["provider_id"],
+                repository=pin["repository"],
+                ref=ref,
+                commit=commit,
+                panel_binding=panel_binding,
+            )
             result = {
                 "mode": "REVIEW_REQUIRED" if diff["review_required"] else "PREPARED",
                 "checked_at": checked, "provider_id": pin["provider_id"],
@@ -690,6 +2507,10 @@ def run_update(scheduled: bool = False) -> dict:
                 "candidate_ru6_zone_sha256": ipv6_zone_info["sha256"],
                 "generated_sha256": digest, "ru_zone": zone_info,
                 "ru6_zone": ipv6_zone_info, "diff": diff,
+                "candidate_bundle_sha256": bundle["bundle_sha256"],
+                "candidate_artifact_sha256": bundle["files"]["client-whitelist.txt"],
+                "candidate_sidecar_sha256": bundle["files"]["client-whitelist.txt.manifest.json"],
+                "panel_binding": bundle["panel_binding"],
                 "panel_changed": False, "firewall_changed": False,
             }
             atomic(candidate / "report.json", (json.dumps(result, indent=2) + "\n").encode())
@@ -700,10 +2521,14 @@ def run_update(scheduled: bool = False) -> dict:
             result["pending_candidate"] = str(PENDING)
             persist(result)
             return result
+        _verify_source_candidate_panel_binding(PENDING, bundle)
         promoted = promote(PENDING)
         result["mode"] = "PREPARED"
         result["promoted_at"] = datetime.now(timezone.utc).isoformat()
         result["backup"] = promoted["backup"]
+        result["candidate_bundle_sha256"] = promoted["candidate_bundle_sha256"]
+        result["candidate_artifact_sha256"] = promoted["candidate_artifact_sha256"]
+        result["candidate_sidecar_sha256"] = promoted["candidate_sidecar_sha256"]
         shutil.rmtree(PENDING)
         result = attach_template_sync(result)
         persist(result)
@@ -733,7 +2558,13 @@ def _checked_backup_path(value: str, provider_id: str, commit: str) -> Path:
     return expected
 
 
-def rollback_backup(backup: Path, failure_hook=None) -> dict:
+def _rollback_backup_under_resource_locks(
+    backup: Path,
+    failure_hook=None,
+    *,
+    expected_previous_checkout: Path,
+    expected_new_checkout: Path,
+) -> dict:
     """Restore one verified promotion backup as a local, transactional rollback."""
     if backup.is_symlink() or not backup.is_dir() or backup.parent != BACKUPS:
         raise UpdateError("rollback backup directory is missing or unsafe")
@@ -751,13 +2582,69 @@ def rollback_backup(backup: Path, failure_hook=None) -> dict:
         "previous_provider_id", "previous_commit", "new_provider_id", "new_commit",
         "promoted_sha256",
     }
-    if (
-        not isinstance(index, dict)
-        or set(index) != required
-        or index["schema_version"] not in {2, 3}
-    ):
+    candidate_fields = {
+        "candidate_bundle_sha256", "candidate_artifact_sha256", "candidate_sidecar_sha256",
+    }
+    journal_fields = {
+        "phase", "previous_sha256", "previous_modes", "previous_checkout_existed",
+        "new_checkout_existed_before", "candidate_directory", "published_targets",
+        "panel_binding",
+    }
+    optional_journal_fields = {
+        "local_committed_at", "updated_at", "panel_result", "panel_error",
+        "recovery_error", "recovered_at",
+    }
+    if not isinstance(index, dict) or index.get("schema_version") not in {2, 3, 4, 5}:
         raise UpdateError("backup is legacy or has an invalid rollback schema; refusing unsafe rollback")
-    targets = _rollback_targets(include_ipv6=index["schema_version"] == 3)
+    version = index["schema_version"]
+    expected_fields = required
+    if version in {4, 5}:
+        expected_fields |= candidate_fields
+    if version == 5:
+        expected_fields |= journal_fields
+        if index.get("phase") != "COMMITTED":
+            raise UpdateError("source promotion is not fully committed; recover Panel synchronization before rollback")
+    if (
+        (version == 5 and (
+            not expected_fields.issubset(index)
+            or not set(index).issubset(expected_fields | optional_journal_fields)
+        ))
+        or (version != 5 and set(index) != expected_fields)
+    ):
+        raise UpdateError("backup index fields do not match its schema")
+    targets = _rollback_targets(include_ipv6=version in {3, 4, 5})
+    if version in {4, 5}:
+        for key in candidate_fields:
+            value = index.get(key)
+            if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+                raise UpdateError(f"backup candidate fingerprint is invalid: {key}")
+        candidate_manifest = backup / BUNDLE_MANIFEST_NAME
+        if candidate_manifest.is_symlink() or not candidate_manifest.is_file():
+            raise UpdateError("sealed candidate manifest is missing from source-update backup")
+        try:
+            candidate_document = json.loads(candidate_manifest.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise UpdateError(f"sealed candidate manifest in backup is invalid: {exc}") from exc
+        if (
+            candidate_document.get("bundle_sha256") != index["candidate_bundle_sha256"]
+            or candidate_document.get("files", {}).get("client-whitelist.txt")
+            != index["candidate_artifact_sha256"]
+            or candidate_document.get("files", {}).get("client-whitelist.txt.manifest.json")
+            != index["candidate_sidecar_sha256"]
+            or (version == 5 and candidate_document.get("panel_binding") != index.get("panel_binding"))
+        ):
+            raise UpdateError("source-update backup candidate seal does not match its index")
+        if version == 5:
+            candidate_provider = backup / "candidate-provider.yaml"
+            if candidate_provider.is_symlink() or not candidate_provider.is_file():
+                raise UpdateError("source-update candidate provider snapshot is missing")
+            provider_fingerprint, _ = observe_file(
+                "rollback-candidate-provider",
+                candidate_provider,
+                max_bytes=1024 * 1024,
+            )
+            if provider_fingerprint.sha256 != candidate_document.get("files", {}).get("provider.yaml"):
+                raise UpdateError("source-update candidate provider snapshot does not match its seal")
     existed = index["files_existed"]
     promoted_hashes = index["promoted_sha256"]
     if not isinstance(existed, dict) or set(existed) != set(targets):
@@ -804,6 +2691,8 @@ def rollback_backup(backup: Path, failure_hook=None) -> dict:
     new_checkout = _checked_backup_path(
         index["new_checkout"], active_id, active_manifest["dlc"]["commit"]
     )
+    if previous_checkout != expected_previous_checkout or new_checkout != expected_new_checkout:
+        raise UpdateError("provider/checkout identity changed while acquiring rollback locks")
 
     # Do not revert over hand edits or a later source refresh.
     for name, target in targets.items():
@@ -924,17 +2813,75 @@ def rollback_backup(backup: Path, failure_hook=None) -> dict:
     }
 
 
+def rollback_backup(backup: Path, failure_hook=None) -> dict:
+    """Restore a promotion backup while excluding Client Whitelist apply/source writers."""
+    backup = Path(backup).expanduser().absolute()
+    if backup.is_symlink() or not backup.is_dir() or backup.parent != BACKUPS:
+        raise UpdateError("rollback backup directory is missing or unsafe")
+    index_path = backup / "backup-index.json"
+    if index_path.is_symlink() or not index_path.is_file():
+        raise UpdateError("backup has no safe backup-index.json")
+    try:
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise UpdateError(f"cannot read backup index: {exc}") from exc
+    if not isinstance(index, dict):
+        raise UpdateError("backup index is invalid")
+    previous_provider_file = backup / "provider.yaml"
+    previous_provider, _ = load_provider_config(previous_provider_file)
+    previous_id = previous_provider["provider_id"] if previous_provider else "v2fly"
+    previous_manifest = load_source_manifest(provider_config_path=previous_provider_file)
+    if (
+        previous_id != index.get("previous_provider_id")
+        or previous_manifest["dlc"]["commit"] != index.get("previous_commit")
+    ):
+        raise UpdateError("backup previous provider/commit identity is invalid")
+    previous_checkout = _checked_backup_path(
+        index.get("previous_checkout"), previous_id, previous_manifest["dlc"]["commit"]
+    )
+
+    active_manifest = load_source_manifest()
+    active_provider, _ = load_provider_config()
+    active_id = active_provider["provider_id"] if active_provider else "v2fly"
+    if (
+        active_id != index.get("new_provider_id")
+        or active_manifest["dlc"]["commit"] != index.get("new_commit")
+    ):
+        raise UpdateError("active provider/commit changed since this backup; refusing rollback")
+    new_checkout = _checked_backup_path(
+        index.get("new_checkout"), active_id, active_manifest["dlc"]["commit"]
+    )
+
+    lock_paths = _managed_resource_lock_paths(previous_checkout, new_checkout)
+    with ordered_lock_lease(lock_paths):
+        return _rollback_backup_under_resource_locks(
+            backup,
+            failure_hook,
+            expected_previous_checkout=previous_checkout,
+            expected_new_checkout=new_checkout,
+        )
+
+
 def rollback_latest() -> dict:
     if os.geteuid() != 0 or not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise UpdateError("manual rollback requires root and an interactive terminal")
     with state_lock():
+        recover_incomplete_promotions()
         if PENDING.exists() or PENDING.is_symlink():
             raise UpdateError("a pending source candidate exists; review or discard it before rollback")
         if BACKUPS.is_symlink() or not BACKUPS.is_dir():
             raise UpdateError("no safe source-update backup directory exists")
         candidates = sorted(
-            (path for path in BACKUPS.iterdir()
-             if path.is_dir() and not path.is_symlink() and (path / "backup-index.json").is_file()),
+            (
+                path for path in BACKUPS.iterdir()
+                if path.is_dir() and not path.is_symlink()
+                and (path / "backup-index.json").is_file()
+                and not (path / "backup-index.json").is_symlink()
+                and (
+                    (json.loads((path / "backup-index.json").read_text(encoding="utf-8")).get("schema_version") != 5)
+                    or json.loads((path / "backup-index.json").read_text(encoding="utf-8")).get("phase") == "COMMITTED"
+                )
+            ),
             key=lambda path: path.name,
             reverse=True,
         )
@@ -963,24 +2910,45 @@ def approve_pending() -> dict:
     if os.geteuid() != 0 or not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise UpdateError("pending promotion requires root and an interactive terminal")
     with state_lock():
+        recover_incomplete_promotions()
         if PENDING.is_symlink() or not PENDING.is_dir():
             raise UpdateError("no safe pending source candidate exists")
+        bundle, _bundle_files = _read_candidate_bundle(PENDING)
         report_file = PENDING / "report.json"
         if report_file.is_symlink() or not report_file.is_file():
             raise UpdateError("pending report is missing or unsafe")
-        result = json.loads(report_file.read_text(encoding="utf-8"))
+        try:
+            result = json.loads(report_file.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise UpdateError(f"pending candidate report is invalid: {exc}") from exc
+        expected_report = {
+            "candidate_bundle_sha256": bundle["bundle_sha256"],
+            "candidate_artifact_sha256": bundle["files"]["client-whitelist.txt"],
+            "candidate_sidecar_sha256": bundle["files"]["client-whitelist.txt.manifest.json"],
+            "panel_binding": bundle["panel_binding"],
+            "candidate_commit": bundle["commit"],
+            "provider_id": bundle["provider_id"],
+            "repository": bundle["repository"],
+        }
+        if any(result.get(key) != value for key, value in expected_report.items()):
+            raise UpdateError("pending candidate report does not match its sealed source bundle")
         diff = result.get("diff", {})
         print(_operator_text(f"Candidate commit: {result.get('candidate_commit')}", f"Кандидат commit: {result.get('candidate_commit')}"))
         print(_operator_text(f"Domain changes: +{diff.get('added_domains_count', 0)} / -{diff.get('removed_domains_count', 0)}", f"Изменения доменов: +{diff.get('added_domains_count', 0)} / -{diff.get('removed_domains_count', 0)}"))
         print(_operator_text(f"IPv4 CIDR changes: +{diff.get('added_cidrs_count', 0)} / -{diff.get('removed_cidrs_count', 0)}", f"Изменения IPv4 CIDR: +{diff.get('added_cidrs_count', 0)} / -{diff.get('removed_cidrs_count', 0)}"))
         print(_operator_text("After promotion, an already-ACTIVE Client Whitelist will be synchronized automatically; OFF stays OFF. Server Guard and the live firewall are not changed.", "После применения уже АКТИВНЫЙ Client Whitelist будет автоматически синхронизирован; выключенный останется выключенным. Server Guard и активный firewall не изменяются."))
+        _verify_source_candidate_panel_binding(PENDING, bundle)
         if input(_operator_text("Type PROMOTE to accept: ", "Введи PROMOTE, чтобы принять обновление: ")).strip() != "PROMOTE":
             return {"mode": "CANCELLED", "panel_changed": False, "firewall_changed": False}
+        _verify_source_candidate_panel_binding(PENDING, bundle)
         promoted = promote(PENDING)
         result["mode"] = "PREPARED"
         result["manual_approval"] = True
         result["promoted_at"] = datetime.now(timezone.utc).isoformat()
         result["backup"] = promoted["backup"]
+        result["candidate_bundle_sha256"] = promoted["candidate_bundle_sha256"]
+        result["candidate_artifact_sha256"] = promoted["candidate_artifact_sha256"]
+        result["candidate_sidecar_sha256"] = promoted["candidate_sidecar_sha256"]
         shutil.rmtree(PENDING)
         result = attach_template_sync(result)
         persist(result)
@@ -1032,11 +3000,17 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("status")
+    sub.add_parser("initialize-ownership-ledger")
+    sub.add_parser("adopt-existing-units")
+    recover_parser = sub.add_parser("recover-existing-units")
+    recover_toggle = recover_parser.add_mutually_exclusive_group(required=True)
+    recover_toggle.add_argument("--enable", action="store_true")
+    recover_toggle.add_argument("--disable", action="store_true")
     configure_parser = sub.add_parser("configure")
     toggle = configure_parser.add_mutually_exclusive_group(required=True)
     toggle.add_argument("--enable", action="store_true")
     toggle.add_argument("--disable", action="store_true")
-    configure_parser.add_argument("--schedule", choices=("daily", "weekly"), default="weekly")
+    configure_parser.add_argument("--schedule", choices=("daily", "weekly"), default=None)
     sub.add_parser("run-now")
     sub.add_parser("scheduled-run")
     sub.add_parser("report")
@@ -1046,6 +3020,12 @@ def main() -> int:
     try:
         if args.action == "status":
             result = status()
+        elif args.action == "initialize-ownership-ledger":
+            result = initialize_ownership_ledger()
+        elif args.action == "adopt-existing-units":
+            result = adopt_existing_units()
+        elif args.action == "recover-existing-units":
+            result = recover_existing_units(args.enable)
         elif args.action == "configure":
             result = configure(args.enable, args.schedule)
         elif args.action == "run-now":
@@ -1070,17 +3050,24 @@ def main() -> int:
         else:
             result = rollback_latest()
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 1 if result.get("mode") == "TEMPLATE_SYNC_FAILED" else 0
+        return 2 if result.get("mode") == "RECOVERY_REQUIRED" else (3 if result.get("mode") == "PARTIAL" else (1 if result.get("mode") == "TEMPLATE_SYNC_FAILED" else 0))
     except Exception as exc:
-        failed = {"mode": "FAILED", "error": str(exc),
-                  "checked_at": datetime.now(timezone.utc).isoformat(),
-                  "panel_changed": False, "firewall_changed": False}
+        recovery_required = isinstance(exc, UpdateRecoveryRequired)
+        failed = {
+            "mode": "RECOVERY_REQUIRED" if recovery_required else "FAILED",
+            "status": "RECOVERY_REQUIRED" if recovery_required else "FAILED",
+            "error": str(exc),
+            "recovery_reference": str(BACKUPS) if recovery_required else None,
+            "checked_at": datetime.now(timezone.utc).isoformat(),
+            "panel_changed": None if recovery_required else False,
+            "firewall_changed": False,
+        }
         try:
             persist(failed)
         except Exception:
             pass
         print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
-        return 1
+        return 2 if recovery_required else (3 if isinstance(exc, UpdatePartialRequired) else 1)
 
 
 if __name__ == "__main__":
