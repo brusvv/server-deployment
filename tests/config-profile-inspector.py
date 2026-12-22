@@ -166,6 +166,24 @@ for invalid_uuid in ("", "not-a-uuid", "550e8400-e29b-41d4-a716-446655440000/../
     else:
         raise AssertionError(f"invalid Config Profile UUID was accepted: {invalid_uuid!r}")
 
+# Exercise the real shared API call URL/method/headers path using a mocked transport.
+# The selected profile is addressed by UUID and the details request remains GET with no body.
+wire_requests = []
+
+def fake_http_json(url, method, headers, body=None):
+    wire_requests.append((url, method, body))
+    return {"response": copy.deepcopy(api_profile)}
+
+with patch.object(remnawave_api, "get_managed_config", return_value=panel):
+    wire_loaded = remnawave_api.get_config_profile(
+        api_uuid, "unused-state.json", http_json_fn=fake_http_json
+    )
+assert wire_loaded["uuid"] == api_uuid
+assert len(wire_requests) == 1, wire_requests
+wire_url, wire_method, wire_body = wire_requests[0]
+assert wire_url == panel["url"] + remnawave_api.PROFILE_LIST_PATH + "/" + api_uuid
+assert wire_method == "GET" and wire_body is None
+
 # The details endpoint must reject identity drift and incomplete DTO shapes.
 malformed_profiles = (
     {"uuid": "550e8400-e29b-41d4-a716-446655440001", "name": "Production",
