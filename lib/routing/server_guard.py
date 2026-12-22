@@ -35,6 +35,7 @@ if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
 import remnawave_api  # noqa: E402
+import remnawave_config_inspector  # noqa: E402
 from routing.common.models import normalize_domain  # noqa: E402
 
 DEFAULT_SOURCE_FILE = _ROOT / "config/routing/sources/server-guard.yaml"
@@ -1142,9 +1143,11 @@ def inspect_server_xray_profile(
     *,
     state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
     selector_file: str | Path = DEFAULT_PROFILE_SELECTOR_FILE,
+    loopback_host: str = "127.0.0.1",
+    loopback_port: int = 1443,
     api_call_fn: Callable | None = None,
 ) -> dict[str, Any]:
-    """Read-only inspection of a Node Config Profile and its VPS-A egress."""
+    """Read-only inspection of a Node Config Profile, loopback inbound and VPS-A egress."""
     panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
     profile_uuid, name = _discover_profile(
         panel,
@@ -1163,13 +1166,17 @@ def inspect_server_xray_profile(
         profile_name=name,
         selector_file=selector_file,
     )
+    report["loopback_inbound"] = remnawave_config_inspector.inspect_profile(
+        profile,
+        loopback_host=loopback_host,
+        loopback_port=loopback_port,
+    )
     return {
         "mode": "READ_ONLY_SERVER_CONFIG_PROFILE",
         "profile": {"name": name, "uuid": profile_uuid},
         **report,
         "panel_changed": False,
     }
-
 
 def select_vps_a_outbound(
     profile_name: str,
