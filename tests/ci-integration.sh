@@ -6,6 +6,8 @@ cd "$ROOT"
 echo "== Installer orchestration =="
 python3 tests/uninstall-pty.py
 python3 tests/installer-orchestration.py
+python3 tests/install-check-only.py
+python3 tests/install-run-policy.py
 python3 tests/installer-domain-wizard.py
 python3 tests/installer-system-guard.py
 python3 tests/remnawave-api-stage-skip.py
