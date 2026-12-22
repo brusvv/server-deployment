@@ -1319,4 +1319,40 @@ with tempfile.TemporaryDirectory() as temp:
     assert not list(root.glob(".*.server-deployment-remove-*")), "rollback quarantine leaked"
 
 
+# Restoring an existing persistence file must not replace a new same-name
+# external file that appears between before-image validation and quarantine.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    target = root / "ru-guard.nft"
+    target.write_bytes(b"restore target content")
+    target.chmod(0o644)
+    replacement = root / "external-replacement"
+    replacement.write_bytes(b"external file must survive")
+    replacement.chmod(0o644)
+    original_rename = os.rename
+
+    def substitute_before_replace_quarantine(src, dst, *args, **kwargs):
+        if str(src) == target.name and kwargs.get("src_dir_fd") is not None:
+            os.replace(replacement, target)
+        return original_rename(src, dst, *args, **kwargs)
+
+    try:
+        with patch("routing.nft_guard.os.rename", side_effect=substitute_before_replace_quarantine):
+            nft_guard_cli._replace_managed_file(
+                target,
+                expected_current=b"restore target content",
+                expected_current_mode=0o644,
+                content=b"pre-recovery original content",
+                mode=0o644,
+                label="RU Guard rules file",
+            )
+    except NftGuardError as exc:
+        assert "changed during replacement" in str(exc)
+    else:
+        raise AssertionError("restore replaced an external same-name file")
+    assert target.read_bytes() == b"external file must survive"
+    assert not list(root.glob(".*.server-deployment-new-*")), "replacement temporary file leaked"
+    assert not list(root.glob(".*.server-deployment-before-*")), "replacement quarantine leaked"
+
+
 print("Transactional nftables RU Guard tests passed.")

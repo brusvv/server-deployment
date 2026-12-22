@@ -567,7 +567,14 @@ def _restore_file(
     if existed_before:
         if content is None:
             raise NftGuardError(f"backup for existing file {path} is missing")
-        _write_atomic(path, content, mode=mode)
+        _replace_managed_file(
+            path,
+            expected_current=expected_current,
+            expected_current_mode=expected_current_mode,
+            content=content,
+            mode=mode,
+            label="RU Guard persistent file",
+        )
     else:
         _remove_managed_file(
             path,
@@ -1065,6 +1072,188 @@ def _remove_managed_file(path: Path, *, expected: bytes, expected_mode: int, lab
         if parent_fd >= 0:
             os.close(parent_fd)
 
+
+
+
+def _replace_managed_file(
+    path: Path,
+    *,
+    expected_current: bytes,
+    expected_current_mode: int,
+    content: bytes,
+    mode: int,
+    label: str,
+) -> None:
+    """Replace only the exact existing managed inode; preserve concurrent drift.
+
+    The destination is first renamed to a private quarantine name and verified
+    there. New bytes are then published by create-only hard link, so a path
+    created by another writer after the rename is never overwritten.
+    """
+    for component in (path, *path.parents):
+        if component.is_symlink():
+            raise NftGuardError(f"symlink in {label} path: {component}")
+
+    parent_fd = -1
+    current_fd = -1
+    temporary_name = ""
+    quarantine_name = ""
+    quarantined = False
+
+    def valid(info, expected_mode: int) -> bool:
+        return (
+            stat.S_ISREG(info.st_mode)
+            and info.st_uid == os.geteuid()
+            and info.st_nlink == 1
+            and stat.S_IMODE(info.st_mode) == expected_mode
+        )
+
+    def identity(info):
+        return (
+            info.st_dev, info.st_ino, stat.S_IFMT(info.st_mode),
+            info.st_uid, info.st_nlink, stat.S_IMODE(info.st_mode),
+        )
+
+    def read_descriptor(descriptor: int) -> bytes:
+        chunks = []
+        while True:
+            chunk = os.read(descriptor, 1024 * 1024)
+            if not chunk:
+                return b"".join(chunks)
+            chunks.append(chunk)
+
+    try:
+        parent_fd = os.open(
+            path.parent,
+            os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
+        )
+        name = path.name
+        before = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        if not valid(before, expected_current_mode):
+            raise NftGuardError(
+                f"{label} is not a single-linked regular file owned by the current operator "
+                f"with the expected mode; refusing to replace: {path}"
+            )
+
+        flags = (
+            os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
+            | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        )
+        current_fd = os.open(name, flags, dir_fd=parent_fd)
+        opened = os.fstat(current_fd)
+        if not valid(opened, expected_current_mode) or identity(opened) != identity(before):
+            raise NftGuardError(f"{label} changed externally before replacement: {path}")
+        if read_descriptor(current_fd) != expected_current:
+            raise NftGuardError(f"{label} changed externally; refusing to replace: {path}")
+        after_read = os.fstat(current_fd)
+        named = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        if (
+            not valid(after_read, expected_current_mode)
+            or identity(after_read) != identity(opened)
+            or identity(named) != identity(opened)
+        ):
+            raise NftGuardError(f"{label} changed during pre-replacement validation: {path}")
+
+        token = uuid.uuid4().hex
+        temporary_name = f".{name}.server-deployment-new-{token}"
+        quarantine_name = f".{name}.server-deployment-before-{token}"
+        create_flags = (
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+        )
+        temporary_fd = os.open(temporary_name, create_flags, 0o600, dir_fd=parent_fd)
+        try:
+            os.fchmod(temporary_fd, mode)
+            view = memoryview(content)
+            while view:
+                written = os.write(temporary_fd, view)
+                if written <= 0:
+                    raise OSError("short write while preparing replacement file")
+                view = view[written:]
+            os.fsync(temporary_fd)
+        finally:
+            os.close(temporary_fd)
+
+        os.rename(name, quarantine_name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+        quarantined = True
+        os.fsync(parent_fd)
+
+        moved = os.stat(quarantine_name, dir_fd=parent_fd, follow_symlinks=False)
+        moved_fd = os.open(quarantine_name, flags, dir_fd=parent_fd)
+        try:
+            moved_open = os.fstat(moved_fd)
+            moved_bytes = read_descriptor(moved_fd)
+            moved_after = os.fstat(moved_fd)
+            moved_matches = (
+                valid(moved_open, expected_current_mode)
+                and identity(moved_open) == identity(opened)
+                and identity(moved_after) == identity(opened)
+                and identity(moved) == identity(opened)
+                and moved_bytes == expected_current
+            )
+        finally:
+            os.close(moved_fd)
+        if not moved_matches:
+            try:
+                os.link(
+                    quarantine_name, name,
+                    src_dir_fd=parent_fd, dst_dir_fd=parent_fd,
+                    follow_symlinks=False,
+                )
+                os.unlink(quarantine_name, dir_fd=parent_fd)
+                quarantined = False
+                os.fsync(parent_fd)
+                preserved_at = path
+            except OSError:
+                preserved_at = path.with_name(quarantine_name)
+                os.fsync(parent_fd)
+            raise NftGuardError(
+                f"{label} changed during replacement; the unexpected object was preserved at {preserved_at}"
+            )
+
+        try:
+            os.link(
+                temporary_name, name,
+                src_dir_fd=parent_fd, dst_dir_fd=parent_fd,
+                follow_symlinks=False,
+            )
+        except FileExistsError as exc:
+            raise NftGuardError(
+                f"{label} destination appeared during replacement; before-image preserved at "
+                f"{path.with_name(quarantine_name)}"
+            ) from exc
+        os.fsync(parent_fd)
+        os.unlink(temporary_name, dir_fd=parent_fd)
+        temporary_name = ""
+        os.fsync(parent_fd)
+
+        quarantined_info = os.stat(quarantine_name, dir_fd=parent_fd, follow_symlinks=False)
+        if identity(quarantined_info) != identity(opened):
+            raise NftGuardError(
+                f"{label} quarantine changed after replacement; previous state preserved at "
+                f"{path.with_name(quarantine_name)}"
+            )
+        os.unlink(quarantine_name, dir_fd=parent_fd)
+        quarantined = False
+        os.fsync(parent_fd)
+    except NftGuardError:
+        raise
+    except OSError as exc:
+        suffix = (
+            f"; previous state preserved at {path.with_name(quarantine_name)}"
+            if quarantined else ""
+        )
+        raise NftGuardError(f"cannot safely replace {label} {path}: {exc}{suffix}") from exc
+    finally:
+        if current_fd >= 0:
+            os.close(current_fd)
+        if parent_fd >= 0:
+            if temporary_name:
+                try:
+                    os.unlink(temporary_name, dir_fd=parent_fd)
+                except OSError:
+                    pass
+            os.close(parent_fd)
 
 def _restore_disable_state(
     before: NftState,
@@ -1670,7 +1859,14 @@ def _rollback_restore_attempt(
             if path.is_file() and path.read_bytes() == content and stat.S_IMODE(path.stat().st_mode) == mode:
                 continue
             if target_existed and path.is_file() and path.read_bytes() == target_content and stat.S_IMODE(path.stat().st_mode) == target_mode:
-                _write_atomic(path, content, mode=mode)
+                _replace_managed_file(
+                    path,
+                    expected_current=target_content,
+                    expected_current_mode=target_mode,
+                    content=content,
+                    mode=mode,
+                    label=label,
+                )
                 continue
             raise NftGuardError(f"{label} changed independently during recovery rollback")
         if not path.exists():
