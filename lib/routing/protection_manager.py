@@ -800,22 +800,44 @@ def save_domain_source_overrides(
         )
     _reject_symlink_components(target, "domain source override")
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(target.parent, 0o700)
+    parent_info = target.parent.stat(follow_symlinks=False)
+    if not stat.S_ISDIR(parent_info.st_mode) or parent_info.st_uid != os.geteuid():
+        raise ProtectionManagerError(_operator_text(
+            "Domain source directory must be owned by the current operator.",
+            "Каталог источников доменов должен принадлежать текущему оператору."
+        ))
+    if stat.S_IMODE(parent_info.st_mode) != 0o700:
+        os.chmod(target.parent, 0o700)
+        parent_info = target.parent.stat(follow_symlinks=False)
+        if (
+            not stat.S_ISDIR(parent_info.st_mode)
+            or parent_info.st_uid != os.geteuid()
+            or stat.S_IMODE(parent_info.st_mode) != 0o700
+        ):
+            raise ProtectionManagerError(_operator_text(
+                "Domain source directory is not private after preparation.",
+                "Каталог источников доменов не удалось сделать приватным."
+            ))
     lock_path = target.parent / ".client-whitelist-overrides.lock"
     _reject_symlink_components(lock_path, "domain source override lock")
     lock_fd = os.open(
         lock_path,
-        os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0),
+        os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0),
         0o600,
     )
     backup = None
     try:
-        os.fchmod(lock_fd, 0o600)
         lock_info = os.fstat(lock_fd)
-        if not stat.S_ISREG(lock_info.st_mode) or stat.S_IMODE(lock_info.st_mode) != 0o600:
+        if (
+            not stat.S_ISREG(lock_info.st_mode)
+            or lock_info.st_uid != os.geteuid()
+            or lock_info.st_nlink != 1
+            or stat.S_IMODE(lock_info.st_mode) != 0o600
+        ):
             raise ProtectionManagerError(_operator_text(
-                "Domain source lock file is not a private regular file.",
-                "Файл блокировки источников доменов не является приватным обычным файлом."
+                "Domain source lock must be an operator-owned, private, single-link regular file.",
+                "Файл блокировки источников доменов должен принадлежать оператору, иметь режим 0600 и одну жёсткую ссылку."
             ))
         with os.fdopen(os.dup(lock_fd), "r+") as lock_stream:
             fcntl.flock(lock_stream.fileno(), fcntl.LOCK_EX)
