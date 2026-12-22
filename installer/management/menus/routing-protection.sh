@@ -133,8 +133,10 @@ PY
 
   can_restore="$(manage_json_field "$preview" can_restore_without_overwriting_external_state 2>/dev/null || true)"
   current_status="$(manage_json_field "$preview" current_status 2>/dev/null || true)"
-  printf '\\n  %s: %s\\n' "$(_menu_t manage_backup_path_prompt)" "$path"
-  printf '  Current nftables Guard state: %s\\n' "${current_status:-UNKNOWN}"
+  printf '\n  %s\n' "$(_menu_t manage_routing_nft_guard_restore_preview)"
+  printf '  %s: %s\n' "$(_menu_t manage_backup_path_prompt)" "$path"
+  printf '  Current nftables Guard state: %s\n' "${current_status:-UNKNOWN}"
+  printf '%s\n' "$preview"
   if [[ "$can_restore" != "true" ]]; then
     conflicts="$(manage_json_field "$preview" conflicts 2>/dev/null || true)"
     _menu_warn "$(_menu_t manage_routing_nft_guard_restore_conflict)"
