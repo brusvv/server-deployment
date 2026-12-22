@@ -1176,6 +1176,21 @@ with tempfile.TemporaryDirectory() as temp:
     assert len(listed["backups"]) == 1
     assert listed["backups"][0]["path"] == backup_path
     assert listed["panel_changed"] is False
+    listed_by_uuid = list_server_guard_backups(
+        fake.profile_uuid,
+        backup_dir=backup_dir,
+    )
+    assert len(listed_by_uuid["backups"]) == 1
+    assert listed_by_uuid["backups"][0]["profile"]["uuid"] == fake.profile_uuid
+    rollback_preview_by_uuid = preview_server_ru_guard_rollback(
+        fake.profile_uuid,
+        state_file=state,
+        backup_dir=backup_dir,
+        api_call_fn=fake,
+    )
+    assert rollback_preview_by_uuid["state"] == "READY_TO_ROLLBACK"
+    assert rollback_preview_by_uuid["profile"]["uuid"] == fake.profile_uuid
+    assert len([call for call in fake.calls if call[0] == "PATCH"]) == 1
 
     rollback_preview = preview_server_ru_guard_rollback(
         fake.profile_name,
