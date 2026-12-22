@@ -1058,6 +1058,37 @@ with tempfile.TemporaryDirectory() as temp:
 
 
 
+# Create-only restore publication must not replace a path created after preflight.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    target_file = root / "restored.rules"
+    nft_guard_cli._write_atomic(
+        target_file, b"owned restore payload", mode=0o600, replace_existing=False,
+    )
+    assert target_file.read_bytes() == b"owned restore payload"
+    assert stat.S_IMODE(target_file.stat().st_mode) == 0o600
+    assert target_file.stat().st_nlink == 1
+
+    raced_file = root / "raced.rules"
+    original_link = nft_guard_cli.os.link
+
+    def create_external_before_publish(source, destination, **kwargs):
+        Path(destination).write_bytes(b"external file created after restore preview")
+        return original_link(source, destination, **kwargs)
+
+    try:
+        with patch("routing.nft_guard.os.link", side_effect=create_external_before_publish):
+            nft_guard_cli._write_atomic(
+                raced_file, b"restore must not overwrite this",
+                mode=0o600, replace_existing=False,
+            )
+    except NftGuardError as exc:
+        assert "create-only target appeared" in str(exc)
+    else:
+        raise AssertionError("create-only recovery publication overwrote a file created after preflight")
+    assert raced_file.read_bytes() == b"external file created after restore preview"
+    assert not list(root.glob(".raced.rules.*")), "temporary create-only publication file leaked"
+
 # The candidate table and persistence hook stay IPv4-only.
 _ipv4_table = render_nft_table(
     ZoneSnapshot(
