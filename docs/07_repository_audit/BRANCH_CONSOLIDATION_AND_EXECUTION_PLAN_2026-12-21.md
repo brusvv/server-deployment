@@ -1086,3 +1086,33 @@ included in that figure.
 
 CI_GREEN is not VM_ACCEPTED, RUNTIME_ACCEPTED or RELEASE_READY. No production
 or disposable-host operation is claimed.
+
+
+## PR #71 superseding refresh — 2026-12-23
+
+The earlier #71 row in this document is superseded by this live refresh.
+
+- Current PR HEAD: `49deb010201d8621be9fda0823ed1124aa31fca4`.
+- The scope now includes GHCR OCI resolution plus eGamesAPI digest-lock
+  admission. The new helper pins the exact upstream eGamesAPI commit/tree and
+  six upstream blobs, resolves seven OCI images, publishes a private lock,
+  and rewrites the pinned installer Compose image references to immutable
+  digests.
+- The pinned installer runs this admission before upstream execution. The
+  wrapper covers six Compose `up` sites across four Compose source files:
+  render once, validate the exact rendered JSON against the lock, and deploy
+  that same JSON file.
+- GHCR and eGamesAPI digest-admission fixtures are included; the new
+  eGamesAPI suite reports seven behavioral tests.
+- Exact current-head Push [51201184031](https://github.com/brusvv/server-deployment/actions/runs/51201184031)
+  and PR [51201193788](https://github.com/brusvv/server-deployment/actions/runs/51201193788)
+  were IN_PROGRESS. The prior `2a348106...` green results are not reusable.
+- The PR description remains stale (`6cb16c7...`) and omits this new
+  installer admission slice. Correct the body and request exact-head review.
+- PR base metadata remains `fd20e82...`, whereas canonical Integration is
+  `9ec0e4f...`; the candidate is one report-only commit behind canonical.
+
+The PR remains OPEN / Draft. Telemt pinning, remaining Git/archive/APT
+acquisition and post-install RepoDigest/package read-back are not complete.
+Do not count this candidate toward integrated readiness or merge before
+exact-head CI and independent review.

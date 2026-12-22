@@ -2171,3 +2171,41 @@ Draft PRs #70 and #71 are reported separately and do not increase this score.
 
 No production VPS, live Panel, live Node, live systemd, firewall/nftables
 apply, Docker deploy, disposable VM or real traffic acceptance is claimed.
+
+
+## 56A. Superseding PR #71 live update — 2026-12-23
+
+PR #71 advanced to exact HEAD
+`49deb010201d8621be9fda0823ed1124aa31fca4` after the preceding checkpoint.
+It now contains more than the first GHCR resolver slice:
+
+- GHCR OCI manifest/index/config and digest verification.
+- `lib/egamesapi-digest-admission.py`, which checks the pinned eGamesAPI
+  commit/tree and six pinned upstream blobs, resolves seven OCI images and
+  publishes a private dependency lock.
+- Installer integration that runs the digest admission before upstream
+  eGamesAPI execution and fails closed if admission/lock publication fails.
+- Six Compose `up` call sites across four source files are wrapped. The
+  wrapper renders JSON once, admits those exact bytes against the dependency
+  lock and deploys the same rendered JSON file.
+- Seven new behavioral tests for digest admission plus the GHCR resolver
+  regression.
+
+Exact current-head Push run
+[51201184031](https://github.com/brusvv/server-deployment/actions/runs/51201184031) and PR run
+[51201193788](https://github.com/brusvv/server-deployment/actions/runs/51201193788) were
+IN_PROGRESS when checked. Previous green results for `2a348106...` do not
+validate `49deb010...`. PR description is stale: it still cites
+`6cb16c7...` and omits the eGamesAPI digest-admission work. Update its scope
+and exact SHA, then request independent review of `49deb010...`.
+
+PR #71 metadata still records base `fd20e82...`, while canonical Integration
+is `9ec0e4f...`; compare reports 7 commits ahead / 1 behind, with the
+behind commit being the report-only canonical docs update. No base rewrite
+or merge was performed. Remaining AUD-06 work includes Telemt pinning,
+remaining Git/archive/APT acquisition paths, post-install RepoDigest/package
+provenance read-back and separate runtime acceptance.
+
+This candidate remains OPEN / Draft and is not counted in the canonical
+54% integrated readiness estimate. The existing next priorities remain
+unchanged; update the next checkpoint to the newest PR head before acting.

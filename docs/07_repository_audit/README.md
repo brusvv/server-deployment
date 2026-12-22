@@ -125,3 +125,15 @@ See the latest dated sections in
 [Branch Consolidation and Execution Plan](BRANCH_CONSOLIDATION_AND_EXECUTION_PLAN_2026-12-21.md).
 VM/VPS/Panel/Node/firewall/traffic and production acceptance remain separate
 gates. No branch cleanup or production operation was performed in this refresh.
+
+
+### PR #71 current-head correction — 2026-12-23
+
+PR #71 advanced to `49deb010201d8621be9fda0823ed1124aa31fca4` and now
+contains GHCR resolution plus pinned eGamesAPI digest-lock admission for
+seven OCI images and six Compose `up` call sites. Its current Push run
+[51201184031](https://github.com/brusvv/server-deployment/actions/runs/51201184031) and PR run
+[51201193788](https://github.com/brusvv/server-deployment/actions/runs/51201193788) were still
+running when inspected. The PR body is stale and must be reconciled before
+review/Ready. See the latest PR #71 addendum in the Branch Checkpoint and
+Refactoring Roadmap. This unmerged work does not change integrated readiness.

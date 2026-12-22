@@ -1295,3 +1295,53 @@ runtime acceptance.
 No VPS, live Panel, live Node, production systemd, nftables/firewall apply,
 Docker deployment, Restore Apply, disposable-VM or production operation was
 performed during this refresh.
+
+
+## Superseding live PR #71 update — 2026-12-23
+
+The PR #71 branch advanced after the preceding checkpoint. Its current exact
+HEAD is now `49deb010201d8621be9fda0823ed1124aa31fca4`, not the earlier
+`2a348106...`. Do not treat CI from the earlier SHA as validation of this
+newer head.
+
+### Current PR #71 scope
+
+- Extends the read-only OCI resolver from Docker Hub to allowlisted GHCR,
+  validating registry manifests/indexes, selected platform config and
+  content digests; only the expected GHCR blob redirect host is accepted.
+- Adds `lib/egamesapi-digest-admission.py`: it verifies the exact pinned
+  eGamesAPI commit/tree and six upstream source blobs, resolves seven OCI
+  images, creates a private immutable dependency-lock record and patches the
+  pinned Compose image references.
+- The installer invokes this admission before starting the upstream
+  eGamesAPI installer. If resolution, lock publication or patch validation
+  fails, upstream execution is blocked.
+- All six Compose `up` call sites are wrapped across four Compose source
+  files. The wrapper renders Compose JSON once, validates those exact bytes
+  against the lock and passes the same rendered JSON file to Compose, avoiding
+  a second render of mutable YAML/.env input between admission and deployment.
+- Added GHCR resolver and eGamesAPI digest-admission behavioral fixtures;
+  the new digest-admission suite contains seven tests.
+
+### Exact-head evidence and stale metadata
+
+- Current PR head: `49deb010201d8621be9fda0823ed1124aa31fca4`.
+- Exact Push run [51201184031](https://github.com/brusvv/server-deployment/actions/runs/51201184031):
+  IN_PROGRESS at this checkpoint.
+- Exact Pull Request run [51201193788](https://github.com/brusvv/server-deployment/actions/runs/51201193788):
+  IN_PROGRESS at this checkpoint.
+- The prior `2a348106...` CI results are historical and are not inherited.
+- PR body is stale: it still cites `6cb16c7...` as the current head and
+  describes only the GHCR resolver, omitting the new eGamesAPI digest-lock
+  admission. Update the PR description and request independent review for
+  the exact `49deb010...` head before Ready.
+- PR metadata still records base `fd20e82...`; the canonical branch is now
+  `9ec0e4f...`. The compare from current canonical to PR #71 is 7 commits
+  ahead / 1 behind; the behind commit is the canonical report-only update.
+
+This is meaningful AUD-06 progress, but remains unmerged and is not included
+in the canonical 54% readiness score. It does not complete all dependency
+provenance: Telemt pinning, the remaining Git/archive/APT acquisition paths,
+post-install RepoDigest/package read-back and end-to-end runtime evidence
+remain separate work. The candidate must be reviewed and its exact-head CI
+must pass before any integration decision.
