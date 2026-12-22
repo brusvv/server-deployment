@@ -191,7 +191,7 @@ has_controlling_tty() {
  local tty_fd
  # -r/-w on the /dev/tty device node only checks filesystem permissions.
  # Open it to prove this process actually has a controlling terminal.
- if ! exec {tty_fd}<>/dev/tty 2>/dev/null; then
+ if ! { exec {tty_fd}<>/dev/tty; } 2>/dev/null; then
   return 1
  fi
  if [[ ! -t "$tty_fd" ]]; then
