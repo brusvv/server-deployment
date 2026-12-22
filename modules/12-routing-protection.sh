@@ -48,7 +48,7 @@ run_tty() {
     result=$?
     if ! python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" \
       component-fail "$RUN_ID" --component "$component" --exit-code "$result" \
-      --error "$component apply command exited with status $result" >/dev/null; then
+      --error "$component apply command exited with status $result" --recovery-required >/dev/null; then
       warn "Could not persist the failed $component state; the journal may remain IN_PROGRESS."
     fi
     if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
