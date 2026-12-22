@@ -72,7 +72,9 @@ The historical finding described an earlier direct-run route that was intended t
 
 The adapted `tests/install-run-policy.py` now tests the current direct CLI contract rather than preserving the old stage order. It also checks that status 12 is not collapsed into success: direct run continues safe optional stages but prints an incomplete/MANUAL_REQUIRED summary.
 
-**Disposition:** the old direct-run assumptions are superseded. Do not add Routing & Protection to the direct legacy route simply to satisfy the old test. Keep the menu-driven Extended+ profile as the explicit protected installation path.
+The 38-path review also found one separate behavior from the old branch that had not yet been carried forward: the direct `install.sh --run` path still opened the Shadowsocks Bridge settings wizard whenever a TTY was present. That prompt is unrelated to the single-host direct route and can confuse or alter local cascade settings during a normal installation. The implicit call has now been removed; `--configure-bridge` remains the explicit opt-in entrypoint. A PTY regression feeds input to a controlling terminal and asserts the direct run does not display or consume the bridge prompt. The source branch's explicit-only behavior is therefore preserved.
+
+**Disposition:** the old Extended+ direct-run assumptions are superseded, but the explicit-only bridge wizard behavior has now been ported. Do not add Routing & Protection to the direct legacy route simply to satisfy the old test. Keep the menu-driven Extended+ profile as the explicit protected installation path.
 
 ## 5. Remaining PR #15 review boundary
 
