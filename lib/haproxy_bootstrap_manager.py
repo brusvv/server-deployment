@@ -314,16 +314,19 @@ def start_upstream_cli(path: pathlib.Path) -> int:
             parent_mode = stat.S_IMODE(parent_info.st_mode)
             if (
                 not stat.S_ISDIR(parent_info.st_mode)
-                or parent_info.st_uid != os.geteuid()
-                or (parent_mode & 0o022 and not (parent_mode & stat.S_ISVTX))
+                or parent_info.st_uid not in {0, os.geteuid()}
+                or (
+                    parent_mode & 0o022
+                    and not (parent_mode & stat.S_ISVTX and parent_info.st_uid == 0)
+                )
             ):
                 raise ValueError(
-                    f"upstream CLI parent must be operator-owned and not writable by other users: {parent}"
+                    f"upstream CLI parent must be root/operator-owned and protected from untrusted writes: {parent}"
                 )
         info = path.lstat()
         if (
             not stat.S_ISREG(info.st_mode)
-            or info.st_uid != os.geteuid()
+            or info.st_uid not in {0, os.geteuid()}
             or info.st_nlink != 1
             or stat.S_IMODE(info.st_mode) & 0o022
             or not os.access(path, os.X_OK)
