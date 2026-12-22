@@ -1284,4 +1284,39 @@ with tempfile.TemporaryDirectory() as temp:
     assert other_link.read_bytes() == b"managed rules snapshot"
 
 
+# Rollback removal delegates to the same descriptor-relative quarantine
+# operation; a same-name replacement after the rollback read-back is preserved.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    target = root / "new-managed.rules"
+    target.write_bytes(b"restore-created managed payload")
+    target.chmod(0o644)
+    replacement = root / "external.rules"
+    replacement.write_bytes(b"external replacement during rollback")
+    replacement.chmod(0o644)
+    original_rename = os.rename
+
+    def substitute_before_rollback_quarantine(src, dst, *args, **kwargs):
+        if str(src) == target.name and kwargs.get("src_dir_fd") is not None:
+            os.replace(replacement, target)
+        return original_rename(src, dst, *args, **kwargs)
+
+    try:
+        with patch("routing.nft_guard.os.rename", side_effect=substitute_before_rollback_quarantine):
+            nft_guard_cli._restore_file(
+                target,
+                existed_before=False,
+                content=None,
+                mode=0o600,
+                expected_current=b"restore-created managed payload",
+                expected_current_mode=0o644,
+            )
+    except NftGuardError as exc:
+        assert "changed during removal" in str(exc)
+    else:
+        raise AssertionError("restore rollback removed an external same-name replacement")
+    assert target.read_bytes() == b"external replacement during rollback"
+    assert not list(root.glob(".*.server-deployment-remove-*")), "rollback quarantine leaked"
+
+
 print("Transactional nftables RU Guard tests passed.")

@@ -569,10 +569,12 @@ def _restore_file(
             raise NftGuardError(f"backup for existing file {path} is missing")
         _write_atomic(path, content, mode=mode)
     else:
-        try:
-            path.unlink()
-        except OSError as exc:
-            raise NftGuardError(f"cannot remove new file {path}: {exc}") from exc
+        _remove_managed_file(
+            path,
+            expected=expected_current,
+            expected_mode=expected_current_mode,
+            label="RU Guard persistent file",
+        )
 
 
 def _table_batch(table_text: str, *, table_exists: bool) -> str:
@@ -1673,8 +1675,10 @@ def _rollback_restore_attempt(
             raise NftGuardError(f"{label} changed independently during recovery rollback")
         if not path.exists():
             continue
-        if target_existed and path.is_file() and path.read_bytes() == target_content and stat.S_IMODE(path.stat().st_mode) == target_mode:
-            path.unlink()
+        if target_existed and path.is_file() and path.read_bytes() == target_content and target_content is not None and target_mode is not None and stat.S_IMODE(path.stat().st_mode) == target_mode:
+            _remove_managed_file(
+                path, expected=target_content, expected_mode=target_mode, label=label
+            )
             continue
         raise NftGuardError(f"refusing to remove {label} not created by this recovery")
 
