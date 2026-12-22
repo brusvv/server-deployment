@@ -1003,6 +1003,9 @@ print("Provider selection transaction, path/manifest binding, custom provider, r
 # generated artifact or provenance byte drift invalidates the whole snapshot.
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
+    candidate = root / "pending" / "source-update"
+    checkout = candidate / "checkout"
+    checkout.mkdir(parents=True)
     old_provider_path, old_override_path = auto.DEFAULT_PROVIDER_FILE, auto.DEFAULT_OVERRIDE_FILE
     source_input_dir = root / "state" / "routing" / "sources"
     source_input_dir.mkdir(parents=True, mode=0o700)
