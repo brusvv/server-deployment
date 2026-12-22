@@ -1,0 +1,91 @@
+# PR #15 source audit and disposition
+
+**Repository:** `brusvv/server-deployment`  
+**Source PR:** [#15 — installer menu / routing / protection](https://github.com/brusvv/server-deployment/pull/15)  
+**Source branch:** `feature/installer-menu-routing-protection`  
+**Source HEAD at audit:** `1858d84cc7b6d745976bcaeebbe22d6b3721f15b`  
+**Source base:** `feature/domain-route-inspector-mvp` at `40c4adbdc385816fef59ff7c3ddedc6e02bd01a6`  
+**Observed source PR state:** open, Draft, `mergeable=false`, 300 commits, 53 changed paths.  
+**Integration candidate at initial review:** PR #69 branch `reconcile/profile-readiness-inspector-2026-12-22`, HEAD `e6837dfd235e6e7892f3c894e93dfd126ca79783`.
+
+## 1. Decision
+
+Do **not** merge PR #15 as a whole. Its history is divergent, and its earlier versions of the journal, nftables Guard, management menu and installer orchestration are superseded by newer architecture.
+
+The 15 previously identified added files have now been individually classified below. Their unique useful behavior is either already in the #67 → #69 stack, replaced with a stronger implementation, or deliberately not carried forward because the old implementation has no unique lifecycle guarantee.
+
+This is not yet authorization to close PR #15. The PR contains 53 changed paths, not only the 15 additions. The file-level additions audit is complete; the remaining non-additive diff still needs a final review of all 38 other paths before PR #15 is closed or its source branch is deleted.
+
+## 2. Audit of the 15 added files
+
+| # | Source file | Disposition | Evidence / rationale |
+|---:|---|---|---|
+| 1 | `lib/remnawave_config_inspector.py` | Integrated in #69 | Current inspector validates one loopback inbound, expected port, PROXY protocol, and now also validates that the expected host is itself a loopback IP and the port is an integer TCP port. It emits only a secret-safe summary. |
+| 2 | `checks/profile_acceptance.py` | Integrated in #69 | Current profile-aware read-only acceptance covers Standard, Extended, Extended+, Cascade Entry and Cascade Exit Panel. Adapter-dependent profiles remain `NOT_READY` while the live Node hand-off is unverified. |
+| 3 | `lib/routing/extended_plus_journal.py` | Integrated in #67 | Current stacked implementation has durable run/component lifecycle and recovery-required semantics. Do not transplant the older implementation. |
+| 4 | `tests/extended-plus-journal.py` | Replaced by current #67 tests | The active regression suite exercises current journal transitions and failure/recovery behavior. |
+| 5 | `tests/profile-acceptance.py` | Integrated in #69 | Current profile policy tests explicitly prevent `MANUAL_REQUIRED` from becoming PASS. |
+| 6 | `checks/mtproxyl-status.py` | Not ported; superseded | The old adapter only called the upstream `mode --json`, mapped `running` to RUNNING/STOPPED/UNKNOWN and printed engine/log metadata. It always exited 0, including UNKNOWN, and supplied no ownership or backend readiness gate. Current `checks/mtproxyl-runtime-inspect.py` validates the managed HAProxy service, process/unit ownership, listener inventory, configuration routing and loopback backends. The native MTProxyL CLI remains reachable through the integrations menu. |
+| 7 | `checks/profile-acceptance.sh` | Integrated in #69 | Current shell entrypoint is present and dispatches to `checks/profile_acceptance.py`. |
+| 8 | `docs/05_quality/INSTALLER_AUDIT_2026-12-09.md` | Historical source; not copied verbatim | The dated report is a historical snapshot with old branch/CI claims. The current `INSTALLER_AUDIT_FINDINGS.md` is the active register and the quality README points to that register and current acceptance runbooks. The old INST-AUD-20/21/22 findings are summarized in section 4 below with their present-day interpretation. |
+| 9 | `docs/05_quality/PROFILE_ACCEPTANCE.md` | Integrated and updated in #69 | Documentation now explains the strict read-only profile contract and manual runtime boundary. |
+| 10 | `docs/05_quality/REMNAWAVE_CONFIG_PROFILE_INSPECTION.md` | Integrated and updated in #69 | Documents the GET-only UUID detail lookup and the fact that stored profile PASS does not prove Node rollout or listener readiness. |
+| 11 | `tests/install-check-only.py` | Adapted and integrated in #69 | The old test assumed an 11-stage check traversal. The current documented direct `--check` path is a read-only preflight, so the adapted test asserts that only preflight runs, failures propagate, and no deployment state or backup directory is created. Registered in Integration CI and `tests/test-manifest.json`. |
+| 12 | `tests/install-run-policy.py` | Adapted and integrated in #69 | The old test treated direct `--run` as the Extended+ profile. The current direct CLI is a legacy single-host route; the menu-driven Extended+ profile is a separate orchestrated route. The adapted test checks the actual current stage order, optional skip/failure behavior, required-stage stop, and truthful `MANUAL_REQUIRED` reporting. Registered in Integration CI and the manifest. |
+| 13 | `tests/mtproxyl-status.py` | Not ported; replaced by stronger runtime tests | `tests/mtproxyl-runtime-inspect.py` covers systemd state/ownership, PID/cgroup identity, listener ownership, routing and backend evidence, including adversarial cases. The legacy status wrapper does not add an independent safety invariant. |
+| 14 | `tests/network-adapter-manual.sh` | Integrated and expanded in #69 | Current PTY/headless fixture verifies the controlling-TTY gate, no API access in check/dry-run, token absence, numbered selection, and that stored-profile PASS still ends with status 12. |
+| 15 | `tests/remnawave-config-inspector.py` | Replaced by #69 `tests/config-profile-inspector.py` | The replacement covers inspector outcomes, Server Guard integration, GET-only API access, UUID-bound detail lookup, malformed DTOs, secret exclusion, EOF/Ctrl+C, invalid selection and identity-safe picker behavior. |
+
+## 3. Other material feature clusters in the 53-path diff
+
+The source PR also modifies older versions of shared files. The following clusters have a newer owner in the active stack or the canonical menu architecture:
+
+- **Extended+ execution journal:** owned by PR #67. The source branch's older journal/test changes must not be copied over the newer durable journal.
+- **nftables Guard Disable/Restore:** owned by PR #68. Its ownership checks, table-handle revalidation, recovery backup semantics and restore publication rules must remain the newer implementation.
+- **Config Profile inspection and profile acceptance:** owned by PR #69. The old branch's inspector/test files are not separate feature slices.
+- **Server Guard numbered profile identity selection:** PR #66 is a separate open Draft slice. Its UUID-bound selection for general Server Guard actions and backup/rollback filtering is broader than #69's read-only adapter picker. Do not treat it as already integrated merely because both use a numbered picker.
+- **Management UI:** the old monolithic menu additions are not to be transplanted directly. Current TUI screens are split under `installer/management/menus/` and read-only actions go through `installer/management-actions.sh`. MTProxyL runtime inspection uses the stable `mtproxyl.runtime.inspect` action; the native MTProxyL management CLI remains accessible through the External Panels menu.
+- **Backup dry-run:** the old `tests/backup-dry-run.sh` still exists in the current branch; current Backup/Restore code has more extensive archive validation and operation-journal tests. No second copy of the old test is needed.
+- **Localization and installer contracts:** the old menu strings and tests belong to a prior TUI layout. Current menu/action catalog and RU/EN test coverage are the source of truth.
+
+## 4. Reconciliation of historical INST-AUD-20/21/22
+
+### INST-AUD-20 — MTProxyL and occupied ports
+
+The old finding assumed MTProxyL would take public TCP/443 immediately and therefore treated the expected Xray owner on :443 as a blocker. The current architecture stages MTProxyL on a separate temporary bootstrap port; the existing Xray public :443 owner is explicitly allowed to remain running during bootstrap.
+
+Current `modules/04-mtproxyl.sh` checks the HTTP-01 port and the temporary bootstrap port before invoking the reviewed wrapper. It does not stop or replace existing listeners. A busy port fails the optional proxy component before the third-party installer runs. `modules/15-proxy-stack.sh` maps the child failure to the optional-stage failure contract, and the profile dispatcher records an incomplete optional component instead of falsely claiming success or aborting unrelated required stages. The current `tests/mtproxyl-installer-guard.sh` verifies that occupied :80 and occupied temporary bootstrap port prevent installer execution, while an existing Xray :443 listener is allowed during bootstrap.
+
+**Disposition:** the old public-:443 assumption is obsolete under the staged bootstrap topology. Preserve the current port ownership guard; do not restore the old rule that treats Xray's :443 listener as a conflict.
+
+### INST-AUD-21 — eGamesAPI Caddy incompatibility
+
+The current managed workflow pins the eGamesAPI source and applies a strict compatibility prefill before executing its installer. Nginx is the supported backend for the managed post-install audit/hardening path. Selecting Caddy is rejected before install or destructive reinstall, and the operator is told this constraint before the installer starts.
+
+Regression coverage is in `tests/egamesapi-prefill.py` and the eGamesAPI TTY hand-off tests. The current source explicitly documents and checks the Nginx-only managed workflow.
+
+**Disposition:** resolved at source/preflight level. Caddy support is not implemented; do not reintroduce a Caddy path without backend-aware runtime audit and hardening.
+
+### INST-AUD-22 — direct `install.sh --run` profile context
+
+The historical finding described an earlier direct-run route that was intended to execute Extended+ but omitted `SD_INSTALL_PROFILE=remnawave-extended-plus`. The current direct CLI route is not the Extended+ profile route: it is the legacy single-host path with its own optional integration policy. The menu/profile orchestrator owns the explicit Extended+ sequence and its mandatory Routing & Protection stage.
+
+The adapted `tests/install-run-policy.py` now tests the current direct CLI contract rather than preserving the old stage order. It also checks that status 12 is not collapsed into success: direct run continues safe optional stages but prints an incomplete/MANUAL_REQUIRED summary.
+
+**Disposition:** the old direct-run assumptions are superseded. Do not add Routing & Protection to the direct legacy route simply to satisfy the old test. Keep the menu-driven Extended+ profile as the explicit protected installation path.
+
+## 5. Remaining PR #15 review boundary
+
+The 15-addition audit is complete. The source PR still has 53 changed paths, including 38 paths that are modifications rather than the 15 additions classified above. Their feature clusters have been mapped to current owners, but the complete patch-by-patch review of those 38 paths is still required before PR #15 can be closed or its source branch deleted.
+
+Until that final pass:
+- do not merge PR #15;
+- do not close PR #15;
+- do not delete `feature/installer-menu-routing-protection`;
+- preserve the PR as a source/recovery reference.
+
+## 6. Verification boundary
+
+The exact #67 and #68 stack heads have separate successful Push and Pull Request CI evidence. The latest #69 candidate must be judged only by its own exact-HEAD Push and Pull Request runs; no older SHA result is inherited. The adapted direct CLI tests and Config Profile picker tests were added to CI, but a green workflow remains required on the post-audit HEAD.
+
+No live Remnawave Panel, Node, VPS, systemd, firewall, nftables, public listener or disposable VM was changed or tested as part of this source audit. Disposable-VM and real runtime acceptance remain separate gates.
