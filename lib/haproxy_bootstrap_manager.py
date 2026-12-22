@@ -309,15 +309,27 @@ def start_upstream_cli(path: pathlib.Path) -> int:
         for component in (path, *path.parents):
             if component.is_symlink():
                 raise ValueError(f"upstream CLI path contains a symlink: {component}")
+        for parent in path.parents:
+            parent_info = parent.stat(follow_symlinks=False)
+            parent_mode = stat.S_IMODE(parent_info.st_mode)
+            if (
+                not stat.S_ISDIR(parent_info.st_mode)
+                or parent_info.st_uid != os.geteuid()
+                or (parent_mode & 0o022 and not (parent_mode & stat.S_ISVTX))
+            ):
+                raise ValueError(
+                    f"upstream CLI parent must be operator-owned and not writable by other users: {parent}"
+                )
         info = path.lstat()
         if (
             not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.geteuid()
             or info.st_nlink != 1
             or stat.S_IMODE(info.st_mode) & 0o022
             or not os.access(path, os.X_OK)
         ):
             raise ValueError(
-                "upstream CLI must be a non-writable single-linked executable regular file"
+                "upstream CLI must be an operator-owned, non-writable, single-linked executable regular file"
             )
         result = subprocess.run(
             [str(path), "start"],

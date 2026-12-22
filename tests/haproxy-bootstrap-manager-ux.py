@@ -155,6 +155,19 @@ def test_upstream_starts_only_after_ready_confirmation() -> None:
     ], events
 
 
+def test_upstream_refuses_writable_parent() -> None:
+    with tempfile.TemporaryDirectory() as temp:
+        writable_parent = pathlib.Path(temp) / "writable"
+        writable_parent.mkdir()
+        writable_parent.chmod(0o777)
+        cli = writable_parent / "mtproxyl.sh"
+        cli.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        cli.chmod(0o700)
+        with patch.object(manager.subprocess, "run", side_effect=AssertionError("unsafe CLI must not execute")):
+            code = manager.start_upstream_cli(cli)
+        assert code == 11
+
+
 def test_cancel_never_starts_upstream() -> None:
     events: list[str] = []
     with patch.object(manager, "get_status", return_value={"state": "OFF"}), \
@@ -177,6 +190,7 @@ def main() -> None:
     test_argparse_help_localization()
     test_main_error_localization()
     test_upstream_starts_only_after_ready_confirmation()
+    test_upstream_refuses_writable_parent()
     test_cancel_never_starts_upstream()
     print("SNI bootstrap manager localization checks passed.")
 

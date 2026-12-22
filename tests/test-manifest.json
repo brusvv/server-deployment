@@ -248,7 +248,7 @@
       "requires": [
         "python3"
       ],
-      "notes": "Checks English/Russian manager UX and enable ordering: typed READY precedes the optional validated MTProxyL upstream start, then guard-flag mutation, read-only preflight and HAProxy apply. Cancellation never starts the upstream or changes flags. Unit fixtures only."
+      "notes": "Checks English/Russian manager UX and enable ordering: typed READY precedes the optional validated MTProxyL upstream start, then guard-flag mutation, read-only preflight and HAProxy apply. Cancellation never starts the upstream or changes flags; executable and parent-path ownership/write permissions are validated before execution. Unit fixtures only."
     },
     {
       "id": "haproxy-xray-inbound",

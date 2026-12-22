@@ -282,7 +282,7 @@ case "$state" in
       exit 0
     }
     if [[ "$xray_host" != "127.0.0.1" || -z "$xray_listener" || "$xray_listener" != *"127.0.0.1:$xray_port"* || "$xray_listener" != *"$xray_hint"* ]]; then
-      warn "$(sd_msg "MTProxyL + HAProxy are installed and Telemt is running, but Xray is not listening on 127.0.0.1:$xray_port. SNI bootstrap remains OFF. Add the dedicated Steal-Haproxy inbound to the Config Profile, enable it for the local Node, apply the profile and restart the Node. Then resume from Manage server → Network Services → Remnawave SNI ingress." "MTProxyL + HAProxy установлены, Telemt запущен, но Xray не прослушивает 127.0.0.1:$xray_port. SNI bootstrap остаётся выключенным. Добавь выделенный inbound Steal-Haproxy в Config Profile, включи его для локальной Node, примени профиль и перезапусти Node. Затем продолжи через «Управление сервером → Сетевые компоненты → SNI-вход Remnawave».")"
+      warn "$(sd_msg "MTProxyL + HAProxy are installed, but the upstream remains stopped and SNI bootstrap stays OFF because Xray is not listening on 127.0.0.1:$xray_port. Add the dedicated Steal-Haproxy inbound to the Config Profile, enable it for the local Node, apply the profile and restart the Node. Then resume from Manage server → Network Services → Remnawave SNI ingress." "MTProxyL + HAProxy установлены, но upstream остаётся остановленным, а SNI bootstrap выключен, поскольку Xray не прослушивает 127.0.0.1:$xray_port. Добавь выделенный inbound Steal-Haproxy в Config Profile, включи его для локальной Node, примени профиль и перезапусти Node. Затем продолжи через «Управление сервером → Сетевые компоненты → SNI-вход Remnawave».")"
       exit 0
     fi
     ;;
