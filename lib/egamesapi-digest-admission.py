@@ -26,7 +26,8 @@ sys.path.insert(0, str(HERE))
 
 import dependency_lock_gate
 import dependency_lock_producer
-from oci_image_resolver import resolve_oci_image
+from dependency_lock import DependencyLockError
+from oci_image_resolver import OCIResolutionError, resolve_oci_image
 
 UPSTREAM_REPOSITORY = "https://github.com/eGamesAPI/remnawave-reverse-proxy.git"
 UPSTREAM_COMMIT = "93e6631aae5f7bff28eadfc45faab43150cc22c6"
@@ -371,7 +372,6 @@ def render_compose_up_function(
   config_error="$temp_dir/config.stderr"
   gate_output="$temp_dir/gate.stdout"
   umask 077
-  trap 'rm -f -- "$rendered" "$config_error" "$gate_output" "$temp_dir/gate.stderr"; rmdir -- "$temp_dir" 2>/dev/null || true' EXIT
   if ! docker compose --project-directory "$project_dir" config --format json >"$rendered" 2>"$config_error"; then
     echo "DEPENDENCY LOCK GATE BLOCKED: Compose JSON rendering failed; no deployment was attempted." >&2
     exit 2
@@ -638,7 +638,8 @@ def main(argv: list[str] | None = None) -> int:
             expected_tree=args.tree,
         )
     except (DigestAdmissionError, dependency_lock_gate.DependencyLockGateError,
-            dependency_lock_producer.DependencyLockProducerError, OSError, ValueError) as exc:
+            dependency_lock_producer.DependencyLockProducerError, DependencyLockError,
+            OCIResolutionError, OSError, ValueError) as exc:
         print(f"EGAMESAPI DIGEST ADMISSION BLOCKED: {exc}", file=sys.stderr)
         return 2
     print(result["lock_path"])

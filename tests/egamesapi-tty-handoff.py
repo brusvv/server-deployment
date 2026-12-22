@@ -26,6 +26,17 @@ def prepare(tmp):
     shutil.copy(ROOT / "lib" / "egamesapi-install-state.sh", root / "lib" / "egamesapi-install-state.sh")
     shutil.copy(ROOT / "lib" / "remnawave_api.py", root / "lib" / "remnawave_api.py")
     shutil.copy(ROOT / "lib" / "remnanode-secret.py", root / "lib" / "remnanode-secret.py")
+    (root / "lib" / "dependency_lock_gate.py").write_text("# fixture gate; never invoked by this handoff test\n", encoding="utf-8")
+    fake_lock = root / "fixture-dependency-lock.json"
+    fake_lock.write_text("fixture lock evidence\n", encoding="utf-8")
+    (root / "lib" / "egamesapi-digest-admission.py").write_text(
+        "#!/usr/bin/env python3\n"
+        "import os\n"
+        "from pathlib import Path\n"
+        "p = Path(os.environ['FAKE_DEPENDENCY_LOCK'])\n"
+        "print(p)\n",
+        encoding="utf-8",
+    )
     (root / "lib" / "common.sh").write_text("""#!/usr/bin/env bash
 set -Eeuo pipefail
 require_root() { :; }
@@ -158,6 +169,8 @@ choose_reinstall_type() {
                 ;;
     esac
 }
+[[ -s "${SERVER_DEPLOYMENT_DEPENDENCY_LOCK:-}" ]] || exit 81
+[[ "${SERVER_DEPLOYMENT_COMPOSE_GATE:-}" == "${SD_ROOT}/lib/dependency_lock_gate.py" ]] || exit 82
 printf 'EGAMESAPI_HANDOFF_TTY_MARKER\\n'
 if [[ -t 1 ]]; then printf 'tty' > "$HANDOFF_RESULT"; else printf 'not-tty' > "$HANDOFF_RESULT"; fi
 exit "${FAKE_INSTALLER_EXIT:-0}"
@@ -258,6 +271,7 @@ def main():
             SD_DRY_RUN="0",
             SD_ASSUME_YES="1",
             HANDOFF_RESULT=str(result_file),
+            FAKE_DEPENDENCY_LOCK=str(tmp / "fixture-dependency-lock.json"),
             GIT_CALL_LOG=str(tmp / "git-calls.log"),
             CHECKS_LOG=str(tmp / "checks.log"),
             FAKE_INSTALLER_EXIT="0",

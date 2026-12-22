@@ -158,8 +158,6 @@ grep -Fq "SCRIPT_VERSION=\"$EGAMES_VERSION\"" "$installer" ||
 head -n 1 "$installer" | grep -q '^#!/bin/bash$' ||
   die "$(sd_msg "Downloaded eGamesAPI installer has an unexpected file header." "У загруженного установщика eGamesAPI неожиданный заголовок файла.")"
 dependency_lock_dir="/var/lib/server-deployment/dependency-locks"
-install -d -o root -g root -m 0700 "$dependency_lock_dir" ||
-  die "$(sd_msg "Could not prepare the private dependency lock directory." "Не удалось подготовить закрытый каталог dependency lock.")"
 dependency_lock_path="$(python3 "$SERVER_DEPLOYMENT_DIGEST_HELPER" "$work_dir" "$EGAMES_COMMIT" "$EGAMES_TREE_SHA" --lock-dir "$dependency_lock_dir")" ||
   die "$(sd_msg "Could not resolve and pin every eGamesAPI container image; installation is blocked before upstream execution." "Не удалось разрешить и закрепить все образы контейнеров eGamesAPI; установка остановлена до запуска upstream.")"
 [[ -s "$dependency_lock_path" ]] ||

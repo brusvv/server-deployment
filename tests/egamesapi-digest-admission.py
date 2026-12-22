@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
@@ -145,7 +146,7 @@ def fake_resolver(reference: str, dependency_id: str, policy: str, architecture:
     }
 
 
-class EGamesAPIDigestAdmissionTests:
+class EGamesAPIDigestAdmissionTests(unittest.TestCase):
     def test_patches_all_immutable_images_and_all_compose_up_calls(self):
         with tempfile.TemporaryDirectory(prefix="egamesapi-digest-test-") as temp:
             base = pathlib.Path(temp)
