@@ -75,45 +75,94 @@ manage_xray_server_guard_menu() {
   done
 }
 
+manage_nft_guard_restore_menu() {
+  local backup_dir="$STATE_DIR/routing/backups" choice preview can_restore path
+  local -a backups=()
+  if [[ -d "$backup_dir" ]]; then
+    mapfile -t backups < <(find "$backup_dir" -maxdepth 1 -type f -name 'nft-ru-guard-disable-*.json' -printf '%T@ %p\\n' | sort -rn | cut -d' ' -f2-)
+  fi
+  if (( ${#backups[@]} == 0 )); then
+    _menu_warn "$(_menu_t manage_routing_nft_guard_no_backups)"
+    manage_pause
+    return 0
+  fi
+
+  printf '\\n  %s\\n\\n' "$(_menu_t manage_routing_nft_guard_restore)"
+  local index=1
+  for path in "${backups[@]}"; do
+    printf '  %s. %s\\n' "$index" "$(basename -- "$path")"
+    ((index+=1))
+  done
+  printf '\\n'
+  choice="$(installer_menu_read "  $(_menu_t choice) [0–${#backups[@]}]: ")" || { installer_menu_back_on_input_end $?; return $?; }
+  [[ "$choice" =~ ^[0-9]+$ ]] || { _menu_warn "$(_menu_t manage_invalid)"; return 0; }
+  (( 10#$choice == 0 )) && return 0
+  (( 10#$choice >= 1 && 10#$choice <= ${#backups[@]} )) || { _menu_warn "$(_menu_t manage_invalid)"; return 0; }
+  path="${backups[$((10#$choice-1))]}"
+
+  if ! preview="$(python3 "$ROOT_DIR/lib/routing/nft_guard.py" restore-preview --backup "$path")"; then
+    _menu_warn "$(_menu_t manage_routing_nft_guard_backup_invalid)"
+    manage_pause
+    return 0
+  fi
+  printf '\\n%s\\n' "$preview"
+  can_restore="$(manage_json_field "$preview" can_restore_without_overwriting_external_state 2>/dev/null || true)"
+  if [[ "$can_restore" != true ]]; then
+    _menu_warn "$(_menu_t manage_routing_nft_guard_restore_conflict)"
+    manage_pause
+    return 0
+  fi
+  manage_run "$(_menu_t manage_routing_nft_guard_restore)" python3 "$ROOT_DIR/lib/routing/nft_guard.py" restore --backup "$path"
+}
+
 manage_nftables_guard_menu() {
-  local choice data table rules hook state
+  local choice data state
   while true; do
-    data="$(management_action protection.nftablesguard.preview 2>/dev/null)" || data=""
-    table="$(manage_json_field "$data" existing_table 2>/dev/null || true)"
-    rules="$(manage_json_field "$data" rules_file_exists 2>/dev/null || true)"
-    hook="$(manage_json_field "$data" hook_file_exists 2>/dev/null || true)"
-    if [[ -z "$data" ]]; then state=UNKNOWN
-    elif [[ "$table" == true ]]; then state=ACTIVE
-    elif [[ "$table" == false && "$rules" == false && "$hook" == false ]]; then state=OFF
-    else state=UNKNOWN; fi
+    data="$(python3 "$ROOT_DIR/lib/routing/nft_guard.py" status 2>/dev/null)" || data=""
+    state="$(manage_json_field "$data" status 2>/dev/null || true)"
+    case "$state" in ACTIVE|OFF|RECOVERY_REQUIRED) ;; *) state=UNKNOWN ;; esac
+
     _menu_title "$(_menu_t manage_nftables_guard)" "$(_menu_t manage_nftables_guard_notice)"
     manage_component_status_line "$state"
     case "$state" in
       ACTIVE)
         _menu_option '1.' "$(_menu_t manage_routing_nft_guard_preview)"
         _menu_option '2.' "$(_menu_t manage_routing_nft_guard_update)"
-        printf '  %s\n' "$(_menu_t manage_nft_guard_disable_unavailable)"
+        _menu_option '3.' "$(_menu_t manage_routing_nft_guard_disable_preview)"
+        _menu_option '4.' "$(_menu_t manage_routing_nft_guard_disable)"
         ;;
       OFF)
         _menu_option '1.' "$(_menu_t manage_routing_nft_guard_preview)"
         _menu_option '2.' "$(_menu_t manage_routing_nft_guard_apply)"
+        _menu_option '3.' "$(_menu_t manage_routing_nft_guard_restore)"
         ;;
-      *) _menu_option '1.' "$(_menu_t manage_routing_nft_guard_preview)" ;;
+      RECOVERY_REQUIRED)
+        _menu_option '1.' "$(_menu_t manage_routing_nft_guard_status)"
+        _menu_option '2.' "$(_menu_t manage_routing_nft_guard_disable_preview)"
+        _menu_option '3.' "$(_menu_t manage_routing_nft_guard_disable)"
+        _menu_option '4.' "$(_menu_t manage_routing_nft_guard_restore)"
+        ;;
+      *)
+        _menu_option '1.' "$(_menu_t manage_routing_nft_guard_status)"
+        ;;
     esac
-    printf '\n  ──────────────────────────────────────────────────────\n'
+    printf '\\n  ──────────────────────────────────────────────────────\\n'
     _menu_option '0.' "$(_menu_t back)"
-    printf '\n'
+    printf '\\n'
     choice="$(installer_menu_read "  $(_menu_t choice): ")" || { installer_menu_back_on_input_end $?; return $?; }
     case "$state:$choice" in
-      ACTIVE:1|OFF:1|UNKNOWN:1) manage_run "$(_menu_t manage_routing_nft_guard_preview)" management_action protection.nftablesguard.preview ;;
+      ACTIVE:1|OFF:1) manage_run "$(_menu_t manage_routing_nft_guard_preview)" python3 "$ROOT_DIR/lib/routing/nft_guard.py" preview ;;
       ACTIVE:2) manage_run "$(_menu_t manage_routing_nft_guard_update)" python3 "$ROOT_DIR/lib/routing/nft_guard.py" apply ;;
+      ACTIVE:3|RECOVERY_REQUIRED:2) manage_run "$(_menu_t manage_routing_nft_guard_disable_preview)" python3 "$ROOT_DIR/lib/routing/nft_guard.py" disable-preview ;;
+      ACTIVE:4|RECOVERY_REQUIRED:3) manage_run "$(_menu_t manage_routing_nft_guard_disable)" python3 "$ROOT_DIR/lib/routing/nft_guard.py" disable ;;
       OFF:2) manage_run "$(_menu_t manage_routing_nft_guard_apply)" python3 "$ROOT_DIR/lib/routing/nft_guard.py" apply ;;
+      OFF:3|RECOVERY_REQUIRED:4) manage_nft_guard_restore_menu ;;
+      RECOVERY_REQUIRED:1|UNKNOWN:1) manage_run "$(_menu_t manage_routing_nft_guard_status)" python3 "$ROOT_DIR/lib/routing/nft_guard.py" status ;;
       *:0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
   done
 }
-
 manage_server_protection_menu() {
   local choice
   while true; do
