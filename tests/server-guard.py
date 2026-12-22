@@ -33,6 +33,8 @@ from routing.server_guard import (  # noqa: E402
     build_xray_guard_config,
     inspect_server_xray_config,
     inspect_server_xray_profile,
+    list_server_guard_profiles,
+    select_server_guard_profile,
     inspect_manual_allowlist,
     load_guard_source,
     load_ru_ipv6_zone,
