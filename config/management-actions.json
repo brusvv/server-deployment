@@ -1595,6 +1595,24 @@
       "entrypoints": [
         "tui"
       ],
+      "cli": {
+        "argv": [
+          "routing",
+          "protection",
+          "xray-server-guard",
+          "inspect"
+        ],
+        "aliases": []
+      },
+      "arguments": [
+        {
+          "name": "profile_name",
+          "flag": "--profile-name",
+          "type": "string",
+          "required": true,
+          "value_required": true
+        }
+      ],
       "tui": {
         "screen": "manage_xray_server_guard_menu",
         "translation_key": "manage_routing_profile_name",
@@ -1613,13 +1631,13 @@
         "success_exit_codes": [
           0
         ],
-        "cancel_exit_codes": [
-          10
-        ],
         "failure_exit_codes": [
           1
         ],
-        "usage_exit_code": 2
+        "usage_exit_code": 2,
+        "cancel_exit_codes": [
+          10
+        ]
       }
     }
   ]
