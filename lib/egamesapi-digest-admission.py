@@ -365,8 +365,15 @@ def render_compose_up_function(
     echo "DEPENDENCY LOCK GATE BLOCKED: private runtime temporary root is unavailable." >&2
     exit 78
   fi
-  local temp_dir rendered config_error gate_output
+  local temp_dir rendered="" config_error="" gate_output=""
   temp_dir="$(mktemp -d {temp_literal}/server-deployment-compose.XXXXXX)" || exit 1
+  cleanup_server_deployment_compose_tmp() {
+    [[ -n "${rendered:-}" ]] && rm -f -- "$rendered"
+    [[ -n "${config_error:-}" ]] && rm -f -- "$config_error"
+    [[ -n "${gate_output:-}" ]] && rm -f -- "$gate_output"
+    [[ -n "${temp_dir:-}" ]] && rmdir -- "$temp_dir" 2>/dev/null || true
+  }
+  trap cleanup_server_deployment_compose_tmp EXIT
   chmod 0700 "$temp_dir" || exit 1
   rendered="$temp_dir/compose.json"
   config_error="$temp_dir/config.stderr"
