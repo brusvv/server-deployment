@@ -2252,3 +2252,44 @@ The integrated readiness remains 54%; PR #71 is not counted.
 Do not weaken the test-manifest validator, remove the fail-closed helper
 checks, skip the integration test, or count prior green results from older
 PR heads. Do not merge, rebase or force-push this candidate during the fixes.
+
+
+## 56C. PR #71 latest exact-head update — 2026-12-23
+
+Canonical Integration remains `e2c5b273b9e70ee5b808a21933c547e8e8c06885`;
+exact Push run [51202229047](https://github.com/brusvv/server-deployment/actions/runs/51202229047)
+passed Fast/static and Integration/filesystem.
+
+PR #71 current head is
+`8960e76e072e05db18449a4c3b4c0b3c88046088`, parent
+`e959af7b67fead0ea11abfbdb7cd3a411f415431`. Exact Push run
+[51202641278](https://github.com/brusvv/server-deployment/actions/runs/51202641278) and PR run
+[51202649458](https://github.com/brusvv/server-deployment/actions/runs/51202649458) were still
+running at the time of this checkpoint.
+
+Recent failure history:
+- `49deb010...`: manifest enum and missing PTY helper fixtures.
+- `dc60b6e...`: evidence enum corrected, but test harness and fixture still
+  failed.
+- `b9a87bcc...`: adopted `unittest.TestCase` and added PTY helper stubs;
+  tests then exposed a scratch cleanup assertion and a mismatched fixture lock
+  path.
+- `e959af7...`: added Compose scratch cleanup, but exact Push and PR runs
+  [51202278417](https://github.com/brusvv/server-deployment/actions/runs/51202278417) and
+  [51202290071](https://github.com/brusvv/server-deployment/actions/runs/51202290071) failed.
+  Fast/static reported a Python SyntaxError at the generated cleanup block;
+  Integration still reported an unpublished fake dependency lock.
+- `8960e76...`: adjusts cleanup generation and makes fake lock creation use
+  the configured fixture path. Exact-head status remains pending/in progress.
+
+Before promoting #71, verify literal Bash parameter expansion in the Python
+f-string-generated wrapper, execute `bash -n` on the generated function,
+test cleanup on success/failure, and rerun both focused eGamesAPI tests.
+Require Push + PR Fast/static and Integration/filesystem PASS on the same
+exact SHA. The PR description still cites stale head `6cb16c7...` and omits
+digest admission; update it only after the new exact head is green, then
+request independent review. Keep it Draft and exclude it from the 54%
+integrated readiness estimate until accepted and merged.
+
+PR #70 and VM-01…VM-08 gates remain unchanged. No production or disposable
+runtime work is authorized or claimed.

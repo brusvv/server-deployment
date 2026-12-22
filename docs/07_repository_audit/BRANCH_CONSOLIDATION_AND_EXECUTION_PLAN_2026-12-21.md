@@ -1151,3 +1151,28 @@ in both suites. PR #71 remains OPEN / Draft; keep it that way until its two
 remaining failures are fixed and exact-head CI/review pass. PR #70 remains
 Draft and awaits separate Ownership/Whitelist disposable-VM acceptance.
 Integrated readiness remains 54%; unmerged candidates are excluded.
+
+
+## PR #71 newest live state — exact head 8960e76 — 2026-12-23
+
+- PR #71 remains OPEN / Draft at
+  `8960e76e072e05db18449a4c3b4c0b3c88046088` (parent `e959af7...`).
+- Push [51202641278](https://github.com/brusvv/server-deployment/actions/runs/51202641278)
+  and PR [51202649458](https://github.com/brusvv/server-deployment/actions/runs/51202649458)
+  were IN_PROGRESS; no green exact-head evidence was yet available.
+- The previous exact-head `e959af7...` Push and PR runs both failed:
+  Python source generation had a SyntaxError in the Compose scratch cleanup
+  block, and the PTY fixture created the fake lock at a different path from
+  the configured helper output.
+- `8960e76...` changes the helper cleanup logic and aligns the fixture fake
+  lock file path with `FAKE_DEPENDENCY_LOCK`. Verify generated Bash expansion
+  and run both focused eGamesAPI tests before further scope expansion.
+- PR body still references the stale `6cb16c7...` SHA and understates the
+  actual eGamesAPI digest-lock scope. Fix description and request review after
+  exact-head CI is green.
+- Canonical Integration `e2c5b27...` passed exact Push run
+  [51202229047](https://github.com/brusvv/server-deployment/actions/runs/51202229047).
+
+PR #70 remains Draft; no Ownership VM acceptance has been run. Readiness is
+still 54% integrated; unmerged #70/#71 work is not counted. No branch merge,
+branch deletion, VM/VPS or production operation was performed.

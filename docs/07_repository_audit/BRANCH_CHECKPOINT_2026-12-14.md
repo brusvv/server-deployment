@@ -1432,3 +1432,87 @@ Integrated readiness remains **54%** (weighted 53.88%, uncertainty 51–57%).
 PR #70 and #71 are not counted because neither is integrated. No branch was
 merged or deleted. No production VPS, live Panel/Node, systemd, firewall,
 Docker deployment, disposable-VM or live network operation was performed.
+
+
+## Superseding PR #71 refresh — exact head 8960e76 — 2026-12-23
+
+This is the newest live PR #71 checkpoint and supersedes the earlier
+`dc60b6e` blocker note.
+
+### Canonical branch
+
+- Integration branch remains `feature/mtproxyl-haproxy-nginx-inspector`.
+- Current canonical report HEAD: `e2c5b273b9e70ee5b808a21933c547e8e8c06885`.
+- Exact Push run [51202229047](https://github.com/brusvv/server-deployment/actions/runs/51202229047)
+  passed Fast/static and Integration/filesystem on this exact SHA.
+- This is documentation/source CI only; it is not runtime or VM acceptance.
+
+### PR #71 current status
+
+- Current exact PR head: `8960e76e072e05db18449a4c3b4c0b3c88046088`.
+- Parent: `e959af7b67fead0ea11abfbdb7cd3a411f415431`.
+- PR remains OPEN / Draft / UNMERGED.
+- Exact Push run [51202641278](https://github.com/brusvv/server-deployment/actions/runs/51202641278)
+  and PR run [51202649458](https://github.com/brusvv/server-deployment/actions/runs/51202649458)
+  were IN_PROGRESS when checked. No success is recorded for this head yet.
+- PR body is still stale: it reports `6cb16c7...` as the current head and
+  describes only the GHCR resolver, not the eGamesAPI digest-lock admission.
+- Candidate compare against canonical `e2c5b27...` remains ahead/behind
+  relative to common ancestor `fd20e82...`; the canonical-only commits are
+  report updates. Do not rewrite history while CI is pending.
+
+### Recent PR #71 test-fix sequence
+
+- `49deb010...`: first integrated eGamesAPI digest-lock admission. Its CI
+  failed because the manifest contained unsupported
+  `isolated_git_and_filesystem_fixtures` and the old PTY fixture lacked the
+  new helper prerequisites.
+- `dc60b6e...`: correctly changed the manifest evidence value to the
+  existing `local_fixture_and_fault_injection`, but both suites still failed.
+  The custom test class used `assertRaisesRegex` without inheriting
+  `unittest.TestCase`; the PTY fixture still lacked the helper files.
+- `b9a87bcc...`: converted the test class to `unittest.TestCase` and staged
+  the new Compose/digest helpers in the temporary `SD_ROOT`. CI still failed:
+  Fast/static asserted that Compose scratch files had been fully removed;
+  Integration failed because the fake helper printed a path different from
+  the path at which the fixture created its lock.
+- `e959af7...`: added cleanup of Compose JSON/stderr scratch files and the
+  scratch directory. Exact Push run [51202278417](https://github.com/brusvv/server-deployment/actions/runs/51202278417)
+  and PR run [51202290071](https://github.com/brusvv/server-deployment/actions/runs/51202290071)
+  both FAILED.
+  - Fast/static: the helper function generation failed with a Python
+    SyntaxError at the new shell cleanup statement in
+    `lib/egamesapi-digest-admission.py:371`.
+  - Integration/filesystem: PTY hand-off still failed with
+    `Dependency lock eGamesAPI не был опубликован`; the fake lock creation
+    and `FAKE_DEPENDENCY_LOCK` path did not match.
+- `8960e76...`: updates the Compose scratch-cleanup implementation and
+  changes the PTY fixture to create the fake lock at the path passed through
+  `FAKE_DEPENDENCY_LOCK`. Its exact-head Push and PR runs remain IN_PROGRESS
+  as of this checkpoint.
+
+### Next exact checks
+
+1. Inspect the generated shell function string in
+   `lib/egamesapi-digest-admission.py` and prove that Bash parameter
+   expansions such as `${rendered:-}` survive Python f-string rendering
+   literally. Verify generated shell with `bash -n` and assert cleanup after
+   both success and gate failure; do not weaken the scratch-cleanup test.
+2. Run `tests/egamesapi-digest-admission.py` and
+   `tests/egamesapi-tty-handoff.py` independently on the exact current head.
+   Verify the fake lock path is identical at creation and consumption, and
+   confirm every helper/lock remains inside the test's temporary root.
+3. Refresh Push and PR runs for `8960e76...`. Do not reuse the failed
+   `e959af7...` or earlier SHA results. If this head fails, inspect the new
+   failing job logs and fix the actual cause on a new small commit.
+4. Only after both exact-head suites pass, refresh the PR body to the real
+   current SHA and full scope, then request independent review. Keep PR #71
+   Draft until review and all remaining AUD-06 gates are complete.
+
+PR #70 remains OPEN / Draft at
+`244ef4f3b9eb1a0c3460528976e94526c10975a8`; it is not integrated.
+Ownership VM-01…VM-08 and the joint disposable-host acceptance remain
+NOT_RUN. PRs #35/#36 remain source references. Integrated readiness remains
+**54%** (weighted 53.88%, uncertainty 51–57%); #70/#71 candidates are
+excluded. No merge, branch deletion, production VPS, live Panel/Node,
+systemd, firewall, Docker or disposable-VM action was performed.

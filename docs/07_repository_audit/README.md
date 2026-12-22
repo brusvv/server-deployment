@@ -154,3 +154,16 @@ the digest-admission test runner incorrectly calls `assertRaisesRegex` on
 a plain class, and the eGamesAPI PTY fixture lacks the two newly required
 Compose/digest helper files. PR #71 remains Draft; see the newest dated
 addendum in the Branch Checkpoint and Refactoring Roadmap for exact details.
+
+
+### PR #71 latest exact-head status — 2026-12-23
+
+PR #71 currently points to `8960e76e072e05db18449a4c3b4c0b3c88046088`.
+Push [51202641278](https://github.com/brusvv/server-deployment/actions/runs/51202641278) and
+PR [51202649458](https://github.com/brusvv/server-deployment/actions/runs/51202649458) were
+still running at the latest check. The preceding `e959af7...` attempt failed
+in both workflows: Python-generated Compose cleanup syntax and a mismatched
+temporary fake-lock path in the PTY fixture. The current head attempts to
+address both. See the latest PR #71 addendum in the Branch Checkpoint and
+Refactoring Roadmap. PR remains Draft; no candidate work is counted in
+integrated readiness.
