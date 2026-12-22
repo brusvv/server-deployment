@@ -48,6 +48,7 @@ The source PR also modifies older versions of shared files. The following cluste
 - **Backup dry-run / clean-host skip:** `tests/backup-dry-run.sh` remains the current suite and now covers both no-mutation dry-run/check-only and a host with no application/config paths. That case returns optional status 10 without creating backup state. Direct `install.sh --run` now calls the backup stage through the optional-stage dispatcher, and Extended+ declares backup optional, so a clean-host pre-install skip cannot abort system/eGamesAPI setup. The stronger Backup operation journal/archive tests remain the source of truth; Restore Apply stays disabled.
 - **System preparation check-only:** PR #15 added a non-mutating inventory branch to modules/01-system.sh. This was not present in the current branch: direct install.sh --check --stage system could reach apt-get and directory creation. The read-only guard is now ported before the confirmation/apt path. It checks package presence with dpkg-query, reports missing directories without creating them, and exits before apt-get/install/mkdir. tests/installer-system-guard.py now covers both check and dry-run with fake commands, while tests/installer-contracts.py guards the branch ordering.
 - **Localization and installer contracts:** the old menu strings and tests belong to a prior TUI layout. Current menu/action catalog and RU/EN test coverage are the source of truth.
+- **Full-path `install.sh --check` runner (deliberately deferred):** PR #15 changes the default check path from preflight-only to running every stage script in `SD_MODE=check`. The current canonical CLI contract intentionally remains read-only preflight-only, as asserted by `tests/install-check-only.py`; individual stage checks remain available through `--stage`. The old aggregate runner also counts expected optional outcomes as failures: a clean-host backup may return 10 (SKIPPED), and the proxy-stack check may return 10 when no reviewed installer wrapper is supplied. Expanding the default check path is a separate UX/contract change requiring an explicit outcome model for optional skips, warnings and manual hand-off. Do not copy the old `run_check_stage` loop wholesale into the current direct single-host route.
 
 ## 4. Reconciliation of historical INST-AUD-20/21/22
 
@@ -77,18 +78,23 @@ The 38-path review also found one separate behavior from the old branch that had
 
 **Disposition:** the old Extended+ direct-run assumptions are superseded, but the explicit-only bridge wizard behavior has now been ported. Do not add Routing & Protection to the direct legacy route simply to satisfy the old test. Keep the menu-driven Extended+ profile as the explicit protected installation path.
 
-## 5. Remaining PR #15 review boundary
+## 5. Final source/target comparison and disposition
 
-The 15-addition audit is complete. The 38 modified paths have also been reviewed by feature cluster against the current tree. Unique behavior found in those modifications and not already owned by a newer slice has been ported: direct system-stage check/dry-run read-only behavior, clean-host pre-install backup skip, explicit-only Bridge wizard behavior, and UUID-bound Server Guard profile selection through the shared action dispatcher. The remaining closure gate is the final path-by-path source/target compare and exact-head CI, not an identified unported feature. PR #15 must remain open and its source branch must not be deleted until that final compare is recorded.
+The source PR head `1858d84cc7b6d745976bcaeebbe22d6b3721f15b` was compared against the #69 candidate tree at `7572f6860bf8061092fff985a82a37c9d84b9ae6`. Both recursive Git trees were complete (not truncated). The comparison covered all 53 paths reported by PR #15:
 
-Until that final pass:
-- do not merge PR #15;
-- do not close PR #15;
-- do not delete `feature/installer-menu-routing-protection`;
-- preserve the PR as a source/recovery reference.
+- 3 paths are byte-for-byte identical: `checks/profile-acceptance.sh`, `checks/profile_acceptance.py`, and `tests/profile-acceptance.py`.
+- 46 paths exist in both trees but have different blob hashes because the current implementation was hardened, refactored or superseded; their behavior-level dispositions are recorded in sections 2–4 and the feature-cluster review above.
+- 4 source paths are intentionally absent from the candidate: `checks/mtproxyl-status.py` and `tests/mtproxyl-status.py` are superseded by the stronger MTProxyL runtime inspector/test suite; `docs/05_quality/INSTALLER_AUDIT_2026-12-09.md` is a historical snapshot, not an active runbook; and `tests/remnawave-config-inspector.py` is superseded by `tests/config-profile-inspector.py`.
+
+This is a full changed-path comparison, not a claim that the source and target files are byte-identical. The current integration deliberately preserves the newer contracts rather than importing older file versions. The unique current-stack behavior from the modified paths is accounted for: read-only system check/dry-run, clean-host backup skip, explicit-only Bridge configuration, Nginx-only eGamesAPI compatibility gate, safe MTProxyL bootstrap/port handling, truthful MANUAL_REQUIRED propagation, and UUID-bound Server Guard selection through the shared action dispatcher.
+
+One potentially useful enhancement remains deliberately deferred: PR #15's aggregate all-stage `--check` mode. It is not required for the current direct single-host CLI contract, which remains preflight-only. It should be designed and tested as a separate user-visible check mode if requested; the old runner is not copied because it does not distinguish the current optional-stage SKIPPED outcomes from failures.
+
+**Disposition:** PR #15 has no remaining feature that must be transplanted into the current integration stack. Do not merge it. It can be closed as superseded/deferred after recording this audit; its historical source diff remains accessible from the closed PR. The source branch can then be removed to reduce branch clutter.
+
 
 ## 6. Verification boundary
 
-The exact #67 and #68 stack heads have separate successful Push and Pull Request CI evidence. The latest #69 candidate must be judged only by its own exact-HEAD Push and Pull Request runs; no older SHA result is inherited. The adapted direct CLI tests and Config Profile picker tests were added to CI, but a green workflow remains required on the post-audit HEAD.
+The exact #67 and #68 stack heads have separate successful Push and Pull Request CI evidence. The #69 candidate at `7572f6860bf8061092fff985a82a37c9d84b9ae6` passed both exact-head workflows: Push run `50971100240` and Pull Request run `50971107083`; each run's Fast/static and Integration/filesystem jobs concluded `success`. Any subsequent code or documentation commit creates a new SHA and must be validated independently; these results are not inherited.
 
 No live Remnawave Panel, Node, VPS, systemd, firewall, nftables, public listener or disposable VM was changed or tested as part of this source audit. Disposable-VM and real runtime acceptance remain separate gates.
