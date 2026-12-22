@@ -1229,6 +1229,30 @@
         "python3"
       ],
       "notes": "Descriptor-relative, no-follow Extended+ execution journal. Covers symlink/FIFO/hardlink rejection, pinned-parent replacement, revision CAS, atomic publication/read-back, run lifecycle and interrupted-run recovery. Installer marks apply failures with uncertain rollback as RECOVERY_REQUIRED and blocks a new run until manual reconciliation. Fixture-only; no Panel, VPS, systemd or firewall mutation."
+    },
+    {
+      "id": "remnawave-config-profile-inspector",
+      "path": "tests/config-profile-inspector.py",
+      "area": "remnawave",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Tests the read-only Xray loopback inbound summary (unique 1443 listener, loopback bind and acceptProxyProtocol=true) and its integration into Server Guard inspect. Panel calls are mocked and asserted GET-only; full client/security settings are not emitted. Does not prove the live Node loaded the profile or that HAProxy traffic succeeds."
+    },
+    {
+      "id": "profile-acceptance",
+      "path": "tests/profile-acceptance.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Tests profile-aware read-only acceptance policy: Standard excludes optional adapter/protection; Extended, Extended+ and Cascade Exit remain NOT_READY while the adapter hand-off is MANUAL_REQUIRED; Extended+ additionally requires local protection state and an APPLIED journal; Cascade Entry checks host tools only. No configuration, service, firewall, Panel or subscription state is changed."
     }
   ],
   "required_coverage": [
