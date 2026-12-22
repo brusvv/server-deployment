@@ -1,12 +1,12 @@
 # Backup / Restore safety blockers — architecture decision record
 
-**Status:** PROPOSED — no implementation selected  
-**Updated:** 2026-12-20  
-**Repository:** `brusvv/server-deployment`  
-**Work branch:** `feature/backup-restore-transaction-lifecycle`  
-**PR:** [#32](https://github.com/brusvv/server-deployment/pull/32), OPEN / DRAFT / unmerged  
-**Branch HEAD reviewed:** `416c512cdb715ad768ac25a69daa022c73ccbd0d`  
-**Code/test HEAD recorded by PR #32:** `b9c5768dd015c694d3b6bbf984bb0d87e9d8399b`  
+**Status:** PROPOSED — no implementation selected
+**Updated:** 2026-12-20
+**Repository:** `brusvv/server-deployment`
+**Work branch:** `feature/backup-restore-transaction-lifecycle`
+**PR:** [#32](https://github.com/brusvv/server-deployment/pull/32), OPEN / DRAFT / unmerged
+**Branch HEAD reviewed:** `416c512cdb715ad768ac25a69daa022c73ccbd0d`
+**Code/test HEAD recorded by PR #32:** `b9c5768dd015c694d3b6bbf984bb0d87e9d8399b`
 **Integration baseline:** `0ab33db0ecfb5f1e93c5fa43580cdeb688760b36`
 
 > This ADR is an analysis and decision gate. It does not change Restore behavior, enable Apply/Recovery, register a mutating action, or authorize VM/production execution. Restore remains **DISABLED / NOT ACCEPTED**.

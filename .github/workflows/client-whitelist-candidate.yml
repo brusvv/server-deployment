@@ -1,0 +1,63 @@
+name: Client Whitelist candidate regressions
+
+on:
+  push:
+    branches:
+      - feature/client-whitelist-transaction-lifecycle
+  pull_request:
+    branches:
+      - feature/mtproxyl-haproxy-nginx-inspector
+
+permissions:
+  contents: read
+
+concurrency:
+  group: client-whitelist-candidate-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  immutable-candidate:
+    name: Immutable candidate filesystem regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0, Node 24
+        with:
+          python-version: "3.x"
+
+      - name: Install Client Whitelist test dependency
+        run: python -m pip install PyYAML
+
+      - name: Run immutable candidate primitive tests
+        run: python3 tests/client-whitelist-candidate.py
+
+      - name: Run preview/apply transaction tests
+        run: python3 tests/client-whitelist-transaction.py
+
+      - name: Run Routing Protection manager integration regressions
+        run: python3 tests/routing-protection-manager.py
+
+      - name: Run source provider transaction regressions
+        run: |
+          ownership_root="$(sudo mktemp -d /root/server-deployment-ownership-test.XXXXXX)"
+          sudo chmod 0700 "$ownership_root"
+          trap 'sudo rm -rf "$ownership_root"' EXIT
+          sudo env OWNERSHIP_TEST_ROOT="$ownership_root" "$(command -v python3)" tests/source-provider.py
+
+      - name: Run scheduled updater admission race regression
+        run: sudo -n "$(command -v python3)" tests/updater-config-admission-race.py
+
+      - name: Run domain source and override regressions
+        run: python3 tests/domain-sources.py
+
+      - name: Run Whitelist API publication and lifecycle regressions
+        run: python3 tests/whitelist-api.py
+
+      - name: Check branch diff formatting
+        run: |
+          git fetch --no-tags --depth=1 origin 7e55e49f06ba66af46ebbed71ef15cd4091fd4eb
+          git diff --check 7e55e49f06ba66af46ebbed71ef15cd4091fd4eb HEAD

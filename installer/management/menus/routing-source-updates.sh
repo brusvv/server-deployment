@@ -14,15 +14,13 @@ manage_source_updates_menu() {
     _menu_title "$(_menu_t manage_source_updates)" "$(_menu_t manage_source_updates_notice)"
     manage_component_status_line "$state"
     if [[ "$state" == ACTIVE ]]; then
-      printf '  %s: %s\n\n' "$(_menu_t manage_source_schedule)" "$schedule"
+      printf '  %s: %s (read-only)\n\n' "$(_menu_t manage_source_schedule)" "$schedule"
       _menu_option '1.' "$(_menu_t manage_routing_auto_status)"
-      if [[ "$schedule" == daily ]]; then _menu_option '2.' "$(_menu_t manage_routing_auto_change_weekly)"
-      else _menu_option '2.' "$(_menu_t manage_routing_auto_change_daily)"; fi
-      _menu_option '3.' "$(_menu_t manage_routing_auto_disable)"
-      _menu_option '4.' "$(_menu_t manage_routing_auto_run)"
-      _menu_option '5.' "$(_menu_t manage_routing_auto_report)"
-      _menu_option '6.' "$(_menu_t manage_routing_auto_approve)"
-      _menu_option '7.' "$(_menu_t manage_routing_auto_rollback)"
+      _menu_option '2.' "$(_menu_t manage_routing_auto_disable)"
+      _menu_option '3.' "$(_menu_t manage_routing_auto_run)"
+      _menu_option '4.' "$(_menu_t manage_routing_auto_report)"
+      _menu_option '5.' "$(_menu_t manage_routing_auto_approve)"
+      _menu_option '6.' "$(_menu_t manage_routing_auto_rollback)"
     elif [[ "$state" == OFF ]]; then
       _menu_option '1.' "$(_menu_t manage_routing_auto_status)"
       _menu_option '2.' "$(_menu_t manage_routing_auto_enable_weekly)"
@@ -41,16 +39,13 @@ manage_source_updates_menu() {
     choice="$(installer_menu_read "  $(_menu_t choice): ")" || { installer_menu_back_on_input_end $?; return $?; }
     case "$state:$choice" in
       ACTIVE:1|OFF:1|UNKNOWN:1) manage_run "$(_menu_t manage_routing_auto_status)" management_action routing.sourceupdates.inspect ;;
-      ACTIVE:2)
-        if [[ "$schedule" == daily ]]; then manage_run "$(_menu_t manage_routing_auto_change_weekly)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" configure --enable --schedule weekly
-        else manage_run "$(_menu_t manage_routing_auto_change_daily)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" configure --enable --schedule daily; fi ;;
-      ACTIVE:3) manage_run "$(_menu_t manage_routing_auto_disable)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" configure --disable ;;
+      ACTIVE:2) manage_run "$(_menu_t manage_routing_auto_disable)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" configure --disable ;;
+      ACTIVE:3|OFF:4) manage_run "$(_menu_t manage_routing_auto_run)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" run-now ;;
+      ACTIVE:4|OFF:5|UNKNOWN:2) manage_run "$(_menu_t manage_routing_auto_report)" management_action routing.sourceupdates.report ;;
+      ACTIVE:5|OFF:6) manage_run "$(_menu_t manage_routing_auto_approve)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" approve-pending ;;
+      ACTIVE:6|OFF:7) manage_run "$(_menu_t manage_routing_auto_rollback)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" rollback-latest ;;
       OFF:2) manage_run "$(_menu_t manage_routing_auto_enable_weekly)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" configure --enable --schedule weekly ;;
       OFF:3) manage_run "$(_menu_t manage_routing_auto_enable_daily)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" configure --enable --schedule daily ;;
-      ACTIVE:4|OFF:4) manage_run "$(_menu_t manage_routing_auto_run)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" run-now ;;
-      ACTIVE:5|OFF:5|UNKNOWN:2) manage_run "$(_menu_t manage_routing_auto_report)" management_action routing.sourceupdates.report ;;
-      ACTIVE:6|OFF:6) manage_run "$(_menu_t manage_routing_auto_approve)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" approve-pending ;;
-      ACTIVE:7|OFF:7) manage_run "$(_menu_t manage_routing_auto_rollback)" python3 "$ROOT_DIR/lib/routing/source_auto_update.py" rollback-latest ;;
       *:0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac

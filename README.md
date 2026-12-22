@@ -2,7 +2,7 @@
 
 Safety-first Remnawave deployment helpers for the Extended+ Foreign Single host and the separate two-node cascade A → B, with optional MTProxyL + HAProxy ingress stack and Cloudflare WARP over Xray MASQUE.
 
-> **Status: unmerged integration candidate, not a tagged release.** The current stacked work is in PRs #67–#69: Extended+ execution journal, transactional nftables Guard Disable/Restore, and read-only Config Profile readiness/profile acceptance. CI covers source and fixture behavior only; live Node, Panel, public traffic, firewall and disposable-VM acceptance are still separate gates. Extended+ is a single foreign host; Cascade A/B is a separate workflow. Review [the Extended+ VPS install and acceptance checklist](docs/extended-plus-vps-acceptance-checklist.md) before any isolated test deployment. The eGamesAPI combined Panel + Node mode is still documented upstream as not recommended for production.
+> **Status: unmerged integration candidate, not a tagged release.** This candidate reconciles two workstreams: Ownership/Client Whitelist lifecycle and Extended+ execution journal, transactional nftables Guard Disable/Restore, and read-only Config Profile readiness/profile acceptance. CI covers source and fixture behavior only; Ownership VM-01…VM-08 remain NOT_RUN, and live systemd, Panel, Node, public traffic, firewall and disposable-VM acceptance are separate gates. Extended+ is a single foreign host; Cascade A/B is a separate workflow. Review [the Extended+ VPS install and acceptance checklist](docs/extended-plus-vps-acceptance-checklist.md) before any isolated test deployment. The eGamesAPI combined Panel + Node mode is still documented upstream as not recommended for production.
 
 ## Branch and scope
 ### Remote bootstrap behavior

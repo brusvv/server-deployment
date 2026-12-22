@@ -85,7 +85,7 @@ source "$ROOT/profiles/remnawave-cascade/exit-panel.sh"
 [[ "${PROFILE_OPTIONAL_STAGES[*]}" == "api proxy-stack warp-masque" ]]
 
 printf 'Installer profile stage declarations passed.\n'
- 
+
 # The adapter is a required manual runtime hand-off, never a successful configuration.
 adapter_helper="$ROOT/modules/03-network-adapter.sh"
 grep -Fq 'MANUAL RUNTIME HAND-OFF REQUIRED' "$adapter_helper"
@@ -102,4 +102,3 @@ grep -Fq 'Требуют ручной настройки и проверки:' "
 grep -Fq 'later safe stages continue' "$ROOT/installer/main.sh"
 grep -Fq 'Xray adapter requires manual Config Profile and live-Node verification' "$ROOT/modules/15-proxy-stack.sh"
 grep -Fq 'exit 12' "$ROOT/modules/15-proxy-stack.sh"
-

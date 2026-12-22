@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import copy
 import json
+import hashlib
 import os
 from pathlib import Path
 import stat
@@ -29,7 +30,7 @@ from routing.whitelist.api import (  # noqa: E402
     TEMPLATE_LIST_PATH,
     WhitelistAPIError,
     _render_payload,
-    apply_client_whitelist,
+    apply_client_whitelist as _api_apply_client_whitelist,
     configure_template_selectors_interactive,
     discover_templates,
     list_template_candidates,
@@ -37,7 +38,7 @@ from routing.whitelist.api import (  # noqa: E402
     inspect_xray_template_host_binding,
     load_template_selectors,
     load_xray_proxy_tag,
-    preview_client_whitelist,
+    preview_client_whitelist as _api_preview_client_whitelist,
     _operator_text,
 )
 from routing.whitelist.dlc import (  # noqa: E402
@@ -65,8 +66,161 @@ def private_file(path: Path, payload: dict) -> None:
     path.chmod(0o600)
 
 
+def source_fixture_paths(root: Path) -> tuple[Path, Path]:
+    """Return private, absent-by-default operator/provider config paths."""
+    fixture_dir = root / "source-config-fixtures"
+    fixture_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fixture_dir.chmod(0o700)
+    # Missing files intentionally mean no operator override/provider override.
+    return fixture_dir / "operator-overrides.json", fixture_dir / "provider-config.json"
+
+
+def load_test_manifest(root: Path) -> dict:
+    overrides_path, provider_config_path = source_fixture_paths(root)
+    return load_source_manifest(
+        overrides_path=overrides_path,
+        provider_config_path=provider_config_path,
+    )
+
+
+def load_test_expansion(path: Path, root: Path):
+    overrides_path, provider_config_path = source_fixture_paths(root)
+    calls = []
+    original_loader = dlc_module.load_source_manifest
+
+    def tracked_loader(*args, **kwargs):
+        calls.append((Path(kwargs["overrides_path"]), Path(kwargs["provider_config_path"])))
+        return original_loader(*args, **kwargs)
+
+    dlc_module.load_source_manifest = tracked_loader
+    try:
+        result = load_generated_expansion(
+            path,
+            overrides_path=overrides_path,
+            provider_config_path=provider_config_path,
+        )
+    finally:
+        dlc_module.load_source_manifest = original_loader
+    assert calls == [(overrides_path, provider_config_path)], (
+        "manifest loading and provenance verification must use the same test fixture paths"
+    )
+    assert all("/var/lib/server-deployment" not in str(item) for item in calls[0])
+    return result
+
+
+def write_test_expansion(path: Path, expanded: ExpandedClientList, root: Path) -> str:
+    """Publish using the same private source fixtures and manifest as build_artifact."""
+    overrides_path, _ = source_fixture_paths(root)
+    expected_manifest = load_test_manifest(root)
+    return write_expansion(
+        path,
+        expanded,
+        overrides_path=overrides_path,
+        expected_manifest=expected_manifest,
+    )
+
+
+def assert_fixture_provenance(root: Path, callback):
+    """Fail closed unless manifest and provenance use this test's exact fixtures."""
+    overrides_path, provider_config_path = source_fixture_paths(root)
+    calls = []
+    original_loader = dlc_module.load_source_manifest
+
+    def tracked_loader(*args, **kwargs):
+        calls.append((Path(kwargs["overrides_path"]), Path(kwargs["provider_config_path"])))
+        return original_loader(*args, **kwargs)
+
+    dlc_module.load_source_manifest = tracked_loader
+    try:
+        result = callback(overrides_path, provider_config_path)
+    finally:
+        dlc_module.load_source_manifest = original_loader
+    assert calls and all(
+        call == (overrides_path, provider_config_path) for call in calls
+    ), (
+        "every API manifest/provenance read must reuse the exact test fixture paths; "
+        f"observed {calls!r}"
+    )
+    assert all(
+        "/var/lib/server-deployment" not in str(item)
+        for call in calls for item in call
+    ), "test API unexpectedly used production source configuration"
+    return result
+
+
+def preview_client_whitelist(expanded_list_path, **kwargs):
+    root = Path(expanded_list_path).parent.parent
+    return assert_fixture_provenance(
+        root,
+        lambda overrides, provider: _api_preview_client_whitelist(
+            expanded_list_path,
+            overrides_path=overrides,
+            provider_config_path=provider,
+            **kwargs,
+        ),
+    )
+
+
+def apply_client_whitelist(expanded_list_path, **kwargs):
+    root = Path(expanded_list_path).parent.parent
+    overrides, provider = source_fixture_paths(root)
+    if kwargs.get("confirmed") is not True:
+        # The API must reject before loading the artifact; still provide explicit
+        # fixture paths so even this early path cannot fall back to production.
+        return _api_apply_client_whitelist(
+            expanded_list_path,
+            overrides_path=overrides,
+            provider_config_path=provider,
+            **kwargs,
+        )
+    return assert_fixture_provenance(
+        root,
+        lambda fixture_overrides, fixture_provider: _api_apply_client_whitelist(
+            expanded_list_path,
+            overrides_path=fixture_overrides,
+            provider_config_path=fixture_provider,
+            **kwargs,
+        ),
+    )
+
+
+def enable_test_lifecycle(root: Path, expanded_list_path, **kwargs):
+    overrides, provider = source_fixture_paths(root)
+    original_loader = lifecycle.whitelist_api.load_generated_expansion
+
+    def fixture_loader(path, **loader_kwargs):
+        observed_overrides = Path(loader_kwargs.pop("overrides_path", overrides))
+        observed_provider = Path(loader_kwargs.pop("provider_config_path", provider))
+        assert observed_overrides == overrides, observed_overrides
+        assert observed_provider == provider, observed_provider
+        return original_loader(
+            path,
+            overrides_path=overrides,
+            provider_config_path=provider,
+            **loader_kwargs,
+        )
+
+    def run(_overrides, _provider):
+        lifecycle.whitelist_api.load_generated_expansion = fixture_loader
+        try:
+            return lifecycle.enable_all_formats(
+                expanded_list_path,
+                overrides_path=_overrides,
+                provider_config_path=_provider,
+                **kwargs,
+            )
+        finally:
+            lifecycle.whitelist_api.load_generated_expansion = original_loader
+
+    return assert_fixture_provenance(root, run)
+
+
 def build_artifact(root: Path) -> Path:
-    manifest = load_source_manifest()
+    overrides_path, provider_config_path = source_fixture_paths(root)
+    manifest = load_source_manifest(
+        overrides_path=overrides_path,
+        provider_config_path=provider_config_path,
+    )
 
     # Build a deterministic, disjoint RU-zone fixture. The test validates the
     # actual overlap logic before writing the trusted source sidecar.
@@ -126,10 +280,10 @@ def build_artifact(root: Path) -> Path:
         },
     )
     output = root / "state" / "client-whitelist.txt"
-    write_expansion(output, artifact)
+    write_expansion(output, artifact, overrides_path=overrides_path, expected_manifest=manifest)
     # The source inventory intentionally retains a full:host entry even when
     # it is already covered by a broader domain:suffix entry.
-    loaded = load_generated_expansion(output)
+    loaded = load_test_expansion(output, root)
     assert len(loaded.suffix_domains) == expected["combined_suffix_domains"]
     assert len(loaded.exact_domains) == expected["exact_domains"]
     assert "host.suffix-0000.domain.invalid" in loaded.exact_domains
@@ -284,9 +438,13 @@ def setup_host_inspector_state(root: Path) -> Path:
     return state
 
 
-def selector_file(root: Path, overrides: dict[str, str | None]) -> Path:
+def _make_selector_file(root: Path, overrides: dict[str, str | None]) -> Path:
     path = root / "state" / "routing" / "template-selectors.json"
-    document = {"schema_version": 1, "templates": {fmt: None for fmt in FORMATS}}
+    document = {
+        "schema_version": 1,
+        "templates": {fmt: None for fmt in FORMATS},
+        "xray_proxy_tag": "custom-vless-out",
+    }
     document["templates"].update(overrides)
     private_file(path, document)
     return path
@@ -352,7 +510,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert stat.S_IMODE(interactive_selector_path.parent.stat().st_mode) == 0o700
     assert load_template_selectors(interactive_selector_path)["xray"] == "Second Xray Template"
 
-    selectors_path = selector_file(root, {"xray": "Second Xray Template"})
+    selectors_path = _make_selector_file(root, {"xray": "Second Xray Template"})
     selected = discover_templates(
         panel,
         selectors=load_template_selectors(selectors_path),
@@ -575,7 +733,7 @@ with tempfile.TemporaryDirectory() as temp:
     rendered_payload, _ = _render_payload(
         target,
         fake.templates[xray_uuid],
-        load_generated_expansion(expanded),
+        load_test_expansion(expanded, root),
         {"schema_version": 1, "templates": {}},
     )
     rendered_xray = rendered_payload["templateJson"]
@@ -605,6 +763,7 @@ with tempfile.TemporaryDirectory() as temp:
         expanded,
         confirmed=True,
         state_file=state,
+    selectors_file=_make_selector_file(root, {"xray": "Test Xray Template"}),
         sidecar_file=sidecar,
         backup_dir=backups,
         api_call_fn=fake,
@@ -632,6 +791,7 @@ with tempfile.TemporaryDirectory() as temp:
         expanded,
         confirmed=True,
         state_file=state,
+    selectors_file=_make_selector_file(root, {"xray": "Test Xray Template"}),
         sidecar_file=sidecar,
         backup_dir=backups,
         api_call_fn=fake,
@@ -672,6 +832,7 @@ with tempfile.TemporaryDirectory() as temp:
             expanded,
             confirmed=True,
             state_file=state,
+            selectors_file=_make_selector_file(root, {"xray": "Test Xray Template"}),
             sidecar_file=root / "state" / "routing" / "sidecar.json",
             backup_dir=root / "backups",
             api_call_fn=fake,
@@ -703,6 +864,7 @@ with tempfile.TemporaryDirectory() as temp:
             expanded,
             confirmed=True,
             state_file=state,
+            selectors_file=_make_selector_file(root, {"xray": "Test Xray Template"}),
             backup_dir=root / "backups",
             sidecar_file=root / "sidecar.json",
             api_call_fn=fake,
@@ -726,6 +888,7 @@ with tempfile.TemporaryDirectory() as temp:
             expanded,
             confirmed=True,
             state_file=state,
+            selectors_file=_make_selector_file(root, {"xray": "Test Xray Template"}),
             backup_dir=root / "backups",
             sidecar_file=root / "sidecar.json",
             api_call_fn=fake,
@@ -756,7 +919,7 @@ with tempfile.TemporaryDirectory() as temp:
         api_call_fn=fake,
     )
 
-    enabled = lifecycle.enable_all_formats(
+    enabled = enable_test_lifecycle(root,
         expanded,
         confirmed=True,
         expected_plan_fingerprint=initial_preview["plan_sha256"],
@@ -787,7 +950,7 @@ with tempfile.TemporaryDirectory() as temp:
         sidecar_file=sidecar,
         api_call_fn=fake,
     )
-    updated = lifecycle.enable_all_formats(
+    updated = enable_test_lifecycle(root,
         expanded,
         confirmed=True,
         expected_plan_fingerprint=update_preview["plan_sha256"],
@@ -845,7 +1008,7 @@ with tempfile.TemporaryDirectory() as temp:
     fake.templates[xray_uuid]["templateJson"]["log"] = {"loglevel": "debug"}
     patches_before = len([call for call in fake.calls if call[0] == "PATCH"])
     try:
-        lifecycle.enable_all_formats(
+        enable_test_lifecycle(root,
             expanded,
             confirmed=True,
             expected_plan_fingerprint=stale_preview["plan_sha256"],
@@ -877,7 +1040,7 @@ with tempfile.TemporaryDirectory() as temp:
         sidecar_file=sidecar,
         api_call_fn=fake,
     )
-    lifecycle.enable_all_formats(
+    enable_test_lifecycle(root,
         expanded,
         confirmed=True,
         expected_plan_fingerprint=manual_edit_preview["plan_sha256"],
@@ -969,7 +1132,7 @@ with tempfile.TemporaryDirectory() as temp:
     sidecar_path = Path(str(artifact_path) + ".manifest.json")
     original_artifact = artifact_path.read_bytes()
     original_sidecar = sidecar_path.read_bytes()
-    expanded = load_generated_expansion(artifact_path)
+    expanded = load_test_expansion(artifact_path, root)
     replacement = ExpandedClientList(
         suffix_domains=expanded.suffix_domains + ("transaction-test.invalid",),
         exact_domains=expanded.exact_domains,
@@ -987,13 +1150,13 @@ with tempfile.TemporaryDirectory() as temp:
         return original_replace(src, dst)
     dlc_module.os.replace = fail_second_publication
     try:
-        raises(dlc_module.DLCExpansionError, write_expansion, artifact_path, replacement)
+        raises(dlc_module.DLCExpansionError, write_test_expansion, artifact_path, replacement, root)
     finally:
         dlc_module.os.replace = original_replace
     assert failed["done"]
     assert artifact_path.read_bytes() == original_artifact
     assert sidecar_path.read_bytes() == original_sidecar
-    assert load_generated_expansion(artifact_path)
+    assert load_test_expansion(artifact_path, root)
     assert not dlc_module._tx_journal_path(artifact_path).exists()
 
 # A missing rollback backup is never treated as success: the recovery journal
@@ -1002,7 +1165,7 @@ with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     artifact_path = build_artifact(root)
     sidecar_path = Path(str(artifact_path) + ".manifest.json")
-    expanded = load_generated_expansion(artifact_path)
+    expanded = load_test_expansion(artifact_path, root)
     replacement = ExpandedClientList(
         suffix_domains=expanded.suffix_domains + ("recovery-test.invalid",),
         exact_domains=expanded.exact_domains,
@@ -1024,7 +1187,7 @@ with tempfile.TemporaryDirectory() as temp:
     dlc_module.os.replace = fail_publication_and_restore
     dlc_module._tx_restore = fail_restore
     try:
-        raises(dlc_module.WhitelistArtifactRecoveryRequired, write_expansion, artifact_path, replacement)
+        raises(dlc_module.WhitelistArtifactRecoveryRequired, write_test_expansion, artifact_path, replacement, root)
     finally:
         dlc_module.os.replace = original_replace
         dlc_module._tx_restore = original_restore
@@ -1034,7 +1197,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert journal_doc["phase"] == "RECOVERY_REQUIRED"
     # Retry reconciliation with the original restore implementation.
     dlc_module.recover_expansion_transaction(artifact_path)
-    assert load_generated_expansion(artifact_path)
+    assert load_test_expansion(artifact_path, root)
     assert not journal.exists()
 
 # Repeated publication of identical expanded data is a semantic no-op for the
@@ -1042,10 +1205,69 @@ with tempfile.TemporaryDirectory() as temp:
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     artifact_path = build_artifact(root)
-    expanded = load_generated_expansion(artifact_path)
-    digest1 = write_expansion(artifact_path, expanded)
-    digest2 = write_expansion(artifact_path, expanded)
+    expanded = load_test_expansion(artifact_path, root)
+    digest1 = write_test_expansion(artifact_path, expanded, root)
+    digest2 = write_test_expansion(artifact_path, expanded, root)
     assert digest1 == digest2
-    assert load_generated_expansion(artifact_path)
+    assert load_test_expansion(artifact_path, root)
+
+# An immutable candidate publishes its exact preview bytes and uses content CAS
+# under the artifact lock; a stale second apply cannot replace the first result.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    artifact_path = build_artifact(root)
+    sidecar_path = Path(str(artifact_path) + ".manifest.json")
+    expanded = load_test_expansion(artifact_path, root)
+    artifact_bytes, sidecar_bytes = dlc_module.render_expansion_candidate(
+        expanded,
+        generated_at="2026-12-17T00:00:00+00:00",
+    )
+    expected_before = {
+        "artifact": dlc_module._tx_digest(artifact_path.read_bytes()),
+        "sidecar": dlc_module._tx_digest(sidecar_path.read_bytes()),
+    }
+    candidate_digest = dlc_module.publish_expansion_candidate(
+        artifact_path,
+        artifact_bytes,
+        sidecar_bytes,
+        expected_before=expected_before,
+        operation_id="f" * 32,
+    )
+    assert candidate_digest == hashlib.sha256(artifact_bytes).hexdigest()
+    assert artifact_path.read_bytes() == artifact_bytes
+    assert sidecar_path.read_bytes() == sidecar_bytes
+    saved_artifact = artifact_path.read_bytes()
+    saved_sidecar = sidecar_path.read_bytes()
+    # The same immutable operation is safe to retry after an already verified
+    # local commit, even though its original before-fingerprint is now stale.
+    digest_retry = dlc_module.publish_expansion_candidate(
+        artifact_path,
+        artifact_bytes,
+        sidecar_bytes,
+        expected_before=expected_before,
+        operation_id="f" * 32,
+    )
+    assert digest_retry == candidate_digest
+    assert artifact_path.read_bytes() == saved_artifact
+    assert sidecar_path.read_bytes() == saved_sidecar
+
+    # A different candidate cannot reuse the stale before-fingerprint.
+    changed_artifact = artifact_bytes + b"\n"
+    changed_metadata = json.loads(sidecar_bytes.decode("utf-8"))
+    changed_metadata["output_sha256"] = hashlib.sha256(changed_artifact).hexdigest()
+    changed_sidecar = (
+        json.dumps(changed_metadata, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+    ).encode("utf-8")
+    raises(
+        dlc_module.DLCExpansionError,
+        dlc_module.publish_expansion_candidate,
+        artifact_path,
+        changed_artifact,
+        changed_sidecar,
+        expected_before=expected_before,
+        operation_id="e" * 32,
+    )
+    assert artifact_path.read_bytes() == saved_artifact
+    assert sidecar_path.read_bytes() == saved_sidecar
 
 print("Client Whitelist API discovery, preview, apply, rollback and lifecycle tests passed.")

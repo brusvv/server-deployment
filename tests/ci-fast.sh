@@ -32,6 +32,7 @@ python3 -m py_compile \
   lib/ownership/__init__.py \
   lib/ownership/schema.py \
   lib/ownership/store.py \
+  lib/ownership/systemd_lifecycle.py \
   tests/configuration-contract.py \
   lib/backup_archive.py \
   lib/haproxy_config.py \
@@ -116,6 +117,7 @@ python3 -m py_compile \
   tests/domain-route-inspector.py \
   tests/routing-inspector-catalog.py \
   tests/source-provider.py \
+  tests/source-update-recovery-lock.py \
   tests/geoip-provider.py \
   tests/routing-core.py \
   tests/routing-source-data.py \
@@ -149,6 +151,22 @@ python3 tests/backup-archive-validation.py
 python3 tests/configuration-contract.py
 python3 tests/ownership-schema.py
 python3 tests/ownership-store.py
+# Compile all runner/collector/test entrypoints without executing live commands.
+python3 -m py_compile \
+  tests/ownership_vm_acceptance_support.py \
+  tests/ownership-vm-preflight.py \
+  tests/ownership-vm-acceptance.py \
+  tests/ownership-vm-launcher.py \
+  tests/ownership-vm-runner-tests.py
+# Runner-only safety tests use fake command adapters and temporary filesystem fixtures.
+# They must not execute live systemd or disposable-VM acceptance.
+python3 tests/ownership-vm-runner-tests.py
+
+# Trusted launcher installation is an explicit disposable-VM operator step
+# documented in OWNERSHIP_DISPOSABLE_VM_ACCEPTANCE_RUNBOOK.md. Generic CI and
+# local test scripts must never replace a root-owned /usr/local/libexec launcher
+# with code from the current checkout. The isolated fixture suite above verifies
+# pinned entrypoint loading, tamper rejection and launcher source contracts.
 bash tests/port-discovery.sh
 bash tests/ports-validation.sh
 bash tests/services-acceptance.sh
@@ -183,10 +201,35 @@ bash tests/network-adapter-manual.sh
 python3 tests/haproxy-xray-inbound.py
 python3 tests/domain-route-inspector.py
 python3 tests/routing-inspector-catalog.py
-python3 tests/source-provider.py
+# This test exercises the root-owned Ownership/systemd fixture prepared by CI.
+# Keep that fixture at root:root 0700 and elevate only this test; the rest of
+# the fast/static suite continues to run as the ordinary runner user.
+if [[ -n "${OWNERSHIP_TEST_ROOT:-}" && "$(id -u)" -ne 0 ]]; then
+  sudo env "OWNERSHIP_TEST_ROOT=$OWNERSHIP_TEST_ROOT" \
+    "$(command -v python3)" tests/source-provider.py
+else
+  python3 tests/source-provider.py
+fi
+
+# This subprocess suite uses only its own temporary state, but needs root
+# to exercise real flock behavior across distinct file descriptors. Never
+# silently accept a non-root skip in required CI.
+if [[ "$(id -u)" -eq 0 ]]; then
+  python3 tests/source-update-recovery-lock.py
+else
+  sudo -n "$(command -v python3)" tests/source-update-recovery-lock.py
+fi
 python3 tests/source-intelligence.py
 python3 tests/geoip-provider.py
 python3 tests/source-auto-update-i18n.py
+# Public updater entrypoint regressions exercise root-only APIs against temporary state;
+# their systemd collaborators are fake, so no host units or services are touched.
+if [[ -n "${OWNERSHIP_TEST_ROOT:-}" && "$(id -u)" -ne 0 ]]; then
+  sudo env "OWNERSHIP_TEST_ROOT=$OWNERSHIP_TEST_ROOT" \
+    "$(command -v python3)" tests/updater-admission-lock.py
+else
+  python3 tests/updater-admission-lock.py
+fi
 python3 tests/routing-core.py
 # Run domain-source regressions before the known legacy ordering assertion in
 # routing-source-data.py so failures in that older test cannot mask this suite.
