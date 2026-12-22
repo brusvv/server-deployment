@@ -2193,7 +2193,7 @@ def main(argv: list[str] | None = None) -> int:
                 line = sys.stdin.readline()
                 if line == "":
                     raise EOFError
-                return line.rstrip("\\r\\n")
+                return line.rstrip("\r\n")
 
             selected = select_server_guard_profile(
                 state_file=args.state_file,
