@@ -395,6 +395,8 @@ def sync_active_client_whitelist(
     expected_candidate_sidecar_sha256: str | None = None,
     expected_lifecycle_state_sha256: str | None = None,
     enforce_current_sources: bool = True,
+    overrides_path: str | Path = whitelist_api.DEFAULT_OVERRIDE_FILE,
+    provider_config_path: str | Path = whitelist_api.DEFAULT_PROVIDER_FILE,
     subscription_settings_state_file: str | Path = DEFAULT_SUBSCRIPTION_SETTINGS_STATE,
     client_whitelist_state_file: str | Path = DEFAULT_CLIENT_WHITELIST_STATE,
     host_inspector_state_file: str | Path = DEFAULT_HOST_INSPECTOR_STATE,
@@ -488,6 +490,8 @@ def sync_active_client_whitelist(
             expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
             expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
             enforce_current_sources=enforce_current_sources,
+            overrides_path=overrides_path,
+            provider_config_path=provider_config_path,
         )
         if preview.get("status") != "READY":
             reasons = preview.get("protection_scope", {}).get("manual_review_reasons", [])
@@ -543,6 +547,8 @@ def sync_active_client_whitelist(
         lifecycle_state_file=lifecycle_state_file,
         subscription_api_call_fn=subscription_api_call_fn,
         template_api_call_fn=template_api_call_fn,
+        overrides_path=overrides_path,
+        provider_config_path=provider_config_path,
         expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
         expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
         expected_plan_fingerprint=expected_plan_fingerprint,
@@ -576,6 +582,8 @@ def sync_active_client_whitelist(
         backup_dir=backup_dir,
         subscription_api_call_fn=subscription_api_call_fn,
         template_api_call_fn=template_api_call_fn,
+        overrides_path=overrides_path,
+        provider_config_path=provider_config_path,
         expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
         expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
         expected_plan_fingerprint=expected_plan_fingerprint,
