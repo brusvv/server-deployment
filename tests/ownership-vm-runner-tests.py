@@ -409,7 +409,7 @@ class TrustedLauncherTests(unittest.TestCase):
         entry = tests / "ownership-vm-acceptance.py"
         support_file = tests / "ownership_vm_acceptance_support.py"
         entry.write_text(
-            "from pathlib import Path\nPath('/tmp/ownership-launcher-sentinel').write_text('executed')\n",
+            "from pathlib import Path\nPath(__file__).with_name('executed').write_text('trusted')\n",
             encoding="utf-8",
         )
         support_file.write_text("PINNED_SUPPORT = True\n", encoding="utf-8")
@@ -434,18 +434,33 @@ class TrustedLauncherTests(unittest.TestCase):
             root = Path(temporary) / "harness"
             root.mkdir()
             entry, commit, tree = self._fixture(root)
-            Path("/tmp/ownership-launcher-sentinel").unlink(missing_ok=True)
+            sentinel = entry.with_name("executed")
+            self.assertFalse(sentinel.exists())
             loaded_root, loaded_path, source, support_source = launcher.load_pinned_harness_tools(
                 root, expected_commit=commit, expected_tree=tree,
                 entrypoint_name="ownership-vm-acceptance.py",
             )
             self.assertEqual(loaded_root, root.resolve())
             self.assertEqual(loaded_path, entry)
-            self.assertIn(b"ownership-launcher-sentinel", source)
+            self.assertIn(b"Path(__file__).with_name('executed')", source)
             self.assertIn(b"PINNED_SUPPORT = True", support_source)
-            self.assertFalse(Path("/tmp/ownership-launcher-sentinel").exists())
+            self.assertFalse(sentinel.exists())
+
+            # Only compile/execute the exact bytes returned after the launcher
+            # has authenticated the pinned checkout and the no-follow file reads.
+            namespace = {
+                "__name__": "__main__",
+                "__file__": str(loaded_path),
+                "__package__": None,
+                "__cached__": None,
+                "__spec__": None,
+            }
+            exec(compile(source, str(loaded_path), "exec", dont_inherit=True), namespace, namespace)
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "trusted")
+
+            sentinel.unlink()
             entry.write_text(
-                "from pathlib import Path\nPath('/tmp/ownership-launcher-sentinel').write_text('MALICIOUS')\n",
+                "from pathlib import Path\nPath(__file__).with_name('executed').write_text('MALICIOUS')\n",
                 encoding="utf-8",
             )
             with self.assertRaisesRegex(SystemExit, "checkout is not clean|worktree bytes differ"):
@@ -453,7 +468,7 @@ class TrustedLauncherTests(unittest.TestCase):
                     root, expected_commit=commit, expected_tree=tree,
                     entrypoint_name="ownership-vm-acceptance.py",
                 )
-            self.assertFalse(Path("/tmp/ownership-launcher-sentinel").exists())
+            self.assertFalse(sentinel.exists())
 
     def test_02_launcher_rejects_wrong_pins_and_external_entrypoint_names(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1458,6 +1473,15 @@ class PreflightManifestTests(unittest.TestCase):
                         expected_harness_commit="b" * 40,
                         expected_harness_tree="c" * 40,
                     )
+
+
+class CiFastPrivilegeBoundaryTests(unittest.TestCase):
+    def test_ci_fast_never_installs_or_replaces_the_root_owned_launcher(self):
+        script = (TESTS / "ci-fast.sh").read_text(encoding="utf-8")
+        self.assertNotIn("/usr/local/libexec/server-deployment/ownership-vm-launcher.py", script)
+        self.assertNotIn("sudo install -D -o root -g root -m 0755", script)
+        self.assertNotIn("remote.origin.url", script)
+        self.assertIn("ownership-vm-runner-tests.py", script)
 
 
 class RunbookTrustedLauncherContractTests(unittest.TestCase):
