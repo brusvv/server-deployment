@@ -441,6 +441,7 @@ def _write_atomic(
     *,
     mode: int,
     create_parent_mode: int = 0o755,
+    replace_existing: bool = True,
 ) -> None:
     for component in (path, *path.parents):
         if component.is_symlink():
@@ -450,6 +451,8 @@ def _write_atomic(
         parent.mkdir(parents=True, exist_ok=True, mode=create_parent_mode)
     except OSError as exc:
         raise NftGuardError(f"cannot create target directory {parent}: {exc}") from exc
+    if not replace_existing and os.path.lexists(path):
+        raise NftGuardError(f"create-only target already exists: {path}")
     if path.exists() and not path.is_file():
         raise NftGuardError(f"target path is not a regular file: {path}")
     descriptor, temporary = tempfile.mkstemp(prefix="." + path.name + ".", dir=str(parent))
@@ -459,8 +462,20 @@ def _write_atomic(
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
-        os.chmod(path, mode)
+        if replace_existing:
+            os.replace(temporary, path)
+            os.chmod(path, mode)
+        else:
+            try:
+                # A same-directory hard link publishes the fully-fsynced inode
+                # only if the destination is still absent. Unlike os.replace,
+                # it cannot overwrite a file created after preview/revalidation.
+                os.link(temporary, path, follow_symlinks=False)
+            except FileExistsError as exc:
+                raise NftGuardError(
+                    f"create-only target appeared before publication: {path}"
+                ) from exc
+            os.unlink(temporary)
         directory_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
         try:
             os.fsync(directory_fd)
@@ -517,6 +532,7 @@ def _backup(directory: Path, plan: NftPlan) -> Path:
         (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
         mode=0o600,
         create_parent_mode=0o700,
+        replace_existing=False,
     )
     return path
 
@@ -911,6 +927,7 @@ def _backup_disable_state(directory: Path, state: NftState) -> Path:
         (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
         mode=0o600,
         create_parent_mode=0o700,
+        replace_existing=False,
     )
     return path
 
@@ -978,7 +995,7 @@ def _restore_disable_state(
                 if path.is_symlink() or not path.is_file() or path.read_bytes() != content or stat.S_IMODE(path.stat().st_mode) != mode:
                     raise NftGuardError(f"{label} changed externally during rollback; refusing to overwrite it")
             else:
-                _write_atomic(path, content, mode=mode)
+                _write_atomic(path, content, mode=mode, replace_existing=False)
         elif path.exists():
             raise NftGuardError(f"{label} appeared externally during rollback; refusing to remove it")
 
