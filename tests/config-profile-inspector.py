@@ -239,7 +239,57 @@ with patch.object(remnawave_api, "list_config_profiles", return_value=[
             "unused-state.json", input_fn=lambda _: "1"
         )
     assert result == 0
-    assert "Production" in stream.getvalue()
+    assert f"Production [{api_uuid}]" in stream.getvalue()
+
+# Duplicate display names remain distinguishable through their stable UUIDs.
+second_api_uuid = "550e8400-e29b-41d4-a716-446655440099"
+duplicate_name_profiles = [
+    {"name": "Production", "uuid": api_uuid},
+    {"name": "Production", "uuid": second_api_uuid},
+]
+with patch.object(remnawave_api, "list_config_profiles", return_value=duplicate_name_profiles), patch.object(
+    remnawave_api, "inspect_config_profile", return_value={"status": "PASS"}
+) as inspect_mock:
+    stream = io.StringIO()
+    with contextlib.redirect_stdout(stream):
+        result = remnawave_api.print_config_profile_inspection(
+            "unused-state.json", input_fn=lambda _: "2"
+        )
+    assert result == 0
+    output = stream.getvalue()
+    assert f"1. Production [{api_uuid}]" in output
+    assert f"2. Production [{second_api_uuid}]" in output
+    inspect_mock.assert_called_once()
+    assert inspect_mock.call_args.args[0] == second_api_uuid
+
+# The real list helper accepts duplicate names but rejects malformed or duplicated identities.
+with patch.object(remnawave_api, "get_managed_config", return_value=panel), patch.object(
+    remnawave_api, "api_call", return_value={"configProfiles": duplicate_name_profiles}
+) as api_mock:
+    listed = remnawave_api.list_config_profiles("unused-state.json")
+    assert listed == duplicate_name_profiles
+    api_mock.assert_called_once()
+    assert api_mock.call_args.args[1] == "GET"
+
+malformed_profile_lists = (
+    [None],
+    [{"name": "Production"}],
+    [{"name": "Production", "uuid": "not-a-uuid"}],
+    [{"name": "Production", "uuid": api_uuid}, {"name": "Other", "uuid": api_uuid.upper()}],
+    [{"name": "Production\\nInjected", "uuid": api_uuid}],
+)
+for malformed_list in malformed_profile_lists:
+    with patch.object(remnawave_api, "get_managed_config", return_value=panel), patch.object(
+        remnawave_api, "api_call", return_value={"configProfiles": malformed_list}
+    ) as api_mock:
+        try:
+            remnawave_api.list_config_profiles("unused-state.json")
+        except remnawave_api.RemnawaveAPIError:
+            pass
+        else:
+            raise AssertionError(f"malformed Config Profile list was accepted: {malformed_list!r}")
+        api_mock.assert_called_once()
+        assert api_mock.call_args.args[1] == "GET"
 
 with patch.object(remnawave_api, "list_config_profiles", return_value=[
     {"name": "Production", "uuid": api_uuid}
