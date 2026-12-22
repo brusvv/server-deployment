@@ -1,9 +1,9 @@
 # Branch consolidation and roadmap execution plan
 
-**Date:** 2026-12-21  
-**Repository:** `brusvv/server-deployment`  
-**Status:** Execution in progress; earlier tables are historical planning snapshots. The authoritative execution record is appended below.  
-**Integration branch:** `feature/mtproxyl-haproxy-nginx-inspector`  
+**Date:** 2026-12-21\
+**Repository:** `brusvv/server-deployment`\
+**Status:** Execution in progress; earlier tables are historical planning snapshots. The authoritative execution record is appended below.\
+**Integration branch:** `feature/mtproxyl-haproxy-nginx-inspector`\
 **Integration HEAD at planning snapshot:** `f86896a2bec9b007b677082a3578b5ee781ccdf5`
 
 This document contains two coordinated plans. Plan 1 reduces parallel work without losing unique commits or bypassing safety gates. Plan 2 defines the order of work after consolidation, using the defect backlog and the refactoring roadmap as the source of truth.
