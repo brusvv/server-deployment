@@ -134,13 +134,14 @@ def main() -> None:
     require("modules/05-haproxy.sh", "Using the recommended port layout discovered", "normal HAProxy setup must auto-discover ports without a manual picker")
     require("modules/03-network-adapter.sh", "selected Remnawave Config Profile", "network adapter must expose profile selection")
 
-    # Legacy all-stage entrypoint must create backup before system mutation.
+    # Legacy all-stage entrypoint must attempt backup before system mutation;
+    # the clean-host no-source-path result is an explicit optional skip.
     require_order(
         "install.sh",
         [
             'if [[ "$STAGE" == all ]]; then',
             "run_stage preflight 00-preflight.sh",
-            "run_stage backup 07-backup.sh",
+            "run_optional_stage backup 07-backup.sh",
             "run_stage system 01-system.sh",
         ],
         "legacy full-install order must back up before system changes",
