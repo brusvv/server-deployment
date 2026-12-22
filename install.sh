@@ -325,7 +325,7 @@ run_optional_stage() {
 if [[ "$STAGE" == all ]]; then
  run_stage preflight 00-preflight.sh
  if [[ "$MODE" == run ]]; then
-  run_stage backup 07-backup.sh
+  run_optional_stage backup 07-backup.sh
   run_stage system 01-system.sh; run_stage remnawave 02-remnawave.sh
   run_optional_stage api 11-remnawave-api.sh
   run_optional_stage proxy-stack 15-proxy-stack.sh
