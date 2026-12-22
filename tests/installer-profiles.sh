@@ -22,7 +22,8 @@ source "$ROOT/profiles/remnawave-extended/profile.sh"
 source "$ROOT/profiles/remnawave-extended-plus/profile.sh"
 [[ "$PROFILE_ID" == "remnawave-extended-plus" ]]
 [[ "${PROFILE_STAGES[*]}" == "preflight backup system remnawave api proxy-stack validate routing-protection warp-masque" ]]
-[[ "${PROFILE_OPTIONAL_STAGES[*]}" == "proxy-stack warp-masque" ]]
+[[ "${PROFILE_OPTIONAL_STAGES[*]}" == "backup proxy-stack warp-masque" ]]
+grep -Fq 'run_optional_stage backup 07-backup.sh' "$ROOT/install.sh"
 routing_decline_block="$(sed -n '/^confirm .*nftables scope/,/^}/p' "$ROOT/modules/12-routing-protection.sh")"
 grep -Fq 'Extended+ Routing & Protection declined' <<< "$routing_decline_block"
 grep -Fq 'Настройка защиты Extended+ отменена' <<< "$routing_decline_block"
@@ -63,8 +64,8 @@ grep -Fq 'if (( result == 10 )) && [[ " ${PROFILE_OPTIONAL_STAGES[*]:-} " == *" 
 grep -Fq 'skipped_stages+=("$stage")' "$installer_main"
 grep -Fq 'elif (( result == 11 )) && [[ " ${PROFILE_OPTIONAL_STAGES[*]:-} " == *" $stage "* ]]' "$installer_main"
 grep -Fq 'failed_optional_stages+=("$stage")' "$installer_main"
-grep -Fq 'The profile is not fully deployed until these components are completed.' "$installer_main"
-grep -Fq 'Профиль не следует считать полностью развёрнутым до выполнения этих компонентов.' "$installer_main"
+grep -Fq 'The profile is not fully deployed until these actions are completed.' "$installer_main"
+grep -Fq 'Профиль не следует считать полностью развёрнутым до выполнения этих действий.' "$installer_main"
 if ! grep -Fq '_installer_stage_result skipped "$stage"' "$installer_main"; then
   echo "Optional status 10 must be rendered as skipped, not success/READY." >&2
   exit 1
@@ -85,10 +86,20 @@ source "$ROOT/profiles/remnawave-cascade/exit-panel.sh"
 
 printf 'Installer profile stage declarations passed.\n'
  
-# The adapter helper is manual guidance, not a configured network adapter.
+# The adapter is a required manual runtime hand-off, never a successful configuration.
 adapter_helper="$ROOT/modules/03-network-adapter.sh"
-grep -Fq 'Status: NOT_CONFIGURED' "$adapter_helper"
+grep -Fq 'MANUAL RUNTIME HAND-OFF REQUIRED' "$adapter_helper"
 last_adapter_command="$(tail -n 1 "$adapter_helper")"
-[[ "$last_adapter_command" == "exit 10" ]]
+[[ "$last_adapter_command" == "exit 12" ]]
 grep -Fq 'adapter) run_stage "$STAGE" 03-network-adapter.sh;;' "$ROOT/install.sh"
-grep -Fq 'Network adapter guidance (NOT_CONFIGURED)' "$ROOT/install.sh"
+grep -Fq 'Network adapter manual hand-off (MANUAL_REQUIRED)' "$ROOT/install.sh"
+grep -Fq 'Network adapter manual hand-off (MANUAL_REQUIRED)' "$ROOT/installer/main.sh"
+grep -Fq 'Ручная проверка сетевого адаптера (MANUAL_REQUIRED)' "$ROOT/installer/main.sh"
+grep -Fq 'elif (( result == 12 )); then' "$ROOT/installer/main.sh"
+grep -Fq '_installer_stage_result manual_required "$stage"' "$ROOT/installer/main.sh"
+grep -Fq 'manual_stages+=("$stage")' "$ROOT/installer/main.sh"
+grep -Fq 'Требуют ручной настройки и проверки:' "$ROOT/installer/main.sh"
+grep -Fq 'later safe stages continue' "$ROOT/installer/main.sh"
+grep -Fq 'Xray adapter requires manual Config Profile and live-Node verification' "$ROOT/modules/15-proxy-stack.sh"
+grep -Fq 'exit 12' "$ROOT/modules/15-proxy-stack.sh"
+

@@ -266,12 +266,8 @@ if [[ "$MODE" == "run" && ( "$STAGE" == "all" || "$STAGE" == "remnawave" ) ]]; t
  egamesapi_install_state_check
 fi
 
-if [[ "$MODE" == "run" && "$STAGE" == "all" && -t 0 && -t 1 ]]; then
- configure_bridge
- set -a
- load_config
- set +a
-fi
+# Shadowsocks bridge settings are opt-in and must be requested explicitly
+# through --configure-bridge; a single-host --run must never prompt for cascade setup.
 init_logging
 stage_title() {
  local name="$1"
@@ -281,7 +277,7 @@ stage_title() {
   system) sd_msg "System preparation" "Подготовка системы" ;;
   remnawave) sd_msg "Remnawave installation" "Установка Remnawave" ;;
   api) sd_msg "Remnawave API authorization" "Авторизация Remnawave API" ;;
-  adapter) sd_msg "Network adapter guidance (NOT_CONFIGURED)" "Инструкция по сетевому адаптеру (NOT_CONFIGURED)" ;;
+  adapter) sd_msg "Network adapter manual hand-off (MANUAL_REQUIRED)" "Ручная проверка сетевого адаптера (MANUAL_REQUIRED)" ;;
   proxy-stack) sd_msg "MTProxyL + HAProxy ingress" "Входящий прокси MTProxyL + HAProxy" ;;
   mtproxyl) sd_msg "MTProxyL" "MTProxyL" ;;
   haproxy) sd_msg "HAProxy" "HAProxy" ;;
@@ -305,6 +301,7 @@ run_stage() {
   bash "$ROOT_DIR/modules/$file"
  fi
 }
+MANUAL_STAGES=()
 run_optional_stage() {
  local name="$1" file="$2" result
  if run_stage "$name" "$file"; then
@@ -317,6 +314,10 @@ run_optional_stage() {
   elif (( result == 11 )); then
    warn "$(sd_msg "Optional stage $(stage_title "$name") failed; continuing with the remaining stages." "Необязательный этап «$(stage_title "$name")» не выполнен. Продолжаем остальные этапы.")"
    return 0
+  elif (( result == 12 )); then
+   MANUAL_STAGES+=("$name")
+   warn "$(sd_msg "Optional stage $(stage_title "$name") requires MANUAL_REQUIRED hand-off; continuing without claiming it was configured." "Для необязательного этапа «$(stage_title "$name")» требуется MANUAL_REQUIRED: продолжаем без заявления, что он настроен.")"
+   return 0
   fi
   return "$result"
  fi
@@ -324,7 +325,7 @@ run_optional_stage() {
 if [[ "$STAGE" == all ]]; then
  run_stage preflight 00-preflight.sh
  if [[ "$MODE" == run ]]; then
-  run_stage backup 07-backup.sh
+  run_optional_stage backup 07-backup.sh
   run_stage system 01-system.sh; run_stage remnawave 02-remnawave.sh
   run_optional_stage api 11-remnawave-api.sh
   run_optional_stage proxy-stack 15-proxy-stack.sh
@@ -342,4 +343,8 @@ else
   validate) run_stage "$STAGE" 06-validation.sh;; haproxy-bootstrap-disable) run_stage "$STAGE" 14-haproxy-bootstrap-disable.sh;; backup) run_stage "$STAGE" 07-backup.sh;; warp-masque) run_stage "$STAGE" 08-warp-masque.sh;;
   routing-protection) run_stage "$STAGE" 12-routing-protection.sh;;
   *) die "$(sd_msg "Unknown stage: $STAGE" "Неизвестный этап: $STAGE")";; esac
+fi
+
+if [[ "$STAGE" == all && "$MODE" == run && "${#MANUAL_STAGES[@]}" -gt 0 ]]; then
+ warn "$(sd_msg "MANUAL_REQUIRED stages still need operator completion and runtime verification: ${MANUAL_STAGES[*]}. The direct run is not fully deployed." "Требуется ручная настройка и проверка runtime для этапов: ${MANUAL_STAGES[*]}. Прямой запуск не считается полностью завершённым.")"
 fi

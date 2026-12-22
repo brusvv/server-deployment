@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import io
+import importlib
 import ipaddress
 import json
 from pathlib import Path
@@ -17,6 +18,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
+server_guard_cli = importlib.import_module('routing.server_guard')
 
 import remnawave_api  # noqa: E402
 import routing.server_guard as server_guard_cli  # noqa: E402
@@ -33,6 +35,8 @@ from routing.server_guard import (  # noqa: E402
     build_xray_guard_config,
     inspect_server_xray_config,
     inspect_server_xray_profile,
+    list_server_guard_profiles,
+    select_server_guard_profile,
     inspect_manual_allowlist,
     load_guard_source,
     load_ru_ipv6_zone,
@@ -137,6 +141,7 @@ assert "list-backups" in cli_help.stdout
 assert "--backup" in cli_help.stdout
 assert "--ru-zone-ipv6" in cli_help.stdout
 assert "allowlist-status" in cli_help.stdout
+assert "select-profile" in cli_help.stdout
 
 
 def raises(error_type, function, *args, **kwargs):
@@ -218,6 +223,7 @@ class FakePanel:
     def __init__(self):
         self.profile_uuid = str(uuidlib.uuid5(uuidlib.NAMESPACE_URL, "server-guard-test-profile"))
         self.profile_name = "Production Foreign Node"
+        self.profiles = [{"uuid": self.profile_uuid, "name": self.profile_name}]
         self.config = profile_config()
         self.original_config = copy.deepcopy(self.config)
         self.calls = []
@@ -231,11 +237,7 @@ class FakePanel:
     def __call__(self, panel, method, path, body=None):
         self.calls.append((method, path, copy.deepcopy(body)))
         if method == "GET" and path == "/api/config-profiles":
-            return {
-                "configProfiles": [
-                    {"uuid": self.profile_uuid, "name": self.profile_name}
-                ]
-            }
+            return {"configProfiles": copy.deepcopy(self.profiles)}
         if method == "GET" and path == PROFILE_LIST_PATH + "/" + self.profile_uuid:
             self.profile_get_count += 1
             if self.concurrent_change_on_second_get and self.profile_get_count == 2:
@@ -277,6 +279,115 @@ def setup_state(root: Path) -> Path:
     )
     return path
 
+
+# Numbered selection preserves UUID identity when Config Profile names repeat.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state = setup_state(root)
+    fake = FakePanel()
+    second_uuid = str(uuidlib.uuid5(uuidlib.NAMESPACE_URL, "server-guard-test-profile-second"))
+    fake.profiles = [
+        {"uuid": fake.profile_uuid, "name": fake.profile_name},
+        {"uuid": second_uuid, "name": fake.profile_name},
+    ]
+    listed_profiles = list_server_guard_profiles(state, api_call_fn=fake)
+    assert listed_profiles == [
+        {"name": fake.profile_name, "uuid": fake.profile_uuid},
+        {"name": fake.profile_name, "uuid": second_uuid},
+    ]
+    displayed = []
+    selected = select_server_guard_profile(
+        state, api_call_fn=fake, input_fn=lambda _prompt: "2",
+        output_fn=displayed.append,
+    )
+    assert selected == {"name": fake.profile_name, "uuid": second_uuid}
+    assert len(displayed) == 3 and second_uuid in displayed[2]
+    assert select_server_guard_profile(
+        state, api_call_fn=fake, input_fn=lambda _prompt: "0",
+        output_fn=lambda _line: None,
+    ) is None
+    assert select_server_guard_profile(
+        state, api_call_fn=fake,
+        input_fn=lambda _prompt: (_ for _ in ()).throw(KeyboardInterrupt()),
+        output_fn=lambda _line: None,
+    ) is None
+    for invalid_selection in ("3", "999999999999999999999", "١"):
+        raises(
+            ServerGuardAPIError,
+            select_server_guard_profile,
+            state,
+            api_call_fn=fake,
+            input_fn=lambda _prompt, value=invalid_selection: value,
+            output_fn=lambda _line: None,
+        )
+    fake.profiles.append({"uuid": second_uuid, "name": "Duplicate UUID"})
+    raises(ServerGuardAPIError, list_server_guard_profiles, state, api_call_fn=fake)
+    assert all(method == "GET" for method, _path, _body in fake.calls)
+
+
+# The CLI keeps the profile choice prompt on stderr and emits JSON only to stdout.
+with tempfile.TemporaryDirectory() as temp:
+    state = setup_state(Path(temp))
+
+    class _TTYTextStream(io.StringIO):
+        def isatty(self):
+            return True
+
+    previous_stdin, previous_stdout, previous_stderr = (
+        server_guard_cli.sys.stdin,
+        server_guard_cli.sys.stdout,
+        server_guard_cli.sys.stderr,
+    )
+    server_guard_cli.sys.stdin = _TTYTextStream("1\n")
+    server_guard_cli.sys.stdout = io.StringIO()
+    server_guard_cli.sys.stderr = _TTYTextStream()
+
+    def fake_cli_selection(**kwargs):
+        kwargs["output_fn"]("CONFIG PROFILES")
+        assert kwargs["input_fn"]("Select Config Profile: ") == "1"
+        return {"name": "Production Foreign Node", "uuid": "550e8400-e29b-41d4-a716-446655440000"}
+
+    try:
+        with patch.object(server_guard_cli, "select_server_guard_profile", side_effect=fake_cli_selection):
+            cli_code = server_guard_cli.main(["select-profile", "--state-file", str(state)])
+        cli_stdout = server_guard_cli.sys.stdout.getvalue()
+        cli_stderr = server_guard_cli.sys.stderr.getvalue()
+    finally:
+        server_guard_cli.sys.stdin = previous_stdin
+        server_guard_cli.sys.stdout = previous_stdout
+        server_guard_cli.sys.stderr = previous_stderr
+    assert cli_code == 0
+    assert json.loads(cli_stdout) == {
+        "name": "Production Foreign Node",
+        "uuid": "550e8400-e29b-41d4-a716-446655440000",
+    }
+    assert "CONFIG PROFILES" in cli_stderr and "Select Config Profile:" in cli_stderr
+
+# Headless CLI use must cancel with status 10 and never emit non-JSON picker text to stdout.
+previous_stdin, previous_stdout, previous_stderr = (
+    server_guard_cli.sys.stdin,
+    server_guard_cli.sys.stdout,
+    server_guard_cli.sys.stderr,
+)
+server_guard_cli.sys.stdin = io.StringIO("1\\n")
+server_guard_cli.sys.stdout = io.StringIO()
+server_guard_cli.sys.stderr = io.StringIO()
+try:
+    with patch.object(server_guard_cli, "select_server_guard_profile") as select_mock:
+        headless_code = server_guard_cli.main(["select-profile", "--state-file", str(state)])
+        headless_stdout = server_guard_cli.sys.stdout.getvalue()
+        headless_stderr = server_guard_cli.sys.stderr.getvalue()
+        select_mock.assert_not_called()
+finally:
+    server_guard_cli.sys.stdin = previous_stdin
+    server_guard_cli.sys.stdout = previous_stdout
+    server_guard_cli.sys.stderr = previous_stderr
+assert headless_code == 10
+assert headless_stdout == ""
+assert (
+    "requires an interactive terminal" in headless_stderr
+    or "интерактивного терминала" in headless_stderr
+)
 
 # Source migration and exact rule contract.
 source = load_guard_source(DEFAULT_SOURCE_FILE)
@@ -1085,6 +1196,20 @@ with tempfile.TemporaryDirectory() as temp:
     assert len(listed["backups"]) == 1
     assert listed["backups"][0]["path"] == backup_path
     assert listed["panel_changed"] is False
+    listed_by_uuid = list_server_guard_backups(
+        fake.profile_uuid,
+        backup_dir=backup_dir,
+    )
+    assert len(listed_by_uuid["backups"]) == 1
+    assert listed_by_uuid["backups"][0]["profile"]["uuid"] == fake.profile_uuid
+    rollback_preview_by_uuid = preview_server_ru_guard_rollback(
+        fake.profile_uuid,
+        state_file=state,
+        backup_dir=backup_dir,
+        api_call_fn=fake,
+    )
+    assert rollback_preview_by_uuid["state"] == "READY_TO_ROLLBACK"
+    assert rollback_preview_by_uuid["profile"]["uuid"] == fake.profile_uuid
 
     rollback_preview = preview_server_ru_guard_rollback(
         fake.profile_name,

@@ -13,7 +13,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
-def run_profile(inputs: str, fail_stage: str = "", optional_stages: str = "", optional_fail_stages: str = "", language: str = "ru"):
+def run_profile(inputs: str, fail_stage: str = "", optional_stages: str = "", optional_fail_stages: str = "", manual_stages: str = "", language: str = "ru"):
     with tempfile.TemporaryDirectory(prefix="installer-profile-test-") as tmp:
         fixture = pathlib.Path(tmp)
         (fixture / "installer").mkdir()
@@ -66,6 +66,9 @@ if [[ "$stage" == "$TEST_FAIL_STAGE" && -n "$TEST_FAIL_STAGE" ]]; then exit 42; 
 case " $TEST_OPTIONAL_FAIL_STAGES " in
   *" $stage "*) exit 11 ;;
 esac
+case " $TEST_MANUAL_STAGES " in
+  *" $stage "*) exit 12 ;;
+esac
 case " $TEST_OPTIONAL_STAGES " in
   *" $stage "*) exit 10 ;;
 esac
@@ -82,12 +85,13 @@ exit 0
             TEST_FAIL_STAGE=fail_stage,
             TEST_OPTIONAL_STAGES=optional_stages,
             TEST_OPTIONAL_FAIL_STAGES=optional_fail_stages,
+            TEST_MANUAL_STAGES=manual_stages,
             SD_LANGUAGE=language,
         )
         pid, fd = pty.fork()
         if pid == 0:
             if os.geteuid() != 0:
-                os.execvpe("sudo", ["sudo", "-n", "env", f"TEST_STAGE_LOG={log}", f"TEST_PROFILE_LOG={profile_log}", f"TEST_FAIL_STAGE={fail_stage}", f"TEST_OPTIONAL_STAGES={optional_stages}", f"TEST_OPTIONAL_FAIL_STAGES={optional_fail_stages}", f"SD_LANGUAGE={language}", "bash", str(fixture / "installer" / "main.sh")], env)
+                os.execvpe("sudo", ["sudo", "-n", "env", f"TEST_STAGE_LOG={log}", f"TEST_PROFILE_LOG={profile_log}", f"TEST_FAIL_STAGE={fail_stage}", f"TEST_OPTIONAL_STAGES={optional_stages}", f"TEST_OPTIONAL_FAIL_STAGES={optional_fail_stages}", f"TEST_MANUAL_STAGES={manual_stages}", f"SD_LANGUAGE={language}", "bash", str(fixture / "installer" / "main.sh")], env)
             os.execvpe("bash", ["bash", str(fixture / "installer" / "main.sh")], env)
 
         os.write(fd, inputs.encode())
@@ -133,11 +137,11 @@ exit 0
         profile_ids = profile_log.read_text(encoding="utf-8").splitlines() if profile_log.exists() else []
         return bytes(output).decode(errors="replace"), stages, profile_ids, os.waitstatus_to_exitcode(status)
 
-def assert_case(name, inputs, expected, *, profile="", fail="", optional="", optional_fail="", expected_code=0, output_contains=()):
+def assert_case(name, inputs, expected, *, profile="", fail="", optional="", optional_fail="", manual="", expected_code=0, output_contains=()):
     if profile and profile != "remnawave-cascade-entry":
         # Keep pre-populated domains, decline all-host redirects, and accept the summary.
         inputs += "\n" * 6 + "n\n\ny\n"
-    output, stages, profile_ids, code = run_profile(inputs, fail, optional, optional_fail)
+    output, stages, profile_ids, code = run_profile(inputs, fail, optional, optional_fail, manual)
     assert stages == expected, f"{name}: stages {stages!r} != {expected!r}\n{output}"
     if expected:
         expected_profiles = [profile] * len(expected)
@@ -372,12 +376,25 @@ def run():
         output_contains=("Расширенная установка", "Этап «Авторизация Remnawave API» пропущен (необязательный).", "Этап «Входящий прокси MTProxyL + HAProxy» пропущен (необязательный).", "Этап «Cloudflare WARP / MASQUE» пропущен (необязательный)."),
     )
     assert_case(
+        "adapter MANUAL_REQUIRED propagates through proxy-stack without false success",
+        "1\n2\n1\n",
+        ["preflight", "backup", "system", "remnawave", "api", "proxy-stack", "validate", "warp-masque"],
+        profile="remnawave-extended",
+        optional="api proxy-stack warp-masque",
+        manual="proxy-stack",
+        output_contains=(
+            "Этап «Входящий прокси MTProxyL + HAProxy» требует ручной проверки",
+            "Требуют ручной настройки и проверки: Входящий прокси MTProxyL + HAProxy",
+            "Профиль не следует считать полностью развёрнутым",
+        ),
+    )
+    assert_case(
         "Extended+ includes mandatory Routing & Protection",
         "1\n3\n1\n",
         ["preflight", "backup", "system", "remnawave", "api", "proxy-stack", "validate", "routing-protection", "warp-masque"],
         profile="remnawave-extended-plus",
-        optional="proxy-stack warp-masque",
-        output_contains=("Extended+ — защита сервера и клиентов", "╭─ 04/09", "Установка Remnawave", "Маршрутизация и защита", "Этап «Входящий прокси MTProxyL + HAProxy» пропущен (необязательный).", "Этап «Cloudflare WARP / MASQUE» пропущен (необязательный)."),
+        optional="backup proxy-stack warp-masque",
+        output_contains=("Extended+ — защита сервера и клиентов", "╭─ 04/09", "Установка Remnawave", "Маршрутизация и защита", "Этап «Резервное копирование» пропущен (необязательный).", "Этап «Входящий прокси MTProxyL + HAProxy» пропущен (необязательный).", "Этап «Cloudflare WARP / MASQUE» пропущен (необязательный)."),
     )
     assert_case(
         "optional API setup failure does not abort profile",

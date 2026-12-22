@@ -1,3 +1,5 @@
+> **Historical planning snapshot.** This file preserves an earlier validation plan and is not the current source of truth for stage order, exact-head CI, or open acceptance gates. Use [the current quality validation plan](05_quality/INSTALLER_VALIDATION_PLAN.md) and [PR #15 source audit](05_quality/PR15_SOURCE_AUDIT.md) for the active architecture and evidence boundary. Do not execute historical stage sequences without checking the current code.
+
 # Installer validation plan
 
 Branch: `feature/remnawave-fingerprint-hardening`
