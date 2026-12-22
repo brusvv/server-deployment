@@ -31,6 +31,49 @@ from routing.source_provider import (  # noqa: E402
     validate_provider_document,
     write_provider_config,
 )
+import routing.source_provider_transaction as provider_tx  # noqa: E402
+
+
+# Provider transaction locks must satisfy the exact shared private lock contract.
+with tempfile.TemporaryDirectory() as temp:
+    state_dir = Path(temp) / "sources"
+    state_dir.mkdir(mode=0o700)
+    os.chmod(state_dir, 0o700)
+    provider_path = state_dir / "domain-provider.yaml"
+    override_path = state_dir / "client-whitelist-overrides.yaml"
+
+    lock_fds = provider_tx._lock_files(provider_path, override_path)
+    try:
+        expected_locks = (
+            state_dir / ".client-whitelist-overrides.lock",
+            state_dir / ".domain-provider.yaml.lock",
+        )
+        for lock_path in expected_locks:
+            info = lock_path.stat()
+            assert stat.S_ISREG(info.st_mode)
+            assert info.st_uid == os.geteuid()
+            assert info.st_nlink == 1
+            assert stat.S_IMODE(info.st_mode) == 0o600
+    finally:
+        provider_tx._close_locks(lock_fds)
+
+    provider_lock = state_dir / ".domain-provider.yaml.lock"
+    os.link(provider_lock, state_dir / ".provider-lock-alias")
+    try:
+        provider_tx._lock_files(provider_path, override_path)
+    except provider_tx.ProviderTransactionError as exc:
+        assert "single-link" in str(exc)
+    else:
+        raise AssertionError("provider transaction accepted a hard-linked lock inode")
+
+    (state_dir / ".provider-lock-alias").unlink()
+    os.chmod(provider_lock, 0o640)
+    try:
+        provider_tx._lock_files(provider_path, override_path)
+    except provider_tx.ProviderTransactionError as exc:
+        assert "private" in str(exc)
+    else:
+        raise AssertionError("provider transaction accepted a non-private lock mode")
 
 # Direct provider writers must never mutate the active config path.
 active_provider_doc = {
@@ -849,7 +892,6 @@ with tempfile.TemporaryDirectory() as temp:
         expected_provider_raw=old_provider_raw,
         expected_override_raw=old_override_raw,
     )
-    import routing.source_provider_transaction as provider_tx
     real_replace = provider_tx.os.replace
     failed_once = {"value": False}
     def fail_second_publish(source, destination):

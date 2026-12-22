@@ -162,6 +162,15 @@ def _lock_files(provider_path: Path, override_path: Path) -> list[int]:
     if override_path.parent != parent:
         raise ProviderTransactionError("provider config and override must share one state directory")
     _ensure_parent(parent)
+    parent_info = parent.stat()
+    if (
+        not stat.S_ISDIR(parent_info.st_mode)
+        or parent_info.st_uid != os.geteuid()
+        or stat.S_IMODE(parent_info.st_mode) != 0o700
+    ):
+        raise ProviderTransactionError(
+            "provider transaction lock directory must be owned by the current operator with mode 0700"
+        )
     lock_paths = sorted({
         parent / ("." + provider_path.name + ".lock"),
         parent / _OVERRIDE_LOCK_NAME,
@@ -170,14 +179,28 @@ def _lock_files(provider_path: Path, override_path: Path) -> list[int]:
     try:
         for path in lock_paths:
             _check_path(path, "provider transaction lock")
-            fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
-            info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode):
+            fd = os.open(
+                path,
+                os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+                | getattr(os, "O_CLOEXEC", 0),
+                0o600,
+            )
+            try:
+                info = os.fstat(fd)
+                if (
+                    not stat.S_ISREG(info.st_mode)
+                    or info.st_uid != os.geteuid()
+                    or info.st_nlink != 1
+                    or stat.S_IMODE(info.st_mode) != 0o600
+                ):
+                    raise ProviderTransactionError(
+                        f"provider transaction lock must be an operator-owned, private, single-link regular file: {path}"
+                    )
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                fds.append(fd)
+            except Exception:
                 os.close(fd)
-                raise ProviderTransactionError("provider transaction lock must be a regular file")
-            os.fchmod(fd, 0o600)
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            fds.append(fd)
+                raise
         return fds
     except Exception:
         for fd in reversed(fds):
