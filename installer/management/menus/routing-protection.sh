@@ -105,7 +105,7 @@ manage_nft_guard_restore_menu() {
     manage_pause
     return 0
   fi
-  printf '\\n%s\\n' "$preview"
+  printf '\\n%s\\n%s\\n' "$(_menu_t manage_routing_nft_guard_restore_preview)" "$preview"
   can_restore="$(manage_json_field "$preview" can_restore_without_overwriting_external_state 2>/dev/null || true)"
   if [[ "$can_restore" != true ]]; then
     _menu_warn "$(_menu_t manage_routing_nft_guard_restore_conflict)"
