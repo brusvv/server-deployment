@@ -384,7 +384,10 @@ finally:
     server_guard_cli.sys.stderr = previous_stderr
 assert headless_code == 10
 assert headless_stdout == ""
-assert "requires an interactive terminal" in headless_stderr
+assert (
+    "requires an interactive terminal" in headless_stderr
+    or "интерактивного терминала" in headless_stderr
+)
 
 # Source migration and exact rule contract.
 source = load_guard_source(DEFAULT_SOURCE_FILE)
