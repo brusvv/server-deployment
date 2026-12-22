@@ -104,7 +104,8 @@ for lock_case in ("mode", "hardlink", "owner"):
                             backup_dir=root / "backups",
                         )
                     except pm.ProtectionManagerError as exc:
-                        assert "lock" in str(exc).lower()
+                        message = str(exc).lower()
+                        assert ("lock" in message) or ("блокиров" in message)
                     else:
                         raise AssertionError(f"unsafe {lock_case} lock file was accepted")
 
