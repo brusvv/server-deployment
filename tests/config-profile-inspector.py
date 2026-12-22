@@ -276,7 +276,7 @@ malformed_profile_lists = (
     [{"name": "Production"}],
     [{"name": "Production", "uuid": "not-a-uuid"}],
     [{"name": "Production", "uuid": api_uuid}, {"name": "Other", "uuid": api_uuid.upper()}],
-    [{"name": "Production\\nInjected", "uuid": api_uuid}],
+    [{"name": "Production\nInjected", "uuid": api_uuid}],
 )
 for malformed_list in malformed_profile_lists:
     with patch.object(remnawave_api, "get_managed_config", return_value=panel), patch.object(
