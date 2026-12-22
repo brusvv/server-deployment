@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import json
 import re
 import pty
 import select
@@ -46,25 +47,25 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n", nft
         selected_profile_uuid = "550e8400-e29b-41d4-a716-446655440000"
         server_guard_calls = fixture / "server-guard-calls.jsonl"
         (fixture / "lib" / "routing" / "server_guard.py").write_text(
-            "import json, os, sys\\n"
-            "args = sys.argv[1:]\\n"
-            "with open(os.environ['SD_TEST_SERVER_GUARD_CALLS'], 'a', encoding='utf-8') as stream:\\n"
-            "    stream.write(json.dumps(args) + '\\n')\\n"
-            "action = args[0] if args else ''\\n"
-            "if action == 'select-profile':\\n"
-            "    print(json.dumps({'name': 'Production Foreign Node', 'uuid': '"
-            + selected_profile_uuid
-            + "'}))\\n"
-            "elif action == 'list-backups':\\n"
-            "    print(json.dumps({'backups': []}))\\n"
-            "elif action == 'rollback-preview':\\n"
-            "    print(json.dumps({'state': 'NOT_READY'}))\\n"
-            "elif action == 'preview':\\n"
-            "    print(json.dumps({'changed': False}))\\n"
-            "elif action == 'inspect':\\n"
-            "    print(json.dumps({'status': 'PASS', 'profile': {'name': 'Production Foreign Node'}}))\\n"
-            "else:\\n"
-            "    print(json.dumps({'status': 'NOT_READY'}))\\n",
+            """import json, os, sys
+args = sys.argv[1:]
+with open(os.environ["SD_TEST_SERVER_GUARD_CALLS"], "a", encoding="utf-8") as stream:
+    stream.write(json.dumps(args) + "\\n")
+action = args[0] if args else ""
+profile_uuid = os.environ.get("SD_TEST_SERVER_GUARD_UUID", "")
+if action == "select-profile":
+    print(json.dumps({"name": "Production Foreign Node", "uuid": profile_uuid}))
+elif action == "list-backups":
+    print(json.dumps({"backups": []}))
+elif action == "rollback-preview":
+    print(json.dumps({"state": "NOT_READY"}))
+elif action == "preview":
+    print(json.dumps({"changed": False}))
+elif action == "inspect":
+    print(json.dumps({"status": "PASS", "profile": {"name": "Production Foreign Node"}}))
+else:
+    print(json.dumps({"status": "NOT_READY"}))
+""",
             encoding="utf-8",
         )
         (fixture / "config" / "ports.env").write_text('SS_BRIDGE_ENABLED="0"\nSS_BRIDGE_PORT="9999"\n', encoding="utf-8")
@@ -89,6 +90,7 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n", nft
         env["PATH"] = str(fake_bin) + os.pathsep + env.get("PATH", "")
         env["SD_TEST_NFT_GUARD_STATE"] = nft_state
         env["SD_TEST_SERVER_GUARD_CALLS"] = str(server_guard_calls)
+        env["SD_TEST_SERVER_GUARD_UUID"] = selected_profile_uuid
         if language is None:
             env.pop("SD_LANGUAGE", None)
             env["SUDO_USER"] = ""
@@ -98,7 +100,7 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n", nft
         pid, fd = pty.fork()
         if pid == 0:
             if os.geteuid() != 0:
-                os.execvpe("sudo", ["sudo", "-n", "env", f"SD_LANGUAGE={language or ''}", f"SD_TEST_NFT_GUARD_STATE={nft_state}", f"SD_TEST_SERVER_GUARD_CALLS={server_guard_calls}", "SUDO_USER=", f"XDG_CONFIG_HOME={env.get('XDG_CONFIG_HOME', str(fixture / 'xdg'))}", f"PATH={env['PATH']}", "bash", str(fixture / "installer" / "manage.sh")], env)
+                os.execvpe("sudo", ["sudo", "-n", "env", f"SD_LANGUAGE={language or ''}", f"SD_TEST_NFT_GUARD_STATE={nft_state}", f"SD_TEST_SERVER_GUARD_CALLS={server_guard_calls}", f"SD_TEST_SERVER_GUARD_UUID={selected_profile_uuid}", "SUDO_USER=", f"XDG_CONFIG_HOME={env.get('XDG_CONFIG_HOME', str(fixture / 'xdg'))}", f"PATH={env['PATH']}", "bash", str(fixture / "installer" / "manage.sh")], env)
             os.execvpe("bash", ["bash", str(fixture / "installer" / "manage.sh")], env)
         send_after_prompt = language is None
         if not send_after_prompt:
