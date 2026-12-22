@@ -86,6 +86,35 @@ with tempfile.TemporaryDirectory() as temp:
     failed = journal.update(path, run_id, "component-fail", "nftables Guard")
     assert failed["status"] == "FAILED"
 
+# An apply failure without a verified rollback is unresolved and blocks retry.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal.json"
+    run_id = journal.begin(path, "Profile uncertain failure")
+    journal.update(path, run_id, "component-start", "Client Whitelist")
+    failed = journal.update(
+        path, run_id, "component-fail", "Client Whitelist",
+        error="rollback outcome is not proven", exit_code=23,
+        recovery_required=True,
+    )
+    assert failed["status"] == "RECOVERY_REQUIRED"
+    assert failed["components"]["Client Whitelist"]["status"] == "UNKNOWN"
+    assert "rollback outcome is not proven" in failed["components"]["Client Whitelist"]["error"]
+    assert "verify the component state" in failed["recovery_reason"]
+    try:
+        journal.begin(path, "Profile unsafe retry")
+    except journal.JournalError as exc:
+        assert "manual reconciliation" in str(exc)
+    else:
+        raise AssertionError("an uncertain component failure allowed a new apply")
+    reconciled = journal.update(
+        path, run_id, "resolve-recovery",
+        "Inspected the component state and its own recovery artifacts.",
+    )
+    assert reconciled["status"] == "PARTIALLY_APPLIED"
+    next_run = journal.begin(path, "Profile after failure reconciliation")
+    assert journal.status(path)["runs"][-1]["run_id"] == next_run
+
+
 with tempfile.TemporaryDirectory() as temp:
     target = Path(temp) / "real-journal.json"
     target.write_text(json.dumps({"schema_version": 1, "runs": []}), encoding="utf-8")
