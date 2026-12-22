@@ -637,7 +637,7 @@ with tempfile.TemporaryDirectory() as temp:
         server_guard_cli.sys.stdout,
         server_guard_cli.sys.stderr,
     )
-    server_guard_cli.sys.stdin = _TTYTextStream("1\\n")
+    server_guard_cli.sys.stdin = _TTYTextStream("1\n")
     server_guard_cli.sys.stdout = io.StringIO()  # command substitution is not a TTY
     server_guard_cli.sys.stderr = _TTYTextStream()
 
