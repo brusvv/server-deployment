@@ -6,6 +6,11 @@ load_config
 source "$SD_ROOT/lib/port-discovery.sh"
 require_root
 
+if [[ "\${SD_MODE:-run}" == "check" || "\${SD_DRY_RUN:-0}" == "1" ]]; then
+ info "$(sd_msg "MANUAL HAND-OFF: this stage only describes the required Remnawave Config Profile changes; it does not configure or verify them." "РУЧНОЙ ЭТАП: этот модуль только описывает необходимые изменения Config Profile Remnawave; он не настраивает и не проверяет их автоматически.")"
+ exit 0
+fi
+
 if [[ -f "$SD_PORT_PLAN_FILE" && ! -L "$SD_PORT_PLAN_FILE" ]]; then
  load_port_plan
  info "$(sd_msg "Using the pending HAProxy port plan as the Xray target." "Для Xray используется ожидающий применения план портов HAProxy.")"
@@ -182,5 +187,26 @@ OpenAPI schema, profile selection, inbound identifier and update payload are
 pinned and tested.
 EOF
 fi
-printf '%s\n' "$(sd_msg "Status: NOT_CONFIGURED — this helper only prints manual guidance; no Remnawave profile, Node, Host or subscription was changed." "Состояние: NOT_CONFIGURED — этот модуль только показывает ручные инструкции; профиль Remnawave, Node, Host и подписки не изменялись.")"
-exit 10
+api_state_file="\${SD_REMNAWAVE_API_STATE_FILE:-\${STATE_DIR:-/var/lib/server-deployment}/remnawave/api.json}"
+if [[ -r /dev/tty && -w /dev/tty ]] && \
+   python3 "$SD_ROOT/lib/remnawave_api.py" status --state-file "$api_state_file" >/dev/null 2>&1; then
+ info "$(sd_msg "A read-only Config Profile inspection is available. Select the profile by number." "Доступна проверка Config Profile только для чтения. Выбери профиль по номеру.")"
+ if python3 "$SD_ROOT/lib/remnawave_api.py" inspect-config-profile \
+     --state-file "$api_state_file" \
+     --loopback-host "$XRAY_LOOPBACK_HOST" \
+     --loopback-port "$XRAY_LOOPBACK_PORT" </dev/tty >/dev/tty 2>&1; then
+  info "$(sd_msg "Config Profile settings passed the read-only loopback/PROXY-protocol check." "Настройки Config Profile прошли read-only проверку loopback и PROXY protocol.")"
+ else
+  inspect_result=$?
+  if (( inspect_result == 2 )); then
+   warn "$(sd_msg "Selected Config Profile does not yet satisfy the loopback/PROXY-protocol requirements." "Выбранный Config Profile пока не соответствует требованиям loopback/PROXY protocol.")"
+  else
+   info "$(sd_msg "Config Profile inspection was skipped or unavailable; manual verification is still required." "Проверка Config Profile пропущена или недоступна; ручная проверка всё равно обязательна.")"
+  fi
+ fi
+else
+ info "$(sd_msg "Config Profile API token is not configured; skipping optional read-only Panel inspection." "API-токен Config Profile не настроен; дополнительная read-only проверка Panel пропущена.")"
+fi
+
+warn "$(sd_msg "MANUAL RUNTIME HAND-OFF REQUIRED: this stage never changes the Config Profile. Even after a read-only configuration PASS, redeploy the Node and independently verify the loopback listener before enabling HAProxy." "ТРЕБУЕТСЯ РУЧНАЯ ПРОВЕРКА RUNTIME: этот этап не изменяет Config Profile. Даже после read-only PASS необходимо перезапустить Node и отдельно проверить loopback listener до включения HAProxy.")"
+exit 12
