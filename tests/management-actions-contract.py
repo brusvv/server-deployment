@@ -388,6 +388,17 @@ def main() -> None:
                 assert f'python3 "$ROOT_DIR/lib/routing/server_guard.py" {direct_command}' not in tui, (action_id, direct_command)
             assert f'management_action {action_id}' in tui, action_id
 
+        if action_id == "protection.nftablesguard.restorepreview":
+            assert entrypoints == {"tui"}
+            assert action.get("adapter", {}).get("argv") == ["restore-preview"]
+            assert action.get("arguments") == [{
+                "name": "backup", "flag": "--backup", "type": "path",
+                "required": True, "value_required": True,
+            }]
+            assert 'management_action protection.nftablesguard.restorepreview --backup "$path"' in tui
+            assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" restore --backup "$path"' in tui
+            assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" restore-preview' not in tui
+
         if "tui" in entrypoints:
             tui_contract = action.get("tui", {})
             screen = tui_contract.get("screen")
