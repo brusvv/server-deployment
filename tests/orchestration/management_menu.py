@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import json
 import re
 import pty
 import select
@@ -20,10 +21,10 @@ def management_source() -> str:
     files.extend(sorted((ROOT / "installer" / "management" / "menus").glob("*.sh")))
     return "\n".join(path.read_text(encoding="utf-8") for path in files)
 
-def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n"):
+def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n", nft_state: str = "UNKNOWN"):
     with tempfile.TemporaryDirectory(prefix="management-menu-test-") as tmp:
         fixture = pathlib.Path(tmp)
-        for directory in ("installer/lang", "installer/management/menus", "lib", "config", "modules", "checks"):
+        for directory in ("installer/lang", "installer/management/menus", "lib/routing", "config", "modules", "checks"):
             (fixture / directory).mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / "installer" / "manage.sh", fixture / "installer" / "manage.sh")
         for menu_file in (ROOT / "installer" / "management" / "menus").glob("*.sh"):
@@ -36,6 +37,41 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n"):
         shutil.copy(ROOT / "lib" / "config.sh", fixture / "lib" / "config.sh")
         shutil.copy(ROOT / "lib" / "system_overview.py", fixture / "lib" / "system_overview.py")
         shutil.copy(ROOT / "lib" / "haproxy_bootstrap_manager.py", fixture / "lib" / "haproxy_bootstrap_manager.py")
+        (fixture / "lib" / "routing" / "nft_guard.py").write_text(
+            "import json, os, sys\n"
+            "action = sys.argv[1] if len(sys.argv) > 1 else ''\n"
+            "if action == 'status':\n"
+            "    print(json.dumps({'status': os.environ.get('SD_TEST_NFT_GUARD_STATE', 'UNKNOWN')}))\n"
+            "elif action == 'restore-preview':\n"
+            "    print(json.dumps({'backup': sys.argv[3], 'can_restore_without_overwriting_external_state': True, 'current_status': 'OFF', 'conflicts': []}))\n"
+            "elif action == 'restore':\n"
+            "    print(json.dumps({'restored': True, 'backup': sys.argv[3]}))\n",
+            encoding="utf-8",
+        )
+        selected_profile_uuid = "550e8400-e29b-41d4-a716-446655440000"
+        server_guard_calls = fixture / "server-guard-calls.jsonl"
+        (fixture / "lib" / "routing" / "server_guard.py").write_text(
+            """import json, os, sys
+args = sys.argv[1:]
+with open(os.environ["SD_TEST_SERVER_GUARD_CALLS"], "a", encoding="utf-8") as stream:
+    stream.write(json.dumps(args) + "\\n")
+action = args[0] if args else ""
+profile_uuid = os.environ.get("SD_TEST_SERVER_GUARD_UUID", "")
+if action == "select-profile":
+    print(json.dumps({"name": "Production Foreign Node", "uuid": profile_uuid}))
+elif action == "list-backups":
+    print(json.dumps({"backups": []}))
+elif action == "rollback-preview":
+    print(json.dumps({"state": "NOT_READY"}))
+elif action == "preview":
+    print(json.dumps({"changed": False}))
+elif action == "inspect":
+    print(json.dumps({"status": "PASS", "profile": {"name": "Production Foreign Node"}}))
+else:
+    print(json.dumps({"status": "NOT_READY"}))
+""",
+            encoding="utf-8",
+        )
         (fixture / "config" / "ports.env").write_text('SS_BRIDGE_ENABLED="0"\nSS_BRIDGE_PORT="9999"\n', encoding="utf-8")
         (fixture / "config" / "services.env").write_text(
             'BACKUP_DIR="' + str(fixture / "backups") + '"\n'
@@ -56,6 +92,9 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n"):
         docker.write_text("#!/usr/bin/env bash\nif [[ \"$1 $2\" == \"info --format\" ]]; then echo 27.1.0; else echo 2.29.1; fi\n", encoding="utf-8")
         docker.chmod(0o755)
         env["PATH"] = str(fake_bin) + os.pathsep + env.get("PATH", "")
+        env["SD_TEST_NFT_GUARD_STATE"] = nft_state
+        env["SD_TEST_SERVER_GUARD_CALLS"] = str(server_guard_calls)
+        env["SD_TEST_SERVER_GUARD_UUID"] = selected_profile_uuid
         if language is None:
             env.pop("SD_LANGUAGE", None)
             env["SUDO_USER"] = ""
@@ -65,7 +104,7 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n"):
         pid, fd = pty.fork()
         if pid == 0:
             if os.geteuid() != 0:
-                os.execvpe("sudo", ["sudo", "-n", "env", f"SD_LANGUAGE={language or ''}", "SUDO_USER=", f"XDG_CONFIG_HOME={env.get('XDG_CONFIG_HOME', str(fixture / 'xdg'))}", f"PATH={env['PATH']}", "bash", str(fixture / "installer" / "manage.sh")], env)
+                os.execvpe("sudo", ["sudo", "-n", "env", f"SD_LANGUAGE={language or ''}", f"SD_TEST_NFT_GUARD_STATE={nft_state}", f"SD_TEST_SERVER_GUARD_CALLS={server_guard_calls}", f"SD_TEST_SERVER_GUARD_UUID={selected_profile_uuid}", "SUDO_USER=", f"XDG_CONFIG_HOME={env.get('XDG_CONFIG_HOME', str(fixture / 'xdg'))}", f"PATH={env['PATH']}", "bash", str(fixture / "installer" / "manage.sh")], env)
             os.execvpe("bash", ["bash", str(fixture / "installer" / "manage.sh")], env)
         send_after_prompt = language is None
         if not send_after_prompt:
@@ -252,22 +291,78 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n"):
             )
             assert all(label in plain for label in xray_labels), plain
             manage_source = management_source()
+            assert 'management_action protection.xrayserverguard.profiles.select' in manage_source
+            assert 'python3 "$ROOT_DIR/lib/routing/server_guard.py" select-profile' not in manage_source
+            assert 'manage_json_field "$profile_selection" uuid' in manage_source
+            assert 'manage_json_field "$profile_selection" name' in manage_source
             assert 'manage_run "$(_menu_t manage_routing_server_guard_allowlist_status)" management_action protection.xrayserverguard.allowlist.inspect' in manage_source
             assert 'manage_run "$(_menu_t manage_routing_server_guard_backups)" management_action protection.xrayserverguard.backups.list' in manage_source
             assert 'management_action protection.xrayserverguard.rollbackpreview' in manage_source
             assert 'python3 "$ROOT_DIR/lib/routing/server_guard.py" allowlist-status' not in manage_source
+        if inputs == b"3\n3\n1\n1\n0\n0\n0\n":
+            assert "Production Foreign Node" in plain, plain
+            calls = [json.loads(line) for line in server_guard_calls.read_text(encoding="utf-8").splitlines()]
+            assert ["select-profile"] in calls, calls
+            assert any(call[:1] == ["list-backups"] and "--profile-name" in call and selected_profile_uuid in call for call in calls), calls
+            assert any(call[:1] == ["inspect"] and "--profile-name" in call and selected_profile_uuid in call for call in calls), calls
+        if inputs.startswith(b"3\n3\n2\n3\n"):
+            assert "can_restore_without_overwriting_external_state" in plain, plain
+            assert "can_restore_without_overwriting_external_state" in plain, plain
+            assert "restored" in plain, plain
+            assert "/tmp/server-deployment-test-nft-restore.json" in plain, plain
         if inputs.startswith(b"3\n3\n2"):
-            nft_labels = (
-                ["Preview nftables Guard"]
-                if language == "en"
-                else ["Предпросмотр nftables Guard"]
-            )
-            assert all(label in plain for label in nft_labels), plain
             manage_source = management_source()
-            assert "rules_file_exists" in manage_source and "hook_file_exists" in manage_source
+            if nft_state == "ACTIVE":
+                nft_labels = (
+                    ["Preview nftables Guard", "Update nftables Guard rules",
+                     "Preview nftables Guard disable",
+                     "Disable nftables Guard (remove only the owned table and files)"]
+                    if language == "en"
+                    else ["Предпросмотр nftables Guard", "Обновить правила nftables Guard",
+                          "Предпросмотр отключения nftables Guard",
+                          "Отключить nftables Guard (удалить только собственную таблицу и файлы)"]
+                )
+                assert all(label in plain for label in nft_labels), plain
+                assert ("Enable nftables Guard" if language == "en" else "Включить nftables Guard") not in plain
+            elif nft_state == "OFF":
+                nft_labels = (
+                    ["Preview nftables Guard", "Enable nftables Guard (apply host-wide IPv4 policy)",
+                     "Restore nftables Guard from recovery backup"]
+                    if language == "en"
+                    else ["Предпросмотр nftables Guard", "Включить nftables Guard (применить host-wide IPv4-политику)",
+                          "Восстановить nftables Guard из recovery backup"]
+                )
+                assert all(label in plain for label in nft_labels), plain
+            elif nft_state == "RECOVERY_REQUIRED":
+                nft_labels = (
+                    ["Inspect nftables Guard state (read-only)", "Preview nftables Guard disable",
+                     "Disable nftables Guard (remove only the owned table and files)",
+                     "Restore nftables Guard from recovery backup"]
+                    if language == "en"
+                    else ["Проверить состояние nftables Guard (только чтение)", "Предпросмотр отключения nftables Guard",
+                          "Отключить nftables Guard (удалить только собственную таблицу и файлы)",
+                          "Восстановить nftables Guard из recovery backup"]
+                )
+                assert all(label in plain for label in nft_labels), plain
+                assert ("Enable nftables Guard" if language == "en" else "Включить nftables Guard") not in plain
+                assert ("Update nftables Guard rules" if language == "en" else "Обновить правила nftables Guard") not in plain
+            else:
+                status_label = "Inspect nftables Guard state (read-only)" if language == "en" else "Проверить состояние nftables Guard (только чтение)"
+                assert status_label in plain, plain
+                assert "Disable nftables Guard" not in plain and "Restore nftables Guard" not in plain
+            assert 'management_action protection.nftablesguard.status' in manage_source
+            assert 'management_action protection.nftablesguard.disablepreview' in manage_source
+            assert 'management_action protection.nftablesguard.restorepreview --backup "$path"' in manage_source
             assert 'management_action protection.nftablesguard.preview' in manage_source
+            assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" status' not in manage_source
+            assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" disable-preview' not in manage_source
+            assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" restore-preview' not in manage_source
+            assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" disable' in manage_source
+            assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" restore --backup "$path"' in manage_source
             assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" preview' not in manage_source
-            assert 'python3 "$ROOT_DIR/lib/routing/protection_manager.py" nftables-guard-preview' not in manage_source
+            assert 'manage_nft_guard_restore_menu() {' in manage_source
+            assert 'can_restore_without_overwriting_external_state' in manage_source
+            assert "manage_nft_guard_disable_unavailable" not in manage_source
         if inputs.startswith(b"4"):
             network_labels = (
                 ["Cloudflare WARP / MASQUE", "Configure Shadowsocks Bridge",
@@ -296,7 +391,16 @@ def run():
         run_management_menu(language, b"3\n2\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n1\n\n0\n0\n0\n0\n")
-        run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n")
+        run_management_menu(language, b"3\n3\n1\n1\n3\n1\n0\n0\n0\n0\n0\n")
+        run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="UNKNOWN")
+        run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="ACTIVE")
+        run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="OFF")
+        run_management_menu(
+            language,
+            b"3\n3\n2\n3\n/tmp/server-deployment-test-nft-restore.json\n0\n0\n0\n0\n0\n",
+            nft_state="OFF",
+        )
+        run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="RECOVERY_REQUIRED")
     run_management_menu("ru_RU", b"0\n")
     run_management_menu(None, b"\x04")
     print("Installer management menu tests passed.")

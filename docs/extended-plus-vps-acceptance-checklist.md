@@ -1,6 +1,8 @@
 # Extended+ — установка и приёмочный чек-лист тестового VPS
 
-> Актуально для ветки `feature/domain-route-inspector-mvp`. Это отдельный профиль **Foreign Single**: Panel + локальная Node + Client Whitelist + Xray Server RU Guard + host-wide nftables RU Guard. Это не сценарий VPS A / RU Entry и не сценарий VPS B / Cascade Exit.
+> Актуально для ветки `reconcile/profile-readiness-inspector-2026-12-22`. Это отдельный профиль **Foreign Single**: Panel + локальная Node + Client Whitelist + Xray Server RU Guard + host-wide nftables RU Guard. Это не сценарий VPS A / RU Entry и не сценарий VPS B / Cascade Exit.
+
+> **Статус на 22.12.2026:** указанная ветка — stacked Draft PR #69 поверх PR #68 и #67, а не production release. Exact-head Push/PR CI PASS подтверждает только static/fixture/integration tests. Эта инструкция предназначена для будущей отдельной disposable-VM приёмки; она не разрешает запуск на production или VPS. Перед тестом обязательно сверяйте текущий head SHA с PR #69 и получайте отдельное разрешение на VM.
 
 ## 0. Важные ограничения и подготовка
 
@@ -21,7 +23,7 @@ sudo apt-get update
 sudo apt-get install -y ca-certificates git
 
 sudo git clone --filter=blob:none --no-checkout --depth 1 --single-branch \
-  --branch feature/domain-route-inspector-mvp \
+  --branch reconcile/profile-readiness-inspector-2026-12-22 \
   https://github.com/brusvv/server-deployment.git \
   /opt/server-deployment
 
@@ -46,7 +48,7 @@ sudo git -C /opt/server-deployment sparse-checkout set --no-cone '/*' '!*.md' '!
 Будущие обновления можно получать через filtered remote `origin`:
 
 ```bash
-sudo git -C /opt/server-deployment fetch --filter=blob:none origin feature/domain-route-inspector-mvp
+sudo git -C /opt/server-deployment fetch --filter=blob:none origin reconcile/profile-readiness-inspector-2026-12-22
 sudo git -C /opt/server-deployment merge --ff-only FETCH_HEAD
 ```
 
@@ -65,7 +67,7 @@ sudo git -C /opt/server-deployment diff --check
 Ожидаемая ветка:
 
 ```text
-feature/domain-route-inspector-mvp
+reconcile/profile-readiness-inspector-2026-12-22
 ```
 
 Подготовьте домены:
@@ -514,7 +516,7 @@ sudo python3 lib/routing/source_auto_update.py status
 ## 10. Финальный acceptance
 
 - [ ] VPS — отдельный чистый Debian/Ubuntu test host, snapshot сделан.
-- [ ] Клонирована ветка `feature/domain-route-inspector-mvp`, рабочее дерево чистое.
+- [ ] Клонирована ветка `reconcile/profile-readiness-inspector-2026-12-22`, рабочее дерево чистое.
 - [ ] `tests/ci-fast.sh` завершился успешно.
 - [ ] `tests/ci-integration.sh` завершился успешно.
 - [ ] Все четыре домена разрешаются в ожидаемый адрес.

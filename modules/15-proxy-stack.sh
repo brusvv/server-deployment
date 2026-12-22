@@ -168,6 +168,10 @@ else
     :
   else
     result=$?
+    if (( result == 12 )); then
+      warn "$(sd_msg "Xray adapter requires manual Config Profile and live-Node verification; MTProxyL/HAProxy installation is blocked until that hand-off is complete." "Для адаптера Xray требуется ручная настройка Config Profile и проверка live Node. Установка MTProxyL/HAProxy заблокирована до завершения этой передачи.")"
+      exit 12
+    fi
     warn "$(sd_msg "Could not complete the Xray adapter preparation step (exit $result)." "Не удалось завершить подготовку адаптера Xray (код выхода $result).")"
     exit 11
   fi

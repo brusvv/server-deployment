@@ -399,6 +399,50 @@
       "ownership_gate": "workflow_specific"
     },
     {
+      "menu_key": "manage_routing_nft_guard_status",
+      "action_id": "protection.nftablesguard.status",
+      "domain": "protection",
+      "safety_class": "read_only",
+      "implementation": "shared_dispatcher",
+      "cli_exposure": "exposed",
+      "plan_required": false,
+      "confirmation_required": false,
+      "ownership_gate": "workflow_specific"
+    },
+    {
+      "menu_key": "manage_routing_nft_guard_disable_preview",
+      "action_id": "protection.nftablesguard.disablepreview",
+      "domain": "protection",
+      "safety_class": "read_only",
+      "implementation": "shared_dispatcher",
+      "cli_exposure": "exposed",
+      "plan_required": false,
+      "confirmation_required": false,
+      "ownership_gate": "workflow_specific"
+    },
+    {
+      "menu_key": "manage_routing_nft_guard_disable",
+      "action_id": "protection.nftables_guard.disable",
+      "domain": "protection",
+      "safety_class": "mutating",
+      "implementation": "legacy_direct",
+      "cli_exposure": "not_exposed",
+      "plan_required": true,
+      "confirmation_required": true,
+      "ownership_gate": "required_when_managed_resource_is_touched"
+    },
+    {
+      "menu_key": "manage_routing_nft_guard_restore",
+      "action_id": "protection.nftables_guard.restore",
+      "domain": "protection",
+      "safety_class": "mutating",
+      "implementation": "legacy_direct",
+      "cli_exposure": "not_exposed",
+      "plan_required": true,
+      "confirmation_required": true,
+      "ownership_gate": "required_when_managed_resource_is_touched"
+    },
+    {
       "menu_key": "manage_routing_nft_guard_update",
       "action_id": "protection.nftables_guard.update",
       "domain": "protection",

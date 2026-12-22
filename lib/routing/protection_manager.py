@@ -37,16 +37,12 @@ from routing import (  # noqa: E402
     client_whitelist_actions as client_whitelist_actions_module,
     client_whitelist_candidate as whitelist_candidate_module,
     domain_sources as domain_sources_module,
+    extended_plus_journal,
     generation_source as generation_source_module,
     server_guard as server_guard_module,
     source_provider as source_provider_module,
     source_provider_transaction as source_provider_transaction_module,
 )
-from management import action_contracts as action_contracts_module  # noqa: E402
-from routing.whitelist import api as whitelist_api_module  # noqa: E402
-from routing.whitelist import dlc as whitelist_dlc_module  # noqa: E402
-from routing.whitelist import renderers as whitelist_renderers_module  # noqa: E402
-from routing.common import models as common_models_module  # noqa: E402
 from routing.server_guard import (  # noqa: E402
     DEFAULT_SOURCE_FILE as SERVER_GUARD_SOURCE,
     DEFAULT_ZONE_FILE as SERVER_GUARD_ZONE,
@@ -128,6 +124,10 @@ DEFAULT_WHITELIST_OUTPUT = (
     remnawave_api.DEFAULT_STATE_DIR / "routing" / "generated" / "client-whitelist.txt"
 )
 DEFAULT_WHITELIST_API_STATE = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE
+DEFAULT_EXTENDED_PLUS_JOURNAL = (
+    Path(os.environ.get("STATE_DIR", str(remnawave_api.DEFAULT_STATE_DIR)))
+    / "routing" / "extended-plus-journal.json"
+)
 ALLOWED_DLC_REPOSITORY = "https://github.com/v2fly/domain-list-community.git"
 
 
@@ -2554,6 +2554,62 @@ def status_report(
         "server_xray_guard": {"source": "BLOCKED", "panel_api_token": "NOT_CONFIGURED"},
         "nftables_guard": {"nft_binary": shutil.which(nft_bin) or "NOT_FOUND"},
     }
+    journal_path = DEFAULT_EXTENDED_PLUS_JOURNAL
+    if journal_path.is_symlink():
+        report["extended_plus_journal"] = {
+            "status": "BLOCKED",
+            "message": "journal path is a symlink",
+        }
+    elif not journal_path.exists():
+        report["extended_plus_journal"] = {
+            "status": "NOT_RECORDED",
+            "path": str(journal_path),
+        }
+    else:
+        try:
+            journal_data = extended_plus_journal.status(journal_path)
+            latest = journal_data["runs"][-1] if journal_data["runs"] else None
+            unresolved = [
+                {
+                    "run_id": item["run_id"],
+                    "profile": item["profile"],
+                    "status": item["status"],
+                    "updated_at": item["updated_at"],
+                }
+                for item in journal_data["runs"]
+                if item.get("status") not in extended_plus_journal.TERMINAL
+            ]
+            journal_status = (
+                "RECOVERY_REQUIRED"
+                if any(item["status"] == "RECOVERY_REQUIRED" for item in unresolved)
+                else "IN_PROGRESS" if unresolved
+                else latest["status"] if latest else "EMPTY"
+            )
+            report["extended_plus_journal"] = {
+                "status": journal_status,
+                "path": str(journal_path),
+                "unresolved_runs": unresolved,
+                "latest_run": (
+                    {
+                        "run_id": latest["run_id"],
+                        "profile": latest["profile"],
+                        "started_at": latest["started_at"],
+                        "updated_at": latest["updated_at"],
+                        "components": latest["components"],
+                        "recovery_reason": latest.get("recovery_reason"),
+                        "recovery_note": latest.get("recovery_note"),
+                        "reconciled_at": latest.get("reconciled_at"),
+                    } if latest else None
+                ),
+                "retained_runs": len(journal_data["runs"]),
+            }
+        except (extended_plus_journal.JournalError, OSError) as exc:
+            report["extended_plus_journal"] = {
+                "status": "ERROR",
+                "path": str(journal_path),
+                "message": str(exc),
+            }
+
     try:
         zone = load_ru_zone(ru_zone)
         report["ru_zone"] = {

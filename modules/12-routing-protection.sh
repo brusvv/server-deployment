@@ -15,6 +15,9 @@ NFT_GUARD="$SD_ROOT/lib/routing/nft_guard.py"
 REMWAVE_API="$SD_ROOT/lib/remnawave_api.py"
 API_STATE_FILE="${SD_REMNAWAVE_API_STATE_FILE:-$STATE_ROOT/remnawave/api.json}"
 WHITELIST_API_STATE_FILE="${SD_CLIENT_WHITELIST_API_STATE_FILE:-$STATE_ROOT/remnawave/client-whitelist-api.json}"
+EXTENDED_PLUS_JOURNAL="$SD_ROOT/lib/routing/extended_plus_journal.py"
+JOURNAL_FILE="$STATE_ROOT/routing/extended-plus-journal.json"
+RUN_ID=""
 applied_components=()
 
 _sd_msg() {
@@ -23,12 +26,31 @@ _sd_msg() {
 }
 
 run_tty() {
-  local label="$1"
-  shift
+  local component="$1" label="$2"
+  shift 2
+  local result
+  [[ -n "$RUN_ID" ]] || die "Extended+ journal was not initialized before component apply."
+
+  python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" \
+    component-start "$RUN_ID" --component "$component" >/dev/null || {
+      die "Could not record the start of $component in the Extended+ journal; no component apply was started."
+    }
+
   if "$@" </dev/tty >/dev/tty 2>/dev/tty; then
-    return 0
+    if python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" \
+      component-success "$RUN_ID" --component "$component" >/dev/null; then
+      applied_components+=("$component")
+      return 0
+    fi
+    warn "The $component apply succeeded, but its journal update failed. Inspect the journal before retrying."
+    exit 1
   else
-    local result=$?
+    result=$?
+    if ! python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" \
+      component-fail "$RUN_ID" --component "$component" --exit-code "$result" \
+      --error "$component apply command exited with status $result" --recovery-required >/dev/null; then
+      warn "Could not persist the failed $component state; the journal may remain IN_PROGRESS."
+    fi
     if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
       printf '\nОШИБКА: этап «%s» завершился с кодом %s.\n' "$label" "$result" >&2
     else
@@ -200,17 +222,21 @@ python3 "$NFT_GUARD" preview --ru-zone "$ZONE_FILE"
 
 printf '\n%s\n' "$(_sd_msg "All previews passed. Each apply below asks for the exact word APPLY." "Все предварительные проверки пройдены. Для каждого применения ниже потребуется ввести точное слово APPLY.")"
 
-run_tty "$(_sd_msg "Client Whitelist apply" "Применение Client Whitelist")" \
+RUN_ID="$(python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" begin --profile "$PROFILE_NAME" --owner-pid "$$")" || \
+  die "Could not initialize the durable Extended+ execution journal; no component apply was started."
+info "$(_sd_msg "Extended+ execution journal initialized: $JOURNAL_FILE" "Журнал выполнения Extended+ инициализирован: $JOURNAL_FILE")"
+
+run_tty "Client Whitelist" "$(_sd_msg "Client Whitelist apply" "Применение Client Whitelist")" \
   python3 "$CLIENT_PROTECTION" install-enable --expanded-list "$GENERATED_LIST"
-applied_components+=("Client Whitelist")
 
-run_tty "$(_sd_msg "Xray Server Guard apply" "Применение Xray Server Guard")" \
+run_tty "Xray Server Guard" "$(_sd_msg "Xray Server Guard apply" "Применение Xray Server Guard")" \
   python3 "$SERVER_GUARD" apply --profile-name "$PROFILE_NAME" --ru-zone "$ZONE_FILE"
-applied_components+=("Xray Server Guard")
 
-run_tty "$(_sd_msg "nftables Guard apply" "Применение nftables Guard")" \
+run_tty "nftables Guard" "$(_sd_msg "nftables Guard apply" "Применение nftables Guard")" \
   python3 "$NFT_GUARD" apply --ru-zone "$ZONE_FILE"
-applied_components+=("nftables Guard")
+
+python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" finish "$RUN_ID" >/dev/null || \
+  die "All three component applies returned success, but the Extended+ journal could not be finalized. Inspect the journal before retrying."
 
 if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
 cat <<'EOF'

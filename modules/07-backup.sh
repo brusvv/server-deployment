@@ -41,7 +41,14 @@ collect_backup_paths() {
     (( covered == 1 )) && continue
     BACKUP_RELATIVE_PATHS+=("$relative")
   done
-  (("${#BACKUP_RELATIVE_PATHS[@]}")) || die "$(sd_msg "No configured paths exist to back up" "Не найдено ни одного существующего настроенного пути для резервного копирования.")"
+  if (("${#BACKUP_RELATIVE_PATHS[@]}" == 0)); then
+    if [[ "${SD_DRY_RUN:-0}" == "1" ]]; then
+      warn "$(sd_msg "No configured application paths exist yet; a backup will become available after components are installed." "Настроенные пути приложений пока отсутствуют; резервное копирование станет доступно после установки компонентов.")"
+      return 0
+    fi
+    warn "$(sd_msg "No configured application paths exist yet; skipping the optional pre-install backup on this clean host." "Настроенные пути приложений пока отсутствуют; предварительное резервное копирование на чистом хосте пропущено.")"
+    return 10
+  fi
 }
 
 backup_plan_digest() {

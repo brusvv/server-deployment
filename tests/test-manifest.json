@@ -2,7 +2,7 @@
   "schema_version": 1,
   "repository": "brusvv/server-deployment",
   "baseline": "feature/warp-masque-api-token-ui",
-  "candidate_branch": "feature/remnawave-api-auth-and-fresh-install",
+  "candidate_branch": "reconcile/ownership-whitelist-lifecycle-2026-12-22",
   "run_status": {
     "result": "CI_PASS_PINNED_MTPROXYL_WRAPPER_PREFLIGHT_PENDING",
     "scope": "GitHub Actions run 48281040681 passed Fast/static and Integration/filesystem regressions for branch HEAD commit 7628244bf457454d7dbf5642dadb7d6d8a96a. Coverage includes the pinned MTProxyL 1.8.21 wrapper preflight, exact vendored installer Git blob verification, domain/SNI collision checks, IPv4 DNS preflight, required/free listener checks, read-only --check behavior, existing MTProxyL installer handoff guards and TTY behavior. The wrapper test uses fixture DNS, ss and id commands; it does not execute the third-party MTProxyL installer or change firewall/services. Target-VPS wrapper --check and actual MTProxyL installation remain pending.",
@@ -18,7 +18,7 @@
       "suite": "fast",
       "evidence_level": "static_and_source_contract",
       "requires": [],
-      "notes": "Checks Standard/Extended/Extended+ and cascade profile stage declarations, plus the real installer dispatcher contract: optional status 10 is SKIPPED, status 11 is WARNING/FAILED, and either state prevents a fully-deployed success message. Keep executable PTY acceptance for end-to-end optional-stage orchestration as a separate follow-up."
+      "notes": "Checks Standard/Extended/Extended+ and cascade profile stage declarations, optional status 10/11 handling, and MANUAL_REQUIRED status 12 accumulation. Manual work must be listed, safe later stages continue, and the final summary must remain incomplete."
     },
     {
       "id": "cascade-entry-preflight",
@@ -48,14 +48,14 @@
       "id": "installer-orchestration",
       "path": "tests/installer-orchestration.py",
       "area": "installer",
-      "lifecycle": "needs_update",
+      "lifecycle": "active",
       "suite": "integration",
       "evidence_level": "pseudo_terminal",
       "requires": [
         "python3",
         "pty"
       ],
-      "notes": "Compatibility entrypoint delegates to focused PTY suites under tests/orchestration/ (profiles, language selector, management menu, bridge wizard); CI compiles each module."
+      "notes": "Compatibility entrypoint delegates to focused PTY suites under tests/orchestration/ (profiles, language selector, management menu, bridge wizard). Profile tests cover optional skip/failure and MANUAL_REQUIRED propagation: manual work is listed, safe later stages continue, and the final summary remains incomplete."
     },
     {
       "id": "installer-domain-wizard",
@@ -93,7 +93,7 @@
       "requires": [
         "bash"
       ],
-      "notes": "Stable safety regression; keep in CI."
+      "notes": "Covers backup dry-run/check-only non-mutation, config-only pre-install archive creation, and the clean-host no-source-path result: status 10 (SKIPPED) in run mode, successful no-op in dry-run, no journal/backup directory created."
     },
     {
       "id": "backup-restore-safety",
@@ -466,7 +466,7 @@
         "bash",
         "sudo"
       ],
-      "notes": "Runs the real mandatory system-stage confirmation in a PTY with fake apt-get/install commands; declining must exit non-zero before either command runs."
+      "notes": "Runs the real mandatory system-stage confirmation in a PTY with fake apt-get/install commands; declining must stop before mutation. Also runs check and dry-run with a fake dpkg-query and asserts that apt-get/install/mkdir are not invoked and no state/backup/log directories are created."
     },
     {
       "id": "installer-source-contracts",
@@ -675,7 +675,7 @@
         "nftables_syntax_mock",
         "symlink_support"
       ],
-      "notes": "Tests original inet rw-guard table/set/chain/rule shape, validated ru.zone requirements, exact table/file ownership protection, check-before-apply, persistent hook safety, mode-0600 backup, rules-file 0644 and executable hook 0755 enforcement, idempotence without resetting counters when only hook content/mode is missing, ambiguous apply timeout rollback and external concurrent state preservation. Uses a fake nft runner; no live packet filtering or kernel nft syntax is proven. Explicitly asserts no INPUT chain/hook and no IPv6 rule/hook is rendered; only OUTPUT/FORWARD hooks are allowed."
+      "notes": "Covers validated ru.zone and owned table apply, persistent hook safety, mode-0600 backups, idempotent update, ambiguous apply rollback, transactional Disable/Restore, strict recovery snapshot validation (owner/mode/regular-file/single-link/no-symlink), legacy-state fail-closed behavior, external-state conflicts, exact kernel table-handle deletion and TOCTOU fault injection. Isolated network-namespace preflight is exercised with a fake runner and optionally with real nft/unshare when available; mandatory nft -c remains part of live apply. Fixture-only by default: no production firewall, reboot persistence, packet filtering or VPS acceptance is proven. Explicitly asserts no INPUT chain/hook and no IPv6 rule/hook is rendered; only OUTPUT/FORWARD hooks are allowed."
     },
     {
       "id": "domain-route-inspector-mvp",
@@ -1217,6 +1217,82 @@
         "python3"
       ],
       "notes": "Fail-closed immutable pinning of the backup/restore helper self-update URL with exact-anchor enforcement, atomic same-directory replacement, no-follow descriptor checks, hard-link/mode/owner/size checks and read-back. Does not execute the helper or perform restore."
+    },
+    {
+      "id": "extended-plus-journal",
+      "path": "tests/extended-plus-journal.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_filesystem_and_permissions",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Descriptor-relative, no-follow Extended+ execution journal. Covers symlink/FIFO/hardlink rejection, pinned-parent replacement, revision CAS, atomic publication/read-back, run lifecycle and interrupted-run recovery. Installer marks apply failures with uncertain rollback as RECOVERY_REQUIRED and blocks a new run until manual reconciliation. Fixture-only; no Panel, VPS, systemd or firewall mutation."
+    },
+    {
+      "id": "remnawave-config-profile-inspector",
+      "path": "tests/config-profile-inspector.py",
+      "area": "remnawave",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Tests the read-only Xray loopback inbound summary (unique 1443 listener, loopback bind and acceptProxyProtocol=true) and integration into Server Guard inspect. Mocked Panel calls are GET-only; the actual API transport is also checked for UUID-bound URL and empty request body. Full client/security settings are not emitted. Does not prove live Node rollout or HAProxy traffic."
+    },
+    {
+      "id": "profile-acceptance",
+      "path": "tests/profile-acceptance.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Tests profile-aware read-only acceptance policy: Standard excludes optional adapter/protection; Extended, Extended+ and Cascade Exit remain NOT_READY while the adapter hand-off is MANUAL_REQUIRED; Extended+ additionally requires local protection state and an APPLIED journal; Cascade Entry checks host tools only. No configuration, service, firewall, Panel or subscription state is changed."
+    },
+    {
+      "id": "network-adapter-manual",
+      "path": "tests/network-adapter-manual.sh",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "pseudo_terminal_and_fake_commands",
+      "requires": [
+        "bash",
+        "script",
+        "python3"
+      ],
+      "notes": "Runs the real Network Adapter stage in non-TTY and PTY fixtures. Verifies read-only check/dry-run skip Panel calls, missing API token skips the profile picker, numbered profile selection uses the TTY, a stored-profile PASS never becomes runtime PASS, and the stage always returns MANUAL_REQUIRED (12). No real Panel, Node, service or firewall is touched."
+    },
+    {
+      "id": "installer-check-only",
+      "path": "tests/install-check-only.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3",
+        "bash"
+      ],
+      "notes": "Runs the actual direct install.sh --check entrypoint against disposable fake stage modules. Confirms only the documented read-only preflight stage runs, failures propagate, and no deployment state or backup directory is created."
+    },
+    {
+      "id": "installer-run-policy",
+      "path": "tests/install-run-policy.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3",
+        "bash"
+      ],
+      "notes": "Runs the actual legacy direct install.sh --run entrypoint against fake stage modules. Covers stage order, optional skip/failure, MANUAL_REQUIRED status 12 propagation into a truthful incomplete summary, safe continuation, and required-stage failure stopping."
     },
     {
       "id": "ownership-vm-acceptance-runner",

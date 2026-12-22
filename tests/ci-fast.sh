@@ -41,6 +41,10 @@ python3 -m py_compile \
   lib/haproxy_bootstrap_manager.py \
   lib/warp_masque.py \
   lib/remnawave_api.py \
+  lib/remnawave_config_inspector.py \
+  checks/profile_acceptance.py \
+  tests/config-profile-inspector.py \
+  tests/profile-acceptance.py \
   lib/remnanode-secret.py \
   lib/domain_route_inspector.py \
   lib/routing/inspector_catalog.py \
@@ -62,6 +66,8 @@ python3 -m py_compile \
   lib/routing/server_guard.py \
   lib/routing/nft_guard.py \
   lib/routing/protection_manager.py \
+  lib/routing/extended_plus_journal.py \
+  tests/extended-plus-journal.py \
   lib/routing/domain_sources.py \
   lib/routing/source_auto_update.py \
   lib/routing/source_intelligence/__init__.py \
@@ -140,6 +146,7 @@ python3 -m unittest discover -s tests -p 'test_ingress_provider_contract.py' -v
 python3 -m unittest discover -s tests -p 'test_ingress_runtime_evidence.py' -v
 bash tests/cascade-audit-i18n.sh
 bash tests/remnawave-users-i18n.sh
+bash tests/backup-dry-run.sh
 python3 tests/backup-archive-validation.py
 python3 tests/configuration-contract.py
 python3 tests/ownership-schema.py
@@ -173,6 +180,7 @@ python3 tests/management-actions-contract.py
 python3 tests/management-action-contracts.py
 python3 tests/management-menu-catalog.py
 python3 tests/installer-contracts.py
+python3 tests/installer-system-guard.py
 python3 tests/egamesapi-prefill.py
 python3 tests/backup-restore-source-pin.py
 bash tests/egamesapi-install-state.sh
@@ -187,6 +195,9 @@ python3 tests/uninstall-contracts.py
 python3 tests/warp-masque.py
 python3 tests/remnawave-user-migration-api.py
 python3 tests/remnawave-api.py
+python3 tests/config-profile-inspector.py
+python3 tests/profile-acceptance.py
+bash tests/network-adapter-manual.sh
 python3 tests/haproxy-xray-inbound.py
 python3 tests/domain-route-inspector.py
 python3 tests/routing-inspector-catalog.py
@@ -231,6 +242,7 @@ python3 tests/subscription-settings.py
 python3 tests/routing-source-data.py
 python3 tests/server-guard.py
 python3 tests/nft-guard.py
+python3 tests/extended-plus-journal.py
 python3 tests/routing-protection-manager.py
 python3 tests/dlc-update-pin.py
 

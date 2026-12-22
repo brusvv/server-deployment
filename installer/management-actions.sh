@@ -66,7 +66,7 @@ management_action() {
       ;;
     routing.domain.inspect.quick)
       if (($# > 1)) || { (($# == 1)) && [[ "$1" != --all-inbounds ]]; }; then
-        printf 'ERROR: routing.domain.inspect.quick accepts only optional --all-inbounds.\\n' >&2
+        printf 'ERROR: routing.domain.inspect.quick accepts only optional --all-inbounds.\n' >&2
         return 2
       fi
       local -a args=(--quick)
@@ -88,7 +88,7 @@ management_action() {
       python3 "$ROOT_DIR/lib/system_overview.py" --json
       ;;
     routing.sourceupdates.report)
-      (($# == 0)) || { printf 'ERROR: routing.sourceupdates.report does not accept arguments.\\n' >&2; return 2; }
+      (($# == 0)) || { printf 'ERROR: routing.sourceupdates.report does not accept arguments.\n' >&2; return 2; }
       python3 "$ROOT_DIR/lib/routing/source_auto_update.py" report
       ;;
     routing.sourceupdates.inspect)
@@ -99,7 +99,7 @@ management_action() {
       python3 "$ROOT_DIR/lib/routing/source_auto_update.py" status
       ;;
     routing.clientwhitelist.sourcespreview)
-      (($# == 0)) || { printf 'ERROR: routing.clientwhitelist.sourcespreview does not accept arguments.\\n' >&2; return 2; }
+      (($# == 0)) || { printf 'ERROR: routing.clientwhitelist.sourcespreview does not accept arguments.\n' >&2; return 2; }
       python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-source-preview
       ;;
     routing.sources.list)
@@ -183,6 +183,11 @@ management_action() {
       }
       python3 "$ROOT_DIR/lib/domain_route_inspector.py"
       ;;
+    protection.xrayserverguard.profiles.select)
+      (($# == 0)) || { printf 'ERROR: protection.xrayserverguard.profiles.select does not accept arguments.\n' >&2; return 2; }
+      [[ -t 0 && -t 2 ]] || { printf 'ERROR: Server Guard Config Profile selection requires an interactive TTY.\n' >&2; return 10; }
+      python3 "$ROOT_DIR/lib/routing/server_guard.py" select-profile
+      ;;
     protection.xrayserverguard.inspect)
       if (($# != 2)) || [[ "$1" != --profile-name || -z "$2" || "$2" == --* ]]; then
         printf 'ERROR: protection.xrayserverguard.inspect requires --profile-name NAME.\n' >&2
@@ -227,15 +232,15 @@ management_action() {
       python3 "$ROOT_DIR/lib/routing/server_guard.py" allowlist-status
       ;;
     routing.clientprotection.preview)
-      (($# == 0)) || { printf 'ERROR: routing.clientprotection.preview does not accept arguments.\\n' >&2; return 2; }
+      (($# == 0)) || { printf 'ERROR: routing.clientprotection.preview does not accept arguments.\n' >&2; return 2; }
       python3 "$ROOT_DIR/lib/routing/client_protection.py" preview
       ;;
     routing.clientwhitelist.disablepreview)
-      (($# == 0)) || { printf 'ERROR: routing.clientwhitelist.disablepreview does not accept arguments.\\n' >&2; return 2; }
+      (($# == 0)) || { printf 'ERROR: routing.clientwhitelist.disablepreview does not accept arguments.\n' >&2; return 2; }
       python3 "$ROOT_DIR/lib/routing/client_protection.py" disable-preview
       ;;
     routing.clientwhitelist.inspect)
-      (($# == 0)) || { printf 'ERROR: routing.clientwhitelist.inspect does not accept arguments.\\n' >&2; return 2; }
+      (($# == 0)) || { printf 'ERROR: routing.clientwhitelist.inspect does not accept arguments.\n' >&2; return 2; }
       python3 "$ROOT_DIR/lib/routing/client_protection.py" status
       ;;
     remnawave.users.audit)
@@ -243,8 +248,23 @@ management_action() {
       bash "$ROOT_DIR/modules/09-remnawave-user-migration.sh" audit
       ;;
     remnawave.clienttemplates.inspect)
-      (($# == 0)) || { printf 'ERROR: remnawave.clienttemplates.inspect does not accept arguments.\\n' >&2; return 2; }
+      (($# == 0)) || { printf 'ERROR: remnawave.clienttemplates.inspect does not accept arguments.\n' >&2; return 2; }
       python3 "$ROOT_DIR/lib/routing/whitelist/api.py" inspect-client-xray
+      ;;
+    protection.nftablesguard.status)
+      (($# == 0)) || { printf 'ERROR: protection.nftablesguard.status does not accept arguments.\n' >&2; return 2; }
+      python3 "$ROOT_DIR/lib/routing/nft_guard.py" status
+      ;;
+    protection.nftablesguard.disablepreview)
+      (($# == 0)) || { printf 'ERROR: protection.nftablesguard.disablepreview does not accept arguments.\n' >&2; return 2; }
+      python3 "$ROOT_DIR/lib/routing/nft_guard.py" disable-preview
+      ;;
+    protection.nftablesguard.restorepreview)
+      if (($# != 2)) || [[ "$1" != --backup || -z "$2" ]]; then
+        printf 'ERROR: protection.nftablesguard.restorepreview requires --backup PATH.\n' >&2
+        return 2
+      fi
+      python3 "$ROOT_DIR/lib/routing/nft_guard.py" restore-preview --backup "$2"
       ;;
     protection.nftablesguard.preview)
       (($# == 0)) || { printf 'ERROR: protection.nftablesguard.preview does not accept arguments.\n' >&2; return 2; }
