@@ -140,7 +140,7 @@ PY
   if [[ "$can_restore" != "true" ]]; then
     conflicts="$(manage_json_field "$preview" conflicts 2>/dev/null || true)"
     _menu_warn "$(_menu_t manage_routing_nft_guard_restore_conflict)"
-    [[ -n "$conflicts" ]] && printf '  %s\\n' "$conflicts"
+    [[ -n "$conflicts" ]] && printf '  %s\n' "$conflicts"
     manage_pause
     return 1
   fi
