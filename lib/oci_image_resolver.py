@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Read-only Docker Hub tag resolver that emits immutable OCI lock entries.
+"""Read-only Docker Hub and GHCR tag resolver for immutable OCI lock entries.
 
-Only public Docker Hub repositories are supported in this initial resolver.
+Only public Docker Hub/GHCR repositories are supported in this resolver.
 The command performs GET requests only. It never pulls, installs, writes or
 changes Docker Compose. Registry metadata and the selected platform are
 validated before returning repository@sha256:<manifest digest>.
@@ -147,7 +147,8 @@ def _request(
             or target_port not in {None, 443}
             or not target.path.startswith("/")
         ):
-            _fail(f"{context}: blob redirect target is outside the approved container registry CDN allowlist")
+            registry_label = "Docker Hub" if allowed_redirect_hosts == DOCKER_CDN_HOSTS else "GHCR"
+            _fail(f"{context}: blob redirect target is outside the approved {registry_label} CDN allowlist")
         # Never forward the registry bearer token or any caller-supplied headers
         # to the CDN. The content is trusted only after its descriptor digest is
         # recomputed below.

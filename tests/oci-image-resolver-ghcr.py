@@ -110,7 +110,7 @@ class GHCRResolverTests(unittest.TestCase):
 
     def test_rejects_untrusted_ghcr_blob_redirect_before_following(self) -> None:
         fake = FakeGHCR(redirect_host="attacker.invalid")
-        with self.assertRaisesRegex(OCIResolutionError, "outside the approved container registry CDN allowlist"):
+        with self.assertRaisesRegex(OCIResolutionError, "outside the approved GHCR CDN allowlist"):
             resolve_oci_image(
                 "ghcr.io/maposia/remnawave-tinyauth:v5",
                 "remnawave/tinyauth",
