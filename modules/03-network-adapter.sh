@@ -187,8 +187,23 @@ OpenAPI schema, profile selection, inbound identifier and update payload are
 pinned and tested.
 EOF
 fi
+has_controlling_tty() {
+ local tty_fd
+ # -r/-w on the /dev/tty device node only checks filesystem permissions.
+ # Open it to prove this process actually has a controlling terminal.
+ if ! exec {tty_fd}<>/dev/tty 2>/dev/null; then
+  return 1
+ fi
+ if [[ ! -t "$tty_fd" ]]; then
+  exec {tty_fd}>&-
+  return 1
+ fi
+ exec {tty_fd}>&-
+ return 0
+}
+
 api_state_file="${SD_REMNAWAVE_API_STATE_FILE:-${STATE_DIR:-/var/lib/server-deployment}/remnawave/api.json}"
-if [[ -r /dev/tty && -w /dev/tty ]] && \
+if has_controlling_tty && \
    python3 "$SD_ROOT/lib/remnawave_api.py" status --state-file "$api_state_file" >/dev/null 2>&1; then
  info "$(sd_msg "A read-only Config Profile inspection is available. Select the profile by number." "Доступна проверка Config Profile только для чтения. Выбери профиль по номеру.")"
  if python3 "$SD_ROOT/lib/remnawave_api.py" inspect-config-profile \
