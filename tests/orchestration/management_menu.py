@@ -309,7 +309,8 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n", nft
             assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" disable' in manage_source
             assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" restore-preview --backup "$path"' in manage_source
             assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" restore --backup "$path"' in manage_source
-            assert 'management_action protection.nftablesguard.preview' not in manage_source
+            assert 'management_action protection.nftablesguard.preview' in manage_source
+            assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" preview' not in manage_source
             assert "manage_nft_guard_disable_unavailable" not in manage_source
         if inputs.startswith(b"4"):
             network_labels = (
