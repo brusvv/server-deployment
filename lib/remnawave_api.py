@@ -1153,6 +1153,112 @@ def list_config_profiles(
     return normalized
 
 
+def get_config_profile(
+    profile_uuid: str,
+    state_file: Path | str = DEFAULT_STATE_FILE,
+    *,
+    http_json_fn: Callable = http_json,
+) -> dict:
+    """Read one Config Profile by UUID; this helper never sends a write request."""
+    if not isinstance(profile_uuid, str) or not re.fullmatch(
+        r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
+        profile_uuid,
+    ):
+        raise RemnawaveAPIError("Invalid Config Profile UUID")
+    panel = get_managed_config(
+        state_file, consumers=("config-profiles",), http_json_fn=http_json_fn
+    )
+    if not panel:
+        raise RemnawaveAPIError(
+            "Config Profile API token is not configured; run Extended+ API setup first"
+        )
+    path = PROFILE_LIST_PATH + "/" + urllib.parse.quote(profile_uuid, safe="")
+    result = api_call(panel, "GET", path, http_json_fn=http_json_fn)
+    if not isinstance(result, dict):
+        raise RemnawaveAPIError("Panel API response is incompatible; expected Config Profile object")
+    if result.get("uuid") != profile_uuid:
+        raise RemnawaveAPIError("Panel returned a different Config Profile UUID")
+    config = result.get("config")
+    name = result.get("name")
+    if not isinstance(name, str) or not name.strip() or not isinstance(config, dict):
+        raise RemnawaveAPIError(
+            "Panel API response is incompatible; expected profile name and config object"
+        )
+    if not isinstance(result.get("inbounds"), list):
+        raise RemnawaveAPIError(
+            "Panel API response is incompatible; expected top-level inbounds metadata list"
+        )
+    if not isinstance(config.get("inbounds"), list):
+        raise RemnawaveAPIError(
+            "Panel API response is incompatible; expected config.inbounds list"
+        )
+    nodes = result.get("nodes", [])
+    if nodes is not None and not isinstance(nodes, list):
+        raise RemnawaveAPIError("Panel API response is incompatible; expected nodes list")
+    return result
+
+
+def inspect_config_profile(
+    profile_uuid: str,
+    state_file: Path | str = DEFAULT_STATE_FILE,
+    *,
+    loopback_host: str = "127.0.0.1",
+    loopback_port: int = 1443,
+    http_json_fn: Callable = http_json,
+) -> dict:
+    """Read and validate the selected profile's loopback inbound without mutation."""
+    profile = get_config_profile(profile_uuid, state_file, http_json_fn=http_json_fn)
+    import remnawave_config_inspector
+    return remnawave_config_inspector.inspect_profile(
+        profile, loopback_host=loopback_host, loopback_port=loopback_port
+    )
+
+
+def print_config_profile_inspection(
+    state_file: Path | str = DEFAULT_STATE_FILE,
+    *,
+    loopback_host: str = "127.0.0.1",
+    loopback_port: int = 1443,
+    input_fn: Callable = input,
+) -> int:
+    """Offer numbered Config Profile selection and print a secret-safe inspection."""
+    profiles = list_config_profiles(state_file)
+    if not profiles:
+        print(_operator_text(
+            "No Config Profiles were returned by Remnawave.",
+            "Remnawave не вернул ни одного Config Profile.",
+        ))
+        return 10
+    print(_operator_text("CONFIG PROFILES", "ПРОФИЛИ CONFIG"))
+    for index, profile in enumerate(profiles, start=1):
+        print(f"  {index}. {profile['name']}")
+    try:
+        selected = input_fn(_operator_text(
+            "Select Config Profile number [0 to cancel]: ",
+            "Выбери номер Config Profile [0 — отмена]: ",
+        )).strip()
+    except (EOFError, UnicodeDecodeError, KeyboardInterrupt):
+        print(_operator_text(
+            "Config Profile inspection cancelled: terminal input unavailable.",
+            "Проверка Config Profile отменена: ввод из терминала недоступен.",
+        ))
+        return 10
+    if selected == "0":
+        print(_operator_text("Config Profile inspection cancelled.", "Проверка Config Profile отменена."))
+        return 10
+    if not re.fullmatch(r"[0-9]{1,6}", selected):
+        raise RemnawaveAPIError("Invalid Config Profile selection")
+    index = int(selected)
+    if not 1 <= index <= len(profiles):
+        raise RemnawaveAPIError("Invalid Config Profile selection")
+    profile = profiles[index - 1]
+    report = inspect_config_profile(
+        profile["uuid"], state_file,
+        loopback_host=loopback_host, loopback_port=loopback_port,
+    )
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if report.get("status") == "PASS" else 2
+
 def print_config_profiles(state_file: Path | str = DEFAULT_STATE_FILE) -> int:
     profiles = list_config_profiles(state_file)
     if not profiles:
@@ -1234,13 +1340,15 @@ def main(argv: list[str] | None = None) -> int:
             "configure-client-whitelist", "status-client-whitelist",
             "configure-route-inspector", "status-route-inspector",
             "configure-subscription-settings", "status-subscription-settings",
-            "configure-extended-plus", "configure-from-admin-jwt", "list-config-profiles",
+            "configure-extended-plus", "configure-from-admin-jwt", "list-config-profiles", "inspect-config-profile",
         ),
         help=_operator_text("configure/status the single shared Server Deployment API token", "настройка/проверка единого общего API-токена Server Deployment"),
     )
     parser.add_argument("--state-file", default=None)
     parser.add_argument("--whitelist-state-file", default=None)
     parser.add_argument("--url", default=None)
+    parser.add_argument("--loopback-host", default=os.environ.get("XRAY_LOOPBACK_HOST", "127.0.0.1"))
+    parser.add_argument("--loopback-port", type=int, default=int(os.environ.get("XRAY_LOOPBACK_PORT", "1443")))
     args = parser.parse_args(argv)
     try:
         state_file = args.state_file or str(DEFAULT_STATE_FILE)
@@ -1253,6 +1361,13 @@ def main(argv: list[str] | None = None) -> int:
             return initial_setup(Path(state_file))
         if args.action == "list-config-profiles":
             return print_config_profiles(state_file)
+        if args.action == "inspect-config-profile":
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                raise RemnawaveAPIError("Interactive Config Profile selection requires a TTY")
+            return print_config_profile_inspection(
+                state_file, loopback_host=args.loopback_host,
+                loopback_port=args.loopback_port,
+            )
         if args.action == "configure-from-admin-jwt":
             raw = sys.stdin.read(16385)
             admin_access_token = raw.strip()
