@@ -1136,22 +1136,51 @@ def list_config_profiles(
     http_json_fn: Callable = http_json,
 ) -> list[dict]:
     """Return a validated Config Profile list for numbered operator selection."""
-    panel = get_managed_config(state_file, consumers=('config-profiles',), http_json_fn=http_json_fn)
+    panel = get_managed_config(state_file, consumers=("config-profiles",), http_json_fn=http_json_fn)
     if not panel:
         raise RemnawaveAPIError("Config Profile API token is not configured; run Extended+ API setup first")
     result = api_call(panel, "GET", PROFILE_LIST_PATH, http_json_fn=http_json_fn)
-    profiles = result.get('configProfiles') if isinstance(result, dict) else None
+    profiles = result.get("configProfiles") if isinstance(result, dict) else None
     if not isinstance(profiles, list):
         raise RemnawaveAPIError("Panel API response is incompatible; expected Config Profile list")
-    normalized = []
-    for item in profiles:
-        if not isinstance(item, dict):
-            continue
-        name, uuid = item.get('name'), item.get('uuid')
-        if isinstance(name, str) and name.strip() and isinstance(uuid, str) and uuid.strip():
-            normalized.append({'name': name.strip(), 'uuid': uuid.strip()})
-    return normalized
 
+    normalized: list[dict[str, str]] = []
+    seen_uuids: set[str] = set()
+    uuid_pattern = (
+        r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+        r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+    )
+    for index, item in enumerate(profiles):
+        if not isinstance(item, dict):
+            raise RemnawaveAPIError(
+                f"Panel Config Profile list item {index} is not an object"
+            )
+        name, raw_uuid = item.get("name"), item.get("uuid")
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or name != name.strip()
+            or any(ord(character) < 32 or ord(character) == 127 for character in name)
+        ):
+            raise RemnawaveAPIError(
+                f"Panel Config Profile list item {index} has an invalid name"
+            )
+        if (
+            not isinstance(raw_uuid, str)
+            or raw_uuid != raw_uuid.strip()
+            or not re.fullmatch(uuid_pattern, raw_uuid)
+        ):
+            raise RemnawaveAPIError(
+                f"Panel Config Profile list item {index} has an invalid UUID"
+            )
+        canonical_uuid = raw_uuid.lower()
+        if canonical_uuid in seen_uuids:
+            raise RemnawaveAPIError(
+                "Panel Config Profile list contains a duplicate UUID"
+            )
+        seen_uuids.add(canonical_uuid)
+        normalized.append({"name": name, "uuid": canonical_uuid})
+    return normalized
 
 def get_config_profile(
     profile_uuid: str,
@@ -1172,12 +1201,15 @@ def get_config_profile(
         raise RemnawaveAPIError(
             "Config Profile API token is not configured; run Extended+ API setup first"
         )
-    path = PROFILE_LIST_PATH + "/" + urllib.parse.quote(profile_uuid, safe="")
+    canonical_uuid = profile_uuid.lower()
+    path = PROFILE_LIST_PATH + "/" + urllib.parse.quote(canonical_uuid, safe="")
     result = api_call(panel, "GET", path, http_json_fn=http_json_fn)
     if not isinstance(result, dict):
         raise RemnawaveAPIError("Panel API response is incompatible; expected Config Profile object")
-    if result.get("uuid") != profile_uuid:
+    returned_uuid = result.get("uuid")
+    if not isinstance(returned_uuid, str) or returned_uuid.lower() != canonical_uuid:
         raise RemnawaveAPIError("Panel returned a different Config Profile UUID")
+    result["uuid"] = canonical_uuid
     config = result.get("config")
     name = result.get("name")
     if not isinstance(name, str) or not name.strip() or not isinstance(config, dict):
@@ -1231,7 +1263,9 @@ def print_config_profile_inspection(
         return 10
     print(_operator_text("CONFIG PROFILES", "ПРОФИЛИ CONFIG"))
     for index, profile in enumerate(profiles, start=1):
-        print(f"  {index}. {profile['name']}")
+        # Names are not unique in Remnawave; show the stable identity beside
+        # each label so the operator can distinguish same-name profiles.
+        print(f"  {index}. {profile['name']} [{profile['uuid']}]")
     try:
         selected = input_fn(_operator_text(
             "Select Config Profile number [0 to cancel]: ",
