@@ -166,6 +166,8 @@ elif mode == "rollback":
         def is_symlink(self):
             mark("backup_check")
             return False
+        def exists(self):
+            return False
         def is_dir(self):
             return False
     updater.BACKUPS = ProbePath()
