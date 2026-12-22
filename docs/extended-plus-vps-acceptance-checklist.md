@@ -2,7 +2,7 @@
 
 > Актуально для объединённой кандидатной ветки `reconcile/ownership-whitelist-lifecycle-2026-12-22` (PR #70). Это отдельный профиль **Foreign Single**: Panel + локальная Node + Client Whitelist + Xray Server RU Guard + host-wide nftables RU Guard. Это не сценарий VPS A / RU Entry и не сценарий VPS B / Cascade Exit.
 
-> **Статус на 22.12.2026:** PR #70 — объединённый Draft candidate поверх canonical Integration; он содержит Ownership + Client Whitelist и полный стек Extended+ / nftables Guard / Config Profile из PR #67–#69. Проверенный code baseline: `7ff6dbf62a8a295f90e6e0903f00737ef419fe7c`; Push shell checks, PR shell checks и Client Whitelist candidate regressions на этом SHA прошли, а независимое read-only Codex review exact HEAD не выявило major issues. Это не production release: CI и review не заменяют disposable-VM/VPS acceptance. Эта инструкция не разрешает запуск на production или VPS. Перед любым тестом сравните текущий head PR #70 с указанным pin и получите отдельное разрешение на VM.
+> **Статус на 22.12.2026:** PR #70 — объединённый Draft candidate поверх canonical Integration; он содержит Ownership + Client Whitelist и полный стек Extended+ / nftables Guard / Config Profile из PR #67–#69. Проверенный code baseline: `7ff6dbf62a8a295f90e6e0903f00737ef419fe7c`; Push shell checks, PR shell checks и Client Whitelist candidate regressions на этом SHA прошли, а независимое read-only Codex review этого baseline не выявило major issues. После review в PR добавлены только документационные правки. Это не production release: CI и review не заменяют disposable-VM/VPS acceptance. Эта инструкция не разрешает запуск на production или VPS. Перед любым тестом подтвердите, что текущая ветка PR #70 содержит этот baseline и не имеет изменений вне самого checklist; при любом изменении кода нужен новый review/pin и отдельное разрешение на VM.
 
 ## 0. Важные ограничения и подготовка
 
@@ -23,9 +23,9 @@ sudo apt-get update
 sudo apt-get install -y ca-certificates git
 
 CANDIDATE_BRANCH="reconcile/ownership-whitelist-lifecycle-2026-12-22"
-EXPECTED_CANDIDATE_HEAD="7ff6dbf62a8a295f90e6e0903f00737ef419fe7c"
+EXPECTED_CODE_BASELINE="7ff6dbf62a8a295f90e6e0903f00737ef419fe7c"
 
-sudo git clone --filter=blob:none --no-checkout --depth 1 --single-branch \
+sudo git clone --filter=blob:none --no-checkout --single-branch \
   --branch "$CANDIDATE_BRANCH" \
   https://github.com/brusvv/server-deployment.git \
   /opt/server-deployment
@@ -34,8 +34,13 @@ sudo git -C /opt/server-deployment sparse-checkout init --no-cone
 sudo git -C /opt/server-deployment sparse-checkout set --no-cone '/*' '!*.md' '!/docs/'
 sudo git -C /opt/server-deployment checkout --quiet
 cd /opt/server-deployment
-test "$(sudo git -C /opt/server-deployment rev-parse HEAD)" = "$EXPECTED_CANDIDATE_HEAD" || {
-  echo "ERROR: PR #70 HEAD differs from the reviewed candidate pin; stop and refresh the acceptance review." >&2
+sudo git -C /opt/server-deployment cat-file -e "$EXPECTED_CODE_BASELINE^{commit}"
+sudo git -C /opt/server-deployment merge-base --is-ancestor "$EXPECTED_CODE_BASELINE" HEAD || {
+  echo "ERROR: PR #70 branch does not contain the reviewed code baseline; stop and refresh the acceptance review." >&2
+  exit 1
+}
+sudo git -C /opt/server-deployment diff --quiet "$EXPECTED_CODE_BASELINE" HEAD -- . ':(exclude)docs/extended-plus-vps-acceptance-checklist.md' || {
+  echo "ERROR: code or other files changed after the reviewed baseline; stop and re-review before testing." >&2
   exit 1
 }
 ```
@@ -57,8 +62,12 @@ sudo git -C /opt/server-deployment sparse-checkout set --no-cone '/*' '!*.md' '!
 ```bash
 sudo git -C /opt/server-deployment fetch --filter=blob:none origin "$CANDIDATE_BRANCH"
 sudo git -C /opt/server-deployment merge --ff-only FETCH_HEAD
-test "$(sudo git -C /opt/server-deployment rev-parse HEAD)" = "$EXPECTED_CANDIDATE_HEAD" || {
-  echo "ERROR: fetched branch no longer matches the reviewed candidate pin; stop and re-review before testing." >&2
+sudo git -C /opt/server-deployment merge-base --is-ancestor "$EXPECTED_CODE_BASELINE" HEAD || {
+  echo "ERROR: fetched branch no longer contains the reviewed code baseline; stop and re-review before testing." >&2
+  exit 1
+}
+sudo git -C /opt/server-deployment diff --quiet "$EXPECTED_CODE_BASELINE" HEAD -- . ':(exclude)docs/extended-plus-vps-acceptance-checklist.md' || {
+  echo "ERROR: fetched branch includes changes outside the reviewed checklist; stop and re-review before testing." >&2
   exit 1
 }
 ```
@@ -527,7 +536,7 @@ sudo python3 lib/routing/source_auto_update.py status
 ## 10. Финальный acceptance
 
 - [ ] VPS — отдельный чистый Debian/Ubuntu test host, snapshot сделан.
-- [ ] Клонирована ветка PR #70 `reconcile/ownership-whitelist-lifecycle-2026-12-22`; `HEAD` точно равен `7ff6dbf62a8a295f90e6e0903f00737ef419fe7c`, рабочее дерево чистое.
+- [ ] Клонирована ветка PR #70 `reconcile/ownership-whitelist-lifecycle-2026-12-22`; `7ff6dbf62a8a295f90e6e0903f00737ef419fe7c` является предком `HEAD`, а `git diff` от этого baseline не показывает изменений вне `docs/extended-plus-vps-acceptance-checklist.md`; рабочее дерево чистое.
 - [ ] `tests/ci-fast.sh` завершился успешно.
 - [ ] `tests/ci-integration.sh` завершился успешно.
 - [ ] Все четыре домена разрешаются в ожидаемый адрес.
