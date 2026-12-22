@@ -188,11 +188,16 @@ def enable_test_lifecycle(root: Path, expanded_list_path, **kwargs):
     overrides, provider = source_fixture_paths(root)
     original_loader = lifecycle.whitelist_api.load_generated_expansion
 
-    def fixture_loader(path):
+    def fixture_loader(path, **loader_kwargs):
+        observed_overrides = Path(loader_kwargs.pop("overrides_path", overrides))
+        observed_provider = Path(loader_kwargs.pop("provider_config_path", provider))
+        assert observed_overrides == overrides, observed_overrides
+        assert observed_provider == provider, observed_provider
         return original_loader(
             path,
             overrides_path=overrides,
             provider_config_path=provider,
+            **loader_kwargs,
         )
 
     def run(_overrides, _provider):
