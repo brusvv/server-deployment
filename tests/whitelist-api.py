@@ -1217,7 +1217,7 @@ with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     artifact_path = build_artifact(root)
     sidecar_path = Path(str(artifact_path) + ".manifest.json")
-    expanded = load_generated_expansion(artifact_path)
+    expanded = load_test_expansion(artifact_path, root)
     artifact_bytes, sidecar_bytes = dlc_module.render_expansion_candidate(
         expanded,
         generated_at="2026-12-17T00:00:00+00:00",
