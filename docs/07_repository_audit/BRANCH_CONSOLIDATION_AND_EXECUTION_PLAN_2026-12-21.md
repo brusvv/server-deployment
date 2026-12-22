@@ -1022,3 +1022,67 @@ absence is not proof that its unique feature has been superseded.
   keep #64 Draft until review is completed with no unresolved findings.
 - PR #56 itself remains documentation-only and is mergeable against the new
   canonical. This addendum is on its new exact head and requires a fresh CI run.
+
+
+## Live consolidation refresh — 2026-12-23
+
+### Canonical Integration
+
+- Branch: `feature/mtproxyl-haproxy-nginx-inspector`.
+- Exact HEAD: `fd20e82d9c4c3113288413d65ba59bbdc16f8645`.
+- PRs #67, #68 and #69 are merged into this branch in that order.
+- Exact Push run [51198568238](https://github.com/brusvv/server-deployment/actions/runs/51198568238)
+  passed Fast/static and Integration/filesystem on the exact branch HEAD.
+- Earlier P0 integrations #47 (uninstall bootstrap boundary) and #63
+  (shared Remnawave token fail-closed) are also present.
+
+### Current open PR inventory
+
+The live GitHub open-PR query returned four PRs:
+
+| PR | Head branch | Exact head | State | Current handling |
+|---|---|---|---|---|
+| #70 | `reconcile/ownership-whitelist-lifecycle-2026-12-22` | `244ef4f3b9eb1a0c3460528976e94526c10975a8` | OPEN / Draft | Ownership + Client Whitelist reconciliation candidate; 63 changed paths, no deletions; exact Push/PR shell and Client Whitelist regression workflows passed; Codex re-review found no major issues. Hold for VM-01…VM-08 and joint disposable-host acceptance. |
+| #71 | `feature/aud06-egamesapi-digest-admission-2026-12-23` | `2a3481065c23b5e05776dbd49d2dc7f4724233fc` | OPEN / Draft | First GHCR OCI resolver slice; 3 commits / 5 paths vs Integration; exact Push and PR shell workflows passed. Independent review and the rest of AUD-06 are pending. |
+| #35 | `feature/ownership-provenance-lifecycle` | `e23648d84669f5d8c71e49361be7281d0cafbd5d` | OPEN | Keep as original Ownership source and VM acceptance reference. Do not delete while #70 depends on it. |
+| #36 | `feature/client-whitelist-transaction-lifecycle` | `70001aa2c78b5e1c5f068c7b11e2f828e2c29e0e` | OPEN / Draft | Keep as original Client Whitelist source and acceptance reference. Do not delete while #70 depends on it. |
+
+The #71 body currently cites `6cb16c7...` as its "current head", while
+GitHub PR metadata and exact CI identify `2a348106...`. Correct the stale
+description before treating the PR as review-ready.
+
+PR #15 is closed without merge following a 53-path audit; its old aggregate
+all-stage `--check` proposal remains deferred. PR #18 is closed without
+merge. No branch deletion or history rewrite was performed by this refresh.
+
+### Integrated source slices
+
+- #67 — durable Extended+ execution journal; does not replace component
+  backups or recovery and records uncertain apply outcomes as
+  `RECOVERY_REQUIRED`.
+- #68 — nftables Guard Disable/Restore transaction; foreign-state conflicts
+  are preserved and unsupported legacy snapshots fail closed.
+- #69 — read-only UUID-bound Config Profile inspection and installer manual
+  hand-off; stored profile readiness does not prove live Node rollout,
+  listener readiness or client traffic.
+- #47 and #63 — uninstall bootstrap trust boundary and shared API token
+  fail-closed behavior.
+
+### Readiness and work order
+
+Integrated readiness is now assessed at **54%** (weighted calculation
+53.88%, uncertainty 51–57%). #70 and #71 remain candidate work and are not
+included in that figure.
+
+1. Reconcile #71's evidence SHA and review; continue OCI/Git/archive/APT
+   immutable resolution, Compose digest admission/render/rollback, Telemt
+   pinning and post-install provenance.
+2. Keep #70 Draft and continue offline review only until its explicit VM and
+   joint acceptance gates are met. Preserve #35/#36.
+3. Keep global Backup/Restore Apply disabled; nftables Guard Restore is a
+   separate feature and does not satisfy those requirements.
+4. Continue remaining lifecycle, config convergence and UI/CLI work with
+   exact-head CI, source review and fault/concurrency coverage.
+
+CI_GREEN is not VM_ACCEPTED, RUNTIME_ACCEPTED or RELEASE_READY. No production
+or disposable-host operation is claimed.

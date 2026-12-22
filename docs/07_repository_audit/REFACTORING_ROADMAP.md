@@ -2072,3 +2072,102 @@ review and canonical file-by-file reconciliation before release gates.
 - The legacy compatibility preflight remains fail-closed for snapshots that
   cannot be restored by the current strict validator. This is not a claim of
   full historical legacy restore support.
+
+
+## 56. Canonical integration refresh — 2026-12-23
+
+### Exact branch and validation
+
+- Canonical Integration:
+  `feature/mtproxyl-haproxy-nginx-inspector`.
+- Exact HEAD: `fd20e82d9c4c3113288413d65ba59bbdc16f8645`, merge of PR #69.
+- Exact Push CI [51198568238](https://github.com/brusvv/server-deployment/actions/runs/51198568238):
+  Fast/static and Integration/filesystem jobs both SUCCESS on the exact HEAD.
+- Do not inherit this result to a later SHA. A docs-only follow-up will require
+  its own exact-head checks.
+
+### Integrated changes accepted on the canonical branch
+
+- #47 — privileged uninstall bootstrap trust boundary.
+- #63 — Remnawave shared API token validation/replacement fail-closed behavior.
+- #67 — descriptor-relative Extended+ execution journal with explicit
+  interrupted-run / uncertain-component `RECOVERY_REQUIRED` behavior.
+- #68 — transactional nftables Guard Disable/Restore, conflict-preserving
+  recovery and exact owned-table checks.
+- #69 — read-only UUID-bound Config Profile readiness and manual installer
+  hand-off; `MANUAL_REQUIRED` is not converted to PASS.
+
+The #68 Restore path concerns only the nftables Guard. It does not enable the
+repository-wide Backup/Restore Apply path. Older nftables snapshots that do
+not satisfy the strict current restore contract remain fail-closed.
+
+### Integration inventory and open work
+
+At this exact HEAD the management registry has 34 actions (29 read-only,
+5 mutating; 25 with CLI entrypoints). The menu catalog has 64 rows, 60
+distinct action IDs, 34 shared-dispatcher rows and 30 legacy-direct rows.
+There are still 37 mutating menu rows and one destructive row; the catalog
+does not yet replace the handwritten Bash dispatcher or the full UI graph.
+
+Four PRs are currently open: #70, #71, #35 and #36. The most material
+candidate work is deliberately not included in the integrated readiness:
+
+- #70 (`244ef4f3b9eb1a0c3460528976e94526c10975a8`) consolidates Ownership,
+  Client Whitelist and Extended+ lifecycle changes across 63 changed paths
+  with no deleted paths. Push/PR shell checks and the Client Whitelist
+  candidate workflow passed; exact-head Codex re-review reported no major
+  issues. It remains Draft. Ownership VM-01…VM-08 and joint disposable-host
+  acceptance are NOT_RUN; do not merge or mark Ready before those gates.
+- #71 (`2a3481065c23b5e05776dbd49d2dc7f4724233fc`) adds GHCR support to the
+  OCI resolver. Its exact Push and PR shell workflows passed. It remains
+  Draft and is only the first AUD-06 slice. Its PR description still quotes
+  an older HEAD (`6cb16c7...`), which must be reconciled before approval.
+
+PR #15 is closed without merge after a 53-path source audit; no additional
+behavior is required for the current integration. The old aggregate all-stage
+`--check` proposal remains deferred. PR #35 and #36 remain open as source
+references for #70. No branch deletion was performed.
+
+### Updated integrated readiness
+
+The 12-direction weighted model now gives **53.88%, rounded to 54%**
+(uncertainty 51–57%). This is a small, evidence-based increase from 52% for
+the integrated journal, nftables Guard recovery, Config Profile readiness,
+shared-token fail-closed behavior and bootstrap trust-boundary changes.
+Draft PRs #70 and #71 are reported separately and do not increase this score.
+
+| Direction | Weight | Readiness |
+|---|---:|---:|
+| Architecture and layer boundaries | 10% | 56% |
+| Shared contracts and models | 8% | 68% |
+| Configuration and state management | 10% | 40% |
+| Management UI/CLI convergence | 10% | 57% |
+| Read-only layer | 6% | 96% |
+| Mutating lifecycle | 12% | 47% |
+| Transactions and recovery | 12% | 68% |
+| Routing control plane | 10% | 46% |
+| Ingress and integrations | 8% | 46% |
+| Ownership and security | 5% | 47% |
+| Backup and Restore | 4% | 55% |
+| Runtime acceptance | 5% | 15% |
+| **Total** | **100%** | **53.88% ≈ 54%** |
+
+### Immediate execution order
+
+1. Correct PR #71's stale evidence HEAD and complete exact-head independent
+   review; then continue AUD-06 with immutable Git/archive/APT resolution,
+   digest-bound Compose admission/render/rollback, Telemt pinning and
+   post-install provenance read-back.
+2. Continue #70 offline review/fixtures without promoting it. The separate
+   VM gate is still closed; preserve #35/#36 and do not delete their branches.
+3. Maintain strict nftables Restore validation; only add narrowly recognized
+   legacy compatibility with explicit fixtures and fault injection.
+4. Keep repository Backup/Restore Apply disabled until its journal, CAS,
+   staging, rollback and disposable-VM hard-reset requirements pass.
+5. Continue config source-of-truth and TUI/CLI convergence in small,
+   independently tested batches.
+6. Keep VM/VPS/Panel/Node/firewall/traffic acceptance separate from CI and
+   require explicit authorization for any disposable or production runtime.
+
+No production VPS, live Panel, live Node, live systemd, firewall/nftables
+apply, Docker deploy, disposable VM or real traffic acceptance is claimed.

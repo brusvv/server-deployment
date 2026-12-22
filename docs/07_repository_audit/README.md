@@ -104,3 +104,24 @@ The latest manifest refresh initially used an unsupported GeoIP evidence-level s
 - [Branch consolidation and execution evidence](BRANCH_CONSOLIDATION_AND_EXECUTION_PLAN_2026-12-21.md) — current post-PR #54 exact canonical SHA, merged PRs/CI and branch disposition.
 - [Client Whitelist consolidation status](CLIENT_WHITELIST_CONSOLIDATION_STATUS_2026-12-21.md) — PR #36/#38/#39 boundaries, seven fixes to preserve and all nine joint tests (BLOCKED / NOT RUN).
 - [Parallel-agent handoff](PARALLEL_AGENT_HANDOFF_2026-12-17.md) — current Ownership, Client Whitelist and Backup/Restore handoff appended to historical content.
+
+
+## Latest authoritative checkpoint — 2026-12-23
+
+The canonical Integration branch is
+`feature/mtproxyl-haproxy-nginx-inspector` at
+`fd20e82d9c4c3113288413d65ba59bbdc16f8645`. Exact-head Push run
+[51198568238](https://github.com/brusvv/server-deployment/actions/runs/51198568238) passed
+Fast/static and Integration/filesystem.
+
+The integrated branch now includes PRs #47, #63 and #67–#69. Current Draft
+candidates are #70 (Ownership + Client Whitelist) and #71 (AUD-06 GHCR
+resolver); source PRs #35 and #36 remain open. Integrated weighted readiness
+is 54% (53.88%, uncertainty 51–57%); unmerged work is excluded.
+
+See the latest dated sections in
+[Branch Checkpoint](BRANCH_CHECKPOINT_2026-12-14.md),
+[Refactoring Roadmap](REFACTORING_ROADMAP.md) and
+[Branch Consolidation and Execution Plan](BRANCH_CONSOLIDATION_AND_EXECUTION_PLAN_2026-12-21.md).
+VM/VPS/Panel/Node/firewall/traffic and production acceptance remain separate
+gates. No branch cleanup or production operation was performed in this refresh.

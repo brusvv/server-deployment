@@ -1157,3 +1157,141 @@ Exact corrected HEAD workflows are running:
 - Remnawave migration/API fixtures: [49966569554](https://github.com/brusvv/server-deployment/actions/runs/49966569554).
 
 Do not treat the corrected manifest as CI-accepted until all three workflows complete successfully on the final documentation HEAD. The implementation baseline `762ad4eff77e848574586807f0e0071542355ddf` remains fully green (runs 49945099104, 49935150529 and 49935150484).
+
+
+## Current canonical integration checkpoint — 2026-12-23
+
+This section supersedes earlier "current" snapshots in this file. Older
+sections remain historical and are valid only for their pinned SHAs.
+
+### Canonical ref and exact-head CI
+
+- Repository: `brusvv/server-deployment`.
+- Integration branch: `feature/mtproxyl-haproxy-nginx-inspector`.
+- Exact canonical HEAD: `fd20e82d9c4c3113288413d65ba59bbdc16f8645`.
+- HEAD merges PR #69, "feat: add read-only Config Profile readiness
+  inspection"; first parent is #68 integration
+  `4a9c82c5d77892058ce62302c63826c28d94bcf2`, second parent is PR #69 head
+  `121ccffe1a3d1f81e7b413de3469425733bdb419`.
+- Exact HEAD Push workflow [51198568238](https://github.com/brusvv/server-deployment/actions/runs/51198568238)
+  completed SUCCESS. Both **Fast and static regressions** and
+  **Integration and filesystem regressions** passed on this exact SHA.
+- This is source/fixture CI evidence, not live VPS, Panel, Node, firewall,
+  network, disposable-VM, public traffic or production acceptance.
+
+### Integrated work since the 2026-12-17 source baseline
+
+- **PR #47 merged**: self-uninstall bootstrap trust boundary rejects an
+  untrusted `SD_ROOT` / bootstrap path before sourcing privileged helpers.
+- **PR #63 merged**: shared Remnawave API token state/scope validation now
+  fails closed; corrupt state is not silently treated as unconfigured, and
+  replacing a Panel-rejected token requires explicit interactive approval.
+  API behavior remains fixture-tested; no live Panel calls are claimed.
+- **PR #67 merged**: Extended+ execution journal uses descriptor-relative,
+  no-follow durable storage and records run/component transitions. The
+  journal starts after previews and before the first component apply. Component
+  applies keep their separate typed TTY confirmations. An uncertain failed
+  component is recorded as `RECOVERY_REQUIRED` and blocks a new run.
+  The journal does not yet capture component backup paths from child output
+  and does not replace component-specific recovery.
+- **PR #68 merged**: nftables Guard gained transactional Disable/Restore
+  paths, exact owned-table identity/content checks, create-only recovery
+  publication, conflict preservation and compensating rollback checks.
+  Legacy snapshots that do not satisfy the strict restore contract remain
+  rejected. This is **nftables Guard Restore**, not repository-wide
+  Backup/Restore Apply.
+- **PR #69 merged**: read-only, UUID-bound Config Profile inspection and
+  profile acceptance; Server Guard uses an explicit profile identity. The
+  Network Adapter check/dry-run remains read-only. Run mode preserves
+  `MANUAL_REQUIRED` (exit 12) until manual Config Profile and live-Node
+  hand-off are completed, preventing MTProxyL/HAProxy startup from being
+  reported as fully ready. Adapter-dependent profiles remain `NOT_READY`
+  until live Node hand-off is verified.
+
+### Current action/menu inventory at exact HEAD
+
+- `config/management-actions.json`: **34 registered actions** —
+  29 read-only and 5 mutating; 25 registered actions have CLI entrypoints.
+- `config/management-menu-actions.json`: **64 menu rows** and 60 distinct
+  action IDs — 34 rows use the shared dispatcher and 30 remain legacy-direct;
+  26 rows are read-only, 37 mutating and 1 destructive.
+- The catalog remains metadata validated against handwritten Bash routing;
+  it is not yet a unified executable source of truth. Mutating CLI exposure
+  remains intentionally unavailable. The legacy-direct mutation surface,
+  full navigation graph and installer/CLI/UI convergence are still open.
+
+### Current PR and branch disposition
+
+| PR | Current state | Exact head / evidence | Disposition |
+|---|---|---|---|
+| #70 Ownership + Client Whitelist reconciliation | OPEN / Draft | `244ef4f3b9eb1a0c3460528976e94526c10975a8`; exact Push and PR shell suites plus Client Whitelist candidate regressions passed; exact-head Codex re-review reported no major issues | Candidate only; not merged. VM-01…VM-08 and joint disposable-host acceptance remain NOT_RUN. |
+| #71 AUD-06 GHCR resolver | OPEN / Draft | `2a3481065c23b5e05776dbd49d2dc7f4724233fc`; exact Push and PR shell suites passed | Candidate only; Compose digest admission, Git/archive/APT acquisition, Telemt pinning and post-install provenance read-back remain open. PR description still contains an older head value `6cb16c7...`; reconcile that stale evidence text before Ready. |
+| #35 Ownership source workstream | OPEN | `e23648d84669f5d8c71e49361be7281d0cafbd5d` | Preserve while #70 and VM-acceptance dependencies remain unresolved. |
+| #36 Client Whitelist source workstream | OPEN / Draft | `70001aa2c78b5e1c5f068c7b11e2f828e2c29e0e` | Preserve while #70 and joint acceptance dependencies remain unresolved. |
+
+PRs #67–#69, #47 and #63 are merged. PR #15 is closed without merge after
+the 53-path source audit: no remaining required behavior was identified for
+the current integration, while the legacy aggregate all-stage `--check`
+proposal remains deferred. Do not copy or merge PR #15 wholesale. No branch
+deletion is authorized by this checkpoint.
+
+### Weighted readiness refresh
+
+The updated integrated estimate is **53.88%, reported as 54% complete**
+(uncertainty range **51–57%**). It counts only functionality integrated on
+the canonical branch. Draft PR #70 and #71 are not counted as integrated
+readiness.
+
+| Engineering direction | Weight | Readiness | Weighted points |
+|---|---:|---:|---:|
+| Architecture and layer boundaries | 10% | 56% | 5.60 |
+| Shared contracts and models | 8% | 68% | 5.44 |
+| Configuration and state management | 10% | 40% | 4.00 |
+| Management UI/CLI convergence | 10% | 57% | 5.70 |
+| Read-only layer | 6% | 96% | 5.76 |
+| Mutating lifecycle | 12% | 47% | 5.64 |
+| Transactions and recovery | 12% | 68% | 8.16 |
+| Routing control plane | 10% | 46% | 4.60 |
+| Ingress and integrations | 8% | 46% | 3.68 |
+| Ownership and security | 5% | 47% | 2.35 |
+| Backup and Restore | 4% | 55% | 2.20 |
+| Runtime acceptance | 5% | 15% | 0.75 |
+| **Total** | **100%** | | **53.88 ≈ 54%** |
+
+The increase from 52% recognizes the integrated Extended+ journal,
+nftables Guard Disable/Restore, Config Profile readiness/manual hand-off,
+shared-token fail-closed fix and uninstall bootstrap trust-boundary fix.
+It does **not** award completion for the still-open Ownership/Client
+Whitelist integration candidate, repository-wide Backup/Restore Apply,
+full configuration cutover, standalone external HAProxy lifecycle or live
+runtime acceptance.
+
+### Remaining gates and next order
+
+1. **AUD-06 / PR #71** — reconcile the stale head string in the PR body;
+   complete independent exact-head review; continue beyond GHCR to immutable
+   Git/archive/APT acquisition, digest-bound Compose rendering/admission and
+   rollback, Telemt artifact pinning, and post-install RepoDigest/package
+   provenance read-back.
+2. **Ownership + Client Whitelist / PR #70** — preserve Draft state. Continue
+   exact-head static review and offline fixtures only. VM-01…VM-08 and joint
+   disposable-host scenarios remain NOT_RUN; do not merge until the separate
+   VM gate and required authorization are satisfied. Keep #35/#36 as source
+   references.
+3. **nftables Guard compatibility** — keep strict rejection of snapshots that
+   cannot be safely restored. Any legacy compatibility must be narrowly
+   specified and adversarially tested; never weaken validation to accept
+   arbitrary tables, files or hooks.
+4. **Repository Backup/Restore Apply** — keep disabled until expected-inode
+   CAS, independent durable journal, descriptor-relative staging/apply,
+   rollback/recovery proof, fault injection and hard-reset VM acceptance pass.
+5. Continue configuration source-of-truth migration, management TUI/CLI
+   convergence and remaining mutation workflows only after their ownership,
+   transaction and recovery contracts are explicit.
+6. Treat disposable-VM, live Panel/Node, firewall, ingress, two-node cascade,
+   real traffic, reboot persistence and production rollout as separate
+   acceptance gates with explicit authorization.
+
+No VPS, live Panel, live Node, production systemd, nftables/firewall apply,
+Docker deployment, Restore Apply, disposable-VM or production operation was
+performed during this refresh.
