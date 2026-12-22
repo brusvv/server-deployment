@@ -8,6 +8,7 @@ import re
 import pty
 import select
 import shutil
+import sys
 import subprocess
 import tempfile
 import time
@@ -52,8 +53,7 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n"):
         env = os.environ.copy()
         fake_bin = fixture / "bin"
         fake_bin.mkdir()
-        real_python3 = shutil.which("python3")
-        assert real_python3 is not None, "python3 is required for management-menu tests"
+        real_python3 = sys.executable
         env["REAL_PYTHON3"] = real_python3
         python_wrapper = fake_bin / "python3"
         python_wrapper.write_text(
