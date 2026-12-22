@@ -25,7 +25,7 @@ _installer_stage_title() {
       system) printf 'Подготовка системы' ;;
       remnawave) printf 'Установка Remnawave' ;;
       api) printf 'Авторизация Remnawave API' ;;
-      adapter) printf 'Инструкция по сетевому адаптеру (NOT_CONFIGURED)' ;;
+      adapter) printf 'Ручная проверка сетевого адаптера (MANUAL_REQUIRED)' ;;
       proxy-stack) printf 'Входящий прокси MTProxyL + HAProxy' ;;
       mtproxyl) printf 'MTProxyL (ручной этап)' ;;
       haproxy) printf 'HAProxy (ручной этап)' ;;
@@ -41,7 +41,7 @@ _installer_stage_title() {
       system) printf 'System preparation' ;;
       remnawave) printf 'Remnawave installation' ;;
       api) printf 'Remnawave API authorization' ;;
-      adapter) printf 'Network adapter guidance (NOT_CONFIGURED)' ;;
+      adapter) printf 'Network adapter manual hand-off (MANUAL_REQUIRED)' ;;
       proxy-stack) printf 'MTProxyL + HAProxy ingress' ;;
       mtproxyl) printf 'MTProxyL (manual stage)' ;;
       haproxy) printf 'HAProxy (manual stage)' ;;
@@ -92,7 +92,7 @@ _installer_stage_result() {
   stage_label="$(_installer_stage_title "$stage")"
   case "$kind" in
     success) symbol='✓'; style='1;32' ;;
-    skipped|warning) symbol='!'; style='1;33' ;;
+    skipped|warning|manual_required) symbol='!'; style='1;33' ;;
     error) symbol='✗'; style='1;31' ;;
     *) symbol='·'; style='1;36' ;;
   esac
@@ -101,6 +101,7 @@ _installer_stage_result() {
       success) message="Этап «$stage_label»: успешно." ;;
       skipped) message="Этап «$stage_label» пропущен (необязательный)." ;;
       warning) message="Необязательный этап «$stage_label» не выполнен; продолжаем установку." ;;
+      manual_required) message="Этап «$stage_label» требует ручной проверки; профиль остаётся незавершённым, следующие этапы не запускались." ;;
       error) message="Этап «$stage_label» завершился с кодом $result; установка остановлена." ;;
     esac
   else
@@ -108,6 +109,7 @@ _installer_stage_result() {
       success) message="Stage $stage_label: completed." ;;
       skipped) message="Stage $stage_label: skipped (optional)." ;;
       warning) message="Optional stage $stage_label failed; continuing the installation." ;;
+      manual_required) message="Stage $stage_label requires manual verification; the profile remains incomplete and later stages were not started." ;;
       error) message="Stage $stage_label exited with code $result; installation stopped." ;;
     esac
   fi
@@ -211,6 +213,9 @@ for stage in "${PROFILE_STAGES[@]}"; do
       failed_optional_stages+=("$stage")
       _installer_stage_result warning "$stage"
       continue
+    elif (( result == 12 )); then
+      _installer_stage_result manual_required "$stage"
+      exit 12
     fi
     _installer_stage_result error "$stage" "$result" >&2
     exit "$result"
