@@ -53,6 +53,65 @@ else:
     raise AssertionError("direct active source override write was not blocked")
 
 
+# The active editor writer must use the same private single-inode lock contract
+# as ordered_lock_lease and provider selection. Unsafe pre-existing lock files
+# are rejected without chmod/chown repair or override publication.
+for lock_case in ("mode", "hardlink", "owner"):
+    if lock_case == "owner" and os.geteuid() != 0:
+        continue
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        state_dir = root / "state" / "routing" / "sources"
+        state_dir.mkdir(parents=True)
+        os.chmod(state_dir, 0o700)
+        override_path = state_dir / "client-whitelist-overrides.yaml"
+        lock_path = state_dir / ".client-whitelist-overrides.lock"
+        lock_path.write_bytes(b"lock fixture")
+        os.chmod(lock_path, 0o640 if lock_case == "mode" else 0o600)
+        alias_path = state_dir / "lock-alias"
+        if lock_case == "hardlink":
+            os.link(lock_path, alias_path)
+        elif lock_case == "owner":
+            os.chown(lock_path, 65534, -1)
+
+        fake_data = root / "dlc" / "data"
+        fake_data.mkdir(parents=True)
+        opened_flags = []
+        real_open = os.open
+
+        def capture_lock_open(path_arg, flags, mode=0o777, *, dir_fd=None):
+            if Path(path_arg) == lock_path:
+                opened_flags.append(flags)
+            if dir_fd is None:
+                return real_open(path_arg, flags, mode)
+            return real_open(path_arg, flags, mode, dir_fd=dir_fd)
+
+        with patch.object(pm, "verify_dlc_checkout", return_value=fake_data), \\
+             patch.object(pm, "expand_dlc_tags", return_value=(["youtube.example"], [])), \\
+             patch.object(pm.os, "open", side_effect=capture_lock_open):
+            try:
+                pm.save_domain_source_overrides(
+                    active_override_document,
+                    confirmed=True,
+                    override_file=override_path,
+                    backup_dir=root / "backups",
+                )
+            except pm.ProtectionManagerError as exc:
+                assert "lock" in str(exc).lower()
+            else:
+                raise AssertionError(f"unsafe {lock_case} lock file was accepted")
+
+        lock_info = lock_path.stat()
+        assert opened_flags and (opened_flags[0] & getattr(os, "O_CLOEXEC", 0))
+        assert not override_path.exists()
+        assert stat.S_IMODE(lock_info.st_mode) == (0o640 if lock_case == "mode" else 0o600)
+        if lock_case == "hardlink":
+            assert lock_info.st_nlink == 2
+            assert alias_path.stat().st_ino == lock_info.st_ino
+        elif lock_case == "owner":
+            assert lock_info.st_uid == 65534
+
+
 # Stale-artifact errors use localized templates and a menu path supplied by the
 # installer. Renaming a menu item only requires changing its locale entry.
 _rebuild_menu_path = (
