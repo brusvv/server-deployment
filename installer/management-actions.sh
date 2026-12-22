@@ -188,6 +188,11 @@ management_action() {
       [[ -t 0 && -t 2 ]] || { printf 'ERROR: Server Guard Config Profile selection requires an interactive TTY.\\n' >&2; return 10; }
       python3 "$ROOT_DIR/lib/routing/server_guard.py" select-profile
       ;;
+    protection.xrayserverguard.profiles.select)
+      (($# == 0)) || { printf 'ERROR: protection.xrayserverguard.profiles.select does not accept arguments.\\n' >&2; return 2; }
+      [[ -t 0 && -t 2 ]] || { printf 'ERROR: Server Guard Config Profile selection requires an interactive TTY.\\n' >&2; return 10; }
+      python3 "$ROOT_DIR/lib/routing/server_guard.py" select-profile
+      ;;
     protection.xrayserverguard.inspect)
       if (($# != 2)) || [[ "$1" != --profile-name || -z "$2" || "$2" == --* ]]; then
         printf 'ERROR: protection.xrayserverguard.inspect requires --profile-name NAME.\n' >&2
