@@ -1345,3 +1345,90 @@ provenance: Telemt pinning, the remaining Git/archive/APT acquisition paths,
 post-install RepoDigest/package read-back and end-to-end runtime evidence
 remain separate work. The candidate must be reviewed and its exact-head CI
 must pass before any integration decision.
+
+
+## Superseding PR #71 CI blocker update — 2026-12-23
+
+This section supersedes the prior PR #71 status above. The canonical
+Integration branch did not move during this verification.
+
+### Canonical branch and report validation
+
+- Current canonical branch:
+  `feature/mtproxyl-haproxy-nginx-inspector`.
+- Canonical HEAD: `6366827176acaff2c049bec2051c46e5bad844c0`.
+- Exact Push workflow [51201558334](https://github.com/brusvv/server-deployment/actions/runs/51201558334)
+  completed SUCCESS on this SHA. Fast/static and Integration/filesystem
+  regressions both passed.
+- This successful workflow validates the report-only canonical commit, not
+  the separate unmerged PR #71 candidate.
+
+### PR #71 latest exact head — still blocked
+
+- Current PR #71 HEAD: `dc60b6e97b7f4f60ce6a9fcd9a5c8612627584dc`.
+- Parent: `49deb010201d8621be9fda0823ed1124aa31fca4`.
+- PR remains OPEN / Draft / UNMERGED.
+- Exact Push run [51201598573](https://github.com/brusvv/server-deployment/actions/runs/51201598573)
+  and PR run [51201608511](https://github.com/brusvv/server-deployment/actions/runs/51201608511)
+  both FAILED; each run failed both Fast/static and Integration/filesystem.
+- The latest commit `dc60b6e` changes only the test-manifest evidence value
+  from unsupported `isolated_git_and_filesystem_fixtures` to the existing
+  allowed value `local_fixture_and_fault_injection`. This correctly fixes
+  the manifest enum failure; the validator remains strict and unchanged.
+
+### Two remaining concrete CI failures
+
+**Fast/static — digest-admission test harness bug**
+
+- Failure: `tests/egamesapi-digest-admission.py:256`.
+- `EGamesAPIDigestAdmissionTests` is a plain class with a hand-written
+  method-discovery runner; it is not derived from `unittest.TestCase`.
+- The new test calls `self.assertRaisesRegex(...)`, so execution raises
+  `AttributeError: 'EGamesAPIDigestAdmissionTests' object has no attribute
+  'assertRaisesRegex'`.
+- Fix the assertion using the existing runner's style (explicit try/except
+  plus exact exception/message assertion), or consistently convert the
+  class and runner to `unittest.TestCase`. Do not suppress the intended
+  fail-closed assertion.
+
+**Integration/filesystem — incomplete PTY fixture**
+
+- Failure: `tests/egamesapi-tty-handoff.py`, successful hand-off fixture,
+  where `modules/02-remnawave.sh` exits with
+  `Не найден модуль Server Deployment для проверки digest в Compose.`
+- The module now correctly requires non-empty
+  `lib/dependency_lock_gate.py` and
+  `lib/egamesapi-digest-admission.py` under `SD_ROOT/lib` before proceeding.
+- The PTY fixture's `prepare()` copies the pre-existing helper modules but
+  does not stage these two new helpers. Extend the isolated fixture so the
+  new prerequisite contract is represented, and add/retain a negative
+  missing-helper test proving the module blocks before upstream checkout.
+- The test must not create real dependency locks under
+  `/var/lib/server-deployment`, call a live registry, invoke a real Docker
+  daemon, or mutate the runner host. Any helper execution and lock path must
+  remain fixture-scoped/mocked. Preserve the production fail-closed checks.
+
+### PR metadata and disposition
+
+- PR #71 description is still stale: it names
+  `6cb16c7d878e2436c90907a20922780262ff77ed` as the current head and describes
+  only the GHCR resolver, omitting the eGamesAPI digest-lock admission work.
+- Current compare from canonical `6366827...` to PR #71 `dc60b6e...` is
+  **8 commits ahead / 2 behind**. The common base is `fd20e82...`; the two
+  behind commits are the report-only canonical updates `9ec0e4f...` and
+  `6366827...`. Do not rewrite or rebase the PR history just to clear this
+  documentation-only divergence before the functional fixes are accepted.
+- No exact-head independent review of `dc60b6e...` is recorded.
+- Keep #71 Draft. Fix the two failures, run the focused tests locally, then
+  require fresh Push and PR Fast/static + Integration/filesystem PASS on the
+  same exact final SHA. Only then update the PR description and request a
+  fresh independent review.
+- #70 remains OPEN / Draft at
+  `244ef4f3b9eb1a0c3460528976e94526c10975a8`; its previously passing
+  candidate CI/review does not satisfy Ownership VM-01…VM-08 or joint
+  disposable-host acceptance. Keep #35 and #36 as source references.
+
+Integrated readiness remains **54%** (weighted 53.88%, uncertainty 51–57%).
+PR #70 and #71 are not counted because neither is integrated. No branch was
+merged or deleted. No production VPS, live Panel/Node, systemd, firewall,
+Docker deployment, disposable-VM or live network operation was performed.

@@ -137,3 +137,20 @@ seven OCI images and six Compose `up` call sites. Its current Push run
 running when inspected. The PR body is stale and must be reconciled before
 review/Ready. See the latest PR #71 addendum in the Branch Checkpoint and
 Refactoring Roadmap. This unmerged work does not change integrated readiness.
+
+
+### Latest PR #71 CI blocker — 2026-12-23
+
+Canonical Integration report HEAD
+`6366827176acaff2c049bec2051c46e5bad844c0` passed Push Fast/static and
+Integration/filesystem CI in run
+[51201558334](https://github.com/brusvv/server-deployment/actions/runs/51201558334).
+
+PR #71 current head is `dc60b6e97b7f4f60ce6a9fcd9a5c8612627584dc`.
+Its exact Push and PR runs [51201598573](https://github.com/brusvv/server-deployment/actions/runs/51201598573)
+and [51201608511](https://github.com/brusvv/server-deployment/actions/runs/51201608511) both
+failed. The manifest evidence level is now corrected, but two blockers remain:
+the digest-admission test runner incorrectly calls `assertRaisesRegex` on
+a plain class, and the eGamesAPI PTY fixture lacks the two newly required
+Compose/digest helper files. PR #71 remains Draft; see the newest dated
+addendum in the Branch Checkpoint and Refactoring Roadmap for exact details.

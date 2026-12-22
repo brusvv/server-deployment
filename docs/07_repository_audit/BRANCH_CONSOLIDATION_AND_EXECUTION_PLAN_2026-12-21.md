@@ -1116,3 +1116,38 @@ The PR remains OPEN / Draft. Telemt pinning, remaining Git/archive/APT
 acquisition and post-install RepoDigest/package read-back are not complete.
 Do not count this candidate toward integrated readiness or merge before
 exact-head CI and independent review.
+
+
+## Superseding PR #71 status — 2026-12-23
+
+The latest PR #71 head is `dc60b6e97b7f4f60ce6a9fcd9a5c8612627584dc`
+(parent `49deb010201d8621be9fda0823ed1124aa31fca4`), not the earlier
+`49deb010...` or `2a348106...`.
+
+- Exact Push [51201598573](https://github.com/brusvv/server-deployment/actions/runs/51201598573)
+  and PR [51201608511](https://github.com/brusvv/server-deployment/actions/runs/51201608511)
+  both FAILED in Fast/static and Integration/filesystem.
+- The manifest enum failure was fixed on `dc60b6e` by switching to the
+  existing allowed `local_fixture_and_fault_injection` evidence value.
+- Fast/static still fails because
+  `tests/egamesapi-digest-admission.py:256` calls `assertRaisesRegex` on a
+  plain class that is not `unittest.TestCase`.
+- Integration/filesystem still fails because
+  `tests/egamesapi-tty-handoff.py::prepare()` does not stage the new required
+  `dependency_lock_gate.py` and `egamesapi-digest-admission.py` files in
+  the temporary `SD_ROOT/lib`. Preserve the production fail-closed helper
+  presence checks; fix and isolate the fixture. No real `/var/lib` writes,
+  live registry or Docker operation is allowed.
+- PR description remains stale: old `6cb16c7...` SHA and GHCR-only summary;
+  current scope also has eGamesAPI digest-lock admission. No independent
+  review of `dc60b6e...` is recorded.
+- Candidate compare to canonical `6366827...`: 8 ahead / 2 behind; the
+  behind commits are docs-only canonical updates after common base
+  `fd20e82...`.
+
+Canonical report HEAD `6366827176acaff2c049bec2051c46e5bad844c0` passed
+exact Push run [51201558334](https://github.com/brusvv/server-deployment/actions/runs/51201558334)
+in both suites. PR #71 remains OPEN / Draft; keep it that way until its two
+remaining failures are fixed and exact-head CI/review pass. PR #70 remains
+Draft and awaits separate Ownership/Whitelist disposable-VM acceptance.
+Integrated readiness remains 54%; unmerged candidates are excluded.

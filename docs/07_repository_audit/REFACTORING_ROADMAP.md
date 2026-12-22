@@ -2209,3 +2209,46 @@ provenance read-back and separate runtime acceptance.
 This candidate remains OPEN / Draft and is not counted in the canonical
 54% integrated readiness estimate. The existing next priorities remain
 unchanged; update the next checkpoint to the newest PR head before acting.
+
+
+## 56B. PR #71 exact-head failure analysis — 2026-12-23
+
+Canonical Integration remains at
+`6366827176acaff2c049bec2051c46e5bad844c0`; exact Push run
+[51201558334](https://github.com/brusvv/server-deployment/actions/runs/51201558334) passed both
+Fast/static and Integration/filesystem jobs on that SHA.
+
+PR #71 current HEAD is
+`dc60b6e97b7f4f60ce6a9fcd9a5c8612627584dc`, parent
+`49deb010201d8621be9fda0823ed1124aa31fca4`. Its latest Push run
+[51201598573](https://github.com/brusvv/server-deployment/actions/runs/51201598573) and PR run
+[51201608511](https://github.com/brusvv/server-deployment/actions/runs/51201608511) both failed
+both suites.
+
+The manifest-only follow-up correctly changed the evidence level to the
+existing allowed value `local_fixture_and_fault_injection`, but two test
+defects remain:
+
+1. Fast/static: `tests/egamesapi-digest-admission.py:256` calls
+   `self.assertRaisesRegex` on a plain class that is driven by a custom
+   method-discovery runner, yielding AttributeError. Replace it with an
+   assertion compatible with the custom runner or consistently use
+   `unittest.TestCase`.
+2. Integration/filesystem: `tests/egamesapi-tty-handoff.py::prepare()` does
+   not stage new mandatory `dependency_lock_gate.py` and
+   `egamesapi-digest-admission.py` helper files in the temporary `SD_ROOT`.
+   The production module's fail-closed prerequisite check correctly stops
+   before upstream work. Add the helpers to the fixture and test missing-file
+   refusal, keeping any execution and dependency-lock path isolated; no
+   `/var/lib` write, live registry or real Docker operation is acceptable.
+
+PR #71 description remains stale (old `6cb16c7...` head and incomplete scope).
+Compare from canonical `6366827...` to candidate `dc60b6e...` is 8 ahead /
+2 behind, both behind commits being canonical report-only commits. Keep it
+Draft, repair the two fixture/test problems, run all focused tests, and
+require fresh exact-head Push and PR suites before review/merge consideration.
+The integrated readiness remains 54%; PR #71 is not counted.
+
+Do not weaken the test-manifest validator, remove the fail-closed helper
+checks, skip the integration test, or count prior green results from older
+PR heads. Do not merge, rebase or force-push this candidate during the fixes.
