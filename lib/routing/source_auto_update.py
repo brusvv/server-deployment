@@ -115,34 +115,98 @@ def _validate_source_input_fingerprints(value: Any) -> dict[str, dict[str, Any]]
     return validated
 
 
-def _active_source_input_fingerprints(*, locks_held: bool = False) -> dict[str, dict[str, Any]]:
-    """Observe provider config and domain overrides under their shared writer locks."""
-    def observe() -> dict[str, dict[str, Any]]:
-        result: dict[str, dict[str, Any]] = {}
+def _capture_active_source_inputs(
+    *,
+    locks_held: bool = False,
+) -> tuple[dict[str, dict[str, Any]], dict[str, bytes | None]]:
+    """Capture immutable provider/override bytes and fingerprints under writer locks."""
+    def observe() -> tuple[dict[str, dict[str, Any]], dict[str, bytes | None]]:
+        fingerprints: dict[str, dict[str, Any]] = {}
+        raw_inputs: dict[str, bytes | None] = {}
         for key, path in (
             ("provider_config", DEFAULT_PROVIDER_FILE),
             ("operator_overrides", DEFAULT_OVERRIDE_FILE),
         ):
+            absolute = Path(path).expanduser().absolute()
             fingerprint, raw = observe_file(
                 "source-update-active-input." + key,
-                Path(path).expanduser().absolute(),
+                absolute,
                 max_bytes=1024 * 1024,
             )
             if fingerprint.state not in {"present", "absent"}:
                 raise UpdateError(f"active source input is unsafe or unreadable: {key}")
             if fingerprint.state == "present" and (raw is None or not fingerprint.sha256):
                 raise UpdateError(f"active source input has no stable fingerprint: {key}")
-            result[key] = {
-                "path": str(Path(path).expanduser().absolute()),
+            fingerprints[key] = {
+                "path": str(absolute),
                 "state": fingerprint.state,
                 "sha256": fingerprint.sha256 if fingerprint.state == "present" else None,
             }
-        return result
+            raw_inputs[key] = raw if fingerprint.state == "present" else None
+        return fingerprints, raw_inputs
 
     if locks_held:
         return observe()
     with ordered_lock_lease(_source_input_lock_paths()):
         return observe()
+
+
+def _active_source_input_fingerprints(*, locks_held: bool = False) -> dict[str, dict[str, Any]]:
+    fingerprints, _ = _capture_active_source_inputs(locks_held=locks_held)
+    return fingerprints
+
+
+def _load_active_source_snapshot(
+    raw_inputs: dict[str, bytes | None],
+) -> tuple[dict[str, Any] | None, dict]:
+    """Parse active provider and manifest exclusively from the captured raw bytes."""
+    if not isinstance(raw_inputs, dict) or set(raw_inputs) != {
+        "provider_config", "operator_overrides"
+    }:
+        raise UpdateError("active source input snapshot has an invalid shape")
+    provider_raw = raw_inputs["provider_config"]
+    overrides_raw = raw_inputs["operator_overrides"]
+    if provider_raw is not None and not isinstance(provider_raw, bytes):
+        raise UpdateError("captured provider config snapshot is invalid")
+    if overrides_raw is not None and not isinstance(overrides_raw, bytes):
+        raise UpdateError("captured Client Whitelist override snapshot is invalid")
+
+    provider, _ = load_provider_config(
+        DEFAULT_PROVIDER_FILE,
+        raw_content=provider_raw,
+    )
+    manifest = load_source_manifest(
+        provider_config_path=DEFAULT_PROVIDER_FILE,
+        overrides_path=DEFAULT_OVERRIDE_FILE,
+        provider_config_raw=provider_raw,
+        overrides_raw=overrides_raw,
+    )
+    return provider, manifest
+
+
+def _load_candidate_source_manifest(
+    provider_file: Path,
+    raw_inputs: dict[str, bytes | None],
+) -> dict:
+    """Parse a candidate manifest using its sealed provider and captured active overrides."""
+    if not isinstance(raw_inputs, dict) or set(raw_inputs) != {
+        "provider_config", "operator_overrides"
+    }:
+        raise UpdateError("active source input snapshot has an invalid shape")
+    overrides_raw = raw_inputs["operator_overrides"]
+    if overrides_raw is not None and not isinstance(overrides_raw, bytes):
+        raise UpdateError("captured Client Whitelist override snapshot is invalid")
+    provider_file = Path(provider_file)
+    try:
+        provider_raw = provider_file.read_bytes()
+    except OSError as exc:
+        raise UpdateError(f"candidate provider config cannot be read: {exc}") from exc
+    return load_source_manifest(
+        provider_config_path=provider_file,
+        overrides_path=DEFAULT_OVERRIDE_FILE,
+        provider_config_raw=provider_raw,
+        overrides_raw=overrides_raw,
+    )
 
 
 def _assert_active_source_inputs_match(
@@ -2522,7 +2586,7 @@ def run_update(scheduled: bool = False) -> dict:
         settings = read_config()
         if scheduled and not settings["enabled"]:
             return {"mode": "SKIPPED_DISABLED", "panel_changed": False, "firewall_changed": False}
-        source_input_baseline = _active_source_input_fingerprints()
+        source_input_baseline, source_input_snapshot = _capture_active_source_inputs()
         if scheduled:
             from ownership.store import OwnershipLedgerStore
             specs = _systemd_unit_specs(settings["schedule"])
@@ -2541,8 +2605,7 @@ def run_update(scheduled: bool = False) -> dict:
             persist(result)
             return result
         checked = datetime.now(timezone.utc).isoformat()
-        provider, _ = load_provider_config()
-        base = load_source_manifest()
+        provider, base = _load_active_source_snapshot(source_input_snapshot)
         _assert_active_source_inputs_match(source_input_baseline)
         pin = provider or {
             "provider_id": "v2fly", "repository": base["dlc"]["repository"],
@@ -2570,7 +2633,7 @@ def run_update(scheduled: bool = False) -> dict:
             }
             provider_file = temp / "provider.yaml"
             write_provider_config(provider_doc, path=provider_file)
-            manifest = load_source_manifest(provider_config_path=provider_file)
+            manifest = _load_candidate_source_manifest(provider_file, source_input_snapshot)
             expanded = expand_verified_source(manifest, repo, zone)
             output = temp / "client-whitelist.txt"
             digest = write_expansion(output, expanded, expected_manifest=manifest)
