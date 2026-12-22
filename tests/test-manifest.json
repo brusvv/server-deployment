@@ -478,7 +478,7 @@
       "requires": [
         "python3"
       ],
-      "notes": "Separated from profile declaration checks for clearer diagnostics. Still source-text assertions; replace incrementally with executable behavior and disposable-VM acceptance."
+      "notes": "Checks cross-file installer safety ordering and ownership of profile/manual gates, including the proxy-stack state check before any MTProxyL resume start and the SNI manager's READY → optional upstream start → flags → preflight → apply order."
     },
     {
       "id": "installer-confirmation-ux",

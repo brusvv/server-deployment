@@ -119,7 +119,56 @@ def main() -> None:
     require("install.sh", "tee >(sed -u", "ANSI colors must be stripped from persistent run logs")
     require("modules/04-mtproxyl.sh", "exit 10", "optional MTProxyL skip code must remain explicit")
     require("install.sh", "run_optional_stage proxy-stack 15-proxy-stack.sh", "profiles must expose one combined MTProxyL + HAProxy step")
-    require_order("modules/15-proxy-stack.sh", ['if run_component "Xray loopback inbound preparation"', 'if run_component "MTProxyL installation', "if enable_custom_config", 'bash "$MTPROXYL_CLI" start', 'status_json="$(bootstrap_status)"', "if run_bootstrap_manager"], "combined proxy stage must prepare Xray, install MTProxyL, activate custom config, start Telemt and then enable SNI bootstrap")
+    require_order(
+        "modules/15-proxy-stack.sh",
+        [
+            'if run_component "Xray loopback inbound preparation"',
+            'if run_component "MTProxyL installation',
+            "if enable_custom_config",
+            'status_json="$(bootstrap_status)"',
+            'case "$state" in',
+            "ACTIVE)",
+            'bash "$MTPROXYL_CLI" start',
+            "OFF)",
+            "if run_bootstrap_manager",
+        ],
+        "combined proxy stage must inspect SNI state before any resume start or new READY-gated enable",
+    )
+    require(
+        "modules/15-proxy-stack.sh",
+        'enable --start-upstream "$MTPROXYL_CLI"',
+        "new SNI enable must delegate upstream start to the lifecycle manager after READY",
+    )
+    require_order(
+        "lib/haproxy_bootstrap_manager.py",
+        [
+            "if not ask_profile_confirmation():",
+            "start_upstream_cli(upstream_cli)",
+            "update_flags(args.services_env, True)",
+            'run_stage("check", "haproxy-bootstrap")',
+        ],
+        "the SNI manager must receive READY before starting Telemt or mutating PROXY flags",
+    )
+    require(
+        "lib/haproxy_bootstrap_manager.py",
+        'enable_parser.add_argument(',
+        "the SNI manager must expose the explicit gated upstream hand-off",
+    )
+    require(
+        "tests/proxy-stack-orchestration.sh",
+        "run_ready_gate_case",
+        "proxy stack tests must cover the existing-install READY hand-off",
+    )
+    require(
+        "tests/haproxy-bootstrap-manager-ux.py",
+        "test_upstream_starts_only_after_ready_confirmation",
+        "manager tests must cover READY-before-upstream ordering",
+    )
+    require(
+        "tests/haproxy-bootstrap-manager-ux.py",
+        "test_cancel_never_starts_upstream",
+        "manager cancellation must not start upstream or mutate flags",
+    )
     require("modules/15-proxy-stack.sh", "selfmask nginx-config on", "custom config must be activated through the native MTProxyL CLI")
     require("modules/15-proxy-stack.sh", "WEB disabled during bootstrap", "the bootstrap phase must not enable WEB before public :443 is released")
     require("lib/haproxy_bootstrap_manager.py", "haproxy-bootstrap", "the unified stage must delegate the temporary SNI apply to the lifecycle manager, not the final WEB cutover")
