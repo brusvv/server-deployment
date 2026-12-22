@@ -129,6 +129,14 @@ sudo git -C /opt/server-deployment remote -v
 sudo git -C /opt/server-deployment branch --show-current
 sudo git -C /opt/server-deployment log -1 --oneline
 sudo git -C /opt/server-deployment status --short
+sudo git -C /opt/server-deployment diff --quiet HEAD -- . || {
+  echo "ERROR: tracked working-tree changes exist; restore the checked-out candidate before acceptance." >&2
+  exit 1
+}
+test -z "$(sudo git -C /opt/server-deployment status --porcelain --untracked-files=normal)" || {
+  echo "ERROR: untracked files exist; inspect and remove them before acceptance." >&2
+  exit 1
+}
 sudo git -C /opt/server-deployment diff --check
 ```
 
