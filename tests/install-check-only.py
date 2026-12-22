@@ -58,7 +58,7 @@ load_config() {
     return runner
 
 
-def run_case(*, fail_stage: str = "") -> tuple[subprocess.CompletedProcess[str], list[str], pathlib.Path]:
+def run_case(*, fail_stage: str = "") -> tuple[subprocess.CompletedProcess[str], list[str], bool, bool]:
     with tempfile.TemporaryDirectory(prefix="installer-check-only-") as temp:
         fixture = pathlib.Path(temp)
         runner = make_fixture(fixture)
@@ -78,25 +78,20 @@ def run_case(*, fail_stage: str = "") -> tuple[subprocess.CompletedProcess[str],
             check=False,
         )
         stages = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
-        snapshot = fixture / "snapshot.json"
-        snapshot.write_text(
-            f'{{"state": {str((fixture / "state").exists()).lower()}, '
-            f'"backups": {str((fixture / "backups").exists()).lower()}, '
-            f'"log": {str((fixture / "logs").exists()).lower()}}}',
-            encoding="utf-8",
-        )
-        return result, stages, snapshot
+        state_exists = (fixture / "state").exists()
+        backups_exist = (fixture / "backups").exists()
+        return result, stages, state_exists, backups_exist
 
 
 def main() -> None:
-    result, stages, snapshot = run_case()
+    result, stages, state_exists, backups_exist = run_case()
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Preflight checks" in result.stdout, result.stdout
     assert stages == ["preflight|check"], stages
-    assert '"state": false' in snapshot.read_text(encoding="utf-8")
-    assert '"backups": false' in snapshot.read_text(encoding="utf-8")
+    assert not state_exists, "check-only created deployment state"
+    assert not backups_exist, "check-only created backup directory"
 
-    failed, failed_stages, _ = run_case(fail_stage="preflight")
+    failed, failed_stages, _, _ = run_case(fail_stage="preflight")
     assert failed.returncode == 42, failed.stdout + failed.stderr
     assert failed_stages == ["preflight|check"], failed_stages
 
