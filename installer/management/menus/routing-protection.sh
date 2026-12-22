@@ -17,13 +17,24 @@ manage_xray_server_guard_state() {
 }
 
 manage_xray_server_guard_menu() {
-  local choice profile state backup
-  profile="$(installer_menu_read "  $(_menu_t manage_routing_profile_name) [StealConfig]: ")" || { installer_menu_back_on_input_end $?; return $?; }
-  profile="${profile:-StealConfig}"
+  local choice profile profile_name profile_selection selection_status state backup
+  if profile_selection="$(python3 "$ROOT_DIR/lib/routing/server_guard.py" select-profile)"; then
+    :
+  else
+    selection_status=$?
+    if [[ "$selection_status" == 10 ]]; then return 0; fi
+    return "$selection_status"
+  fi
+  profile="$(manage_json_field "$profile_selection" uuid 2>/dev/null || true)"
+  profile_name="$(manage_json_field "$profile_selection" name 2>/dev/null || true)"
+  if [[ -z "$profile" || -z "$profile_name" ]]; then
+    _menu_warn "$(_menu_t manage_invalid)"
+    return 1
+  fi
   while true; do
     state="$(manage_xray_server_guard_state "$profile")"
     _menu_title "$(_menu_t manage_xray_server_guard)" "$(_menu_t manage_xray_server_guard_notice)"
-    printf '  %s: %s\n' "$(_menu_t manage_routing_profile_name)" "$profile"
+    printf '  %s: %s\n' "$(_menu_t manage_routing_profile_name)" "$profile_name"
     manage_component_status_line "$state"
     case "$state" in
       ACTIVE)
