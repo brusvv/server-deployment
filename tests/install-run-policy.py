@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import os
 import pathlib
+import pty
+import select
 import subprocess
 import tempfile
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 STAGES = (
@@ -21,7 +24,8 @@ STAGES = (
 
 
 def run_case(*, fail_stage: str = "", skip_stages: str = "",
-             fail_optional_stages: str = "", manual_stage: str = "") -> tuple[int, list[str], str]:
+             fail_optional_stages: str = "", manual_stage: str = "",
+             interactive: bool = False) -> tuple[int, list[str], str]:
     with tempfile.TemporaryDirectory(prefix="installer-run-policy-") as temp:
         fixture = pathlib.Path(temp)
         for name in ("lib", "config", "modules"):
@@ -76,15 +80,51 @@ egamesapi_install_state_check() { :; }
             SKIP_STAGES=skip_stages,
             SD_LANGUAGE="en",
         )
-        result = subprocess.run(
-            ["bash", str(runner), "--run"],
-            env=env,
-            text=True,
-            capture_output=True,
-            check=False,
-        )
+        command = ["bash", str(runner), "--run"]
+        if interactive:
+            master_fd, slave_fd = pty.openpty()
+            process = subprocess.Popen(
+                command, env=env, stdin=slave_fd, stdout=slave_fd, stderr=slave_fd,
+                close_fds=True,
+            )
+            os.close(slave_fd)
+            chunks: list[bytes] = []
+            # Feed "no" only to detect the obsolete bridge prompt; with the
+            # corrected CLI no stage consumes stdin.
+            os.write(master_fd, b"n\n")
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                readable, _, _ = select.select([master_fd], [], [], 0.1)
+                if readable:
+                    try:
+                        chunk = os.read(master_fd, 65536)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                if process.poll() is not None and not readable:
+                    break
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+                os.close(master_fd)
+                raise AssertionError("interactive direct --run hung; likely an unexpected prompt")
+            return_code = process.wait()
+            os.close(master_fd)
+            rendered = b"".join(chunks).decode("utf-8", errors="replace")
+        else:
+            result = subprocess.run(
+                command,
+                env=env,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            return_code = result.returncode
+            rendered = result.stdout + result.stderr
         stages = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
-        return result.returncode, stages, result.stdout + result.stderr
+        return return_code, stages, rendered
 
 
 def main() -> None:
@@ -96,6 +136,21 @@ def main() -> None:
     assert code == 0, output
     assert stages == expected, (stages, expected, output)
     assert "Shadowsocks bridge setup" not in output
+
+    # The direct route must not launch the cascade wizard when a controlling
+    # TTY is present. Bridge settings remain available only by explicit opt-in.
+    code, stages, output = run_case(
+        skip_stages="api proxy-stack warp-masque", interactive=True
+    )
+    assert code == 0, output
+    assert stages == expected, (stages, expected, output)
+    assert "Shadowsocks bridge setup" not in output, output
+    assert "Enable the bridge?" not in output, output
+
+    source = (ROOT / "install.sh").read_text(encoding="utf-8")
+    assert "--configure-bridge" in source, "explicit bridge configuration entrypoint was removed"
+    assert 'if [[ "$MODE" == "run" && "$STAGE" == "all" && -t 0 && -t 1 ]]' not in source, \
+        "direct --run must not implicitly start the bridge wizard"
 
     # A proxy-stack manual hand-off must not be collapsed into PASS or abort
     # validation; direct --run records MANUAL_REQUIRED in its final summary.
