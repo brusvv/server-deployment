@@ -53,6 +53,13 @@ with tempfile.TemporaryDirectory() as temp:
     repo_dir.mkdir()
     whitelist_state = root / "client-whitelist-api.json"
     server_state = root / "server-api.json"
+    journal_path = root / "state" / "routing" / "extended-plus-journal.json"
+    journal_run = pm.extended_plus_journal.begin(
+        journal_path, "StealConfig"
+    )
+    pm.extended_plus_journal.update(
+        journal_path, journal_run, "component-start", "Client Whitelist"
+    )
 
     def fake_read_config(path=pm.remnawave_api.DEFAULT_STATE_FILE):
         if Path(path) == whitelist_state:
@@ -77,7 +84,8 @@ with tempfile.TemporaryDirectory() as temp:
             ],
         }
 
-    with patch.object(pm, "load_ru_zone", return_value=SimpleNamespace(
+    with patch.object(pm, "DEFAULT_EXTENDED_PLUS_JOURNAL", journal_path), \
+         patch.object(pm, "load_ru_zone", return_value=SimpleNamespace(
         sha256="a" * 64, raw_record_count=1200, unique_network_count=1100
     )), \
          patch.object(pm, "load_source_manifest", return_value=MANIFEST), \
@@ -109,6 +117,13 @@ with tempfile.TemporaryDirectory() as temp:
     assert report["client_whitelist"]["api_credentials"]["status"] == "PRESENT"
     assert report["server_xray_guard"]["panel_api_token"]["status"] == "PRESENT"
     assert report["nftables_guard"]["status"] == "PASS"
+    assert report["extended_plus_journal"]["status"] == "IN_PROGRESS"
+    assert len(report["extended_plus_journal"]["unresolved_runs"]) == 1
+    assert report["extended_plus_journal"]["latest_run"]["profile"] == "StealConfig"
+    assert (
+        report["extended_plus_journal"]["latest_run"]["components"]["Client Whitelist"]["status"]
+        == "IN_PROGRESS"
+    )
     serialized = json.dumps(report)
     assert "WHITELIST_SECRET_MUST_NOT_LEAK" not in serialized
     assert "SERVER_SECRET_MUST_NOT_LEAK" not in serialized
