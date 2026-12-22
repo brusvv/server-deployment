@@ -468,6 +468,7 @@ def update(
     backup_path: str | None = None,
     backup_role: str | None = None,
     capture_path: str | None = None,
+    recovery_required: bool = False,
 ) -> dict:
     def change(data):
         run = next((item for item in reversed(data["runs"]) if item.get("run_id") == run_id), None)
@@ -497,7 +498,8 @@ def update(
         elif action == "component-fail":
             if component not in COMPONENTS or run["components"][component]["status"] != "IN_PROGRESS":
                 raise JournalError("component failure requires a matching IN_PROGRESS component")
-            run["components"][component].update({"status": "FAILED", "completed_at": _now()})
+            failed_state = "UNKNOWN" if recovery_required else "FAILED"
+            run["components"][component].update({"status": failed_state, "completed_at": _now()})
             if error:
                 run["components"][component]["error"] = str(error)[:512]
             if exit_code is not None:
@@ -505,8 +507,17 @@ def update(
             if backup_path:
                 _record_backup(run["components"][component], backup_path, backup_role or "recovery")
             run["components"][component].pop("capture_path", None)
-            applied = any(item["status"] == "APPLIED" for item in run["components"].values())
-            run["status"] = "PARTIALLY_APPLIED" if applied else "FAILED"
+            if recovery_required:
+                # The caller cannot prove that the component's own rollback completed.
+                # Keep the run non-terminal and block a new Extended+ apply until an
+                # operator inspects component state and explicitly reconciles it.
+                run["status"] = "RECOVERY_REQUIRED"
+                run["recovery_reason"] = (
+                    f"{component} apply returned failure; verify the component state before retrying"
+                )
+            else:
+                applied = any(item["status"] == "APPLIED" for item in run["components"].values())
+                run["status"] = "PARTIALLY_APPLIED" if applied else "FAILED"
         elif action == "resolve-recovery":
             if _effective_status(run) != "RECOVERY_REQUIRED":
                 raise JournalError("only an interrupted Extended+ run can be reconciled")
@@ -575,6 +586,7 @@ def main(argv=None) -> int:
         if action == "component-fail":
             item.add_argument("--error")
             item.add_argument("--exit-code", type=int)
+            item.add_argument("--recovery-required", action="store_true")
     finish = sub.add_parser("finish")
     finish.add_argument("run_id")
     reconcile = sub.add_parser("resolve-recovery")
@@ -597,6 +609,7 @@ def main(argv=None) -> int:
                 backup_path=getattr(args, "backup_path", None),
                 backup_role=getattr(args, "backup_role", None),
                 capture_path=getattr(args, "capture_path", None),
+                recovery_required=getattr(args, "recovery_required", False),
             )
             print(json.dumps({"run_id": run["run_id"], "status": run["status"], "components": run["components"]}, ensure_ascii=False))
     except JournalError as exc:
