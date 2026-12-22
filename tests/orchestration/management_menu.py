@@ -43,6 +43,30 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n", nft
             "    print(json.dumps({'status': os.environ.get('SD_TEST_NFT_GUARD_STATE', 'UNKNOWN')}))\n",
             encoding="utf-8",
         )
+        selected_profile_uuid = "550e8400-e29b-41d4-a716-446655440000"
+        server_guard_calls = fixture / "server-guard-calls.jsonl"
+        (fixture / "lib" / "routing" / "server_guard.py").write_text(
+            "import json, os, sys\\n"
+            "args = sys.argv[1:]\\n"
+            "with open(os.environ['SD_TEST_SERVER_GUARD_CALLS'], 'a', encoding='utf-8') as stream:\\n"
+            "    stream.write(json.dumps(args) + '\\n')\\n"
+            "action = args[0] if args else ''\\n"
+            "if action == 'select-profile':\\n"
+            "    print(json.dumps({'name': 'Production Foreign Node', 'uuid': '"
+            + selected_profile_uuid
+            + "'}))\\n"
+            "elif action == 'list-backups':\\n"
+            "    print(json.dumps({'backups': []}))\\n"
+            "elif action == 'rollback-preview':\\n"
+            "    print(json.dumps({'state': 'NOT_READY'}))\\n"
+            "elif action == 'preview':\\n"
+            "    print(json.dumps({'changed': False}))\\n"
+            "elif action == 'inspect':\\n"
+            "    print(json.dumps({'status': 'PASS', 'profile': {'name': 'Production Foreign Node'}}))\\n"
+            "else:\\n"
+            "    print(json.dumps({'status': 'NOT_READY'}))\\n",
+            encoding="utf-8",
+        )
         (fixture / "config" / "ports.env").write_text('SS_BRIDGE_ENABLED="0"\nSS_BRIDGE_PORT="9999"\n', encoding="utf-8")
         (fixture / "config" / "services.env").write_text(
             'BACKUP_DIR="' + str(fixture / "backups") + '"\n'
@@ -64,6 +88,7 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n", nft
         docker.chmod(0o755)
         env["PATH"] = str(fake_bin) + os.pathsep + env.get("PATH", "")
         env["SD_TEST_NFT_GUARD_STATE"] = nft_state
+        env["SD_TEST_SERVER_GUARD_CALLS"] = str(server_guard_calls)
         if language is None:
             env.pop("SD_LANGUAGE", None)
             env["SUDO_USER"] = ""
@@ -73,7 +98,7 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n", nft
         pid, fd = pty.fork()
         if pid == 0:
             if os.geteuid() != 0:
-                os.execvpe("sudo", ["sudo", "-n", "env", f"SD_LANGUAGE={language or ''}", f"SD_TEST_NFT_GUARD_STATE={nft_state}", "SUDO_USER=", f"XDG_CONFIG_HOME={env.get('XDG_CONFIG_HOME', str(fixture / 'xdg'))}", f"PATH={env['PATH']}", "bash", str(fixture / "installer" / "manage.sh")], env)
+                os.execvpe("sudo", ["sudo", "-n", "env", f"SD_LANGUAGE={language or ''}", f"SD_TEST_NFT_GUARD_STATE={nft_state}", f"SD_TEST_SERVER_GUARD_CALLS={server_guard_calls}", "SUDO_USER=", f"XDG_CONFIG_HOME={env.get('XDG_CONFIG_HOME', str(fixture / 'xdg'))}", f"PATH={env['PATH']}", "bash", str(fixture / "installer" / "manage.sh")], env)
             os.execvpe("bash", ["bash", str(fixture / "installer" / "manage.sh")], env)
         send_after_prompt = language is None
         if not send_after_prompt:
@@ -260,10 +285,19 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n", nft
             )
             assert all(label in plain for label in xray_labels), plain
             manage_source = management_source()
+            assert 'python3 "$ROOT_DIR/lib/routing/server_guard.py" select-profile' in manage_source
+            assert 'manage_json_field "$profile_selection" uuid' in manage_source
+            assert 'manage_json_field "$profile_selection" name' in manage_source
             assert 'manage_run "$(_menu_t manage_routing_server_guard_allowlist_status)" management_action protection.xrayserverguard.allowlist.inspect' in manage_source
             assert 'manage_run "$(_menu_t manage_routing_server_guard_backups)" management_action protection.xrayserverguard.backups.list' in manage_source
             assert 'management_action protection.xrayserverguard.rollbackpreview' in manage_source
             assert 'python3 "$ROOT_DIR/lib/routing/server_guard.py" allowlist-status' not in manage_source
+        if inputs == b"3\n3\n1\n1\n0\n0\n0\n":
+            assert "Production Foreign Node" in plain, plain
+            calls = [json.loads(line) for line in server_guard_calls.read_text(encoding="utf-8").splitlines()]
+            assert ["select-profile"] in calls, calls
+            assert any(call[:1] == ["list-backups"] and "--profile-name" in call and selected_profile_uuid in call for call in calls), calls
+            assert any(call[:1] == ["inspect"] and "--profile-name" in call and selected_profile_uuid in call for call in calls), calls
         if inputs.startswith(b"3\n3\n2"):
             manage_source = management_source()
             if nft_state == "ACTIVE":
@@ -343,6 +377,7 @@ def run():
         run_management_menu(language, b"3\n2\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n1\n\n0\n0\n0\n0\n")
+        run_management_menu(language, b"3\n3\n1\n1\n0\n0\n0\n")
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="UNKNOWN")
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="ACTIVE")
         run_management_menu(language, b"3\n3\n2\n0\n0\n0\n0\n", nft_state="OFF")
