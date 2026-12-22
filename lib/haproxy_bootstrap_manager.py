@@ -300,6 +300,70 @@ def ask_profile_confirmation() -> bool:
         return False
 
 
+
+def start_upstream_cli(path: pathlib.Path) -> int:
+    """Start the local MTProxyL engine only after operator profile attestation."""
+    try:
+        if not path.is_absolute():
+            raise ValueError("upstream CLI path must be absolute")
+        for component in (path, *path.parents):
+            if component.is_symlink():
+                raise ValueError(f"upstream CLI path contains a symlink: {component}")
+        for parent in path.parents:
+            parent_info = parent.stat(follow_symlinks=False)
+            parent_mode = stat.S_IMODE(parent_info.st_mode)
+            if (
+                not stat.S_ISDIR(parent_info.st_mode)
+                or parent_info.st_uid not in {0, os.geteuid()}
+                or (
+                    parent_mode & 0o022
+                    and not (parent_mode & stat.S_ISVTX and parent_info.st_uid == 0)
+                )
+            ):
+                raise ValueError(
+                    f"upstream CLI parent must be root/operator-owned and protected from untrusted writes: {parent}"
+                )
+        info = path.lstat()
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid not in {0, os.geteuid()}
+            or info.st_nlink != 1
+            or stat.S_IMODE(info.st_mode) & 0o022
+            or not os.access(path, os.X_OK)
+        ):
+            raise ValueError(
+                "upstream CLI must be an operator-owned, non-writable, single-linked executable regular file"
+            )
+        result = subprocess.run(
+            [str(path), "start"],
+            cwd=ROOT,
+            check=False,
+            text=True,
+            capture_output=True,
+            timeout=30,
+        )
+    except (OSError, ValueError) as exc:
+        print(
+            _operator_text(
+                f"ERROR: could not safely start the configured MTProxyL upstream: {exc}",
+                f"ОШИБКА: не удалось безопасно запустить настроенный upstream MTProxyL: {exc}",
+            ),
+            file=sys.stderr,
+        )
+        return 11
+    if result.returncode != 0:
+        details = (result.stderr or result.stdout or "").strip()
+        print(
+            _operator_text(
+                f"ERROR: MTProxyL upstream start failed (exit {result.returncode}). {details}",
+                f"ОШИБКА: не удалось запустить upstream MTProxyL (код {result.returncode}). {details}",
+            ),
+            file=sys.stderr,
+        )
+        return 11
+    return 0
+
+
 def run_stage(mode: str, stage: str) -> int:
     command = ["bash", str(ROOT / "install.sh"), f"--{mode}", "--stage", stage]
     print(f"\n$ {' '.join(command)}", flush=True)
@@ -343,6 +407,15 @@ def enable(args: argparse.Namespace) -> int:
     if not ask_profile_confirmation():
         print(_operator_text("Enable cancelled; no files or services were changed.", "Включение отменено; файлы и службы не изменялись."))
         return 10
+
+    # A clean-install wrapper supplies this optional command so the backend is
+    # started only after the operator has confirmed Config Profile assignment,
+    # acceptProxyProtocol=true and the live Node restart.
+    upstream_cli = getattr(args, "start_upstream", None)
+    if upstream_cli is not None:
+        upstream_result = start_upstream_cli(upstream_cli)
+        if upstream_result != 0:
+            return upstream_result
 
     try:
         backup = update_flags(args.services_env, True)
@@ -419,7 +492,16 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     status_parser = sub.add_parser("status", help=_operator_text("show lifecycle status", "показать состояние"))
     status_parser.add_argument("--json", action="store_true")
-    sub.add_parser("enable", help=_operator_text("confirm the Xray profile and enable the SNI ingress", "подтвердить профиль Xray и включить SNI-вход"))
+    enable_parser = sub.add_parser("enable", help=_operator_text("confirm the Xray profile and enable the SNI ingress", "подтвердить профиль Xray и включить SNI-вход"))
+    enable_parser.add_argument(
+        "--start-upstream",
+        type=pathlib.Path,
+        metavar="ABSOLUTE_PATH",
+        help=_operator_text(
+            "start the configured upstream after READY and before HAProxy preflight",
+            "запустить настроенный upstream после READY и до проверки HAProxy",
+        ),
+    )
     sub.add_parser("disable", help=_operator_text("remove the managed SNI ingress and reset guard flags", "удалить управляемый SNI-вход и сбросить защитные флаги"))
     args = parser.parse_args()
 

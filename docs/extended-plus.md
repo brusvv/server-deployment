@@ -10,6 +10,8 @@ Its routing role is declared in `config/routing/profiles/foreign-single.yaml`, w
 
 ## Installer sequence
 
+The pre-install backup is attempted before system and eGamesAPI setup. On a clean host with no configured application paths, it reports `SKIPPED` (exit 10) and the profile continues; once an application/config path exists, backup creation still requires the operator's explicit plan confirmation. This skip never means a full VPS/database/volume backup exists.
+
 The profile runs the normal Extended base sequence, then the required `routing-protection` stage, then the optional WARP/MASQUE stage. The shared Config Profile API token stage is mandatory for Extended+; MTProxyL, HAProxy and WARP/MASQUE remain optional.
 
 During Routing & Protection the installer:

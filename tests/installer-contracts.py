@@ -51,6 +51,13 @@ def main() -> None:
     # Mandatory stages must fail closed when the operator declines.
     require("modules/01-system.sh", "gettext-base python3", "required system packages must remain explicit")
     require("modules/01-system.sh", "apt-get -o Dpkg::Use-Pty=0 update -qq", "system package output must remain compact")
+    require("modules/01-system.sh", 'if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then', "direct system check/dry-run must branch before any mutation")
+    require("modules/01-system.sh", "Check-only: apt indexes, packages and directories were not changed.", "system check/dry-run must explicitly report its read-only boundary")
+    require_order(
+        "modules/01-system.sh",
+        ['if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then', "exit 0", "apt-get -o Dpkg::Use-Pty=0 update -qq"],
+        "system read-only inspection must exit before apt package-index or package mutation",
+    )
     require("installer/main.sh", "_installer_stage_header", "profile stages must have a consistent numbered heading")
     require("installer/main.sh", "bar_width=10", "profile runner must display per-stage progress")
     require("installer/main.sh", "Stage $stage_label: completed.", "profile runner must localize stage results to English")
@@ -112,7 +119,56 @@ def main() -> None:
     require("install.sh", "tee >(sed -u", "ANSI colors must be stripped from persistent run logs")
     require("modules/04-mtproxyl.sh", "exit 10", "optional MTProxyL skip code must remain explicit")
     require("install.sh", "run_optional_stage proxy-stack 15-proxy-stack.sh", "profiles must expose one combined MTProxyL + HAProxy step")
-    require_order("modules/15-proxy-stack.sh", ['if run_component "Xray loopback inbound preparation"', 'if run_component "MTProxyL installation', "if enable_custom_config", 'bash "$MTPROXYL_CLI" start', 'status_json="$(bootstrap_status)"', "if run_bootstrap_manager"], "combined proxy stage must prepare Xray, install MTProxyL, activate custom config, start Telemt and then enable SNI bootstrap")
+    require_order(
+        "modules/15-proxy-stack.sh",
+        [
+            'if run_component "Xray loopback inbound preparation"',
+            'if run_component "MTProxyL installation',
+            "if enable_custom_config",
+            'status_json="$(bootstrap_status)"',
+            'case "$state" in',
+            "ACTIVE)",
+            'bash "$MTPROXYL_CLI" start',
+            "OFF)",
+            "if run_bootstrap_manager",
+        ],
+        "combined proxy stage must inspect SNI state before any resume start or new READY-gated enable",
+    )
+    require(
+        "modules/15-proxy-stack.sh",
+        'enable --start-upstream "$MTPROXYL_CLI"',
+        "new SNI enable must delegate upstream start to the lifecycle manager after READY",
+    )
+    require_order(
+        "lib/haproxy_bootstrap_manager.py",
+        [
+            "if not ask_profile_confirmation():",
+            "start_upstream_cli(upstream_cli)",
+            "update_flags(args.services_env, True)",
+            'run_stage("check", "haproxy-bootstrap")',
+        ],
+        "the SNI manager must receive READY before starting Telemt or mutating PROXY flags",
+    )
+    require(
+        "lib/haproxy_bootstrap_manager.py",
+        'enable_parser.add_argument(',
+        "the SNI manager must expose the explicit gated upstream hand-off",
+    )
+    require(
+        "tests/proxy-stack-orchestration.sh",
+        "run_ready_gate_case",
+        "proxy stack tests must cover the existing-install READY hand-off",
+    )
+    require(
+        "tests/haproxy-bootstrap-manager-ux.py",
+        "test_upstream_starts_only_after_ready_confirmation",
+        "manager tests must cover READY-before-upstream ordering",
+    )
+    require(
+        "tests/haproxy-bootstrap-manager-ux.py",
+        "test_cancel_never_starts_upstream",
+        "manager cancellation must not start upstream or mutate flags",
+    )
     require("modules/15-proxy-stack.sh", "selfmask nginx-config on", "custom config must be activated through the native MTProxyL CLI")
     require("modules/15-proxy-stack.sh", "WEB disabled during bootstrap", "the bootstrap phase must not enable WEB before public :443 is released")
     require("lib/haproxy_bootstrap_manager.py", "haproxy-bootstrap", "the unified stage must delegate the temporary SNI apply to the lifecycle manager, not the final WEB cutover")
@@ -134,13 +190,14 @@ def main() -> None:
     require("modules/05-haproxy.sh", "Using the recommended port layout discovered", "normal HAProxy setup must auto-discover ports without a manual picker")
     require("modules/03-network-adapter.sh", "selected Remnawave Config Profile", "network adapter must expose profile selection")
 
-    # Legacy all-stage entrypoint must create backup before system mutation.
+    # Legacy all-stage entrypoint must attempt backup before system mutation;
+    # the clean-host no-source-path result is an explicit optional skip.
     require_order(
         "install.sh",
         [
             'if [[ "$STAGE" == all ]]; then',
             "run_stage preflight 00-preflight.sh",
-            "run_stage backup 07-backup.sh",
+            "run_optional_stage backup 07-backup.sh",
             "run_stage system 01-system.sh",
         ],
         "legacy full-install order must back up before system changes",

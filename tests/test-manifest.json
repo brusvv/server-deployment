@@ -18,7 +18,7 @@
       "suite": "fast",
       "evidence_level": "static_and_source_contract",
       "requires": [],
-      "notes": "Checks Standard/Extended/Extended+ and cascade profile stage declarations, plus the real installer dispatcher contract: optional status 10 is SKIPPED, status 11 is WARNING/FAILED, and either state prevents a fully-deployed success message. Keep executable PTY acceptance for end-to-end optional-stage orchestration as a separate follow-up."
+      "notes": "Checks Standard/Extended/Extended+ and cascade profile stage declarations, optional status 10/11 handling, and MANUAL_REQUIRED status 12 accumulation. Manual work must be listed, safe later stages continue, and the final summary must remain incomplete."
     },
     {
       "id": "cascade-entry-preflight",
@@ -48,14 +48,14 @@
       "id": "installer-orchestration",
       "path": "tests/installer-orchestration.py",
       "area": "installer",
-      "lifecycle": "needs_update",
+      "lifecycle": "active",
       "suite": "integration",
       "evidence_level": "pseudo_terminal",
       "requires": [
         "python3",
         "pty"
       ],
-      "notes": "Compatibility entrypoint delegates to focused PTY suites under tests/orchestration/ (profiles, language selector, management menu, bridge wizard); CI compiles each module."
+      "notes": "Compatibility entrypoint delegates to focused PTY suites under tests/orchestration/ (profiles, language selector, management menu, bridge wizard). Profile tests cover optional skip/failure and MANUAL_REQUIRED propagation: manual work is listed, safe later stages continue, and the final summary remains incomplete."
     },
     {
       "id": "installer-domain-wizard",
@@ -81,7 +81,7 @@
       "requires": [
         "bash"
       ],
-      "notes": "Checks the single profile-level bootstrap flow: clean-install preflight, existing MTProxyL state, native custom-config status and SNI manager state. It does not install MTProxyL, write services.env, reload HAProxy or modify a VPS."
+      "notes": "Checks clean-install MANUAL_REQUIRED propagation and existing-install resume behavior. When SNI is OFF and Xray loopback is absent, MTProxyL upstream must remain stopped; for a new SNI enable, the wrapper delegates upstream start to the manager after typed READY. ACTIVE state permits only an idempotent upstream restart after systemd/listener/PROXY-flag evidence. Mocked commands only; no service or VPS state is changed."
     },
     {
       "id": "backup-dry-run",
@@ -93,7 +93,7 @@
       "requires": [
         "bash"
       ],
-      "notes": "Stable safety regression; keep in CI."
+      "notes": "Covers backup dry-run/check-only non-mutation, config-only pre-install archive creation, and the clean-host no-source-path result: status 10 (SKIPPED) in run mode, successful no-op in dry-run, no journal/backup directory created."
     },
     {
       "id": "backup-restore-safety",
@@ -248,7 +248,7 @@
       "requires": [
         "python3"
       ],
-      "notes": "Checks English/Russian SNI bootstrap manager status rendering and argparse help without invoking service lifecycle actions or modifying files."
+      "notes": "Checks English/Russian manager UX and enable ordering: typed READY precedes the optional validated MTProxyL upstream start, then guard-flag mutation, read-only preflight and HAProxy apply. Cancellation never starts the upstream or changes flags; executable and parent-path ownership/write permissions are validated before execution. Unit fixtures only."
     },
     {
       "id": "haproxy-xray-inbound",
@@ -466,7 +466,7 @@
         "bash",
         "sudo"
       ],
-      "notes": "Runs the real mandatory system-stage confirmation in a PTY with fake apt-get/install commands; declining must exit non-zero before either command runs."
+      "notes": "Runs the real mandatory system-stage confirmation in a PTY with fake apt-get/install commands; declining must stop before mutation. Also runs check and dry-run with a fake dpkg-query and asserts that apt-get/install/mkdir are not invoked and no state/backup/log directories are created."
     },
     {
       "id": "installer-source-contracts",
@@ -478,7 +478,7 @@
       "requires": [
         "python3"
       ],
-      "notes": "Separated from profile declaration checks for clearer diagnostics. Still source-text assertions; replace incrementally with executable behavior and disposable-VM acceptance."
+      "notes": "Checks cross-file installer safety ordering and ownership of profile/manual gates, including the proxy-stack state check before any MTProxyL resume start and the SNI manager's READY → optional upstream start → flags → preflight → apply order."
     },
     {
       "id": "installer-confirmation-ux",
@@ -1229,6 +1229,70 @@
         "python3"
       ],
       "notes": "Descriptor-relative, no-follow Extended+ execution journal. Covers symlink/FIFO/hardlink rejection, pinned-parent replacement, revision CAS, atomic publication/read-back, run lifecycle and interrupted-run recovery. Installer marks apply failures with uncertain rollback as RECOVERY_REQUIRED and blocks a new run until manual reconciliation. Fixture-only; no Panel, VPS, systemd or firewall mutation."
+    },
+    {
+      "id": "remnawave-config-profile-inspector",
+      "path": "tests/config-profile-inspector.py",
+      "area": "remnawave",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Tests the read-only Xray loopback inbound summary (unique 1443 listener, loopback bind and acceptProxyProtocol=true) and integration into Server Guard inspect. Mocked Panel calls are GET-only; the actual API transport is also checked for UUID-bound URL and empty request body. Full client/security settings are not emitted. Does not prove live Node rollout or HAProxy traffic."
+    },
+    {
+      "id": "profile-acceptance",
+      "path": "tests/profile-acceptance.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Tests profile-aware read-only acceptance policy: Standard excludes optional adapter/protection; Extended, Extended+ and Cascade Exit remain NOT_READY while the adapter hand-off is MANUAL_REQUIRED; Extended+ additionally requires local protection state and an APPLIED journal; Cascade Entry checks host tools only. No configuration, service, firewall, Panel or subscription state is changed."
+    },
+    {
+      "id": "network-adapter-manual",
+      "path": "tests/network-adapter-manual.sh",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "pseudo_terminal_and_fake_commands",
+      "requires": [
+        "bash",
+        "script",
+        "python3"
+      ],
+      "notes": "Runs the real Network Adapter stage in non-TTY and PTY fixtures. Verifies read-only check/dry-run skip Panel calls, missing API token skips the profile picker, numbered profile selection uses the TTY, a stored-profile PASS never becomes runtime PASS, and the stage always returns MANUAL_REQUIRED (12). No real Panel, Node, service or firewall is touched."
+    },
+    {
+      "id": "installer-check-only",
+      "path": "tests/install-check-only.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3",
+        "bash"
+      ],
+      "notes": "Runs the actual direct install.sh --check entrypoint against disposable fake stage modules. Confirms only the documented read-only preflight stage runs, failures propagate, and no deployment state or backup directory is created."
+    },
+    {
+      "id": "installer-run-policy",
+      "path": "tests/install-run-policy.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3",
+        "bash"
+      ],
+      "notes": "Runs the actual legacy direct install.sh --run entrypoint against fake stage modules. Covers stage order, optional skip/failure, MANUAL_REQUIRED status 12 propagation into a truthful incomplete summary, safe continuation, and required-stage failure stopping."
     }
   ],
   "required_coverage": [

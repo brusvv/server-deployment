@@ -35,6 +35,7 @@ if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
 import remnawave_api  # noqa: E402
+import remnawave_config_inspector  # noqa: E402
 from routing.common.models import normalize_domain  # noqa: E402
 
 DEFAULT_SOURCE_FILE = _ROOT / "config/routing/sources/server-guard.yaml"
@@ -771,9 +772,108 @@ def _load_panel_credentials(
 
 
 def _validate_profile_name(value: str) -> str:
+    """Validate an exact profile name or UUID selector without normalization."""
     if not isinstance(value, str) or not value.strip() or value != value.strip():
-        raise ServerGuardAPIError("Config Profile name must be an exact non-empty string")
+        raise ServerGuardAPIError("Config Profile selector must be an exact non-empty string")
+    if _UUID_RE.fullmatch(value):
+        if str(uuidlib.UUID(value)) != value.lower():
+            raise ServerGuardAPIError("Config Profile UUID selector is not canonical")
     return value
+
+
+def list_server_guard_profiles(
+    state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
+    *,
+    api_call_fn: Callable | None = None,
+) -> list[dict[str, str]]:
+    """Return a validated, read-only Config Profile list for numbered selection."""
+    panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
+    response = _api_call(panel, "GET", PROFILE_LIST_PATH, api_call_fn=api_call_fn)
+    raw_profiles = response.get("configProfiles") if isinstance(response, dict) else None
+    if not isinstance(raw_profiles, list):
+        raise ServerGuardAPIError(
+            "Panel Config Profile list response is incompatible; expected response.configProfiles"
+        )
+
+    profiles: list[dict[str, str]] = []
+    seen_uuids: set[str] = set()
+    for index, item in enumerate(raw_profiles):
+        if not isinstance(item, dict):
+            raise ServerGuardAPIError(
+                f"Panel Config Profile list item {index} is not an object"
+            )
+        name = item.get("name")
+        raw_uuid = item.get("uuid")
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or name != name.strip()
+            or any(ord(character) < 32 or ord(character) == 127 for character in name)
+        ):
+            raise ServerGuardAPIError(
+                f"Panel Config Profile list item {index} has an invalid name"
+            )
+        if not isinstance(raw_uuid, str) or not _UUID_RE.fullmatch(raw_uuid):
+            raise ServerGuardAPIError(
+                f"Panel Config Profile list item {index} has an invalid UUID"
+            )
+        profile_uuid = str(uuidlib.UUID(raw_uuid))
+        if profile_uuid != raw_uuid.lower():
+            raise ServerGuardAPIError(
+                f"Panel Config Profile list item {index} has a non-canonical UUID"
+            )
+        if profile_uuid in seen_uuids:
+            raise ServerGuardAPIError(
+                f"Panel Config Profile list contains duplicate UUID {profile_uuid}"
+            )
+        seen_uuids.add(profile_uuid)
+        profiles.append({"name": name, "uuid": profile_uuid})
+    return profiles
+
+
+def select_server_guard_profile(
+    state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
+    *,
+    api_call_fn: Callable | None = None,
+    input_fn: Callable[[str], str] = input,
+    output_fn: Callable[[str], None] = print,
+) -> dict[str, str] | None:
+    """Select an exact Config Profile by number; UUID remains its stable identity."""
+    profiles = list_server_guard_profiles(state_file, api_call_fn=api_call_fn)
+    if not profiles:
+        output_fn(_operator_text(
+            "No Config Profiles were returned by Remnawave.",
+            "Remnawave не вернул ни одного Config Profile.",
+        ))
+        return None
+
+    output_fn(_operator_text("CONFIG PROFILES", "ПРОФИЛИ CONFIG"))
+    for index, profile in enumerate(profiles, start=1):
+        output_fn(f"  {index}. {profile['name']} [{profile['uuid']}]")
+    try:
+        selected = input_fn(_operator_text(
+            "Select Config Profile number [0 to cancel]: ",
+            "Выбери номер Config Profile [0 — отмена]: ",
+        )).strip()
+    except (EOFError, UnicodeDecodeError, KeyboardInterrupt):
+        output_fn(_operator_text(
+            "Config Profile selection cancelled: terminal input unavailable.",
+            "Выбор Config Profile отменён: ввод терминала недоступен.",
+        ))
+        return None
+    if selected == "0":
+        return None
+    maximum_digits = len(str(len(profiles)))
+    if (
+        not selected.isascii()
+        or not selected.isdecimal()
+        or len(selected) > maximum_digits
+    ):
+        raise ServerGuardAPIError("Invalid Config Profile selection")
+    selected_index = int(selected)
+    if not 1 <= selected_index <= len(profiles):
+        raise ServerGuardAPIError("Invalid Config Profile selection")
+    return profiles[selected_index - 1]
 
 
 def _discover_profile(
@@ -782,26 +882,52 @@ def _discover_profile(
     *,
     api_call_fn: Callable | None = None,
 ) -> tuple[str, str]:
-    name = _validate_profile_name(profile_name)
+    selector = _validate_profile_name(profile_name)
+    selector_uuid = (
+        str(uuidlib.UUID(selector)) if _UUID_RE.fullmatch(selector) else None
+    )
     response = _api_call(panel, "GET", PROFILE_LIST_PATH, api_call_fn=api_call_fn)
     if not isinstance(response, dict) or not isinstance(response.get("configProfiles"), list):
         raise ServerGuardAPIError(
             "Panel Config Profile list response is incompatible; expected response.configProfiles"
         )
-    matches = [
-        item for item in response["configProfiles"]
-        if isinstance(item, dict) and item.get("name") == name
-    ]
+    if selector_uuid is not None:
+        matches = []
+        for item in response["configProfiles"]:
+            if not isinstance(item, dict):
+                continue
+            raw_candidate = item.get("uuid")
+            if isinstance(raw_candidate, str) and _UUID_RE.fullmatch(raw_candidate):
+                if str(uuidlib.UUID(raw_candidate)) == selector_uuid:
+                    matches.append(item)
+        selector_label = f"UUID {selector_uuid}"
+    else:
+        matches = [
+            item for item in response["configProfiles"]
+            if isinstance(item, dict) and item.get("name") == selector
+        ]
+        selector_label = f"name {selector!r}"
     if len(matches) != 1:
         raise ServerGuardAPIError(
-            f"Config Profile name {name!r} matched {len(matches)} profiles; expected exactly one"
+            f"Config Profile {selector_label} matched {len(matches)} profiles; expected exactly one"
         )
-    raw_uuid = matches[0].get("uuid")
+    selected = matches[0]
+    raw_uuid = selected.get("uuid")
     if not isinstance(raw_uuid, str) or not _UUID_RE.fullmatch(raw_uuid):
         raise ServerGuardAPIError("Panel returned an invalid Config Profile UUID")
     canonical_uuid = str(uuidlib.UUID(raw_uuid))
     if canonical_uuid != raw_uuid.lower():
         raise ServerGuardAPIError("Panel returned a non-canonical Config Profile UUID")
+    if selector_uuid is not None and canonical_uuid != selector_uuid:
+        raise ServerGuardAPIError("Panel returned a different Config Profile UUID")
+    name = selected.get("name")
+    if (
+        not isinstance(name, str)
+        or not name.strip()
+        or name != name.strip()
+        or any(ord(character) < 32 or ord(character) == 127 for character in name)
+    ):
+        raise ServerGuardAPIError("Panel returned an invalid Config Profile name")
     return canonical_uuid, name
 
 
@@ -1142,9 +1268,11 @@ def inspect_server_xray_profile(
     *,
     state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
     selector_file: str | Path = DEFAULT_PROFILE_SELECTOR_FILE,
+    loopback_host: str = "127.0.0.1",
+    loopback_port: int = 1443,
     api_call_fn: Callable | None = None,
 ) -> dict[str, Any]:
-    """Read-only inspection of a Node Config Profile and its VPS-A egress."""
+    """Read-only inspection of a Node Config Profile, loopback inbound and VPS-A egress."""
     panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
     profile_uuid, name = _discover_profile(
         panel,
@@ -1163,13 +1291,17 @@ def inspect_server_xray_profile(
         profile_name=name,
         selector_file=selector_file,
     )
+    report["loopback_inbound"] = remnawave_config_inspector.inspect_profile(
+        profile,
+        loopback_host=loopback_host,
+        loopback_port=loopback_port,
+    )
     return {
         "mode": "READ_ONLY_SERVER_CONFIG_PROFILE",
         "profile": {"name": name, "uuid": profile_uuid},
         **report,
         "panel_changed": False,
     }
-
 
 def select_vps_a_outbound(
     profile_name: str,
@@ -1520,15 +1652,22 @@ def list_server_guard_backups(
             "backups": [],
             "panel_changed": False,
         }
+    profile_selector_uuid = None
     if profile_name is not None:
         profile_name = _validate_profile_name(profile_name)
+        if _UUID_RE.fullmatch(profile_name):
+            profile_selector_uuid = str(uuidlib.UUID(profile_name))
     backups: list[dict[str, Any]] = []
     for candidate in directory.glob("server-ru-guard-*.json"):
         if not _BACKUP_FILENAME_RE.fullmatch(candidate.name):
             continue
         document = _load_private_server_guard_backup(candidate, backup_dir=directory)
-        if profile_name is not None and document["profile"]["name"] != profile_name:
-            continue
+        if profile_name is not None:
+            if profile_selector_uuid is not None:
+                if document["profile"]["uuid"] != profile_selector_uuid:
+                    continue
+            elif document["profile"]["name"] != profile_name:
+                continue
         backups.append({
             "path": document["_path"],
             "created_at": document["created_at"],
@@ -2018,8 +2157,8 @@ def main(argv: list[str] | None = None) -> int:
         "Manage Xray Server RU Guard, DNS preflight and Config Profile rollback.",
         "Управление Xray Server RU Guard, предварительной DNS-проверкой и откатом Config Profile.",
     ))
-    parser.add_argument("action", choices=("allowlist-status", "inspect", "select-vps-a", "preview", "apply", "list-backups", "rollback-preview", "rollback"))
-    parser.add_argument("--profile-name", help=_operator_text("exact Remnawave Config Profile name (not required for allowlist-status)", "точное имя Config Profile Remnawave (не требуется для allowlist-status)"))
+    parser.add_argument("action", choices=("allowlist-status", "select-profile", "inspect", "select-vps-a", "preview", "apply", "list-backups", "rollback-preview", "rollback"))
+    parser.add_argument("--profile-name", help=_operator_text("exact Remnawave Config Profile name or UUID selector", "точное имя Config Profile Remnawave или UUID"))
     parser.add_argument("--ru-zone", default=str(DEFAULT_ZONE_FILE))
     parser.add_argument(
         "--ru-zone-ipv6",
@@ -2037,9 +2176,35 @@ def main(argv: list[str] | None = None) -> int:
         help=_operator_text("require a validated upstream outbound to VPS-A (cascade topology only)", "требовать проверенный upstream outbound на VPS-A (только для каскадной схемы)"),
     )
     args = parser.parse_args(argv)
-    if args.action != "allowlist-status" and not args.profile_name:
+    if args.action not in ("allowlist-status", "select-profile") and not args.profile_name:
         parser.error(_operator_text("--profile-name is required for this action", "для этого действия требуется параметр --profile-name"))
     try:
+        if args.action == "select-profile":
+            # The management menu captures stdout with command substitution:
+            # stdin/stderr must stay interactive, while stdout is a JSON pipe.
+            if not (sys.stdin.isatty() and sys.stderr.isatty()):
+                print(_operator_text(
+                    "Config Profile selection requires an interactive terminal.",
+                    "Выбор Config Profile требует интерактивного терминала.",
+                ), file=sys.stderr)
+                return 10
+
+            def _read_selection(prompt: str) -> str:
+                print(prompt, file=sys.stderr, end="", flush=True)
+                line = sys.stdin.readline()
+                if line == "":
+                    raise EOFError
+                return line.rstrip("\r\n")
+
+            selected = select_server_guard_profile(
+                state_file=args.state_file,
+                input_fn=_read_selection,
+                output_fn=lambda line: print(line, file=sys.stderr),
+            )
+            if selected is None:
+                return 10
+            print(json.dumps(selected, ensure_ascii=False))
+            return 0
         if args.action == "allowlist-status":
             result = inspect_manual_allowlist(
                 source_path=args.source,

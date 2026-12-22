@@ -1583,6 +1583,53 @@
         ],
         "usage_exit_code": 2
       }
+    },
+    {
+      "id": "protection.xrayserverguard.profiles.select",
+      "domain": "protection",
+      "kind": "inspect",
+      "safety_class": "read_only",
+      "mutates_host": false,
+      "requires_tty": true,
+      "requires_root": true,
+      "entrypoints": [
+        "tui"
+      ],
+      "arguments": [
+        {
+          "name": "profile_name",
+          "flag": "--profile-name",
+          "type": "string",
+          "required": true,
+          "value_required": true
+        }
+      ],
+      "tui": {
+        "screen": "manage_xray_server_guard_menu",
+        "translation_key": "manage_routing_profile_name",
+        "purpose": "Select a Remnawave Config Profile by number while retaining its stable UUID identity."
+      },
+      "adapter": {
+        "type": "python_cli",
+        "path": "lib/routing/server_guard.py",
+        "argv": [
+          "select-profile"
+        ],
+        "output": "json"
+      },
+      "ownership_gate": "not_applicable_read_only",
+      "result": {
+        "success_exit_codes": [
+          0
+        ],
+        "failure_exit_codes": [
+          1
+        ],
+        "usage_exit_code": 2,
+        "cancel_exit_codes": [
+          10
+        ]
+      }
     }
   ]
 }

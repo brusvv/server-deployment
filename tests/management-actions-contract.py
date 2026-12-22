@@ -40,7 +40,7 @@ def main() -> None:
         assert entrypoints and entrypoints <= {"cli", "tui"}, (action_id, entrypoints)
         if safety_class == "read_only":
             assert action.get("mutates_host") is False, action_id
-            if action_id == "remnawave.users.audit":
+            if action_id in {"remnawave.users.audit", "protection.xrayserverguard.profiles.select"}:
                 assert requires_tty is True
                 assert action.get("requires_root") is True
             else:
@@ -146,6 +146,19 @@ def main() -> None:
             assert len(cli_argv) == len(set(cli_argv)), action_id
         else:
             assert "cli" not in action, action_id
+        if action_id == "protection.xrayserverguard.profiles.select":
+            assert adapter_type == "python_cli"
+            assert adapter_path == "lib/routing/server_guard.py"
+            assert adapter.get("argv") == ["select-profile"]
+            assert entrypoints == {"tui"}
+            assert action.get("requires_root") is True and action.get("requires_tty") is True
+            assert action.get("result", {}).get("cancel_exit_codes") == [10]
+            assert 'python3 "$ROOT_DIR/lib/routing/server_guard.py" select-profile' in dispatcher
+            assert "[[ -t 0 && -t 2 ]]" in dispatcher
+            assert "management_action protection.xrayserverguard.profiles.select" in tui
+            assert 'python3 "$ROOT_DIR/lib/routing/server_guard.py" select-profile' not in tui
+            assert "protection.xrayserverguard.profiles.select" not in cli
+
         if action_id == "remnawave.users.audit":
             assert adapter_type == "shell_script"
             assert action.get("requires_root") is True and action.get("requires_tty") is True
@@ -358,9 +371,20 @@ def main() -> None:
             assert f"management_action {action_id}" in tui
 
         if action_id.startswith("protection.xrayserverguard.") and action_id != "protection.xrayserverguard.apply":
-            for direct_command in ("inspect", "preview", "rollback-preview", "list-backups", "allowlist-status"):
+            for direct_command in ("inspect", "preview", "rollback-preview", "list-backups", "allowlist-status", "select-profile"):
                 assert f'python3 "$ROOT_DIR/lib/routing/server_guard.py" {direct_command}' not in tui, (action_id, direct_command)
             assert f'management_action {action_id}' in tui, action_id
+
+        if action_id == "protection.nftablesguard.restorepreview":
+            assert entrypoints == {"tui"}
+            assert action.get("adapter", {}).get("argv") == ["restore-preview"]
+            assert action.get("arguments") == [{
+                "name": "backup", "flag": "--backup", "type": "path",
+                "required": True, "value_required": True,
+            }]
+            assert 'management_action protection.nftablesguard.restorepreview --backup "$path"' in tui
+            assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" restore --backup "$path"' in tui
+            assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" restore-preview' not in tui
 
         if "tui" in entrypoints:
             tui_contract = action.get("tui", {})
