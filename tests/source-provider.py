@@ -1098,6 +1098,123 @@ with tempfile.TemporaryDirectory() as temp:
     assert override_path.read_bytes() == concurrent_raw
     assert json.loads(journal.read_text(encoding="utf-8"))["phase"] == "COMMITTED"
 
+
+# A PREPARED journal with unexpected live drift is a manual-recovery gate.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state_dir = root / "state" / "routing" / "sources"
+    state_dir.mkdir(parents=True, mode=0o700)
+    os.chmod(state_dir, 0o700)
+    provider_path = state_dir / "domain-provider.yaml"
+    override_path = state_dir / "client-whitelist-overrides.yaml"
+    provider_path.write_bytes(old_provider_raw)
+    override_path.write_bytes(old_override_raw)
+    os.chmod(provider_path, 0o600)
+    os.chmod(override_path, 0o600)
+    plan = build_provider_selection_plan(
+        provider_path=provider_path,
+        override_path=override_path,
+        provider_candidate=None,
+        override_candidate=candidate_override_raw,
+        expected_provider_raw=old_provider_raw,
+        expected_override_raw=old_override_raw,
+    )
+    real_write_journal = provider_tx._write_journal
+    writes = {"count": 0}
+    def interrupt_after_prepared(path, document):
+        writes["count"] += 1
+        if writes["count"] == 2:
+            raise KeyboardInterrupt()
+        return real_write_journal(path, document)
+    provider_tx._write_journal = interrupt_after_prepared
+    try:
+        try:
+            apply_provider_selection_plan(
+                plan, provider_path=provider_path, override_path=override_path,
+                provider_candidate=None, override_candidate=candidate_override_raw,
+            )
+        except KeyboardInterrupt:
+            pass
+        else:
+            raise AssertionError("injected PREPARED interruption did not escape")
+    finally:
+        provider_tx._write_journal = real_write_journal
+    journal = state_dir / ".domain-provider-selection.transaction.json"
+    assert json.loads(journal.read_text(encoding="utf-8"))["phase"] == "PREPARED"
+
+    concurrent_provider = old_provider_raw + b"\n# external prepared-state edit\n"
+    provider_path.write_bytes(concurrent_provider)
+    os.chmod(provider_path, 0o600)
+    result = apply_provider_selection_plan(
+        plan, provider_path=provider_path, override_path=override_path,
+        provider_candidate=None, override_candidate=candidate_override_raw,
+    )
+    assert result.status.value == "recovery_required", result.to_dict()
+    assert provider_path.read_bytes() == concurrent_provider
+    assert override_path.read_bytes() == old_override_raw
+    assert json.loads(journal.read_text(encoding="utf-8"))["phase"] == "RECOVERY_REQUIRED"
+
+
+# A ROLLED_BACK journal is terminal: later operator edits must never be replaced.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state_dir = root / "state" / "routing" / "sources"
+    state_dir.mkdir(parents=True, mode=0o700)
+    os.chmod(state_dir, 0o700)
+    provider_path = state_dir / "domain-provider.yaml"
+    override_path = state_dir / "client-whitelist-overrides.yaml"
+    provider_path.write_bytes(old_provider_raw)
+    override_path.write_bytes(old_override_raw)
+    os.chmod(provider_path, 0o600)
+    os.chmod(override_path, 0o600)
+    plan = build_provider_selection_plan(
+        provider_path=provider_path,
+        override_path=override_path,
+        provider_candidate=None,
+        override_candidate=candidate_override_raw,
+        expected_provider_raw=old_provider_raw,
+        expected_override_raw=old_override_raw,
+    )
+    real_replace = provider_tx.os.replace
+    real_cleanup = provider_tx._cleanup_journal
+    def fail_second_publish_for_rolled_back(source, destination):
+        if Path(destination) == override_path:
+            raise OSError("injected publication failure before rollback")
+        return real_replace(source, destination)
+    def interrupt_rolled_back_cleanup(parent, journal_path, doc):
+        raise KeyboardInterrupt()
+    provider_tx.os.replace = fail_second_publish_for_rolled_back
+    provider_tx._cleanup_journal = interrupt_rolled_back_cleanup
+    try:
+        try:
+            apply_provider_selection_plan(
+                plan, provider_path=provider_path, override_path=override_path,
+                provider_candidate=None, override_candidate=candidate_override_raw,
+            )
+        except KeyboardInterrupt:
+            pass
+        else:
+            raise AssertionError("injected post-rollback cleanup interruption did not escape")
+    finally:
+        provider_tx.os.replace = real_replace
+        provider_tx._cleanup_journal = real_cleanup
+    journal = state_dir / ".domain-provider-selection.transaction.json"
+    assert json.loads(journal.read_text(encoding="utf-8"))["phase"] == "ROLLED_BACK"
+    assert provider_path.read_bytes() == old_provider_raw
+    assert override_path.read_bytes() == old_override_raw
+
+    concurrent_provider = old_provider_raw + b"\n# external post-rollback edit\n"
+    provider_path.write_bytes(concurrent_provider)
+    os.chmod(provider_path, 0o600)
+    result = apply_provider_selection_plan(
+        plan, provider_path=provider_path, override_path=override_path,
+        provider_candidate=None, override_candidate=candidate_override_raw,
+    )
+    assert result.status.value == "recovery_required", result.to_dict()
+    assert provider_path.read_bytes() == concurrent_provider
+    assert override_path.read_bytes() == old_override_raw
+    assert json.loads(journal.read_text(encoding="utf-8"))["phase"] == "ROLLED_BACK"
+
 # A stale second resource invalidates the combined plan before either write.
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
