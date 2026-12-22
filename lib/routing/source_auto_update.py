@@ -76,13 +76,94 @@ BUNDLE_PAYLOAD_FILES = (
 BUNDLE_MAX_FILE_BYTES = 64 * 1024 * 1024
 
 
+def _source_input_lock_paths() -> tuple[Path, ...]:
+    """Return the deterministic locks shared by provider and override writers."""
+    provider = Path(DEFAULT_PROVIDER_FILE).expanduser().absolute()
+    overrides = Path(DEFAULT_OVERRIDE_FILE).expanduser().absolute()
+    paths = (
+        provider.parent / ("." + provider.name + ".lock"),
+        overrides.parent / ".client-whitelist-overrides.lock",
+    )
+    return tuple(sorted(set(paths), key=lambda item: str(item)))
+
+
+def _validate_source_input_fingerprints(value: Any) -> dict[str, dict[str, Any]]:
+    """Validate the immutable before-image of the two active source inputs."""
+    names = {"provider_config": DEFAULT_PROVIDER_FILE, "operator_overrides": DEFAULT_OVERRIDE_FILE}
+    if not isinstance(value, dict) or set(value) != set(names):
+        raise UpdateError("candidate active-source input baseline has an invalid schema")
+    validated: dict[str, dict[str, Any]] = {}
+    for key, path in names.items():
+        record = value.get(key)
+        expected_path = str(Path(path).expanduser().absolute())
+        if (
+            not isinstance(record, dict)
+            or set(record) != {"path", "state", "sha256"}
+            or record.get("path") != expected_path
+            or record.get("state") not in {"present", "absent"}
+            or (
+                record.get("state") == "present"
+                and (
+                    not isinstance(record.get("sha256"), str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", record["sha256"])
+                )
+            )
+            or (record.get("state") == "absent" and record.get("sha256") is not None)
+        ):
+            raise UpdateError(f"candidate active-source input baseline is invalid: {key}")
+        validated[key] = dict(record)
+    return validated
+
+
+def _active_source_input_fingerprints(*, locks_held: bool = False) -> dict[str, dict[str, Any]]:
+    """Observe provider config and domain overrides under their shared writer locks."""
+    def observe() -> dict[str, dict[str, Any]]:
+        result: dict[str, dict[str, Any]] = {}
+        for key, path in (
+            ("provider_config", DEFAULT_PROVIDER_FILE),
+            ("operator_overrides", DEFAULT_OVERRIDE_FILE),
+        ):
+            fingerprint, raw = observe_file(
+                "source-update-active-input." + key,
+                Path(path).expanduser().absolute(),
+                max_bytes=1024 * 1024,
+            )
+            if fingerprint.state not in {"present", "absent"}:
+                raise UpdateError(f"active source input is unsafe or unreadable: {key}")
+            if fingerprint.state == "present" and (raw is None or not fingerprint.sha256):
+                raise UpdateError(f"active source input has no stable fingerprint: {key}")
+            result[key] = {
+                "path": str(Path(path).expanduser().absolute()),
+                "state": fingerprint.state,
+                "sha256": fingerprint.sha256 if fingerprint.state == "present" else None,
+            }
+        return result
+
+    if locks_held:
+        return observe()
+    with ordered_lock_lease(_source_input_lock_paths()):
+        return observe()
+
+
+def _assert_active_source_inputs_match(
+    expected: Any,
+    *,
+    locks_held: bool = False,
+) -> None:
+    """Fail closed when either active source input differs from candidate creation."""
+    validated = _validate_source_input_fingerprints(expected)
+    actual = _active_source_input_fingerprints(locks_held=locks_held)
+    if actual != validated:
+        raise UpdateError(
+            "active provider config or Client Whitelist source overrides changed after this candidate was prepared; "
+            "discard the pending candidate and prepare a fresh one"
+        )
+
+
 def _managed_resource_lock_paths(*checkouts: Path) -> tuple[Path, ...]:
     """Use the exact per-resource lock names shared with Client Whitelist apply."""
     lifecycle_state = STATE / "routing" / "client-whitelist-lifecycle.json"
-    provider_locks = (
-        DEFAULT_PROVIDER_FILE.parent / ("." + DEFAULT_PROVIDER_FILE.name + ".lock"),
-        DEFAULT_PROVIDER_FILE.parent / ".client-whitelist-overrides.lock",
-    )
+    provider_locks = _source_input_lock_paths()
     paths = [
         *provider_locks,
         STATE / "routing" / "locks" / ".ru-zone.lock",
@@ -866,15 +947,20 @@ def _verify_panel_recovery_bundle(backup: Path, index: dict, new_checkout: Path)
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise UpdateRecoveryRequired(f"original candidate manifest is invalid: {exc}") from exc
 
-    required_manifest_fields = {
+    legacy_manifest_fields = {
         "schema_version", "kind", "checked_at", "provider_id", "repository",
         "ref", "commit", "files", "checkout_origin", "checkout_head",
         "checkout_clean", "panel_binding", "bundle_sha256",
     }
+    current_manifest_fields = legacy_manifest_fields | {"active_source_inputs"}
+    manifest_version = document.get("schema_version") if isinstance(document, dict) else None
+    required_manifest_fields = (
+        current_manifest_fields if manifest_version == 3 else legacy_manifest_fields
+    )
     if (
         not isinstance(document, dict)
         or set(document) != required_manifest_fields
-        or document.get("schema_version") != 2
+        or manifest_version not in {2, 3}
         or document.get("kind") != "server-deployment-routing-source-update-candidate"
         or not isinstance(document.get("checked_at"), str)
         or not document["checked_at"]
@@ -888,8 +974,17 @@ def _verify_panel_recovery_bundle(backup: Path, index: dict, new_checkout: Path)
         or document.get("checkout_head") != document.get("commit")
         or not isinstance(document.get("files"), dict)
         or set(document["files"]) != set(BUNDLE_PAYLOAD_FILES)
+        or (
+            manifest_version == 3
+            and not isinstance(document.get("active_source_inputs"), dict)
+        )
     ):
         raise UpdateRecoveryRequired("original candidate manifest has an unsupported or incomplete schema")
+    if manifest_version == 3:
+        try:
+            _validate_source_input_fingerprints(document.get("active_source_inputs"))
+        except UpdateError as exc:
+            raise UpdateRecoveryRequired(str(exc)) from exc
 
     for name in BUNDLE_PAYLOAD_FILES:
         digest = document["files"].get(name)
@@ -1207,8 +1302,9 @@ def _seal_candidate_bundle(
     ref: str,
     commit: str,
     panel_binding: dict | None = None,
+    active_source_inputs: dict | None = None,
 ) -> dict:
-    """Bind source snapshots, generated bytes, clean checkout and Panel plan."""
+    """Bind candidate payload, source-input before-image, checkout and Panel plan."""
 
     checkout = candidate / "checkout"
     if checkout.is_symlink() or not checkout.is_dir():
@@ -1240,6 +1336,13 @@ def _seal_candidate_bundle(
         or provider["commit"] != commit
     ):
         raise UpdateError("candidate provider document does not match the reviewed source snapshot")
+
+    source_inputs = (
+        _active_source_input_fingerprints()
+        if active_source_inputs is None
+        else _validate_source_input_fingerprints(active_source_inputs)
+    )
+    _assert_active_source_inputs_match(source_inputs)
 
     if panel_binding is None:
         panel_binding = {
@@ -1284,8 +1387,9 @@ def _seal_candidate_bundle(
     ):
         raise UpdateError("candidate Panel binding has an invalid schema")
     payload = {
-        "schema_version": 2,
+        "schema_version": 3,
         "kind": "server-deployment-routing-source-update-candidate",
+        "active_source_inputs": source_inputs,
         "checked_at": checked_at,
         "provider_id": provider_id,
         "repository": repository,
@@ -1327,15 +1431,18 @@ def _read_candidate_bundle(
         document = json.loads(raw_manifest.decode("utf-8"))
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise UpdateError(f"pending candidate bundle manifest is invalid: {exc}") from exc
-    required = {
+    legacy_required = {
         "schema_version", "kind", "checked_at", "provider_id", "repository",
         "ref", "commit", "files", "checkout_origin", "checkout_head",
         "checkout_clean", "panel_binding", "bundle_sha256",
     }
+    current_required = legacy_required | {"active_source_inputs"}
+    schema_version = document.get("schema_version") if isinstance(document, dict) else None
+    required = current_required if schema_version == 3 else legacy_required
     if (
         not isinstance(document, dict)
         or set(document) != required
-        or document.get("schema_version") != 2
+        or schema_version not in {2, 3}
         or document.get("kind") != "server-deployment-routing-source-update-candidate"
         or not isinstance(document.get("panel_binding"), dict)
         or set(document["panel_binding"]) != {
@@ -1347,8 +1454,14 @@ def _read_candidate_bundle(
         or not isinstance(document.get("files"), dict)
         or set(document["files"]) != set(BUNDLE_PAYLOAD_FILES)
         or document.get("checkout_clean") is not True
+        or (
+            schema_version == 3
+            and not isinstance(document.get("active_source_inputs"), dict)
+        )
     ):
         raise UpdateError("pending candidate bundle manifest has an unsupported schema")
+    if schema_version == 3:
+        _validate_source_input_fingerprints(document.get("active_source_inputs"))
     payload = {key: value for key, value in document.items() if key != "bundle_sha256"}
     actual_bundle_sha256 = hashlib.sha256(_canonical_bundle_bytes(payload)).hexdigest()
     if (
@@ -1659,6 +1772,12 @@ def _promote_under_resource_locks(
     )
     if hashlib.sha256(bundle_files["provider.yaml"]).hexdigest() != expected_candidate_provider_sha256:
         raise UpdateError("pending provider candidate changed while acquiring promotion locks")
+    source_inputs = bundle.get("active_source_inputs")
+    if source_inputs is None:
+        raise UpdateError(
+            "pending candidate predates active-source input binding; discard it and prepare a fresh candidate"
+        )
+    _assert_active_source_inputs_match(source_inputs, locks_held=True)
     lifecycle_checkpoint = _verify_lifecycle_binding_under_resource_locks(bundle["panel_binding"])
 
     provider_file = candidate / "provider.yaml"
@@ -2403,6 +2522,7 @@ def run_update(scheduled: bool = False) -> dict:
         settings = read_config()
         if scheduled and not settings["enabled"]:
             return {"mode": "SKIPPED_DISABLED", "panel_changed": False, "firewall_changed": False}
+        source_input_baseline = _active_source_input_fingerprints()
         if scheduled:
             from ownership.store import OwnershipLedgerStore
             specs = _systemd_unit_specs(settings["schedule"])
@@ -2423,6 +2543,7 @@ def run_update(scheduled: bool = False) -> dict:
         checked = datetime.now(timezone.utc).isoformat()
         provider, _ = load_provider_config()
         base = load_source_manifest()
+        _assert_active_source_inputs_match(source_input_baseline)
         pin = provider or {
             "provider_id": "v2fly", "repository": base["dlc"]["repository"],
             "ref": "HEAD", "commit": base["dlc"]["commit"], "tags": base["dlc"]["tags"],
@@ -2467,6 +2588,7 @@ def run_update(scheduled: bool = False) -> dict:
             if (diff["baseline_available"] and base["dlc"]["commit"] == commit
                     and previous_ru_sha == zone_info["sha256"]
                     and previous_ru6_sha == ipv6_zone_info["sha256"]):
+                _assert_active_source_inputs_match(source_input_baseline)
                 result = {
                     "mode": "NO_CHANGE", "checked_at": checked, "commit": commit,
                     "generated_sha256": digest, "ru_zone": zone_info,
@@ -2487,6 +2609,7 @@ def run_update(scheduled: bool = False) -> dict:
                 copy_private(source, candidate / name)
             shutil.copytree(repo, candidate / "checkout", symlinks=True)
             panel_binding = _preview_source_candidate_panel(candidate)
+            _assert_active_source_inputs_match(source_input_baseline)
             bundle = _seal_candidate_bundle(
                 candidate,
                 checked_at=checked,
@@ -2495,6 +2618,7 @@ def run_update(scheduled: bool = False) -> dict:
                 ref=ref,
                 commit=commit,
                 panel_binding=panel_binding,
+                active_source_inputs=source_input_baseline,
             )
             result = {
                 "mode": "REVIEW_REQUIRED" if diff["review_required"] else "PREPARED",
@@ -2914,6 +3038,12 @@ def approve_pending() -> dict:
         if PENDING.is_symlink() or not PENDING.is_dir():
             raise UpdateError("no safe pending source candidate exists")
         bundle, _bundle_files = _read_candidate_bundle(PENDING)
+        source_inputs = bundle.get("active_source_inputs")
+        if source_inputs is None:
+            raise UpdateError(
+                "pending candidate predates active-source input binding; discard it and prepare a fresh candidate"
+            )
+        _assert_active_source_inputs_match(source_inputs)
         report_file = PENDING / "report.json"
         if report_file.is_symlink() or not report_file.is_file():
             raise UpdateError("pending report is missing or unsafe")
