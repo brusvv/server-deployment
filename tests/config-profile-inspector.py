@@ -166,6 +166,43 @@ for invalid_uuid in ("", "not-a-uuid", "550e8400-e29b-41d4-a716-446655440000/../
     else:
         raise AssertionError(f"invalid Config Profile UUID was accepted: {invalid_uuid!r}")
 
+# The details endpoint must reject identity drift and incomplete DTO shapes.
+malformed_profiles = (
+    {"uuid": "550e8400-e29b-41d4-a716-446655440001", "name": "Production",
+     "config": {"inbounds": []}, "inbounds": []},
+    {"uuid": api_uuid, "name": "Production", "config": {}, "inbounds": []},
+    {"uuid": api_uuid, "name": "Production", "config": {"inbounds": []}},
+    {"uuid": api_uuid, "name": "Production", "config": {"inbounds": []},
+     "inbounds": [], "nodes": "not-a-list"},
+)
+for malformed in malformed_profiles:
+    with patch.object(remnawave_api, "get_managed_config", return_value=panel), patch.object(
+        remnawave_api, "api_call", return_value=malformed
+    ) as api_mock:
+        try:
+            remnawave_api.get_config_profile(api_uuid, "unused-state.json")
+        except remnawave_api.RemnawaveAPIError:
+            pass
+        else:
+            raise AssertionError("malformed or mismatched Config Profile response was accepted")
+        api_mock.assert_called_once()
+        assert api_mock.call_args.args[1] == "GET"
+
+def raise_eof(_):
+    raise EOFError
+
+def raise_keyboard_interrupt(_):
+    raise KeyboardInterrupt
+
+for cancelled_input in (raise_eof, raise_keyboard_interrupt):
+    with patch.object(remnawave_api, "list_config_profiles", return_value=[
+        {"name": "Production", "uuid": api_uuid}
+    ]), patch.object(remnawave_api, "inspect_config_profile") as inspect_mock:
+        assert remnawave_api.print_config_profile_inspection(
+            "unused-state.json", input_fn=cancelled_input
+        ) == 10
+        inspect_mock.assert_not_called()
+
 with patch.object(remnawave_api, "list_config_profiles", return_value=[
     {"name": "Production", "uuid": api_uuid}
 ]), patch.object(remnawave_api, "inspect_config_profile", return_value={"status": "PASS"}):
