@@ -43,8 +43,8 @@ jobs:
 
       - name: Run source provider transaction regressions
         run: |
-          ownership_root="$(mktemp -d)"
-          sudo install -d -o root -g root -m 0700 "$ownership_root"
+          ownership_root="$(sudo mktemp -d /root/server-deployment-ownership-test.XXXXXX)"
+          sudo chmod 0700 "$ownership_root"
           trap 'sudo rm -rf "$ownership_root"' EXIT
           sudo env OWNERSHIP_TEST_ROOT="$ownership_root" "$(command -v python3)" tests/source-provider.py
 
