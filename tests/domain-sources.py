@@ -86,20 +86,20 @@ for lock_case in ("mode", "hardlink", "owner"):
                 return real_open(path_arg, flags, mode)
             return real_open(path_arg, flags, mode, dir_fd=dir_fd)
 
-        with patch.object(pm, "verify_dlc_checkout", return_value=fake_data), \\
-             patch.object(pm, "expand_dlc_tags", return_value=(["youtube.example"], [])), \\
-             patch.object(pm.os, "open", side_effect=capture_lock_open):
-            try:
-                pm.save_domain_source_overrides(
-                    active_override_document,
-                    confirmed=True,
-                    override_file=override_path,
-                    backup_dir=root / "backups",
-                )
-            except pm.ProtectionManagerError as exc:
-                assert "lock" in str(exc).lower()
-            else:
-                raise AssertionError(f"unsafe {lock_case} lock file was accepted")
+        with patch.object(pm, "verify_dlc_checkout", return_value=fake_data):
+            with patch.object(pm, "expand_dlc_tags", return_value=(["youtube.example"], [])):
+                with patch.object(pm.os, "open", side_effect=capture_lock_open):
+                    try:
+                        pm.save_domain_source_overrides(
+                            active_override_document,
+                            confirmed=True,
+                            override_file=override_path,
+                            backup_dir=root / "backups",
+                        )
+                    except pm.ProtectionManagerError as exc:
+                        assert "lock" in str(exc).lower()
+                    else:
+                        raise AssertionError(f"unsafe {lock_case} lock file was accepted")
 
         lock_info = lock_path.stat()
         assert opened_flags and (opened_flags[0] & getattr(os, "O_CLOEXEC", 0))
