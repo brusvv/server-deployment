@@ -264,6 +264,8 @@ def _preview_enable(
             selectors_file=selectors_file,
             sidecar_file=sidecar_file,
             api_call_fn=template_api_call_fn,
+            overrides_path=overrides_path,
+            provider_config_path=provider_config_path,
             expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
             expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
             enforce_current_sources=enforce_current_sources,
