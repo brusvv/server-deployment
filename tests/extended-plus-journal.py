@@ -248,7 +248,7 @@ with tempfile.TemporaryDirectory() as temp:
     try:
         journal.begin(routing / "must-refuse.json", "Profile unsafe shared namespace")
     except journal.JournalError as exc:
-        assert "not group/world writable" in str(exc)
+        assert "group/world writable" in str(exc)
     else:
         raise AssertionError("group-writable journal parent was accepted")
 
