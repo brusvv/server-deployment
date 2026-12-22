@@ -6,7 +6,7 @@ load_config
 source "$SD_ROOT/lib/port-discovery.sh"
 require_root
 
-if [[ "\${SD_MODE:-run}" == "check" || "\${SD_DRY_RUN:-0}" == "1" ]]; then
+if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
  info "$(sd_msg "MANUAL HAND-OFF: this stage only describes the required Remnawave Config Profile changes; it does not configure or verify them." "РУЧНОЙ ЭТАП: этот модуль только описывает необходимые изменения Config Profile Remnawave; он не настраивает и не проверяет их автоматически.")"
  exit 0
 fi
@@ -187,7 +187,7 @@ OpenAPI schema, profile selection, inbound identifier and update payload are
 pinned and tested.
 EOF
 fi
-api_state_file="\${SD_REMNAWAVE_API_STATE_FILE:-\${STATE_DIR:-/var/lib/server-deployment}/remnawave/api.json}"
+api_state_file="${SD_REMNAWAVE_API_STATE_FILE:-${STATE_DIR:-/var/lib/server-deployment}/remnawave/api.json}"
 if [[ -r /dev/tty && -w /dev/tty ]] && \
    python3 "$SD_ROOT/lib/remnawave_api.py" status --state-file "$api_state_file" >/dev/null 2>&1; then
  info "$(sd_msg "A read-only Config Profile inspection is available. Select the profile by number." "Доступна проверка Config Profile только для чтения. Выбери профиль по номеру.")"
