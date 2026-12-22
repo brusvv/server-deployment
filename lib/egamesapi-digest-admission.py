@@ -130,23 +130,49 @@ def _stat_signature(info: os.stat_result) -> tuple[int, ...]:
     )
 
 
-def _read_pinned_file(root: Path, relative: str, expected_blob: str) -> tuple[bytes, os.stat_result]:
-    path = root / relative
+def _open_source_parent(root: Path, relative: str) -> tuple[int, str]:
+    parts = Path(relative).parts
+    if not parts or any(part in {"", ".", ".."} for part in parts) or Path(relative).is_absolute():
+        _fail("pinned upstream relative path is not canonical")
+    directory_fd = os.open(
+        root,
+        os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
+    )
     try:
-        before = os.lstat(path)
-    except OSError as exc:
-        _fail(f"pinned upstream file is missing: {relative} ({type(exc).__name__})")
-    if (
-        not stat.S_ISREG(before.st_mode)
-        or before.st_nlink != 1
-        or before.st_uid != os.geteuid()
-        or before.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
-    ):
-        _fail(f"pinned upstream path is not a private, single-link regular file: {relative}")
-    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+        for component in parts[:-1]:
+            next_fd = os.open(
+                component,
+                os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+                | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
+                dir_fd=directory_fd,
+            )
+            info = os.fstat(next_fd)
+            if not stat.S_ISDIR(info.st_mode):
+                os.close(next_fd)
+                _fail("pinned upstream path contains a non-directory component")
+            os.close(directory_fd)
+            directory_fd = next_fd
+        return directory_fd, parts[-1]
+    except Exception:
+        os.close(directory_fd)
+        raise
+
+
+def _read_pinned_file(root: Path, relative: str, expected_blob: str) -> tuple[bytes, os.stat_result]:
+    parent_fd, name = _open_source_parent(root, relative)
     fd = -1
     try:
-        fd = os.open(path, flags)
+        before = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or before.st_nlink != 1
+            or before.st_uid != os.geteuid()
+            or before.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+        ):
+            _fail(f"pinned upstream path is not a private, single-link regular file: {relative}")
+        flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(name, flags, dir_fd=parent_fd)
         opened = os.fstat(fd)
         if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
             _fail(f"pinned upstream path changed before read: {relative}")
@@ -163,7 +189,7 @@ def _read_pinned_file(root: Path, relative: str, expected_blob: str) -> tuple[by
                 _fail(f"pinned upstream source exceeds the size limit: {relative}")
             chunks.append(chunk)
         after = os.fstat(fd)
-        named = os.stat(path, follow_symlinks=False)
+        named = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
         if _stat_signature(opened) != _stat_signature(after):
             _fail(f"pinned upstream source changed while being read: {relative}")
         if (named.st_dev, named.st_ino) != (after.st_dev, after.st_ino):
@@ -174,6 +200,7 @@ def _read_pinned_file(root: Path, relative: str, expected_blob: str) -> tuple[by
     finally:
         if fd >= 0:
             os.close(fd)
+        os.close(parent_fd)
     actual_blob = _git_blob_sha(raw)
     if actual_blob != expected_blob:
         _fail(
@@ -184,7 +211,6 @@ def _read_pinned_file(root: Path, relative: str, expected_blob: str) -> tuple[by
     if git_blob != expected_blob:
         _fail(f"pinned Git tree blob mismatch for {relative}")
     return raw, before
-
 
 def _verify_checkout(
     root: Path,
@@ -365,44 +391,54 @@ def render_compose_up_function(
 '''
 
 
-def _atomic_replace(path: Path, payload: bytes, previous: os.stat_result) -> None:
+def _atomic_replace(
+    root: Path,
+    relative: str,
+    payload: bytes,
+    previous: os.stat_result,
+) -> None:
+    parent_fd, name = _open_source_parent(root, relative)
+    temp_name: str | None = None
     temp_fd = -1
-    temp_path: str | None = None
     try:
-        temp_fd, temp_name = tempfile.mkstemp(prefix=".server-deployment-digest.", dir=path.parent)
-        temp_path = temp_name
-        os.fchmod(temp_fd, stat.S_IMODE(previous.st_mode))
+        temp_name = f".server-deployment-digest.{os.getpid()}.{secrets.token_hex(8)}"
+        flags = (
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+        )
+        temp_fd = os.open(temp_name, flags, stat.S_IMODE(previous.st_mode), dir_fd=parent_fd)
+        info = os.fstat(temp_fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.geteuid():
+            _fail(f"temporary patch file has an unexpected identity: {relative}")
         view = memoryview(payload)
         written = 0
         while written < len(view):
             amount = os.write(temp_fd, view[written:])
             if amount <= 0:
-                _fail(f"could not write patched source file: {path.name}")
+                _fail(f"could not write patched source file: {relative}")
             written += amount
         os.fsync(temp_fd)
-        current = os.lstat(path)
+        current = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
         if _stat_signature(current) != _stat_signature(previous):
-            _fail(f"pinned source file changed before atomic replacement: {path.name}")
+            _fail(f"pinned source file changed before atomic replacement: {relative}")
         os.close(temp_fd)
         temp_fd = -1
-        os.replace(temp_path, path)
-        temp_path = None
-        parent_fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0))
-        try:
-            os.fsync(parent_fd)
-        finally:
-            os.close(parent_fd)
+        os.replace(temp_name, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+        temp_name = None
+        os.fsync(parent_fd)
     except OSError as exc:
-        _fail(f"atomic patch of {path.name} failed: {type(exc).__name__}")
+        _fail(f"atomic patch of {relative} failed: {type(exc).__name__}")
     finally:
         if temp_fd >= 0:
             os.close(temp_fd)
-        if temp_path is not None:
+        if temp_name is not None:
             try:
-                os.unlink(temp_path)
+                current_temp = os.stat(temp_name, dir_fd=parent_fd, follow_symlinks=False)
+                if stat.S_ISREG(current_temp.st_mode) and current_temp.st_nlink == 1 and current_temp.st_uid == os.geteuid():
+                    os.unlink(temp_name, dir_fd=parent_fd)
             except FileNotFoundError:
                 pass
-
+        os.close(parent_fd)
 
 def _replace_exact(text: str, old: str, new: str, expected: int, context: str) -> str:
     count = text.count(old)
@@ -540,7 +576,7 @@ def patch_pinned_checkout(
     publication = _publish_idempotent_lock(lock_path, payload)
 
     for relative, payload_bytes in staged.items():
-        _atomic_replace(root / relative, payload_bytes, original_files[relative][1])
+        _atomic_replace(root, relative, payload_bytes, original_files[relative][1])
 
     # The patched shell files are syntax checked before the caller runs the
     # upstream installer. This is local syntax validation only, not deployment.
