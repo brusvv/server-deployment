@@ -971,6 +971,133 @@ with tempfile.TemporaryDirectory() as temp:
     assert override_path.read_bytes() == candidate_override_raw
     assert not journal.exists()
 
+
+# An interrupted APPLYING transaction must preserve a concurrent third-party edit.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state_dir = root / "state" / "routing" / "sources"
+    state_dir.mkdir(parents=True, mode=0o700)
+    os.chmod(state_dir, 0o700)
+    provider_path = state_dir / "domain-provider.yaml"
+    override_path = state_dir / "client-whitelist-overrides.yaml"
+    provider_path.write_bytes(old_provider_raw)
+    override_path.write_bytes(old_override_raw)
+    os.chmod(provider_path, 0o600)
+    os.chmod(override_path, 0o600)
+    plan = build_provider_selection_plan(
+        provider_path=provider_path,
+        override_path=override_path,
+        provider_candidate=None,
+        override_candidate=candidate_override_raw,
+        expected_provider_raw=old_provider_raw,
+        expected_override_raw=old_override_raw,
+    )
+    real_replace = provider_tx.os.replace
+    def interrupt_second_publish_with_drift_setup(source, destination):
+        if Path(destination) == override_path:
+            raise KeyboardInterrupt()
+        return real_replace(source, destination)
+    provider_tx.os.replace = interrupt_second_publish_with_drift_setup
+    try:
+        try:
+            apply_provider_selection_plan(
+                plan, provider_path=provider_path, override_path=override_path,
+                provider_candidate=None, override_candidate=candidate_override_raw,
+            )
+        except KeyboardInterrupt:
+            pass
+        else:
+            raise AssertionError("injected APPLYING interruption did not escape")
+    finally:
+        provider_tx.os.replace = real_replace
+
+    concurrent_override = {
+        "schema_version": 1,
+        "dlc": {"tags": list(candidate_override["dlc"]["tags"])},
+        "client_whitelist": {
+            "extra_domains": list(candidate_override["client_whitelist"]["extra_domains"]) + ["preserve-me.example"],
+            "extra_cidrs": list(candidate_override["client_whitelist"]["extra_cidrs"]),
+        },
+    }
+    concurrent_raw = yaml.safe_dump(
+        concurrent_override, allow_unicode=True, sort_keys=False, default_flow_style=False
+    ).encode()
+    override_path.write_bytes(concurrent_raw)
+    os.chmod(override_path, 0o600)
+
+    result = apply_provider_selection_plan(
+        plan, provider_path=provider_path, override_path=override_path,
+        provider_candidate=None, override_candidate=candidate_override_raw,
+    )
+    assert result.status.value == "recovery_required", result.to_dict()
+    # The first resource had already reached this transaction's after-image,
+    # so it may be safely compensated. The foreign second resource is untouched.
+    assert provider_path.read_bytes() == old_provider_raw
+    assert override_path.read_bytes() == concurrent_raw
+    journal = state_dir / ".domain-provider-selection.transaction.json"
+    assert json.loads(journal.read_text(encoding="utf-8"))["phase"] == "RECOVERY_REQUIRED"
+
+
+# A COMMITTED journal with live drift must never roll back over the edited file.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state_dir = root / "state" / "routing" / "sources"
+    state_dir.mkdir(parents=True, mode=0o700)
+    os.chmod(state_dir, 0o700)
+    provider_path = state_dir / "domain-provider.yaml"
+    override_path = state_dir / "client-whitelist-overrides.yaml"
+    provider_path.write_bytes(old_provider_raw)
+    override_path.write_bytes(old_override_raw)
+    os.chmod(provider_path, 0o600)
+    os.chmod(override_path, 0o600)
+    plan = build_provider_selection_plan(
+        provider_path=provider_path,
+        override_path=override_path,
+        provider_candidate=None,
+        override_candidate=candidate_override_raw,
+        expected_provider_raw=old_provider_raw,
+        expected_override_raw=old_override_raw,
+    )
+    real_cleanup = provider_tx._cleanup_journal
+    def leave_committed_journal(parent, journal_path, doc):
+        raise OSError("injected committed journal cleanup failure")
+    provider_tx._cleanup_journal = leave_committed_journal
+    try:
+        result = apply_provider_selection_plan(
+            plan, provider_path=provider_path, override_path=override_path,
+            provider_candidate=None, override_candidate=candidate_override_raw,
+        )
+    finally:
+        provider_tx._cleanup_journal = real_cleanup
+    assert result.status.value == "recovery_required", result.to_dict()
+    journal = state_dir / ".domain-provider-selection.transaction.json"
+    assert json.loads(journal.read_text(encoding="utf-8"))["phase"] == "COMMITTED"
+    assert provider_path.exists() is False
+    assert override_path.read_bytes() == candidate_override_raw
+
+    concurrent_override = {
+        "schema_version": 1,
+        "dlc": {"tags": list(candidate_override["dlc"]["tags"])},
+        "client_whitelist": {
+            "extra_domains": list(candidate_override["client_whitelist"]["extra_domains"]) + ["committed-drift.example"],
+            "extra_cidrs": list(candidate_override["client_whitelist"]["extra_cidrs"]),
+        },
+    }
+    concurrent_raw = yaml.safe_dump(
+        concurrent_override, allow_unicode=True, sort_keys=False, default_flow_style=False
+    ).encode()
+    override_path.write_bytes(concurrent_raw)
+    os.chmod(override_path, 0o600)
+
+    result = apply_provider_selection_plan(
+        plan, provider_path=provider_path, override_path=override_path,
+        provider_candidate=None, override_candidate=candidate_override_raw,
+    )
+    assert result.status.value == "recovery_required", result.to_dict()
+    assert provider_path.exists() is False
+    assert override_path.read_bytes() == concurrent_raw
+    assert json.loads(journal.read_text(encoding="utf-8"))["phase"] == "COMMITTED"
+
 # A stale second resource invalidates the combined plan before either write.
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
