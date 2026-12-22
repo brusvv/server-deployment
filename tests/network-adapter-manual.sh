@@ -67,7 +67,7 @@ run_stage_pty() {
 # Non-TTY run must not probe the Panel and must retain the manual hand-off status.
 : > "$SD_TEST_API_CALLS"
 set +e
-SD_MODE=run SD_DRY_RUN=0 bash "$tmp/adapter.sh" > "$tmp/run-no-tty.out" 2>&1
+SD_LANGUAGE=en SD_MODE=run SD_DRY_RUN=0 bash "$tmp/adapter.sh" > "$tmp/run-no-tty.out" 2>&1
 status=$?
 set -e
 [[ "$status" -eq 12 ]] || { cat "$tmp/run-no-tty.out" >&2; echo "Run mode must return 12, got $status" >&2; exit 1; }
