@@ -287,7 +287,8 @@ else:
             )
             assert all(label in plain for label in xray_labels), plain
             manage_source = management_source()
-            assert 'python3 "$ROOT_DIR/lib/routing/server_guard.py" select-profile' in manage_source
+            assert 'management_action protection.xrayserverguard.profiles.select' in manage_source
+            assert 'python3 "$ROOT_DIR/lib/routing/server_guard.py" select-profile' not in manage_source
             assert 'manage_json_field "$profile_selection" uuid' in manage_source
             assert 'manage_json_field "$profile_selection" name' in manage_source
             assert 'manage_run "$(_menu_t manage_routing_server_guard_allowlist_status)" management_action protection.xrayserverguard.allowlist.inspect' in manage_source
