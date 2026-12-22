@@ -221,6 +221,7 @@ with tempfile.TemporaryDirectory(dir=os.environ.get("OWNERSHIP_TEST_ROOT", str(R
     auto.STATE = root / "state"
     auto.STATE.mkdir(mode=0o700)
     os.chmod(auto.STATE, 0o700)
+    auto.LOCK = auto.STATE / "routing" / "auto-update.lock"
     auto.CONFIG = auto.STATE / "routing" / "auto-update.yaml"
     auto.SYSTEMD = root / "systemd"
     auto.SYSTEMD.mkdir(mode=0o755)
