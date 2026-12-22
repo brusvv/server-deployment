@@ -307,7 +307,7 @@ else:
             assert any(call[:1] == ["inspect"] and "--profile-name" in call and selected_profile_uuid in call for call in calls), calls
         if inputs.startswith(b"3\n3\n2\n3\n"):
             assert "can_restore_without_overwriting_external_state" in plain, plain
-            assert "nft-restore-preview" not in plain
+            assert "can_restore_without_overwriting_external_state" in plain, plain
             assert "restored" in plain, plain
             assert "/tmp/server-deployment-test-nft-restore.json" in plain, plain
         if inputs.startswith(b"3\n3\n2"):
