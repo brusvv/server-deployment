@@ -305,6 +305,7 @@ run_stage() {
   bash "$ROOT_DIR/modules/$file"
  fi
 }
+MANUAL_STAGES=()
 run_optional_stage() {
  local name="$1" file="$2" result
  if run_stage "$name" "$file"; then
@@ -316,6 +317,10 @@ run_optional_stage() {
    return 0
   elif (( result == 11 )); then
    warn "$(sd_msg "Optional stage $(stage_title "$name") failed; continuing with the remaining stages." "Необязательный этап «$(stage_title "$name")» не выполнен. Продолжаем остальные этапы.")"
+   return 0
+  elif (( result == 12 )); then
+   MANUAL_STAGES+=("$name")
+   warn "$(sd_msg "Optional stage $(stage_title "$name") requires MANUAL_REQUIRED hand-off; continuing without claiming it was configured." "Для необязательного этапа «$(stage_title "$name")» требуется MANUAL_REQUIRED: продолжаем без заявления, что он настроен.")"
    return 0
   fi
   return "$result"
@@ -342,4 +347,8 @@ else
   validate) run_stage "$STAGE" 06-validation.sh;; haproxy-bootstrap-disable) run_stage "$STAGE" 14-haproxy-bootstrap-disable.sh;; backup) run_stage "$STAGE" 07-backup.sh;; warp-masque) run_stage "$STAGE" 08-warp-masque.sh;;
   routing-protection) run_stage "$STAGE" 12-routing-protection.sh;;
   *) die "$(sd_msg "Unknown stage: $STAGE" "Неизвестный этап: $STAGE")";; esac
+fi
+
+if [[ "$STAGE" == all && "$MODE" == run && "${#MANUAL_STAGES[@]}" -gt 0 ]]; then
+ warn "$(sd_msg "MANUAL_REQUIRED stages still need operator completion and runtime verification: ${MANUAL_STAGES[*]}. The direct run is not fully deployed." "Требуется ручная настройка и проверка runtime для этапов: ${MANUAL_STAGES[*]}. Прямой запуск не считается полностью завершённым.")"
 fi
