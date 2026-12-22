@@ -176,6 +176,7 @@ declare -gA MENU_TEXT=(
   [manage_routing_nft_guard_disable]="Отключить nftables Guard (удалить только собственную таблицу и файлы)"
   [manage_routing_nft_guard_apply]="Включить nftables Guard (применить host-wide IPv4-политику)"
   [manage_routing_nft_guard_restore]="Восстановить nftables Guard из recovery backup"
+  [manage_routing_nft_guard_restore_preview]="Предпросмотр выбранной резервной копии nftables Guard"
   [manage_routing_nft_guard_no_backups]="Резервные копии восстановления nftables Guard не найдены."
   [manage_routing_nft_guard_backup_invalid]="Выбранная резервная копия nftables Guard недействительна."
   [manage_routing_nft_guard_restore_conflict]="Восстановление заблокировано из-за конфликта с внешним состоянием; изменений нет."
