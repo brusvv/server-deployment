@@ -102,4 +102,3 @@ grep -Fq 'Требуют ручной настройки и проверки:' "
 grep -Fq 'later safe stages continue' "$ROOT/installer/main.sh"
 grep -Fq 'Xray adapter requires manual Config Profile and live-Node verification' "$ROOT/modules/15-proxy-stack.sh"
 grep -Fq 'exit 12' "$ROOT/modules/15-proxy-stack.sh"
-
