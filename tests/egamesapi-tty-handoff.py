@@ -27,7 +27,7 @@ def prepare(tmp):
     shutil.copy(ROOT / "lib" / "remnawave_api.py", root / "lib" / "remnawave_api.py")
     shutil.copy(ROOT / "lib" / "remnanode-secret.py", root / "lib" / "remnanode-secret.py")
     (root / "lib" / "dependency_lock_gate.py").write_text("# fixture gate; never invoked by this handoff test\n", encoding="utf-8")
-    fake_lock = root / "fixture-dependency-lock.json"
+    fake_lock = tmp / "fixture-dependency-lock.json"
     fake_lock.write_text("fixture lock evidence\n", encoding="utf-8")
     (root / "lib" / "egamesapi-digest-admission.py").write_text(
         "#!/usr/bin/env python3\n"

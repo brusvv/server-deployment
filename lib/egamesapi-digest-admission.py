@@ -365,12 +365,13 @@ def render_compose_up_function(
     echo "DEPENDENCY LOCK GATE BLOCKED: private runtime temporary root is unavailable." >&2
     exit 78
   fi
-  local temp_dir rendered="" config_error="" gate_output=""
+  local temp_dir rendered="" config_error="" gate_output="" gate_error=""
   temp_dir="$(mktemp -d {temp_literal}/server-deployment-compose.XXXXXX)" || exit 1
   cleanup_server_deployment_compose_tmp() {
     [[ -n "${rendered:-}" ]] && rm -f -- "$rendered"
     [[ -n "${config_error:-}" ]] && rm -f -- "$config_error"
     [[ -n "${gate_output:-}" ]] && rm -f -- "$gate_output"
+    [[ -n "${gate_error:-}" ]] && rm -f -- "$gate_error"
     [[ -n "${temp_dir:-}" ]] && rmdir -- "$temp_dir" 2>/dev/null || true
   }
   trap cleanup_server_deployment_compose_tmp EXIT
@@ -378,6 +379,7 @@ def render_compose_up_function(
   rendered="$temp_dir/compose.json"
   config_error="$temp_dir/config.stderr"
   gate_output="$temp_dir/gate.stdout"
+  gate_error="$temp_dir/gate.stderr"
   umask 077
   if ! docker compose --project-directory "$project_dir" config --format json >"$rendered" 2>"$config_error"; then
     echo "DEPENDENCY LOCK GATE BLOCKED: Compose JSON rendering failed; no deployment was attempted." >&2
@@ -387,7 +389,7 @@ def render_compose_up_function(
     echo "DEPENDENCY LOCK GATE BLOCKED: Compose rendered an empty configuration." >&2
     exit 2
   fi
-  if ! python3 "$gate" --lock "$lock" <"$rendered" >"$gate_output" 2>"$temp_dir/gate.stderr"; then
+  if ! python3 "$gate" --lock "$lock" <"$rendered" >"$gate_output" 2>"$gate_error"; then
     echo "DEPENDENCY LOCK GATE BLOCKED: rendered Compose does not match the immutable dependency lock." >&2
     exit 2
   fi
