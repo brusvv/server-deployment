@@ -96,5 +96,9 @@ grep -Fq 'Network adapter manual hand-off (MANUAL_REQUIRED)' "$ROOT/installer/ma
 grep -Fq 'Ручная проверка сетевого адаптера (MANUAL_REQUIRED)' "$ROOT/installer/main.sh"
 grep -Fq 'elif (( result == 12 )); then' "$ROOT/installer/main.sh"
 grep -Fq '_installer_stage_result manual_required "$stage"' "$ROOT/installer/main.sh"
-grep -Fq 'later stages were not started' "$ROOT/installer/main.sh"
+grep -Fq 'manual_stages+=("$stage")' "$ROOT/installer/main.sh"
+grep -Fq 'Требуют ручной настройки и проверки:' "$ROOT/installer/main.sh"
+grep -Fq 'later safe stages continue' "$ROOT/installer/main.sh"
+grep -Fq 'Xray adapter requires manual Config Profile and live-Node verification' "$ROOT/modules/15-proxy-stack.sh"
+grep -Fq 'exit 12' "$ROOT/modules/15-proxy-stack.sh"
 
