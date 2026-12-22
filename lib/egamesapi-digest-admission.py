@@ -239,7 +239,16 @@ def _verify_checkout(
         _fail("eGamesAPI checkout must be clean before digest admission patching")
     if not isinstance(expected_blobs, dict):
         _fail("pinned upstream blob map is malformed")
-    return {"commit": commit, "tree": tree}
+    raw_committed_at = _git(root, "show", "-s", "--format=%cI", "HEAD")
+    try:
+        committed_at = dt.datetime.fromisoformat(raw_committed_at.replace("Z", "+00:00"))
+        if committed_at.tzinfo is None:
+            raise ValueError("commit timestamp has no timezone")
+        committed_at = committed_at.astimezone(dt.timezone.utc).replace(microsecond=0)
+        stable_created_at = committed_at.isoformat().replace("+00:00", "Z")
+    except ValueError:
+        _fail("pinned eGamesAPI commit has an invalid committer timestamp")
+    return {"commit": commit, "tree": tree, "committed_at": stable_created_at}
 
 
 def _ensure_private_directory(path: Path) -> None:
@@ -573,7 +582,7 @@ def patch_pinned_checkout(
     lock_document = {
         "schema_version": 1,
         "manifest_type": "server-deployment-dependency-lock",
-        "created_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        "created_at": identity["committed_at"],
         "platform": host,
         "dependencies": sorted(dependency_entries, key=lambda item: item["id"]),
     }

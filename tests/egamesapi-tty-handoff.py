@@ -192,6 +192,11 @@ install_panel_node() {
 }
 MODULE
   done
+  for module in install_panel.sh install_node.sh install_sub.sh; do
+    printf '#!/usr/bin/env bash\\n: \\n' > "$work/src/nginx/$module"
+  done
+  mkdir -p "$work/src/modules"
+  printf '#!/usr/bin/env bash\\n: \\n' > "$work/src/modules/tinyauth.sh"
   ;;
  rev-parse)
   case "${2:-}" in

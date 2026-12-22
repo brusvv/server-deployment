@@ -212,6 +212,34 @@ class EGamesAPIDigestAdmissionTests(unittest.TestCase):
             assert "docker compose --project-directory \"$project_dir\" config --format json" in patched_main
             assert "docker compose --project-directory \"$project_dir\" --file \"$rendered\" \"$@\"" in patched_main
 
+    def test_same_pinned_inputs_reuse_the_exact_dependency_lock(self):
+        with tempfile.TemporaryDirectory(prefix="egamesapi-digest-idempotent-") as temp:
+            base = pathlib.Path(temp)
+            lock_dir = base / "shared-locks"
+            first_base = base / "first"
+            second_base = base / "second"
+            first_base.mkdir(mode=0o700)
+            second_base.mkdir(mode=0o700)
+            first_root, first_commit, first_tree, first_blobs, _ = make_checkout(first_base)
+            first = admission.patch_pinned_checkout(
+                first_root, lock_dir=lock_dir, expected_commit=first_commit,
+                expected_tree=first_tree, expected_blobs=first_blobs,
+                resolver=fake_resolver,
+                platform={"distribution": "ubuntu", "release": "24.04", "architecture": "amd64"},
+            )
+            second_root, second_commit, second_tree, second_blobs, _ = make_checkout(second_base)
+            second = admission.patch_pinned_checkout(
+                second_root, lock_dir=lock_dir, expected_commit=second_commit,
+                expected_tree=second_tree, expected_blobs=second_blobs,
+                resolver=fake_resolver,
+                platform={"distribution": "ubuntu", "release": "24.04", "architecture": "amd64"},
+            )
+            assert first["lock_path"] == second["lock_path"]
+            assert first["lock_sha256"] == second["lock_sha256"]
+            assert first["lock_status"] != "REUSED"
+            assert second["lock_status"] == "REUSED"
+            assert len(list(lock_dir.glob("*.json"))) == 1
+
     def test_rejects_source_identity_before_writing_or_publishing(self):
         with tempfile.TemporaryDirectory(prefix="egamesapi-digest-test-") as temp:
             base = pathlib.Path(temp)
