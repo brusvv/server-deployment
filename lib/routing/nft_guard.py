@@ -961,6 +961,16 @@ def _remove_managed_file(path: Path, *, expected: bytes, expected_mode: int, lab
             path.parent,
             os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
         )
+        parent_info = os.fstat(parent_fd)
+        if (
+            not stat.S_ISDIR(parent_info.st_mode)
+            or parent_info.st_uid != os.geteuid()
+            or stat.S_IMODE(parent_info.st_mode) & 0o022
+            or (stat.S_IMODE(parent_info.st_mode) & 0o700) != 0o700
+        ):
+            raise NftGuardError(
+                f"{label} parent must be owned by the current operator and not group/world writable: {path.parent}"
+            )
         name = path.name
         before = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
 
@@ -1171,6 +1181,12 @@ def _replace_managed_file(
                     raise OSError("short write while preparing replacement file")
                 view = view[written:]
             os.fsync(temporary_fd)
+            prepared_info = os.fstat(temporary_fd)
+            prepared_identity = (
+                prepared_info.st_dev, prepared_info.st_ino,
+                stat.S_IFMT(prepared_info.st_mode), prepared_info.st_uid,
+                stat.S_IMODE(prepared_info.st_mode),
+            )
         finally:
             os.close(temporary_fd)
 
@@ -1223,9 +1239,62 @@ def _replace_managed_file(
                 f"{path.with_name(quarantine_name)}"
             ) from exc
         os.fsync(parent_fd)
+        published_info = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        temporary_info = os.stat(temporary_name, dir_fd=parent_fd, follow_symlinks=False)
+        if (
+            published_info.st_nlink != 2
+            or temporary_info.st_nlink != 2
+            or (
+                published_info.st_dev, published_info.st_ino,
+                stat.S_IFMT(published_info.st_mode), published_info.st_uid,
+                stat.S_IMODE(published_info.st_mode),
+            ) != prepared_identity
+            or (
+                temporary_info.st_dev, temporary_info.st_ino,
+                stat.S_IFMT(temporary_info.st_mode), temporary_info.st_uid,
+                stat.S_IMODE(temporary_info.st_mode),
+            ) != prepared_identity
+        ):
+            raise NftGuardError(
+                f"{label} destination changed during replacement; previous state preserved at "
+                f"{path.with_name(quarantine_name)}"
+            )
         os.unlink(temporary_name, dir_fd=parent_fd)
         temporary_name = ""
         os.fsync(parent_fd)
+
+        final_fd = os.open(name, flags, dir_fd=parent_fd)
+        try:
+            final_open = os.fstat(final_fd)
+            final_bytes = read_descriptor(final_fd)
+            final_after = os.fstat(final_fd)
+            final_named = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+            final_identity = (
+                final_open.st_dev, final_open.st_ino,
+                stat.S_IFMT(final_open.st_mode), final_open.st_uid,
+                stat.S_IMODE(final_open.st_mode),
+            )
+            if (
+                final_identity != prepared_identity
+                or final_identity != (
+                    final_after.st_dev, final_after.st_ino,
+                    stat.S_IFMT(final_after.st_mode), final_after.st_uid,
+                    stat.S_IMODE(final_after.st_mode),
+                )
+                or final_identity != (
+                    final_named.st_dev, final_named.st_ino,
+                    stat.S_IFMT(final_named.st_mode), final_named.st_uid,
+                    stat.S_IMODE(final_named.st_mode),
+                )
+                or not valid(final_named, mode)
+                or final_bytes != content
+            ):
+                raise NftGuardError(
+                    f"{label} destination changed after publication; previous state preserved at "
+                    f"{path.with_name(quarantine_name)}"
+                )
+        finally:
+            os.close(final_fd)
 
         quarantined_info = os.stat(quarantine_name, dir_fd=parent_fd, follow_symlinks=False)
         if identity(quarantined_info) != identity(opened):

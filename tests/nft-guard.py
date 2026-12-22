@@ -1355,4 +1355,40 @@ with tempfile.TemporaryDirectory() as temp:
     assert not list(root.glob(".*.server-deployment-before-*")), "replacement quarantine leaked"
 
 
+# A writer that replaces the just-published destination before temporary
+# cleanup must not cause the previous-state quarantine to be deleted.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    target = root / "ru-guard.nft"
+    target.write_bytes(b"restore target content")
+    target.chmod(0o644)
+    replacement = root / "external-after-publication"
+    replacement.write_bytes(b"external post-publication data")
+    replacement.chmod(0o644)
+    original_unlink = os.unlink
+
+    def substitute_after_publication(path, *args, **kwargs):
+        if str(path).startswith(".ru-guard.nft.server-deployment-new-"):
+            os.replace(replacement, target)
+        return original_unlink(path, *args, **kwargs)
+
+    try:
+        with patch("routing.nft_guard.os.unlink", side_effect=substitute_after_publication):
+            nft_guard_cli._replace_managed_file(
+                target,
+                expected_current=b"restore target content",
+                expected_current_mode=0o644,
+                content=b"pre-recovery original content",
+                mode=0o644,
+                label="RU Guard rules file",
+            )
+    except NftGuardError as exc:
+        assert "destination changed after publication" in str(exc)
+    else:
+        raise AssertionError("restore accepted a replacement after publishing its new file")
+    assert target.read_bytes() == b"external post-publication data"
+    quarantines = list(root.glob(".*.server-deployment-before-*"))
+    assert len(quarantines) == 1 and quarantines[0].read_bytes() == b"restore target content"
+
+
 print("Transactional nftables RU Guard tests passed.")
