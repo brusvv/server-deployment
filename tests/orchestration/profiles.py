@@ -393,8 +393,8 @@ def run():
         "1\n3\n1\n",
         ["preflight", "backup", "system", "remnawave", "api", "proxy-stack", "validate", "routing-protection", "warp-masque"],
         profile="remnawave-extended-plus",
-        optional="proxy-stack warp-masque",
-        output_contains=("Extended+ — защита сервера и клиентов", "╭─ 04/09", "Установка Remnawave", "Маршрутизация и защита", "Этап «Входящий прокси MTProxyL + HAProxy» пропущен (необязательный).", "Этап «Cloudflare WARP / MASQUE» пропущен (необязательный)."),
+        optional="backup proxy-stack warp-masque",
+        output_contains=("Extended+ — защита сервера и клиентов", "╭─ 04/09", "Установка Remnawave", "Маршрутизация и защита", "Этап «Резервное копирование» пропущен (необязательный).", "Этап «Входящий прокси MTProxyL + HAProxy» пропущен (необязательный).", "Этап «Cloudflare WARP / MASQUE» пропущен (необязательный)."),
     )
     assert_case(
         "optional API setup failure does not abort profile",
