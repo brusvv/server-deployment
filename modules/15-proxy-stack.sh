@@ -118,7 +118,7 @@ run_bootstrap_manager() {
     --services-env "$ROOT/config/services.env" \
     --config "$HAPROXY_CONFIG" \
     --service "$HAPROXY_SERVICE" \
-    enable
+    enable --start-upstream "$MTPROXYL_CLI"
 }
 
 # If the complete MTProxyL installation already exists, resume its bootstrap
@@ -246,17 +246,6 @@ else
   esac
 fi
 
-# The MTProxyL installer normally starts its selected engine. Calling
-# the native start command is idempotent and also repairs an installed-but-
-# stopped Telemt service before the SNI preflight checks its backend listener.
-if [[ "${SD_MODE:-run}" != "check" && "${SD_DRY_RUN:-0}" != "1" ]]; then
-  info "$(sd_msg "Ensuring the MTProxyL-managed Telemt engine is running." "Проверяется запуск движка Telemt, управляемого MTProxyL.")"
-  if ! bash "$MTPROXYL_CLI" start; then
-    warn "$(sd_msg "MTProxyL could not start its selected proxy engine; SNI bootstrap is not safe to apply." "MTProxyL не смог запустить выбранный прокси-движок. Включать SNI bootstrap небезопасно.")"
-    exit 11
-  fi
-fi
-
 status_json="$(bootstrap_status)" || {
   warn "$(sd_msg "Could not inspect SNI bootstrap state." "Не удалось определить состояние SNI bootstrap.")"
   exit 11
@@ -264,6 +253,16 @@ status_json="$(bootstrap_status)" || {
 state="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("state", "UNKNOWN"))' <<<"$status_json")"
 case "$state" in
   ACTIVE)
+    # ACTIVE proves that the operator previously confirmed the Config Profile,
+    # Node hand-off, PROXY flags and managed HAProxy listener. Only now is an
+    # idempotent upstream start allowed when resuming an existing installation.
+    if [[ "${SD_MODE:-run}" != "check" && "${SD_DRY_RUN:-0}" != "1" ]]; then
+      info "$(sd_msg "The managed SNI listener is ACTIVE; ensuring its MTProxyL upstream is running." "Управляемый SNI listener АКТИВЕН; проверяется запуск upstream MTProxyL.")"
+      if ! bash "$MTPROXYL_CLI" start; then
+        warn "$(sd_msg "MTProxyL could not start its selected proxy engine." "MTProxyL не смог запустить выбранный прокси-движок.")"
+        exit 11
+      fi
+    fi
     info "$(sd_msg "Remnawave SNI bootstrap is already ACTIVE; no additional reload is needed." "SNI bootstrap Remnawave уже АКТИВЕН. Дополнительная перезагрузка не требуется.")"
     exit 0
     ;;
@@ -283,7 +282,7 @@ case "$state" in
       exit 0
     }
     if [[ "$xray_host" != "127.0.0.1" || -z "$xray_listener" || "$xray_listener" != *"127.0.0.1:$xray_port"* || "$xray_listener" != *"$xray_hint"* ]]; then
-      warn "$(sd_msg "MTProxyL + HAProxy are installed and Telemt is running, but Xray is not listening on 127.0.0.1:$xray_port. SNI bootstrap remains OFF. Add the dedicated Steal-Haproxy inbound to the Config Profile, enable it for the local Node, apply the profile and restart the Node. Then resume from Manage server → Network Services → Remnawave SNI ingress." "MTProxyL + HAProxy установлены, Telemt запущен, но Xray не прослушивает 127.0.0.1:$xray_port. SNI bootstrap остаётся выключенным. Добавь выделенный inbound Steal-Haproxy в Config Profile, включи его для локальной Node, примени профиль и перезапусти Node. Затем продолжи через «Управление сервером → Сетевые компоненты → SNI-вход Remnawave».")"
+      warn "$(sd_msg "MTProxyL + HAProxy are installed, but the upstream remains stopped and SNI bootstrap stays OFF because Xray is not listening on 127.0.0.1:$xray_port. Add the dedicated Steal-Haproxy inbound to the Config Profile, enable it for the local Node, apply the profile and restart the Node. Then resume from Manage server → Network Services → Remnawave SNI ingress." "MTProxyL + HAProxy установлены, но upstream остаётся остановленным, а SNI bootstrap выключен, поскольку Xray не прослушивает 127.0.0.1:$xray_port. Добавь выделенный inbound Steal-Haproxy в Config Profile, включи его для локальной Node, примени профиль и перезапусти Node. Затем продолжи через «Управление сервером → Сетевые компоненты → SNI-вход Remnawave».")"
       exit 0
     fi
     ;;

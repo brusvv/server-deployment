@@ -6,6 +6,7 @@ import base64
 import io
 import ipaddress
 import json
+import os
 from pathlib import Path
 import stat
 import subprocess
@@ -1231,5 +1232,163 @@ with tempfile.TemporaryDirectory() as temp:
         and command[4] == "handle"
         for command in restore_commands
     )
+
+# A same-path file substitution between snapshot validation and unlink must
+# preserve the replacement instead of deleting an external file by name.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    target = root / "ru-guard.nft"
+    target.write_bytes(b"managed rules snapshot")
+    target.chmod(0o644)
+    replacement = root / "external-replacement"
+    replacement.write_bytes(b"external rules file created after snapshot")
+    replacement.chmod(0o644)
+    original_rename = os.rename
+
+    def substitute_before_quarantine(src, dst, *args, **kwargs):
+        if str(src) == target.name and kwargs.get("src_dir_fd") is not None:
+            os.replace(replacement, target)
+        return original_rename(src, dst, *args, **kwargs)
+
+    try:
+        with patch("routing.nft_guard.os.rename", side_effect=substitute_before_quarantine):
+            nft_guard_cli._remove_managed_file(
+                target, expected=b"managed rules snapshot",
+                expected_mode=0o644, label="RU Guard rules file",
+            )
+    except NftGuardError as exc:
+        assert "changed during removal" in str(exc)
+    else:
+        raise AssertionError("file replacement racing with Disable was deleted")
+    assert target.read_bytes() == b"external rules file created after snapshot"
+    assert not list(root.glob(".*.server-deployment-remove-*")), "replacement quarantine leaked"
+
+# A hard-linked persistence file is not accepted as a uniquely owned managed object.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    target = root / "ru-guard.nft"
+    target.write_bytes(b"managed rules snapshot")
+    target.chmod(0o644)
+    other_link = root / "external-reference"
+    os.link(target, other_link)
+    try:
+        nft_guard_cli._remove_managed_file(
+            target, expected=b"managed rules snapshot",
+            expected_mode=0o644, label="RU Guard rules file",
+        )
+    except NftGuardError as exc:
+        assert "single-linked regular file" in str(exc)
+    else:
+        raise AssertionError("hard-linked external persistence file was accepted for removal")
+    assert target.read_bytes() == b"managed rules snapshot"
+    assert other_link.read_bytes() == b"managed rules snapshot"
+
+
+# Rollback removal delegates to the same descriptor-relative quarantine
+# operation; a same-name replacement after the rollback read-back is preserved.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    target = root / "new-managed.rules"
+    target.write_bytes(b"restore-created managed payload")
+    target.chmod(0o644)
+    replacement = root / "external.rules"
+    replacement.write_bytes(b"external replacement during rollback")
+    replacement.chmod(0o644)
+    original_rename = os.rename
+
+    def substitute_before_rollback_quarantine(src, dst, *args, **kwargs):
+        if str(src) == target.name and kwargs.get("src_dir_fd") is not None:
+            os.replace(replacement, target)
+        return original_rename(src, dst, *args, **kwargs)
+
+    try:
+        with patch("routing.nft_guard.os.rename", side_effect=substitute_before_rollback_quarantine):
+            nft_guard_cli._restore_file(
+                target,
+                existed_before=False,
+                content=None,
+                mode=0o600,
+                expected_current=b"restore-created managed payload",
+                expected_current_mode=0o644,
+            )
+    except NftGuardError as exc:
+        assert "changed during removal" in str(exc)
+    else:
+        raise AssertionError("restore rollback removed an external same-name replacement")
+    assert target.read_bytes() == b"external replacement during rollback"
+    assert not list(root.glob(".*.server-deployment-remove-*")), "rollback quarantine leaked"
+
+
+# Restoring an existing persistence file must not replace a new same-name
+# external file that appears between before-image validation and quarantine.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    target = root / "ru-guard.nft"
+    target.write_bytes(b"restore target content")
+    target.chmod(0o644)
+    replacement = root / "external-replacement"
+    replacement.write_bytes(b"external file must survive")
+    replacement.chmod(0o644)
+    original_rename = os.rename
+
+    def substitute_before_replace_quarantine(src, dst, *args, **kwargs):
+        if str(src) == target.name and kwargs.get("src_dir_fd") is not None:
+            os.replace(replacement, target)
+        return original_rename(src, dst, *args, **kwargs)
+
+    try:
+        with patch("routing.nft_guard.os.rename", side_effect=substitute_before_replace_quarantine):
+            nft_guard_cli._replace_managed_file(
+                target,
+                expected_current=b"restore target content",
+                expected_current_mode=0o644,
+                content=b"pre-recovery original content",
+                mode=0o644,
+                label="RU Guard rules file",
+            )
+    except NftGuardError as exc:
+        assert "changed during replacement" in str(exc)
+    else:
+        raise AssertionError("restore replaced an external same-name file")
+    assert target.read_bytes() == b"external file must survive"
+    assert not list(root.glob(".*.server-deployment-new-*")), "replacement temporary file leaked"
+    assert not list(root.glob(".*.server-deployment-before-*")), "replacement quarantine leaked"
+
+
+# A writer that replaces the just-published destination before temporary
+# cleanup must not cause the previous-state quarantine to be deleted.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    target = root / "ru-guard.nft"
+    target.write_bytes(b"restore target content")
+    target.chmod(0o644)
+    replacement = root / "external-after-publication"
+    replacement.write_bytes(b"external post-publication data")
+    replacement.chmod(0o644)
+    original_unlink = os.unlink
+
+    def substitute_after_publication(path, *args, **kwargs):
+        if str(path).startswith(".ru-guard.nft.server-deployment-new-"):
+            os.replace(replacement, target)
+        return original_unlink(path, *args, **kwargs)
+
+    try:
+        with patch("routing.nft_guard.os.unlink", side_effect=substitute_after_publication):
+            nft_guard_cli._replace_managed_file(
+                target,
+                expected_current=b"restore target content",
+                expected_current_mode=0o644,
+                content=b"pre-recovery original content",
+                mode=0o644,
+                label="RU Guard rules file",
+            )
+    except NftGuardError as exc:
+        assert "destination changed after publication" in str(exc)
+    else:
+        raise AssertionError("restore accepted a replacement after publishing its new file")
+    assert target.read_bytes() == b"external post-publication data"
+    quarantines = list(root.glob(".*.server-deployment-before-*"))
+    assert len(quarantines) == 1 and quarantines[0].read_bytes() == b"restore target content"
+
 
 print("Transactional nftables RU Guard tests passed.")

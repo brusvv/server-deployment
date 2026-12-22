@@ -178,13 +178,14 @@ run_deferred_sni_case() {
 #!/usr/bin/env bash
 exit 0
 EOF
+  local start_marker="$tmp/telemt-start-called"
   cat > "$cli" <<'EOF'
 #!/usr/bin/env bash
 if [[ "${1:-} ${2:-} ${3:-}" == "selfmask nginx-config status" ]]; then
   echo '{"enabled":true,"active":true,"front":"haproxy"}'
   exit 0
 fi
-if [[ "${1:-}" == "start" ]]; then exit 0; fi
+if [[ "${1:-}" == "start" ]]; then touch "$START_MARKER"; exit 0; fi
 exit 1
 EOF
   cat > "$manager" <<'EOF'
@@ -193,10 +194,10 @@ print(json.dumps({"state": "OFF"}))
 EOF
   chmod 0755 "$repo/bin/ss" "$bin" "$cli"
   set +e
-  output="$(PATH="$repo/bin:$PATH" SD_ROOT="$repo" SD_MODE=run MTProxyL_DIR="$mtproxyl" MTPROXYL_SETTINGS="$settings" HAPROXY_CONFIG="$cfg" HAPROXY_BIN="$bin" bash "$repo/modules/15-proxy-stack.sh" 2>&1)"
+  output="$(PATH="$repo/bin:$PATH" SD_ROOT="$repo" SD_MODE=run MTProxyL_DIR="$mtproxyl" MTPROXYL_SETTINGS="$settings" HAPROXY_CONFIG="$cfg" HAPROXY_BIN="$bin" START_MARKER="$start_marker" bash "$repo/modules/15-proxy-stack.sh" 2>&1)"
   status=$?
   set -e
-  if [[ "$status" -ne 0 ]] || ! grep -Fq "SNI bootstrap remains OFF" <<< "$output"; then
+  if [[ "$status" -ne 0 ]] || ! grep -Fq "SNI bootstrap stays OFF" <<< "$output" || [[ -e "$start_marker" ]]; then
     printf 'FAIL deferred SNI without loopback: exit=%s\n%s\n' "$status" "$output" >&2
     rm -rf "$tmp"
     return 1
@@ -261,6 +262,63 @@ run_installed_case "ambiguous manager state" true DEGRADED 11 "automatic enable 
 run_partial_footprint_case
 run_deferred_sni_case
 run_resume_start_case
+
+
+
+run_ready_gate_case() {
+  local tmp repo mtproxyl settings cfg cli bin manager start_marker output status
+  tmp="$(mktemp -d)"
+  repo="$tmp/repo"
+  mtproxyl="$tmp/mtproxyl"
+  make_common "$repo"
+  mkdir -p "$mtproxyl" "$repo/bin"
+  settings="$mtproxyl/settings.conf"
+  cfg="$mtproxyl/haproxy-custom.cfg"
+  cli="$mtproxyl/mtproxyl.sh"
+  bin="$tmp/haproxy"
+  manager="$repo/lib/haproxy_bootstrap_manager.py"
+  start_marker="$tmp/telemt-start-called"
+  : > "$settings"
+  : > "$cfg"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$bin"
+  cat > "$repo/bin/ss" <<'EOF'
+#!/usr/bin/env bash
+printf 'LISTEN 0 4096 127.0.0.1:1443 users:(("rw-core",pid=1234))\n'
+EOF
+  cat > "$cli" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-} ${2:-} ${3:-}" == "selfmask nginx-config status" ]]; then
+  echo '{"enabled":true,"active":true,"front":"haproxy"}'
+  exit 0
+fi
+if [[ "${1:-}" == "start" ]]; then touch "$START_MARKER"; exit 0; fi
+exit 1
+EOF
+  cat > "$manager" <<'EOF'
+import json, subprocess, sys
+if "status" in sys.argv:
+    print(json.dumps({"state": "OFF"}))
+    raise SystemExit(0)
+if "enable" in sys.argv:
+    if "--start-upstream" not in sys.argv:
+        raise SystemExit(41)
+    command = sys.argv[sys.argv.index("--start-upstream") + 1]
+    result = subprocess.run([command, "start"], check=False)
+    raise SystemExit(result.returncode)
+raise SystemExit(42)
+EOF
+  chmod 0755 "$repo/bin/ss" "$bin" "$cli"
+  set +e
+  output="$(PATH="$repo/bin:$PATH" SD_ROOT="$repo" SD_MODE=run MTProxyL_DIR="$mtproxyl" MTPROXYL_SETTINGS="$settings" HAPROXY_CONFIG="$cfg" HAPROXY_BIN="$bin" START_MARKER="$start_marker" XRAY_LOOPBACK_HOST=127.0.0.1 XRAY_LOOPBACK_PORT=1443 XRAY_LISTENER_PROCESS_HINT=rw-core bash "$repo/modules/15-proxy-stack.sh" 2>&1)"
+  status=$?
+  set -e
+  if [[ "$status" -ne 0 || ! -e "$start_marker" ]]; then
+    printf 'FAIL existing-install upstream hand-off: exit=%s marker=%s\n%s\n' "$status" "$([[ -e "$start_marker" ]] && echo yes || echo no)" "$output" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  rm -rf "$tmp"
+}
 
 run_unreviewed_installer_case
 
