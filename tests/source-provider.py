@@ -1253,6 +1253,7 @@ with tempfile.TemporaryDirectory() as temp:
     old_globals = {
         "STATE": auto.STATE,
         "DEFAULT_PROVIDER_FILE": auto.DEFAULT_PROVIDER_FILE,
+        "DEFAULT_OVERRIDE_FILE": auto.DEFAULT_OVERRIDE_FILE,
         "ZONE": auto.ZONE,
         "IPV6_ZONE": auto.IPV6_ZONE,
         "GENERATED": auto.GENERATED,
@@ -1267,6 +1268,7 @@ with tempfile.TemporaryDirectory() as temp:
         path.mkdir(parents=True, exist_ok=True, mode=0o700)
     auto.STATE = state
     auto.DEFAULT_PROVIDER_FILE = routing / "provider.yaml"
+    auto.DEFAULT_OVERRIDE_FILE = routing / "client-whitelist-overrides.yaml"
     auto.ZONE = routing / "ru.zone"
     auto.IPV6_ZONE = routing / "ru6.zone"
     auto.GENERATED = generated_dir / "client-whitelist.txt"
@@ -1283,6 +1285,8 @@ with tempfile.TemporaryDirectory() as temp:
     new_manifest = {"dlc": {"repository": repo_url, "commit": new_commit, "tags": ["youtube"]}}
 
     auto.DEFAULT_PROVIDER_FILE.write_text(yaml.safe_dump(old_provider), encoding="utf-8")
+    original_override = b"schema_version: 1\ndomains: []\ncidrs: []\n"
+    auto.DEFAULT_OVERRIDE_FILE.write_bytes(original_override)
     auto.ZONE.write_bytes(b"old-ipv4-zone")
     auto.IPV6_ZONE.write_bytes(b"old-ipv6-zone")
     auto.GENERATED.write_bytes(b"old-artifact")
@@ -1357,6 +1361,34 @@ with tempfile.TemporaryDirectory() as temp:
             ref="refs/heads/master",
             commit=new_commit,
         )
+
+        # A candidate must not overwrite provider or override changes made
+        # while it was waiting for manual approval. Both checks run through
+        # the same promotion lock set and must fail before backup/publication.
+        original_provider = auto.DEFAULT_PROVIDER_FILE.read_bytes()
+        original_override = auto.DEFAULT_OVERRIDE_FILE.read_bytes()
+        changed_provider = yaml.safe_dump(dict(old_provider, tags=["youtube", "google"])).encode("utf-8")
+        for changed_path, changed_bytes, label in (
+            (auto.DEFAULT_PROVIDER_FILE, changed_provider, "provider config"),
+            (auto.DEFAULT_OVERRIDE_FILE, b"schema_version: 1\ndomains: [stale.example]\ncidrs: []\n", "operator overrides"),
+        ):
+            changed_path.write_bytes(changed_bytes)
+            try:
+                auto.promote(candidate)
+            except auto.UpdateError as exc:
+                assert "active provider config or Client Whitelist source overrides changed" in str(exc), (label, str(exc))
+            else:
+                raise AssertionError(f"stale source candidate overwrote changed {label}")
+            assert not list(backups.iterdir()), f"stale {label} candidate created a promotion backup"
+            assert auto.ZONE.read_bytes() == b"old-ipv4-zone"
+            assert auto.IPV6_ZONE.read_bytes() == b"old-ipv6-zone"
+            assert auto.GENERATED.read_bytes() == b"old-artifact"
+            changed_path.write_bytes(
+                original_provider if changed_path == auto.DEFAULT_PROVIDER_FILE else original_override
+            )
+        assert auto.DEFAULT_PROVIDER_FILE.read_bytes() == original_provider
+        assert auto.DEFAULT_OVERRIDE_FILE.read_bytes() == original_override
+
         real_atomic = auto.atomic
         failed_once = {"value": False}
         sidecar_target = Path(str(auto.GENERATED) + ".manifest.json")
