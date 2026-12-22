@@ -124,4 +124,72 @@ with tempfile.TemporaryDirectory(prefix="config-profile-inspector-invalid-") as 
 assert report["loopback_inbound"]["status"] == "NOT_READY"
 assert all(method == "GET" and body is None for method, _, body in calls)
 
+
+# Exercise the shared API helper and numbered CLI selection with mocked GETs only.
+import remnawave_api  # noqa: E402
+import contextlib  # noqa: E402
+import io  # noqa: E402
+
+api_profile = make_profile([make_inbound()])
+api_profile["inbounds"] = [{"tag": "xray-loopback-1443", "uuid": "inbound-fixture"}]
+api_uuid = api_profile["uuid"]
+api_calls = []
+
+
+def mocked_api_call(panel_data, method, path, *, http_json_fn):
+    api_calls.append((method, path))
+    assert method == "GET"
+    assert http_json_fn is not None
+    if path == remnawave_api.PROFILE_LIST_PATH + "/" + api_uuid:
+        return copy.deepcopy(api_profile)
+    raise AssertionError(f"unexpected Config Profile API path: {path}")
+
+
+with patch.object(remnawave_api, "get_managed_config", return_value=panel), patch.object(
+    remnawave_api, "api_call", side_effect=mocked_api_call
+):
+    loaded = remnawave_api.get_config_profile(api_uuid, "unused-state.json")
+    assert loaded["uuid"] == api_uuid
+    inspected = remnawave_api.inspect_config_profile(api_uuid, "unused-state.json")
+assert inspected["status"] == "PASS", inspected
+assert api_calls == [
+    ("GET", remnawave_api.PROFILE_LIST_PATH + "/" + api_uuid),
+    ("GET", remnawave_api.PROFILE_LIST_PATH + "/" + api_uuid),
+]
+assert "FIXTURE_SECRET_MUST_NOT_LEAK" not in repr(inspected)
+
+for invalid_uuid in ("", "not-a-uuid", "550e8400-e29b-41d4-a716-446655440000/../users"):
+    try:
+        remnawave_api.get_config_profile(invalid_uuid, "unused-state.json")
+    except remnawave_api.RemnawaveAPIError:
+        pass
+    else:
+        raise AssertionError(f"invalid Config Profile UUID was accepted: {invalid_uuid!r}")
+
+with patch.object(remnawave_api, "list_config_profiles", return_value=[
+    {"name": "Production", "uuid": api_uuid}
+]), patch.object(remnawave_api, "inspect_config_profile", return_value={"status": "PASS"}):
+    stream = io.StringIO()
+    with contextlib.redirect_stdout(stream):
+        result = remnawave_api.print_config_profile_inspection(
+            "unused-state.json", input_fn=lambda _: "1"
+        )
+    assert result == 0
+    assert "Production" in stream.getvalue()
+
+with patch.object(remnawave_api, "list_config_profiles", return_value=[
+    {"name": "Production", "uuid": api_uuid}
+]):
+    try:
+        remnawave_api.print_config_profile_inspection(
+            "unused-state.json", input_fn=lambda _: "999"
+        )
+    except remnawave_api.RemnawaveAPIError:
+        pass
+    else:
+        raise AssertionError("out-of-range Config Profile selection was accepted")
+
+with patch.object(remnawave_api, "list_config_profiles", return_value=[]):
+    assert remnawave_api.print_config_profile_inspection("unused-state.json") == 10
+
 print("Read-only Config Profile loopback inspector tests passed.")
