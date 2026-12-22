@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import io
+import importlib
 import ipaddress
 import json
 from pathlib import Path
@@ -17,6 +18,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
+server_guard_cli = importlib.import_module('routing.server_guard')
 
 import remnawave_api  # noqa: E402
 import routing.server_guard as server_guard_cli  # noqa: E402
