@@ -101,7 +101,7 @@ _installer_stage_result() {
       success) message="Этап «$stage_label»: успешно." ;;
       skipped) message="Этап «$stage_label» пропущен (необязательный)." ;;
       warning) message="Необязательный этап «$stage_label» не выполнен; продолжаем установку." ;;
-      manual_required) message="Этап «$stage_label» требует ручной проверки; профиль остаётся незавершённым, следующие этапы не запускались." ;;
+      manual_required) message="Этап «$stage_label» требует ручной проверки; профиль остаётся незавершённым, остальные безопасные этапы будут продолжены." ;;
       error) message="Этап «$stage_label» завершился с кодом $result; установка остановлена." ;;
     esac
   else
@@ -109,7 +109,7 @@ _installer_stage_result() {
       success) message="Stage $stage_label: completed." ;;
       skipped) message="Stage $stage_label: skipped (optional)." ;;
       warning) message="Optional stage $stage_label failed; continuing the installation." ;;
-      manual_required) message="Stage $stage_label requires manual verification; the profile remains incomplete and later stages were not started." ;;
+      manual_required) message="Stage $stage_label requires manual verification; the profile remains incomplete while later safe stages continue." ;;
       error) message="Stage $stage_label exited with code $result; installation stopped." ;;
     esac
   fi
@@ -195,6 +195,7 @@ export SD_INSTALL_PROFILE="$PROFILE_ID"
 
 skipped_stages=()
 failed_optional_stages=()
+manual_stages=()
 stage_index=0
 stage_total="${#PROFILE_STAGES[@]}"
 for stage in "${PROFILE_STAGES[@]}"; do
@@ -214,25 +215,28 @@ for stage in "${PROFILE_STAGES[@]}"; do
       _installer_stage_result warning "$stage"
       continue
     elif (( result == 12 )); then
+      manual_stages+=("$stage")
       _installer_stage_result manual_required "$stage"
-      exit 12
+      continue
     fi
     _installer_stage_result error "$stage" "$result" >&2
     exit "$result"
   fi
 done
 
-if (("${#skipped_stages[@]}" > 0 || "${#failed_optional_stages[@]}" > 0)); then
+if (("${#skipped_stages[@]}" > 0 || "${#failed_optional_stages[@]}" > 0 || "${#manual_stages[@]}" > 0)); then
   if [[ "${SD_LANGUAGE:-en}" == ru* ]]; then
     printf "\nПрофиль %s завершил обязательные этапы.\n" "$PROFILE_ID"
     if (("${#skipped_stages[@]}" > 0)); then printf "Пропущены необязательные этапы: %s\n" "$(_installer_stage_list "${skipped_stages[@]}")"; fi
     if (("${#failed_optional_stages[@]}" > 0)); then printf "Не удалось выполнить необязательные этапы: %s\n" "$(_installer_stage_list "${failed_optional_stages[@]}")"; fi
-    printf "Профиль не следует считать полностью развёрнутым до выполнения этих компонентов.\n"
+    if (("${#manual_stages[@]}" > 0)); then printf "Требуют ручной настройки и проверки: %s\n" "$(_installer_stage_list "${manual_stages[@]}")"; fi
+    printf "Профиль не следует считать полностью развёрнутым до выполнения этих действий.\n"
   else
     printf "\nProfile %s completed its required stages.\n" "$PROFILE_ID"
     if (("${#skipped_stages[@]}" > 0)); then printf "Optional stages skipped: %s\n" "$(_installer_stage_list "${skipped_stages[@]}")"; fi
     if (("${#failed_optional_stages[@]}" > 0)); then printf "Optional stages failed: %s\n" "$(_installer_stage_list "${failed_optional_stages[@]}")"; fi
-    printf "The profile is not fully deployed until these components are completed.\n"
+    if (("${#manual_stages[@]}" > 0)); then printf "Manual hand-off stages requiring completion and verification: %s\n" "$(_installer_stage_list "${manual_stages[@]}")"; fi
+    printf "The profile is not fully deployed until these actions are completed.\n"
   fi
 else
   if [[ "${SD_LANGUAGE:-en}" == ru* ]]; then
