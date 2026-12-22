@@ -302,6 +302,7 @@ def prepare_rollback_fixture(root: Path, *, previous_provider_present=True):
     routing = state / "routing"
     auto.STATE = state
     auto.DEFAULT_PROVIDER_FILE = routing / "domain-provider.yaml"
+    auto.DEFAULT_OVERRIDE_FILE = routing / "client-whitelist-overrides.yaml"
     auto.ZONE = root / "etc" / "nftables.d" / "ru.zone"
     auto.GENERATED = routing / "generated" / "client-whitelist.txt"
     auto.PENDING = routing / "pending" / "source-update"
