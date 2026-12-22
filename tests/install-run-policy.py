@@ -132,9 +132,10 @@ def main() -> None:
 
     # Current legacy --run is the generic single-host route; optional API,
     # proxy stack and WARP may be skipped. Extended+ remains the menu profile.
-    code, stages, output = run_case(skip_stages="api proxy-stack warp-masque")
+    code, stages, output = run_case(skip_stages="backup api proxy-stack warp-masque")
     assert code == 0, output
     assert stages == expected, (stages, expected, output)
+    assert "Optional stage Backup skipped." in output, output
     assert "Shadowsocks bridge setup" not in output
 
     # The direct route must not launch the cascade wizard when a controlling
