@@ -177,6 +177,7 @@ python3 tests/remnawave-user-migration-api.py
 python3 tests/remnawave-api.py
 python3 tests/config-profile-inspector.py
 python3 tests/profile-acceptance.py
+bash tests/network-adapter-manual.sh
 python3 tests/haproxy-xray-inbound.py
 python3 tests/domain-route-inspector.py
 python3 tests/routing-inspector-catalog.py
