@@ -77,9 +77,47 @@ BUNDLE_MAX_FILE_BYTES = 64 * 1024 * 1024
 
 
 def _source_input_lock_paths() -> tuple[Path, ...]:
-    """Return the deterministic locks shared by provider and override writers."""
+    """Prepare private source-input directories and return shared writer locks.
+
+    A fresh Extended+ installation may have neither provider config nor
+    operator overrides. The absence of those files is a supported default
+    (reviewed v2fly manifest), so the lock directory itself must be prepared
+    before trying to lock the two absent resources.
+    """
     provider = Path(DEFAULT_PROVIDER_FILE).expanduser().absolute()
     overrides = Path(DEFAULT_OVERRIDE_FILE).expanduser().absolute()
+    parents = tuple(sorted({provider.parent, overrides.parent}, key=lambda item: str(item)))
+    for parent in parents:
+        for component in (parent, *parent.parents):
+            try:
+                info = component.lstat()
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                raise UpdateError(f"cannot inspect source-input directory component {component}: {exc}") from exc
+            if stat.S_ISLNK(info.st_mode):
+                raise UpdateError(f"symlink in source-input directory path: {component}")
+            if not stat.S_ISDIR(info.st_mode):
+                raise UpdateError(f"source-input path component is not a directory: {component}")
+        try:
+            parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            info = parent.stat(follow_symlinks=False)
+        except OSError as exc:
+            raise UpdateError(f"cannot prepare private source-input directory {parent}: {exc}") from exc
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+            raise UpdateError(f"source-input directory must be owned by the current operator: {parent}")
+        if stat.S_IMODE(info.st_mode) != 0o700:
+            try:
+                os.chmod(parent, 0o700)
+                info = parent.stat(follow_symlinks=False)
+            except OSError as exc:
+                raise UpdateError(f"cannot secure source-input directory {parent}: {exc}") from exc
+            if (
+                not stat.S_ISDIR(info.st_mode)
+                or info.st_uid != os.geteuid()
+                or stat.S_IMODE(info.st_mode) != 0o700
+            ):
+                raise UpdateError(f"source-input directory is not private after preparation: {parent}")
     paths = (
         provider.parent / ("." + provider.name + ".lock"),
         overrides.parent / ".client-whitelist-overrides.lock",
