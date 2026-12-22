@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import pathlib
 import re
+import shlex
 import pty
 import select
 import shutil
@@ -54,7 +55,6 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n"):
         fake_bin = fixture / "bin"
         fake_bin.mkdir()
         real_python3 = sys.executable
-        env["REAL_PYTHON3"] = real_python3
         python_wrapper = fake_bin / "python3"
         python_wrapper.write_text(
             "\n".join([
@@ -63,7 +63,7 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n"):
                 '  printf "%s\\n" \'{"uuid":"550e8400-e29b-41d4-a716-446655440000","name":"Test Config Profile"}\'',
                 "  exit 0",
                 "fi",
-                'exec "$REAL_PYTHON3" "$@"',
+                f"exec {shlex.quote(real_python3)} \"$@\"",
                 "",
             ]),
             encoding="utf-8",
