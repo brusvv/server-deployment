@@ -41,7 +41,11 @@ def run_management_menu(language: str | None = "en", inputs: bytes = b"0\n", nft
             "import json, os, sys\n"
             "action = sys.argv[1] if len(sys.argv) > 1 else ''\n"
             "if action == 'status':\n"
-            "    print(json.dumps({'status': os.environ.get('SD_TEST_NFT_GUARD_STATE', 'UNKNOWN')}))\n",
+            "    print(json.dumps({'status': os.environ.get('SD_TEST_NFT_GUARD_STATE', 'UNKNOWN')}))\n"
+            "elif action == 'restore-preview':\n"
+            "    print(json.dumps({'backup': sys.argv[3], 'can_restore_without_overwriting_external_state': True, 'current_status': 'OFF', 'conflicts': []}))\n"
+            "elif action == 'restore':\n"
+            "    print(json.dumps({'restored': True, 'backup': sys.argv[3]}))\n",
             encoding="utf-8",
         )
         selected_profile_uuid = "550e8400-e29b-41d4-a716-446655440000"
@@ -351,6 +355,8 @@ else:
             assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" disable' in manage_source
             assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" restore --backup "$path"' in manage_source
             assert 'python3 "$ROOT_DIR/lib/routing/nft_guard.py" preview' not in manage_source
+            assert 'manage_nft_guard_restore_menu() {' in manage_source
+            assert 'can_restore_without_overwriting_external_state' in manage_source
             assert "manage_nft_guard_disable_unavailable" not in manage_source
         if inputs.startswith(b"4"):
             network_labels = (
