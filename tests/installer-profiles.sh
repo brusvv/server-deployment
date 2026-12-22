@@ -34,6 +34,26 @@ fi
 grep -Fq 'source_auto_update.py" configure --enable' "$ROOT/modules/12-routing-protection.sh"
 grep -Fq 'Panel and firewall are never changed by this updater' "$ROOT/modules/12-routing-protection.sh"
 
+# Extended+ must initialize a durable journal only after every read-only preview,
+# then record each component before/after its independently confirmed apply.
+routing_module="$ROOT/modules/12-routing-protection.sh"
+grep -Fq 'EXTENDED_PLUS_JOURNAL="$SD_ROOT/lib/routing/extended_plus_journal.py"' "$routing_module"
+grep -Fq 'JOURNAL_FILE="$STATE_ROOT/routing/extended-plus-journal.json"' "$routing_module"
+grep -Fq 'component-start "$RUN_ID" --component "$component"' "$routing_module"
+grep -Fq 'component-success "$RUN_ID" --component "$component"' "$routing_module"
+grep -Fq 'component-fail "$RUN_ID" --component "$component"' "$routing_module"
+grep -Fq 'finish "$RUN_ID"' "$routing_module"
+grep -Fq 'if "$@" </dev/tty >/dev/tty 2>/dev/tty; then' "$routing_module"
+journal_begin_line="$(grep -n 'begin --profile "$PROFILE_NAME"' "$routing_module" | cut -d: -f1)"
+first_apply_line="$(grep -n '^run_tty "Client Whitelist"' "$routing_module" | cut -d: -f1)"
+last_preview_line="$(grep -n 'python3 "$NFT_GUARD" preview' "$routing_module" | cut -d: -f1)"
+[[ -n "$journal_begin_line" && -n "$first_apply_line" && -n "$last_preview_line" ]]
+(( last_preview_line < journal_begin_line && journal_begin_line < first_apply_line )) || {
+  echo "Extended+ journal must begin after all previews and before the first component apply." >&2
+  exit 1
+}
+bash -n "$routing_module"
+
 # Optional HAProxy/proxy-stack stage status must never be reported as READY/success.
 # Status 10 is a deliberate skip; status 11 is a failed optional component.
 # Both keep the profile explicitly incomplete instead of claiming full deployment.
