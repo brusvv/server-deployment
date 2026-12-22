@@ -39,6 +39,8 @@ from routing.server_guard import (  # noqa: E402
     load_ru_zone,
     load_server_profile_selector,
     list_server_guard_backups,
+    list_server_guard_profiles,
+    select_server_guard_profile,
     preview_server_ru_guard_rollback,
     rollback_server_ru_guard,
     preview_server_ru_guard,
@@ -218,6 +220,7 @@ class FakePanel:
     def __init__(self):
         self.profile_uuid = str(uuidlib.uuid5(uuidlib.NAMESPACE_URL, "server-guard-test-profile"))
         self.profile_name = "Production Foreign Node"
+        self.profiles = [{"uuid": self.profile_uuid, "name": self.profile_name}]
         self.config = profile_config()
         self.original_config = copy.deepcopy(self.config)
         self.calls = []
@@ -231,11 +234,7 @@ class FakePanel:
     def __call__(self, panel, method, path, body=None):
         self.calls.append((method, path, copy.deepcopy(body)))
         if method == "GET" and path == "/api/config-profiles":
-            return {
-                "configProfiles": [
-                    {"uuid": self.profile_uuid, "name": self.profile_name}
-                ]
-            }
+            return {"configProfiles": copy.deepcopy(self.profiles)}
         if method == "GET" and path == PROFILE_LIST_PATH + "/" + self.profile_uuid:
             self.profile_get_count += 1
             if self.concurrent_change_on_second_get and self.profile_get_count == 2:
@@ -583,6 +582,49 @@ with tempfile.TemporaryDirectory() as temp:
     duplicate_only.write_text("100.64.0.1/32\n" * 1100, encoding="utf-8")
     raises(ServerGuardError, load_ru_zone, duplicate_only)
 
+# Numbered selection keeps UUID identity even when Config Profile names repeat.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state = setup_state(root)
+    fake = FakePanel()
+    second_uuid = str(uuidlib.uuid5(uuidlib.NAMESPACE_URL, "server-guard-test-profile-second"))
+    fake.profiles = [
+        {"uuid": fake.profile_uuid, "name": fake.profile_name},
+        {"uuid": second_uuid, "name": fake.profile_name},
+    ]
+    profiles = list_server_guard_profiles(state, api_call_fn=fake)
+    assert profiles == [
+        {"name": fake.profile_name, "uuid": fake.profile_uuid},
+        {"name": fake.profile_name, "uuid": second_uuid},
+    ]
+    displayed = []
+    selected = select_server_guard_profile(
+        state,
+        api_call_fn=fake,
+        input_fn=lambda _prompt: "2",
+        output_fn=displayed.append,
+    )
+    assert selected == {"name": fake.profile_name, "uuid": second_uuid}
+    assert len(displayed) == 3 and second_uuid in displayed[2]
+    assert select_server_guard_profile(
+        state,
+        api_call_fn=fake,
+        input_fn=lambda _prompt: "0",
+        output_fn=lambda _line: None,
+    ) is None
+    raises(
+        ServerGuardAPIError,
+        select_server_guard_profile,
+        state,
+        api_call_fn=fake,
+        input_fn=lambda _prompt: "3",
+        output_fn=lambda _line: None,
+    )
+    fake.profiles.append({"uuid": second_uuid, "name": "Duplicate UUID"})
+    raises(ServerGuardAPIError, list_server_guard_profiles, state, api_call_fn=fake)
+    assert all(method == "GET" for method, _path, _body in fake.calls)
+
+
 # Read-only preview discovers the exact Config Profile by name and does not PATCH.
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
@@ -598,6 +640,13 @@ with tempfile.TemporaryDirectory() as temp:
         api_call_fn=fake,
     )
     assert preview["profile"]["name"] == fake.profile_name
+    uuid_inspection = inspect_server_xray_profile(
+        fake.profile_uuid,
+        state_file=state,
+        api_call_fn=fake,
+    )
+    assert uuid_inspection["profile"]["uuid"] == fake.profile_uuid
+    assert uuid_inspection["profile"]["name"] == fake.profile_name
     assert preview["generated_rules"] == {
         "allow_domains": 16,
         "ru_domain_rules": 9,
