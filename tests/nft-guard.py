@@ -1208,6 +1208,7 @@ with tempfile.TemporaryDirectory() as temp:
         return original_atomic_write(path, content, **kwargs)
 
     original_atomic_write = nft_guard_cli._write_atomic
+    restore_command_start = len(fake.commands)
     try:
         with patch("routing.nft_guard._write_atomic", side_effect=replace_before_rollback):
             restore_nft_guard_backup(
@@ -1220,14 +1221,15 @@ with tempfile.TemporaryDirectory() as temp:
     else:
         raise AssertionError("restore rollback unexpectedly deleted an externally replaced table")
     assert fake.table_text == foreign
+    restore_commands = fake.commands[restore_command_start:]
     assert not any(
         command[1:] == ["delete", "table", TABLE_FAMILY, TABLE_NAME]
-        for command in fake.commands
+        for command in restore_commands
     )
     assert not any(
         len(command) >= 6 and command[1:4] == ["delete", "table", TABLE_FAMILY]
         and command[4] == "handle"
-        for command in fake.commands
+        for command in restore_commands
     )
 
 print("Transactional nftables RU Guard tests passed.")
