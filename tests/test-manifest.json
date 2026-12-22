@@ -48,14 +48,14 @@
       "id": "installer-orchestration",
       "path": "tests/installer-orchestration.py",
       "area": "installer",
-      "lifecycle": "needs_update",
+      "lifecycle": "active",
       "suite": "integration",
       "evidence_level": "pseudo_terminal",
       "requires": [
         "python3",
         "pty"
       ],
-      "notes": "Compatibility entrypoint delegates to focused PTY suites under tests/orchestration/ (profiles, language selector, management menu, bridge wizard); CI compiles each module."
+      "notes": "Compatibility entrypoint delegates to focused PTY suites under tests/orchestration/ (profiles, language selector, management menu, bridge wizard). Profile tests cover optional skip/failure and MANUAL_REQUIRED propagation: manual work is listed, safe later stages continue, and the final summary remains incomplete."
     },
     {
       "id": "installer-domain-wizard",
@@ -1253,6 +1253,20 @@
         "python3"
       ],
       "notes": "Tests profile-aware read-only acceptance policy: Standard excludes optional adapter/protection; Extended, Extended+ and Cascade Exit remain NOT_READY while the adapter hand-off is MANUAL_REQUIRED; Extended+ additionally requires local protection state and an APPLIED journal; Cascade Entry checks host tools only. No configuration, service, firewall, Panel or subscription state is changed."
+    },
+    {
+      "id": "network-adapter-manual",
+      "path": "tests/network-adapter-manual.sh",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "pseudo_terminal_and_fake_commands",
+      "requires": [
+        "bash",
+        "script",
+        "python3"
+      ],
+      "notes": "Runs the real Network Adapter stage in non-TTY and PTY fixtures. Verifies read-only check/dry-run skip Panel calls, missing API token skips the profile picker, numbered profile selection uses the TTY, a stored-profile PASS never becomes runtime PASS, and the stage always returns MANUAL_REQUIRED (12). No real Panel, Node, service or firewall is touched."
     }
   ],
   "required_coverage": [
