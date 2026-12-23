@@ -276,8 +276,8 @@ class EGamesAPIDigestAdmissionTests(unittest.TestCase):
             assert tiny.count("@sha256:") == 2
             patched_main = (root / "install_remnawave.sh").read_text(encoding="utf-8")
             assert patched_main.count("server_deployment_compose_up()") == 1
-            assert "docker compose --project-directory \"$project_dir\" config --format json" in patched_main
-            assert "docker compose --project-directory \"$project_dir\" --file \"$rendered\" \"$@\"" in patched_main
+            assert 'docker compose --project-directory "$project_dir" --file "$compose_file" config --format json' in patched_main
+            assert 'docker compose --project-directory "$project_dir" --file "$rendered" "$@"' in patched_main
 
     def test_digest_reference_validation_matrix(self):
         digest = "sha256:" + "a" * 64
