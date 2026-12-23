@@ -34,7 +34,7 @@ These are real code paths. However, the presence of a function or successful fix
 
 **Safe to use immediately as read-only tooling, subject to normal host permissions:**
 
-- Installer configuration/preflight inspection: sudo ./install.sh --check.
+- Installer configuration/preflight inspection: `sudo bash ./install.sh --check` (the tracked `install.sh` mode is `100644`, so execute it through Bash).
 - Profile-aware post-install read-only acceptance: `sudo bash checks/profile-acceptance.sh --profile remnawave-standard` (or the matching Extended, Extended+, Cascade Entry or Cascade Exit/Panel profile). It returns PASS/exit 0 only for the automated checks implemented for that profile; otherwise NOT_READY/exit 2.
 - Command discovery: sudo ./manage.sh --help.
 - Partial host/deployment overview: sudo ./manage.sh status --json.
@@ -262,7 +262,7 @@ User impact: a user following the simple bootstrap without an explicit release r
 
 Required resolution: define a release channel (tag or release branch), pin the tested commit, publish its compatibility/acceptance status, and change default bootstrap only as part of a separately reviewed release. Do not point production bootstrap at an unaccepted feature branch.
 
-### E2E-02 — All built-in Remnawave install profiles use combined Panel + local Node
+### E2E-02 — All profiles that install Remnawave services use combined Panel + local Node
 
 Evidence:
 - profiles/remnawave-standard/profile.sh, remnawave-extended/profile.sh, remnawave-extended-plus/profile.sh and profiles/remnawave-cascade/exit-panel.sh include the eGamesAPI Remnawave stage.
@@ -385,7 +385,7 @@ Required resolution: continue using provider snapshots and separate DB/volume ba
 ### Material security limitations
 
 1. **No production-released dependency trust root.** Canonical still uses eGamesAPI combined setup and mutable Docker/dependency paths. PR #71 adds an OCI digest resolver and runtime read-back gate but remains unmerged; it is a scoped eGamesAPI installation path, not general Git/archive/APT/Telemt dependency closure.
-2. **No complete supported Panel/Node topology.** All built-in install profiles inspected use the combined Panel+Node eGamesAPI mode, explicitly warned against for production by the upstream path.
+2. **No complete supported Panel/Node topology.** All built-in profiles that install Remnawave services (Standard, Extended, Extended+ and Cascade Exit) use the combined Panel+local Node eGamesAPI mode, explicitly warned against for production by the upstream path. Cascade Entry A is host preparation only and does not install Panel or Node.
 3. **IPv6 firewall coverage is not equivalent to IPv4.** lib/routing/nft_guard.py describes itself as a transactional IPv4 RU Guard. Do not claim that nftables Guard blocks IPv6 traffic. Validate IPv6 policy separately; any IPv6 Xray rule is not a substitute for IPv6 host firewall enforcement.
 4. **No live firewall lockout acceptance.** nft -c and mocked runner tests do not prove the current provider network policy, SSH management path or reboot persistence.
 5. **No live Panel scope/version acceptance.** Token and endpoint contracts are tested with fixtures; actual Panel version, route scope catalogue and Node behavior remain unverified.
@@ -515,7 +515,7 @@ Effort: S = small, M = medium, L = large. Acceptance criteria are deliberately o
 | ID | Priority | Problem / evidence / impact | Required fix / files | Tests and dependencies | Acceptance / effort |
 |---|---|---|---|---|---|
 | PRD-01 | P0 | No released install ref. main is default; canonical is 4,308 commits ahead and 3 behind, 300 changed files. Users can bootstrap a different code line than the audited candidate. | Establish release branch/tag and exact commit; decide promotion policy; update install.sh default only with approved release. | Exact-ref bootstrap tests, checksum/SBOM/provenance and clean-host VM. | A clean host installs the same immutable release SHA documented to users; rollback to prior release works. L |
-| PRD-02 | P0 | All built-in Remnawave install profiles inspected route through combined Panel+local Node eGamesAPI mode, explicitly not recommended for production. | Add separate supported Panel-only/Node-only flows or validate a production-supported topology; profile stage definitions and modules/02-remnawave.sh. | Upstream version matrix, API/Node tests, clean Ubuntu VM. | Panel and Node deploy independently with correct API/Node registration and recovery. L |
+| PRD-02 | P0 | All profiles that install Remnawave services (Standard, Extended, Extended+ and Cascade Exit) route through combined Panel+local Node eGamesAPI mode, explicitly not recommended for production; Cascade Entry is host preparation only. | Add separate supported Panel-only/Node-only flows or validate a production-supported topology; profile stage definitions and modules/02-remnawave.sh. | Upstream version matrix, API/Node tests, clean Ubuntu VM. | Panel and Node deploy independently with correct API/Node registration and recovery. L |
 | PRD-03 | P0 | No real fresh-install VM acceptance for canonical candidate. CI is offline/fixture and protocol tests, not the entire install. | Prepare reproducible Ubuntu 24.04 runner/runbook and perform the full first-install path on disposable host. | VM image pin, expected service/container inventory, API checks, reboot test. | Evidence bundle contains exact SHA, OS, Docker versions, container state, API, Node, listeners, logs and rollback proof. L |
 | PRD-04 | P1 | Bootstrap source provenance is not comprehensive: mutable image tags/fallback dependencies remain in canonical; PR #71 is scoped and unmerged. | Integrate approved OCI lock path, then extend source/package inventory to all required images, Git/archive, APT and Telemt. | Resolver fixtures, offline lock validation, registry pulls and VM install. | Every required runtime image/source has a locked identity and actual installed digest is read back before Ready. L |
 | PRD-05 | P1 | Cascade Entry only prepares host; live A→B setup is still separate eGamesAPI workflow/manual. | Build a two-host orchestrator/runbook with idempotent phases and ownership-aware teardown; preserve manual approval points. | Two disposable hosts, firewall source restriction, bridge traffic, failure/recovery tests. | A→B traffic works, route policy verified on both ends, teardown leaves no owned residue. L |
