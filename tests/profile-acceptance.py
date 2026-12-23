@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
+import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -11,6 +14,45 @@ SPEC = importlib.util.spec_from_file_location("profile_acceptance", ROOT / "chec
 MODULE = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader
 SPEC.loader.exec_module(MODULE)
+
+
+def proxy_fixture(root: Path) -> tuple[Path, Path, Path]:
+    config_dir = root / "config"
+    lib_dir = root / "lib"
+    proxy_dir = root / "opt" / "mtproxyl"
+    haproxy_dir = root / "opt" / "haproxy"
+    config_dir.mkdir(parents=True)
+    lib_dir.mkdir(parents=True)
+    proxy_dir.mkdir(parents=True)
+    haproxy_dir.mkdir(parents=True)
+
+    cli = proxy_dir / "mtproxyl.sh"
+    cli.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    cli.chmod(0o700)
+    settings = proxy_dir / "settings.conf"
+    settings.write_text("PROXY_PORT='24443'\n", encoding="utf-8")
+    config = proxy_dir / "haproxy-custom.cfg"
+    config.write_text("# fixture\n", encoding="utf-8")
+    binary = haproxy_dir / "haproxy"
+    binary.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    binary.chmod(0o700)
+    manager = lib_dir / "haproxy_bootstrap_manager.py"
+    manager.write_text("# fixture manager\n", encoding="utf-8")
+    services = config_dir / "services.env"
+    services.write_text(
+        f'MTProxyL_DIR="{proxy_dir}"\n'
+        f'MTPROXYL_SETTINGS="{settings}"\n'
+        f'HAPROXY_CONFIG="{config}"\n'
+        f'HAPROXY_BIN="{binary}"\n'
+        'HAPROXY_SERVICE="haproxy-fixture.service"\n'
+        'XRAY_LOOPBACK_HOST="127.0.0.1"\n'
+        'XRAY_LOOPBACK_PORT="1443"\n'
+        'XRAY_LISTENER_PROCESS_HINT="rw-core"\n'
+        'XRAY_SEND_PROXY="1"\n'
+        'XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED="1"\n',
+        encoding="utf-8",
+    )
+    return services, config, proxy_dir
 
 
 class ProfileAcceptanceTests(unittest.TestCase):
@@ -22,21 +64,142 @@ class ProfileAcceptanceTests(unittest.TestCase):
         self.assertNotIn("network_adapter", report["checks"])
         self.assertNotIn("routing_protection", report["checks"])
 
-    def test_extended_profile_is_manual_required_until_adapter_verified(self):
-        with patch.object(MODULE, "check_docker", return_value={"remnawave": {"status": "PASS"}}), \
-             patch.object(MODULE, "check_domains", return_value={"PANEL_DOMAIN": {"status": "PASS"}}):
-            report = MODULE.evaluate("remnawave-extended", {})
-        self.assertEqual(report["overall"], "NOT_READY")
-        self.assertEqual(report["checks"]["network_adapter"]["status"], "MANUAL_REQUIRED")
+    def test_extended_skips_uninstalled_optional_proxy_stack(self):
+        with tempfile.TemporaryDirectory(prefix="profile-acceptance-no-proxy-") as directory:
+            root = Path(directory)
+            (root / "config").mkdir()
+            (root / "config" / "services.env").write_text(
+                'MTProxyL_DIR="/missing/mtproxyl"\n', encoding="utf-8"
+            )
+            with patch.object(MODULE, "ROOT", root), \
+                 patch.object(MODULE, "check_docker", return_value={"remnawave": {"status": "PASS"}}), \
+                 patch.object(MODULE, "check_domains", return_value={"PANEL_DOMAIN": {"status": "PASS"}}):
+                report = MODULE.evaluate("remnawave-extended", {})
+        self.assertEqual(report["overall"], "PASS")
+        self.assertEqual(report["checks"]["network_adapter"]["status"], "SKIPPED")
 
-    def test_extended_plus_requires_protection_and_adapter(self):
+
+    def test_absent_proxy_with_orphaned_proxy_flags_is_not_skipped(self):
+        with tempfile.TemporaryDirectory(prefix="profile-acceptance-orphan-proxy-flags-") as directory:
+            root = Path(directory)
+            config_dir = root / "config"
+            config_dir.mkdir()
+            (config_dir / "services.env").write_text(
+                'MTProxyL_DIR="/missing/mtproxyl"\n'
+                'XRAY_SEND_PROXY="1"\n'
+                'XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED="1"\n',
+                encoding="utf-8",
+            )
+            check = MODULE.check_network_adapter(root)
+        self.assertEqual(check["status"], "NOT_READY")
+        self.assertIn("guard flags", check["detail"])
+
+
+    def test_partial_proxy_stack_is_not_ready(self):
+        with tempfile.TemporaryDirectory(prefix="profile-acceptance-partial-proxy-") as directory:
+            root = Path(directory)
+            services, _config, proxy_dir = proxy_fixture(root)
+            (proxy_dir / "mtproxyl.sh").unlink()
+            check = MODULE.check_network_adapter(root)
+        self.assertEqual(check["status"], "NOT_READY")
+        self.assertIn("partial", check["detail"])
+
+    def test_installed_proxy_stack_requires_active_sni_and_xray_listener(self):
+        with tempfile.TemporaryDirectory(prefix="profile-acceptance-active-proxy-") as directory:
+            root = Path(directory)
+            proxy_fixture(root)
+
+            active_status = {
+                "state": "ACTIVE",
+                "managed_block": True,
+                "marker_valid": True,
+                "service_active": True,
+                "unit_identity_verified": True,
+                "listener_unit_verified": True,
+                "xray_send_proxy": "1",
+                "xray_accept_proxy_protocol_confirmed": "1",
+            }
+
+            def inactive_runner(args):
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout=json.dumps({**active_status, "state": "OFF"}),
+                    stderr="",
+                )
+
+            inactive = MODULE.check_network_adapter(root, inactive_runner)
+            self.assertEqual(inactive["status"], "NOT_READY")
+            self.assertIn("OFF", inactive["detail"])
+
+            def missing_listener_runner(args):
+                if "status" in args:
+                    return SimpleNamespace(returncode=0, stdout=json.dumps(active_status), stderr="")
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            missing = MODULE.check_network_adapter(root, missing_listener_runner)
+            self.assertEqual(missing["status"], "NOT_READY")
+            self.assertIn("live Xray listener", missing["detail"])
+
+            def wrong_process_runner(args):
+                if "status" in args:
+                    return SimpleNamespace(returncode=0, stdout=json.dumps(active_status), stderr="")
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout='LISTEN 0 4096 127.0.0.1:1443 users:(("rw-core-helper",pid=1234,fd=5))\n',
+                    stderr="",
+                )
+
+            wrong_process = MODULE.check_network_adapter(root, wrong_process_runner)
+            self.assertEqual(wrong_process["status"], "NOT_READY")
+            self.assertIn("live Xray listener", wrong_process["detail"])
+
+            def active_runner(args):
+                if "status" in args:
+                    return SimpleNamespace(returncode=0, stdout=json.dumps(active_status), stderr="")
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout='LISTEN 0 4096 127.0.0.1:1443 0.0.0.0:* users:(("rw-core",pid=1234,fd=5))\n',
+                    stderr="",
+                )
+
+            passed = MODULE.check_network_adapter(root, active_runner)
+        self.assertEqual(passed["status"], "PASS")
+        self.assertIn("live Xray loopback listener verified", passed["detail"])
+
+    def test_active_sni_with_public_bind_is_rejected(self):
+        with tempfile.TemporaryDirectory(prefix="profile-acceptance-public-xray-") as directory:
+            root = Path(directory)
+            services, _config, _proxy = proxy_fixture(root)
+            services.write_text(
+                services.read_text(encoding="utf-8").replace(
+                    'XRAY_LOOPBACK_HOST="127.0.0.1"', 'XRAY_LOOPBACK_HOST="0.0.0.0"'
+                ),
+                encoding="utf-8",
+            )
+            def active_runner(args):
+                return SimpleNamespace(returncode=0, stdout=json.dumps({
+                    "state": "ACTIVE",
+                    "managed_block": True,
+                    "marker_valid": True,
+                    "service_active": True,
+                    "unit_identity_verified": True,
+                    "listener_unit_verified": True,
+                    "xray_send_proxy": "1",
+                    "xray_accept_proxy_protocol_confirmed": "1",
+                }), stderr="")
+            check = MODULE.check_network_adapter(root, active_runner)
+        self.assertEqual(check["status"], "NOT_READY")
+        self.assertIn("expected loopback endpoint", check["detail"])
+
+    def test_extended_plus_requires_protection_and_proxy_state(self):
         with patch.object(MODULE, "check_docker", return_value={"remnawave": {"status": "PASS"}}), \
              patch.object(MODULE, "check_domains", return_value={"PANEL_DOMAIN": {"status": "PASS"}}), \
+             patch.object(MODULE, "check_network_adapter", return_value={"status": "SKIPPED", "detail": "not installed"}), \
              patch.object(MODULE, "check_protection", return_value={"nftables": {"status": "PASS"}}):
             report = MODULE.evaluate("remnawave-extended-plus", {})
-        self.assertEqual(report["overall"], "NOT_READY")
+        self.assertEqual(report["overall"], "PASS")
         self.assertIn("routing_protection", report["checks"])
-        self.assertEqual(report["checks"]["network_adapter"]["status"], "MANUAL_REQUIRED")
+        self.assertEqual(report["checks"]["network_adapter"]["status"], "SKIPPED")
 
     def test_entry_profile_checks_host_tools_only(self):
         with patch.object(MODULE.shutil, "which", return_value="/usr/bin/fake"):

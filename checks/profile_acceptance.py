@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import socket
@@ -125,6 +126,112 @@ def check_protection() -> dict[str, Any]:
     return checks
 
 
+
+def _parse_services_env(path: Path) -> dict[str, str]:
+    """Read only simple KEY=value settings; never execute the shell file."""
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("config/services.env is missing or is not a regular file")
+    pattern = re.compile(r"""^\s*([A-Za-z][A-Za-z0-9_]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s#]+))\s*(?:#.*)?$""")
+    values: dict[str, str] = {}
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        match = pattern.match(line)
+        if not match:
+            raise ValueError(f"unsupported services.env syntax at line {number}")
+        key = match.group(1)
+        if key in values:
+            raise ValueError(f"duplicate {key} setting in services.env at line {number}")
+        values[key] = next((value for value in match.groups()[1:] if value is not None), "")
+    return values
+
+
+def check_network_adapter(
+    root: Path = ROOT,
+    runner=run,
+) -> dict[str, str]:
+    """Accept the optional proxy adapter only after durable SNI + live Xray evidence."""
+    root = Path(root)
+    services_env = root / "config" / "services.env"
+    try:
+        values = _parse_services_env(services_env)
+        mtproxyl_dir = Path(values.get("MTProxyL_DIR", "/opt/mtproxyl"))
+        if not mtproxyl_dir.is_absolute():
+            raise ValueError("MTProxyL_DIR must be absolute")
+        mtproxyl_cli = mtproxyl_dir / "mtproxyl.sh"
+        settings = Path(values.get("MTPROXYL_SETTINGS", str(mtproxyl_dir / "settings.conf")))
+        haproxy_config = Path(values.get("HAPROXY_CONFIG", str(mtproxyl_dir / "haproxy-custom.cfg")))
+        haproxy_bin = Path(values.get("HAPROXY_BIN", "/opt/mtproxyl-haproxy/sbin/haproxy"))
+        service = values.get("HAPROXY_SERVICE", "mtproxyl-haproxy.service")
+        if any(not path.is_absolute() for path in (settings, haproxy_config, haproxy_bin)):
+            raise ValueError("MTProxyL settings, HAProxy config and binary paths must be absolute")
+        if not service:
+            raise ValueError("HAPROXY_SERVICE is empty")
+    except (OSError, UnicodeError, ValueError) as exc:
+        return result("NOT_READY", f"could not safely read proxy configuration: {exc}")
+
+    paths = (mtproxyl_cli, settings, haproxy_bin, haproxy_config)
+    present = tuple(path.exists() or path.is_symlink() for path in paths)
+    if not any(present):
+        send_proxy = values.get("XRAY_SEND_PROXY", "0")
+        accept_confirmed = values.get("XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED", "0")
+        if send_proxy != "0" or accept_confirmed != "0":
+            return result("NOT_READY", "proxy stack is absent but Xray PROXY guard flags are not both OFF")
+        return result("SKIPPED", "optional MTProxyL/HAProxy proxy stack is not installed and Xray PROXY guard flags are OFF")
+    if not all(present):
+        return result("NOT_READY", "partial MTProxyL/HAProxy footprint; inspect and resume recovery before acceptance")
+
+    for path in paths:
+        if path.is_symlink() or not path.is_file():
+            return result("NOT_READY", f"proxy component path is not a regular non-symlink file: {path}")
+    if not os.access(mtproxyl_cli, os.X_OK) or not os.access(haproxy_bin, os.X_OK):
+        return result("NOT_READY", "MTProxyL CLI or HAProxy binary is not executable")
+
+    manager = root / "lib" / "haproxy_bootstrap_manager.py"
+    if manager.is_symlink() or not manager.is_file():
+        return result("NOT_READY", "SNI bootstrap lifecycle manager is missing or unsafe")
+    manager_result = runner([
+        sys.executable, str(manager),
+        "--services-env", str(services_env),
+        "--config", str(haproxy_config),
+        "--service", service,
+        "status", "--json",
+    ])
+    if manager_result.returncode != 0:
+        return result("NOT_READY", "SNI bootstrap lifecycle status could not be inspected")
+    try:
+        status = json.loads(manager_result.stdout)
+    except (TypeError, json.JSONDecodeError):
+        return result("NOT_READY", "SNI bootstrap lifecycle returned invalid JSON")
+    if not isinstance(status, dict):
+        return result("NOT_READY", "SNI bootstrap lifecycle result is not an object")
+
+    required_true = ("managed_block", "marker_valid", "service_active", "unit_identity_verified", "listener_unit_verified")
+    if status.get("state") != "ACTIVE" or any(status.get(key) is not True for key in required_true):
+        return result("NOT_READY", f"SNI bootstrap lifecycle is not independently ACTIVE ({status.get('state', 'UNKNOWN')})")
+    if status.get("xray_send_proxy") != "1" or status.get("xray_accept_proxy_protocol_confirmed") != "1":
+        return result("NOT_READY", "PROXY protocol guard flags are not both confirmed")
+
+    host = values.get("XRAY_LOOPBACK_HOST", "127.0.0.1")
+    port_text = values.get("XRAY_LOOPBACK_PORT", "1443")
+    process_hint = values.get("XRAY_LISTENER_PROCESS_HINT", "rw-core")
+    if not isinstance(port_text, str) or re.fullmatch(r"[0-9]{1,5}", port_text) is None:
+        return result("NOT_READY", "XRAY_LOOPBACK_PORT is not a canonical TCP port")
+    port = int(port_text, 10)
+    if host != "127.0.0.1" or not 1 <= port <= 65535 or not process_hint:
+        return result("NOT_READY", "Xray adapter target is not the expected loopback endpoint")
+
+    listener = runner(["ss", "-H", "-lntp", f"( sport = :{port} )"])
+    if listener.returncode != 0:
+        return result("NOT_READY", "could not inspect the live Xray loopback listener")
+    output = listener.stdout or ""
+    expected_owner = f'users:(("{process_hint}",pid='
+    if f"{host}:{port}" not in output or expected_owner not in output:
+        return result("NOT_READY", f"live Xray listener {host}:{port} with process {process_hint} is not verified")
+    return result("PASS", "SNI lifecycle ACTIVE, PROXY flags confirmed, HAProxy listener owned by its service, and live Xray loopback listener verified")
+
+
 def evaluate(profile: str, env: dict[str, str] | None = None) -> dict[str, Any]:
     if profile not in PROFILES:
         raise ValueError(f"unsupported profile: {profile}")
@@ -141,11 +248,7 @@ def evaluate(profile: str, env: dict[str, str] | None = None) -> dict[str, Any]:
         checks["remnawave_containers"] = check_docker()
         checks["required_domains"] = check_domains(env)
     if spec["adapter"]:
-        checks["network_adapter"] = result(
-            "MANUAL_REQUIRED",
-            "the installer offers an optional GET-only Config Profile inspection when the API token is configured; "
-            "this acceptance command does not persist the selection or prove the Node loaded it, so verify the live listener",
-        )
+        checks["network_adapter"] = check_network_adapter(ROOT, run)
     if spec["protection"]:
         checks["routing_protection"] = check_protection()
 
@@ -157,7 +260,9 @@ def evaluate(profile: str, env: dict[str, str] | None = None) -> dict[str, Any]:
                 for nested in value.values():
                     yield from flatten(nested)
     statuses = list(flatten(checks))
-    overall = "PASS" if statuses and all(s == "PASS" for s in statuses) else "NOT_READY"
+    # SKIPPED is valid only for optional components that are genuinely absent.
+    # A partial proxy footprint or inactive hand-off remains NOT_READY.
+    overall = "PASS" if statuses and all(s in {"PASS", "SKIPPED"} for s in statuses) else "NOT_READY"
     return {
         "mode": "READ_ONLY_PROFILE_ACCEPTANCE",
         "profile": profile,
@@ -166,7 +271,7 @@ def evaluate(profile: str, env: dict[str, str] | None = None) -> dict[str, Any]:
         "limitations": [
             "No configuration, service, firewall, Panel or subscription state is modified.",
             "PASS covers only the automated local checks listed; it is not proof of live client traffic, reboot persistence, IPv4 packet policy or external reachability.",
-            "Extended, Extended+ and Cascade Exit remain NOT_READY until the Network Adapter runtime hand-off is independently completed and verified; a stored-profile API inspection alone is insufficient.",
+            "For Extended, Extended+ and Cascade Exit, an absent optional MTProxyL/HAProxy stack is SKIPPED; an installed stack requires persisted SNI lifecycle ACTIVE state, confirmed PROXY flags, an HAProxy listener owned by its systemd unit, and a live 127.0.0.1 Xray listener. A stored-profile API inspection alone is insufficient.",
             "Extended+ protection checks verify local readiness and journal completion; they do not exercise real client traffic.",
         ],
     }

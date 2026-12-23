@@ -157,7 +157,16 @@ bash tests/domain-validation.sh
 bash tests/entry-preflight.sh
 bash tests/cascade-config.sh
 bash tests/installer-profiles.sh
-bash tests/management-cli.sh
+echo "[ci-fast] management-cli begin"
+if bash -x tests/management-cli.sh >"${TMPDIR:-/tmp}/management-cli.log" 2>&1; then
+  cat "${TMPDIR:-/tmp}/management-cli.log"
+  echo "[ci-fast] management-cli passed"
+else
+  status=$?
+  echo "[ci-fast] management-cli failed with exit $status; last 160 lines follow" >&2
+  tail -n 160 "${TMPDIR:-/tmp}/management-cli.log" >&2 || true
+  exit "$status"
+fi
 python3 tests/management-overview.py
 python3 tests/management-actions-contract.py
 python3 tests/management-action-contracts.py

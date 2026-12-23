@@ -121,6 +121,21 @@ run_bootstrap_manager() {
     enable --start-upstream "$MTPROXYL_CLI"
 }
 
+xray_loopback_is_ready() {
+  local host="${XRAY_LOOPBACK_HOST:-127.0.0.1}"
+  local port="${XRAY_LOOPBACK_PORT:-1443}"
+  local process_hint="${XRAY_LISTENER_PROCESS_HINT:-rw-core}"
+  local expected_owner listener
+
+  [[ "$host" == "127.0.0.1" ]] || return 1
+  [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] || return 1
+  (( port <= 65535 )) || return 1
+  [[ -n "$process_hint" ]] || return 1
+  listener="$(ss -H -lntp "( sport = :$port )" 2>/dev/null)" || return 1
+  expected_owner="users:((\"$process_hint\",pid="
+  [[ "$listener" == *"127.0.0.1:$port"* && "$listener" == *"$expected_owner"* ]]
+}
+
 # If the complete MTProxyL installation already exists, resume its bootstrap
 # configuration instead of running the clean-install-only reviewed bootstrap wrapper again.
 if is_mtproxyl_installed; then
@@ -163,17 +178,20 @@ else
     fi
   fi
 
-  # Xray adapter preparation is shown only when this optional stack is selected.
+  # Xray adapter preparation is a manual SNI hand-off, not a prerequisite for
+  # installing the independent MTProxyL/HAProxy bootstrap. Keep SNI OFF until
+  # the operator adds the loopback inbound, redeploys Node and passes the
+  # lifecycle manager's READY + live-listener preflight.
   if run_component "Xray loopback inbound preparation" "03-network-adapter.sh"; then
     :
   else
     result=$?
     if (( result == 12 )); then
-      warn "$(sd_msg "Xray adapter requires manual Config Profile and live-Node verification; MTProxyL/HAProxy installation is blocked until that hand-off is complete." "Для адаптера Xray требуется ручная настройка Config Profile и проверка live Node. Установка MTProxyL/HAProxy заблокирована до завершения этой передачи.")"
-      exit 12
+      warn "$(sd_msg "Xray loopback preparation is a manual follow-up. Continuing with MTProxyL/HAProxy installation; the SNI route will remain OFF until the live inbound is verified." "Подготовка loopback Xray — отдельный ручной этап. Продолжается установка MTProxyL/HAProxy; SNI-маршрут останется OFF до проверки действующего inbound.")"
+    else
+      warn "$(sd_msg "Could not inspect the Xray adapter hand-off (exit $result); refusing proxy installation." "Не удалось проверить передачу Xray adapter (код $result). Установка прокси запрещена.")"
+      exit 11
     fi
-    warn "$(sd_msg "Could not complete the Xray adapter preparation step (exit $result)." "Не удалось завершить подготовку адаптера Xray (код выхода $result).")"
-    exit 11
   fi
 
   # The lifecycle manager sets both guard flags after its READY attestation.
@@ -253,11 +271,14 @@ status_json="$(bootstrap_status)" || {
 state="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("state", "UNKNOWN"))' <<<"$status_json")"
 case "$state" in
   ACTIVE)
-    # ACTIVE proves that the operator previously confirmed the Config Profile,
-    # Node hand-off, PROXY flags and managed HAProxy listener. Only now is an
-    # idempotent upstream start allowed when resuming an existing installation.
+    # A persisted ACTIVE SNI state is not enough after a reboot: Xray may have
+    # failed to start. Never restart the MTProxyL engine on stale listener state.
+    if ! xray_loopback_is_ready; then
+      warn "$(sd_msg "SNI manager is ACTIVE, but the live Xray loopback listener is missing or has the wrong owner. The SNI route was not restarted." "SNI manager в состоянии ACTIVE, но действующий loopback listener Xray отсутствует или имеет неверного владельца. SNI route не перезапускался.")"
+      exit 12
+    fi
     if [[ "${SD_MODE:-run}" != "check" && "${SD_DRY_RUN:-0}" != "1" ]]; then
-      info "$(sd_msg "The managed SNI listener is ACTIVE; ensuring its MTProxyL upstream is running." "Управляемый SNI listener АКТИВЕН; проверяется запуск upstream MTProxyL.")"
+      info "$(sd_msg "The managed SNI listener is ACTIVE and the live Xray listener is verified; ensuring its MTProxyL upstream is running." "Управляемый SNI listener АКТИВЕН, живой listener Xray проверен; проверяется запуск upstream MTProxyL.")"
       if ! bash "$MTPROXYL_CLI" start; then
         warn "$(sd_msg "MTProxyL could not start its selected proxy engine." "MTProxyL не смог запустить выбранный прокси-движок.")"
         exit 11
@@ -274,16 +295,10 @@ case "$state" in
     fi
     # MTProxyL/Telemt can be installed before the dedicated Xray inbound exists.
     # Defer only the SNI route until the expected loopback listener is present.
-    xray_host="${XRAY_LOOPBACK_HOST:-127.0.0.1}"
     xray_port="${XRAY_LOOPBACK_PORT:-1443}"
-    xray_hint="${XRAY_LISTENER_PROCESS_HINT:-rw-core}"
-    xray_listener="$(ss -H -lntp "( sport = :$xray_port )" 2>/dev/null)" || {
-      warn "$(sd_msg "Could not inspect Xray loopback listener; MTProxyL is installed, but SNI bootstrap remains OFF." "Не удалось проверить loopback listener Xray. MTProxyL установлен, но SNI bootstrap остаётся выключенным.")"
-      exit 0
-    }
-    if [[ "$xray_host" != "127.0.0.1" || -z "$xray_listener" || "$xray_listener" != *"127.0.0.1:$xray_port"* || "$xray_listener" != *"$xray_hint"* ]]; then
-      warn "$(sd_msg "MTProxyL + HAProxy are installed, but the upstream remains stopped and SNI bootstrap stays OFF because Xray is not listening on 127.0.0.1:$xray_port. Add the dedicated Steal-Haproxy inbound to the Config Profile, enable it for the local Node, apply the profile and restart the Node. Then resume from Manage server → Network Services → Remnawave SNI ingress." "MTProxyL + HAProxy установлены, но upstream остаётся остановленным, а SNI bootstrap выключен, поскольку Xray не прослушивает 127.0.0.1:$xray_port. Добавь выделенный inbound Steal-Haproxy в Config Profile, включи его для локальной Node, примени профиль и перезапусти Node. Затем продолжи через «Управление сервером → Сетевые компоненты → SNI-вход Remnawave».")"
-      exit 0
+    if ! xray_loopback_is_ready; then
+      warn "$(sd_msg "MTProxyL + HAProxy bootstrap is installed on its separate MTProto bootstrap port, but the SNI/HAProxy ingress remains OFF because Xray is not listening on the verified 127.0.0.1:$xray_port endpoint. Add the dedicated Steal-Haproxy inbound to the Config Profile, enable it for the local Node, apply the profile and restart the Node. Then resume from Manage server → Network Services → Remnawave SNI ingress." "Bootstrap MTProxyL + HAProxy установлен на отдельном временном MTProto-порту, но SNI/HAProxy ingress остаётся выключенным, поскольку Xray не прослушивает проверенный endpoint 127.0.0.1:$xray_port. Добавь выделенный inbound Steal-Haproxy в Config Profile, включи его для локальной Node, примени профиль и перезапусти Node. Затем продолжи через «Управление сервером → Сетевые компоненты → SNI-вход Remnawave».")"
+      exit 12
     fi
     ;;
   *)
