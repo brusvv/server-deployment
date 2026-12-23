@@ -289,7 +289,6 @@ def test_docker_failure_does_not_echo_stderr_secrets():
 
 
 def test_evidence_directory_fsync_failure_is_not_reported_as_success():
-    from types import SimpleNamespace
     import stat
 
     with tempfile.TemporaryDirectory(prefix="runtime-evidence-fsync-") as temp:
