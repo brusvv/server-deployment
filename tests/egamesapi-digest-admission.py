@@ -277,6 +277,24 @@ class EGamesAPIDigestAdmissionTests(unittest.TestCase):
             assert "docker compose --project-directory \"$project_dir\" config --format json" in patched_main
             assert "docker compose --project-directory \"$project_dir\" --file \"$rendered\" \"$@\"" in patched_main
 
+    def test_digest_reference_validation_matrix(self):
+        digest = "sha256:" + "a" * 64
+        admission._validate_immutable_image_reference("docker.io/library/postgres@" + digest, "digest-only")
+        admission._validate_immutable_image_reference("registry.example:5000/team/postgres@" + digest, "registry-port")
+        for invalid in (
+            "docker.io/library/postgres:18.6",
+            "docker.io/library/postgres:18.6@" + digest,
+            "docker.io/library/postgres@sha256:abc",
+            "docker.io/library/postgres@" + digest + "@sha256:" + "b" * 64,
+        ):
+            with self.assertRaises(admission.DigestAdmissionError, msg=invalid):
+                admission._validate_immutable_image_reference(invalid, "negative-case")
+
+    def test_all_seven_resolved_image_mappings_are_immutable(self):
+        for reference, dependency_id, policy in admission.IMAGE_SPECS:
+            resolved = fake_resolver(reference, dependency_id, policy, "amd64")
+            admission._validate_immutable_image_reference(resolved["resolved"]["reference"], dependency_id)
+
     def test_same_pinned_inputs_reuse_the_exact_dependency_lock(self):
         with tempfile.TemporaryDirectory(prefix="egamesapi-digest-idempotent-") as temp:
             base = pathlib.Path(temp)
