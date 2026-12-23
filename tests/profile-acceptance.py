@@ -27,27 +27,27 @@ def proxy_fixture(root: Path) -> tuple[Path, Path, Path]:
     haproxy_dir.mkdir(parents=True)
 
     cli = proxy_dir / "mtproxyl.sh"
-    cli.write_text("#!/usr/bin/env bash\\nexit 0\\n", encoding="utf-8")
+    cli.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
     cli.chmod(0o700)
     settings = proxy_dir / "settings.conf"
-    settings.write_text("PROXY_PORT='24443'\\n", encoding="utf-8")
+    settings.write_text("PROXY_PORT='24443'\n", encoding="utf-8")
     config = proxy_dir / "haproxy-custom.cfg"
-    config.write_text("# fixture\\n", encoding="utf-8")
+    config.write_text("# fixture\n", encoding="utf-8")
     binary = haproxy_dir / "haproxy"
-    binary.write_text("#!/usr/bin/env bash\\nexit 0\\n", encoding="utf-8")
+    binary.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
     binary.chmod(0o700)
     manager = lib_dir / "haproxy_bootstrap_manager.py"
-    manager.write_text("# fixture manager\\n", encoding="utf-8")
+    manager.write_text("# fixture manager\n", encoding="utf-8")
     services = config_dir / "services.env"
     services.write_text(
-        f'MTProxyL_DIR="{proxy_dir}"\\n'
-        f'MTPROXYL_SETTINGS="{settings}"\\n'
-        f'HAPROXY_CONFIG="{config}"\\n'
-        f'HAPROXY_BIN="{binary}"\\n'
-        'HAPROXY_SERVICE="haproxy-fixture.service"\\n'
-        'XRAY_LOOPBACK_HOST="127.0.0.1"\\n'
-        'XRAY_LOOPBACK_PORT="1443"\\n'
-        'XRAY_LISTENER_PROCESS_HINT="rw-core"\\n',
+        f'MTProxyL_DIR="{proxy_dir}"\n'
+        f'MTPROXYL_SETTINGS="{settings}"\n'
+        f'HAPROXY_CONFIG="{config}"\n'
+        f'HAPROXY_BIN="{binary}"\n'
+        'HAPROXY_SERVICE="haproxy-fixture.service"\n'
+        'XRAY_LOOPBACK_HOST="127.0.0.1"\n'
+        'XRAY_LOOPBACK_PORT="1443"\n'
+        'XRAY_LISTENER_PROCESS_HINT="rw-core"\n',
         encoding="utf-8",
     )
     return services, config, proxy_dir
@@ -67,7 +67,7 @@ class ProfileAcceptanceTests(unittest.TestCase):
             root = Path(directory)
             (root / "config").mkdir()
             (root / "config" / "services.env").write_text(
-                'MTProxyL_DIR="/missing/mtproxyl"\\n', encoding="utf-8"
+                'MTProxyL_DIR="/missing/mtproxyl"\n', encoding="utf-8"
             )
             with patch.object(MODULE, "ROOT", root), \\
                  patch.object(MODULE, "check_docker", return_value={"remnawave": {"status": "PASS"}}), \\
@@ -126,7 +126,7 @@ class ProfileAcceptanceTests(unittest.TestCase):
                     return SimpleNamespace(returncode=0, stdout=json.dumps(active_status), stderr="")
                 return SimpleNamespace(
                     returncode=0,
-                    stdout='LISTEN 0 4096 127.0.0.1:1443 0.0.0.0:* users:(("rw-core",pid=1234,fd=5))\\n',
+                    stdout='LISTEN 0 4096 127.0.0.1:1443 0.0.0.0:* users:(("rw-core",pid=1234,fd=5))\n',
                     stderr="",
                 )
 
