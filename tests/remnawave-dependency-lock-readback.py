@@ -105,6 +105,8 @@ state = json.loads(open(os.environ["FAKE_DOCKER_STATE"], encoding="utf-8").read(
 args = sys.argv[1:]
 if args[:1] == ["ps"]:
     names = state.get("tinyauth_names", [])
+    if "--all" not in args:
+        names = [name for name in names if state.get("containers", {}).get(name, {}).get("State", {}).get("Running") is True]
     sys.stdout.write("".join(name + "\\n" for name in names))
     raise SystemExit(0)
 if args[:1] == ["inspect"]:
@@ -116,10 +118,10 @@ if args[:1] == ["inspect"]:
     raise SystemExit(0)
 if args[:2] == ["image", "inspect"]:
     image_id = args[-1]
-    digests = state.get("images", {}).get(image_id)
-    if digests is None:
+    metadata = state.get("images", {}).get(image_id)
+    if metadata is None:
         raise SystemExit(1)
-    sys.stdout.write(json.dumps(digests))
+    sys.stdout.write(json.dumps(metadata))
     raise SystemExit(0)
 raise SystemExit(97)
 """, encoding="utf-8")
@@ -143,7 +145,7 @@ def _state(refs: dict[str, str], *, include_tinyauth: bool = False) -> dict:
             },
             "Image": image_id,
         }
-        images[image_id] = [ref]
+        images[image_id] = {"RepoDigests": [ref], "Os": "linux", "Architecture": "amd64"}
     tiny_names = []
     if include_tinyauth:
         container = "remnawave-tinyauth-1"
@@ -159,7 +161,7 @@ def _state(refs: dict[str, str], *, include_tinyauth: bool = False) -> dict:
             },
             "Image": image_id,
         }
-        images[image_id] = [ref]
+        images[image_id] = {"RepoDigests": [ref], "Os": "linux", "Architecture": "amd64"}
         tiny_names = [container]
     return {"containers": containers, "images": images, "tinyauth_names": tiny_names}
 
@@ -224,15 +226,28 @@ def test_mutable_config_image_is_rejected():
 def test_missing_repo_digest_is_rejected():
     state = _state({dep: _reference(dep) for dep, *_ in DEPENDENCIES})
     image_id = state["containers"]["remnawave"]["Image"]
-    state["images"][image_id] = []
+    state["images"][image_id]["RepoDigests"] = []
     _run_case(state, expected_ok=False)
 
 
 def test_wrong_repo_digest_is_rejected():
     state = _state({dep: _reference(dep) for dep, *_ in DEPENDENCIES})
     image_id = state["containers"]["remnawave-db"]["Image"]
-    state["images"][image_id] = ["docker.io/library/postgres@sha256:" + "f" * 64]
+    state["images"][image_id]["RepoDigests"] = ["docker.io/library/postgres@sha256:" + "f" * 64]
     _run_case(state, expected_ok=False)
+
+
+def test_runtime_image_architecture_mismatch_is_rejected():
+    state = _state({dep: _reference(dep) for dep, *_ in DEPENDENCIES})
+    image_id = state["containers"]["remnawave"]["Image"]
+    state["images"][image_id]["Architecture"] = "arm64"
+    _run_case(state, expected_ok=False)
+
+
+def test_stopped_optional_tinyauth_container_is_not_ignored():
+    state = _state({dep: _reference(dep) for dep, *_ in DEPENDENCIES}, include_tinyauth=True)
+    state["containers"]["remnawave-tinyauth-1"]["State"]["Running"] = False
+    _run_case(state, expected_ok=False, include_tinyauth=True)
 
 
 def test_platform_mismatch_is_rejected():
@@ -256,6 +271,8 @@ if __name__ == "__main__":
         test_missing_repo_digest_is_rejected,
         test_wrong_repo_digest_is_rejected,
         test_platform_mismatch_is_rejected,
+        test_runtime_image_architecture_mismatch_is_rejected,
+        test_stopped_optional_tinyauth_container_is_not_ignored,
     ]
     for test in tests:
         test()
