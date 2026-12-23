@@ -983,7 +983,7 @@
       "requires": [
         "bash"
       ],
-      "notes": "Checks fresh-install ordering when Network Adapter returns MANUAL_REQUIRED: the pinned upstream installer may start its separate MTProto bootstrap engine on temporary TCP/24443 with WEB disabled; this does not activate the Remnawave SNI/HAProxy ingress. The SNI ingress remains OFF and stage returns 12 until Xray loopback is live. Existing-install resume still refuses partial footprints; absent loopback prevents the SNI manager's explicit upstream start/configuration call, while the independent MTProto bootstrap service may already be running. Typed READY and live preflight are required before the manager applies the SNI route and PROXY flags. Mocked commands only; no service or VPS state is changed."
+      "notes": "Checks fresh-install ordering when Network Adapter returns MANUAL_REQUIRED: the pinned upstream installer may start its separate MTProto bootstrap engine on temporary TCP/24443 with WEB disabled; this does not activate the Remnawave SNI/HAProxy ingress. The SNI ingress remains OFF and stage returns 12 until Xray loopback is live. Existing-install resume refuses partial footprints; absent loopback prevents the SNI manager's explicit start/apply call, and a persisted ACTIVE state is revalidated against the exact live loopback process before MTProxyL start. Profile acceptance returns SKIPPED only when the proxy footprint is absent and both PROXY guard flags are OFF; orphan flags, partial footprints and wrong Xray process owners are NOT_READY. Typed READY and live preflight are required before the manager applies the SNI route and PROXY flags. Mocked commands only; no service or VPS state is changed."
     },
     {
       "id": "remnanode-secret-key",
