@@ -7,7 +7,7 @@ ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
 make_common() {
   local repo="$1"
   mkdir -p "$repo/lib" "$repo/modules" "$repo/mtproxyl" "$repo/scripts"
-  printf '#!/usr/bin/env bash\\nexit 0\\n' > "$repo/scripts/mtproxyl-bootstrap-wrapper.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/scripts/mtproxyl-bootstrap-wrapper.sh"
   chmod 0700 "$repo/scripts/mtproxyl-bootstrap-wrapper.sh"
   cat > "$repo/lib/common.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -222,12 +222,12 @@ run_fresh_adapter_manual_deferred_case() {
 
   cat > "$repo/modules/03-network-adapter.sh" <<'EOF'
 #!/usr/bin/env bash
-printf 'adapter\\n' >> "$TEST_TRACE"
+printf 'adapter\n' >> "$TEST_TRACE"
 exit 12
 EOF
   cat > "$repo/modules/04-mtproxyl.sh" <<'EOF'
 #!/usr/bin/env bash
-printf 'mtproxyl-install\\n' >> "$TEST_TRACE"
+printf 'mtproxyl-install\n' >> "$TEST_TRACE"
 mkdir -p "$TEST_MT_DIR" "$(dirname "$TEST_HAPROXY_BIN")"
 : > "$TEST_SETTINGS"
 : > "$TEST_CONFIG"
@@ -241,7 +241,7 @@ if [[ "${1:-}" == "start" ]]; then touch "$TEST_START_MARKER"; exit 0; fi
 exit 1
 CLI
   chmod 0700 "$TEST_CLI"
-  printf '#!/usr/bin/env bash\\nexit 0\\n' > "$TEST_HAPROXY_BIN"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$TEST_HAPROXY_BIN"
   chmod 0700 "$TEST_HAPROXY_BIN"
 EOF
   cat > "$manager" <<'EOF'
@@ -264,12 +264,12 @@ EOF
   status=$?
   set -e
   if [[ "$status" -ne 12 || ! -f "$cli" || ! -f "$settings" || ! -f "$cfg" || ! -x "$bin" ]]; then
-    printf 'FAIL fresh adapter hand-off must not block safe MTProxyL install: exit=%s\\n%s\\n' "$status" "$output" >&2
+    printf 'FAIL fresh adapter hand-off must not block safe MTProxyL install: exit=%s\n%s\n' "$status" "$output" >&2
     rm -rf "$tmp"
     return 1
   fi
-  if [[ "$(cat "$trace")" != $'adapter\\nmtproxyl-install' || -e "$tmp/upstream-started" ]]; then
-    printf 'FAIL fresh adapter hand-off order/side effects: trace=%q\\n%s\\n' "$(cat "$trace")" "$output" >&2
+  if [[ "$(cat "$trace")" != $'adapter\nmtproxyl-install' || -e "$tmp/upstream-started" ]]; then
+    printf 'FAIL fresh adapter hand-off order/side effects: trace=%q\n%s\n' "$(cat "$trace")" "$output" >&2
     rm -rf "$tmp"
     return 1
   fi
