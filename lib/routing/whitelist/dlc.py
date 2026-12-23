@@ -1116,14 +1116,25 @@ def _tx_recover_locked(output: Path, sidecar: Path, journal: Path) -> None:
             # Validate BOTH targets before the first compensating write. A
             # third fingerprint on either member must not cause the other
             # member to be restored over an operator's concurrent change.
-            for target, label, live, before, after in (
-                (output, "artifact", artifact_live, artifact["before_sha256"], artifact["after_sha256"]),
-                (sidecar, "sidecar", sidecar_live, sidecar_entry["before_sha256"], sidecar_entry["after_sha256"]),
+            for target, label, entry, live, before, after in (
+                (output, "artifact", artifact, artifact_live, artifact["before_sha256"], artifact["after_sha256"]),
+                (sidecar, "sidecar", sidecar_entry, sidecar_live, sidecar_entry["before_sha256"], sidecar_entry["after_sha256"]),
             ):
                 if live not in {before, after}:
                     raise WhitelistArtifactRecoveryRequired(
                         f"{label} has foreign drift; preserving the complete whitelist artifact pair: {target}"
                     )
+                if before != _TX_ABSENT:
+                    backup_name = entry.get("backup_name")
+                    if not backup_name:
+                        raise WhitelistArtifactRecoveryRequired(
+                            f"missing {label} rollback backup; preserving the complete whitelist artifact pair: {target}"
+                        )
+                    backup_raw = _tx_read(target.parent / backup_name, "whitelist transaction backup")
+                    if backup_raw is None or _tx_digest(backup_raw) != before:
+                        raise WhitelistArtifactRecoveryRequired(
+                            f"invalid {label} rollback backup; preserving the complete whitelist artifact pair: {target}"
+                        )
         else:
             raise WhitelistArtifactRecoveryRequired(
                 f"unsupported whitelist artifact transaction phase: {phase}"
