@@ -23,7 +23,8 @@ Usage:
   manage.sh routing protection xray-server-guard (inspect|preview|rollback-preview|backups) --profile-name NAME [--backup PATH]
   manage.sh routing protection xray-server-guard allowlist-status
   manage.sh routing protection nftables-guard preview
-  manage.sh routing protection client-whitelist status|disable-preview
+  manage.sh routing protection client-whitelist status
+  manage.sh routing protection client-whitelist disable-preview
   manage.sh routing protection client-protection preview
   manage.sh routing subscriptions inspect-xray-template
   manage.sh routing sources --json|client-whitelist-preview
