@@ -145,7 +145,7 @@ class ProfileAcceptanceTests(unittest.TestCase):
                     return SimpleNamespace(returncode=0, stdout=json.dumps(active_status), stderr="")
                 return SimpleNamespace(
                     returncode=0,
-                    stdout='LISTEN 0 4096 127.0.0.1:1443 users:(("rw-core-helper",pid=1234,fd=5))\\n',
+                    stdout='LISTEN 0 4096 127.0.0.1:1443 users:(("rw-core-helper",pid=1234,fd=5))\n',
                     stderr="",
                 )
 
