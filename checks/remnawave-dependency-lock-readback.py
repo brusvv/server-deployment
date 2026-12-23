@@ -218,7 +218,7 @@ def _open_evidence_directory(evidence_dir: str | os.PathLike[str]) -> int:
     path = Path(evidence_dir)
     if not path.is_absolute() or path.name in {"", ".", ".."}:
         _fail("runtime evidence directory must be an absolute canonical child path")
-    parent_fd, name = dependency_lock_producer._open_parent_directory(path / "evidence.json")
+    parent_fd, name = dependency_lock_producer._open_parent_directory(path)
     try:
         parent_info = os.fstat(parent_fd)
         if (
@@ -242,6 +242,7 @@ def _open_evidence_directory(evidence_dir: str | os.PathLike[str]) -> int:
         ):
             os.close(child_fd)
             _fail("runtime evidence directory must be owned by the installer user with mode 0700")
+        os.close(parent_fd)
         return child_fd
     except Exception:
         os.close(parent_fd)

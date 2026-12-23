@@ -94,7 +94,7 @@ state = json.loads(open(os.environ["FAKE_DOCKER_STATE"], encoding="utf-8").read(
 args = sys.argv[1:]
 if args[:1] == ["ps"]:
     names = state.get("tinyauth_names", [])
-    sys.stdout.write("".join(name + "\\\\n" for name in names))
+    sys.stdout.write("".join(name + "\\n" for name in names))
     raise SystemExit(0)
 if args[:1] == ["inspect"]:
     name = args[-1]
@@ -178,7 +178,8 @@ def _run_case(state: dict, *, expected_ok: bool, include_tinyauth: bool = False)
             return
         assert expected_ok, "runtime read-back should have failed closed"
         assert result["status"] == "VERIFIED"
-        assert result["container_count"] == 7 if include_tinyauth else result["container_count"] == 6
+        expected_count = 7 if include_tinyauth else 6
+        assert result["container_count"] == expected_count
         evidence = pathlib.Path(result["evidence_path"])
         assert evidence.is_file()
         assert evidence.stat().st_mode & 0o777 == 0o600
