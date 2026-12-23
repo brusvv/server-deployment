@@ -92,7 +92,28 @@ sudo ./install.sh --check
 
 This is a check-only path. It reads OS, configuration, DNS/domain and port conditions. It does not install packages, run the eGamesAPI installer, register WARP, edit a Remnawave Config Profile or apply nftables rules.
 
-The validation stage is diagnostic by default. It explicitly warns that successful diagnostics are not strict service acceptance or runtime acceptance. A strict service check needs an explicit SD_REQUIRED_SERVICES list; the project does not infer a complete required service set automatically.
+The validation stage is diagnostic by default. It explicitly warns that successful diagnostics are not strict service or runtime acceptance. A strict service check needs an explicit `SD_REQUIRED_SERVICES` list; the project does not infer a complete required service set automatically.
+
+### Read-only post-install profile acceptance
+
+After an installation stage completes, use the separate profile-aware checker:
+
+```bash
+sudo bash checks/profile-acceptance.sh --profile remnawave-standard
+sudo bash checks/profile-acceptance.sh --profile remnawave-extended
+sudo bash checks/profile-acceptance.sh --profile remnawave-extended-plus
+sudo bash checks/profile-acceptance.sh --profile remnawave-cascade-entry
+sudo bash checks/profile-acceptance.sh --profile remnawave-cascade-exit-panel
+```
+
+Run only the command matching the installed profile. It emits JSON with `mode=READ_ONLY_PROFILE_ACCEPTANCE`, per-check status and an overall `PASS` or `NOT_READY`. Exit code 0 means the automated checks implemented for that profile passed; exit code 2 means at least one check failed or remains unverified.
+
+- Standard checks six expected eGamesAPI containers are running, DB/Redis/Panel health is healthy, and Panel/Subscription/Node domains resolve.
+- Extended and Cascade Exit add a `MANUAL_REQUIRED` Network Adapter result, so they remain `NOT_READY` until the Xray Config Profile and live Node hand-off is independently completed. The checker itself does not change the Panel profile or prove the Node loaded it.
+- Extended+ adds read-only Routing & Protection prerequisites and journal checks. These are local readiness/state evidence, not proof of enforcement or client traffic.
+- Cascade Entry checks only the host preparation tools; it intentionally has no Panel/Node runtime.
+
+This is the most useful built-in post-install read-only acceptance command, but it does not test external client traffic, reboot persistence, public ingress cutover, cross-VPS bridge routing or full service recovery.
 
 Resolve all unexpected DNS/port/configuration warnings before proceeding. A clean preflight does not certify Docker, Panel, Node, Xray, HAProxy, firewall or client traffic.
 
