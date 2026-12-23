@@ -1157,3 +1157,637 @@ Exact corrected HEAD workflows are running:
 - Remnawave migration/API fixtures: [49966569554](https://github.com/brusvv/server-deployment/actions/runs/49966569554).
 
 Do not treat the corrected manifest as CI-accepted until all three workflows complete successfully on the final documentation HEAD. The implementation baseline `762ad4eff77e848574586807f0e0071542355ddf` remains fully green (runs 49945099104, 49935150529 and 49935150484).
+
+
+## Current canonical integration checkpoint — 2026-12-23
+
+This section supersedes earlier "current" snapshots in this file. Older
+sections remain historical and are valid only for their pinned SHAs.
+
+### Canonical ref and exact-head CI
+
+- Repository: `brusvv/server-deployment`.
+- Integration branch: `feature/mtproxyl-haproxy-nginx-inspector`.
+- Exact canonical HEAD: `fd20e82d9c4c3113288413d65ba59bbdc16f8645`.
+- HEAD merges PR #69, "feat: add read-only Config Profile readiness
+  inspection"; first parent is #68 integration
+  `4a9c82c5d77892058ce62302c63826c28d94bcf2`, second parent is PR #69 head
+  `121ccffe1a3d1f81e7b413de3469425733bdb419`.
+- Exact HEAD Push workflow [51198568238](https://github.com/brusvv/server-deployment/actions/runs/51198568238)
+  completed SUCCESS. Both **Fast and static regressions** and
+  **Integration and filesystem regressions** passed on this exact SHA.
+- This is source/fixture CI evidence, not live VPS, Panel, Node, firewall,
+  network, disposable-VM, public traffic or production acceptance.
+
+### Integrated work since the 2026-12-17 source baseline
+
+- **PR #47 merged**: self-uninstall bootstrap trust boundary rejects an
+  untrusted `SD_ROOT` / bootstrap path before sourcing privileged helpers.
+- **PR #63 merged**: shared Remnawave API token state/scope validation now
+  fails closed; corrupt state is not silently treated as unconfigured, and
+  replacing a Panel-rejected token requires explicit interactive approval.
+  API behavior remains fixture-tested; no live Panel calls are claimed.
+- **PR #67 merged**: Extended+ execution journal uses descriptor-relative,
+  no-follow durable storage and records run/component transitions. The
+  journal starts after previews and before the first component apply. Component
+  applies keep their separate typed TTY confirmations. An uncertain failed
+  component is recorded as `RECOVERY_REQUIRED` and blocks a new run.
+  The journal does not yet capture component backup paths from child output
+  and does not replace component-specific recovery.
+- **PR #68 merged**: nftables Guard gained transactional Disable/Restore
+  paths, exact owned-table identity/content checks, create-only recovery
+  publication, conflict preservation and compensating rollback checks.
+  Legacy snapshots that do not satisfy the strict restore contract remain
+  rejected. This is **nftables Guard Restore**, not repository-wide
+  Backup/Restore Apply.
+- **PR #69 merged**: read-only, UUID-bound Config Profile inspection and
+  profile acceptance; Server Guard uses an explicit profile identity. The
+  Network Adapter check/dry-run remains read-only. Run mode preserves
+  `MANUAL_REQUIRED` (exit 12) until manual Config Profile and live-Node
+  hand-off are completed, preventing MTProxyL/HAProxy startup from being
+  reported as fully ready. Adapter-dependent profiles remain `NOT_READY`
+  until live Node hand-off is verified.
+
+### Current action/menu inventory at exact HEAD
+
+- `config/management-actions.json`: **34 registered actions** —
+  29 read-only and 5 mutating; 25 registered actions have CLI entrypoints.
+- `config/management-menu-actions.json`: **64 menu rows** and 60 distinct
+  action IDs — 34 rows use the shared dispatcher and 30 remain legacy-direct;
+  26 rows are read-only, 37 mutating and 1 destructive.
+- The catalog remains metadata validated against handwritten Bash routing;
+  it is not yet a unified executable source of truth. Mutating CLI exposure
+  remains intentionally unavailable. The legacy-direct mutation surface,
+  full navigation graph and installer/CLI/UI convergence are still open.
+
+### Current PR and branch disposition
+
+| PR | Current state | Exact head / evidence | Disposition |
+|---|---|---|---|
+| #70 Ownership + Client Whitelist reconciliation | OPEN / Draft | `244ef4f3b9eb1a0c3460528976e94526c10975a8`; exact Push and PR shell suites plus Client Whitelist candidate regressions passed; exact-head Codex re-review reported no major issues | Candidate only; not merged. VM-01…VM-08 and joint disposable-host acceptance remain NOT_RUN. |
+| #71 AUD-06 GHCR resolver | OPEN / Draft | `2a3481065c23b5e05776dbd49d2dc7f4724233fc`; exact Push and PR shell suites passed | Candidate only; Compose digest admission, Git/archive/APT acquisition, Telemt pinning and post-install provenance read-back remain open. PR description still contains an older head value `6cb16c7...`; reconcile that stale evidence text before Ready. |
+| #35 Ownership source workstream | OPEN | `e23648d84669f5d8c71e49361be7281d0cafbd5d` | Preserve while #70 and VM-acceptance dependencies remain unresolved. |
+| #36 Client Whitelist source workstream | OPEN / Draft | `70001aa2c78b5e1c5f068c7b11e2f828e2c29e0e` | Preserve while #70 and joint acceptance dependencies remain unresolved. |
+
+PRs #67–#69, #47 and #63 are merged. PR #15 is closed without merge after
+the 53-path source audit: no remaining required behavior was identified for
+the current integration, while the legacy aggregate all-stage `--check`
+proposal remains deferred. Do not copy or merge PR #15 wholesale. No branch
+deletion is authorized by this checkpoint.
+
+### Weighted readiness refresh
+
+The updated integrated estimate is **53.88%, reported as 54% complete**
+(uncertainty range **51–57%**). It counts only functionality integrated on
+the canonical branch. Draft PR #70 and #71 are not counted as integrated
+readiness.
+
+| Engineering direction | Weight | Readiness | Weighted points |
+|---|---:|---:|---:|
+| Architecture and layer boundaries | 10% | 56% | 5.60 |
+| Shared contracts and models | 8% | 68% | 5.44 |
+| Configuration and state management | 10% | 40% | 4.00 |
+| Management UI/CLI convergence | 10% | 57% | 5.70 |
+| Read-only layer | 6% | 96% | 5.76 |
+| Mutating lifecycle | 12% | 47% | 5.64 |
+| Transactions and recovery | 12% | 68% | 8.16 |
+| Routing control plane | 10% | 46% | 4.60 |
+| Ingress and integrations | 8% | 46% | 3.68 |
+| Ownership and security | 5% | 47% | 2.35 |
+| Backup and Restore | 4% | 55% | 2.20 |
+| Runtime acceptance | 5% | 15% | 0.75 |
+| **Total** | **100%** | | **53.88 ≈ 54%** |
+
+The increase from 52% recognizes the integrated Extended+ journal,
+nftables Guard Disable/Restore, Config Profile readiness/manual hand-off,
+shared-token fail-closed fix and uninstall bootstrap trust-boundary fix.
+It does **not** award completion for the still-open Ownership/Client
+Whitelist integration candidate, repository-wide Backup/Restore Apply,
+full configuration cutover, standalone external HAProxy lifecycle or live
+runtime acceptance.
+
+### Remaining gates and next order
+
+1. **AUD-06 / PR #71** — reconcile the stale head string in the PR body;
+   complete independent exact-head review; continue beyond GHCR to immutable
+   Git/archive/APT acquisition, digest-bound Compose rendering/admission and
+   rollback, Telemt artifact pinning, and post-install RepoDigest/package
+   provenance read-back.
+2. **Ownership + Client Whitelist / PR #70** — preserve Draft state. Continue
+   exact-head static review and offline fixtures only. VM-01…VM-08 and joint
+   disposable-host scenarios remain NOT_RUN; do not merge until the separate
+   VM gate and required authorization are satisfied. Keep #35/#36 as source
+   references.
+3. **nftables Guard compatibility** — keep strict rejection of snapshots that
+   cannot be safely restored. Any legacy compatibility must be narrowly
+   specified and adversarially tested; never weaken validation to accept
+   arbitrary tables, files or hooks.
+4. **Repository Backup/Restore Apply** — keep disabled until expected-inode
+   CAS, independent durable journal, descriptor-relative staging/apply,
+   rollback/recovery proof, fault injection and hard-reset VM acceptance pass.
+5. Continue configuration source-of-truth migration, management TUI/CLI
+   convergence and remaining mutation workflows only after their ownership,
+   transaction and recovery contracts are explicit.
+6. Treat disposable-VM, live Panel/Node, firewall, ingress, two-node cascade,
+   real traffic, reboot persistence and production rollout as separate
+   acceptance gates with explicit authorization.
+
+No VPS, live Panel, live Node, production systemd, nftables/firewall apply,
+Docker deployment, Restore Apply, disposable-VM or production operation was
+performed during this refresh.
+
+
+## Superseding live PR #71 update — 2026-12-23
+
+The PR #71 branch advanced after the preceding checkpoint. Its current exact
+HEAD is now `49deb010201d8621be9fda0823ed1124aa31fca4`, not the earlier
+`2a348106...`. Do not treat CI from the earlier SHA as validation of this
+newer head.
+
+### Current PR #71 scope
+
+- Extends the read-only OCI resolver from Docker Hub to allowlisted GHCR,
+  validating registry manifests/indexes, selected platform config and
+  content digests; only the expected GHCR blob redirect host is accepted.
+- Adds `lib/egamesapi-digest-admission.py`: it verifies the exact pinned
+  eGamesAPI commit/tree and six upstream source blobs, resolves seven OCI
+  images, creates a private immutable dependency-lock record and patches the
+  pinned Compose image references.
+- The installer invokes this admission before starting the upstream
+  eGamesAPI installer. If resolution, lock publication or patch validation
+  fails, upstream execution is blocked.
+- All six Compose `up` call sites are wrapped across four Compose source
+  files. The wrapper renders Compose JSON once, validates those exact bytes
+  against the lock and passes the same rendered JSON file to Compose, avoiding
+  a second render of mutable YAML/.env input between admission and deployment.
+- Added GHCR resolver and eGamesAPI digest-admission behavioral fixtures;
+  the new digest-admission suite contains seven tests.
+
+### Exact-head evidence and stale metadata
+
+- Current PR head: `49deb010201d8621be9fda0823ed1124aa31fca4`.
+- Exact Push run [51201184031](https://github.com/brusvv/server-deployment/actions/runs/51201184031):
+  IN_PROGRESS at this checkpoint.
+- Exact Pull Request run [51201193788](https://github.com/brusvv/server-deployment/actions/runs/51201193788):
+  IN_PROGRESS at this checkpoint.
+- The prior `2a348106...` CI results are historical and are not inherited.
+- PR body is stale: it still cites `6cb16c7...` as the current head and
+  describes only the GHCR resolver, omitting the new eGamesAPI digest-lock
+  admission. Update the PR description and request independent review for
+  the exact `49deb010...` head before Ready.
+- PR metadata still records base `fd20e82...`; the canonical branch is now
+  `9ec0e4f...`. The compare from current canonical to PR #71 is 7 commits
+  ahead / 1 behind; the behind commit is the canonical report-only update.
+
+This is meaningful AUD-06 progress, but remains unmerged and is not included
+in the canonical 54% readiness score. It does not complete all dependency
+provenance: Telemt pinning, the remaining Git/archive/APT acquisition paths,
+post-install RepoDigest/package read-back and end-to-end runtime evidence
+remain separate work. The candidate must be reviewed and its exact-head CI
+must pass before any integration decision.
+
+
+## Superseding PR #71 CI blocker update — 2026-12-23
+
+This section supersedes the prior PR #71 status above. The canonical
+Integration branch did not move during this verification.
+
+### Canonical branch and report validation
+
+- Current canonical branch:
+  `feature/mtproxyl-haproxy-nginx-inspector`.
+- Canonical HEAD: `6366827176acaff2c049bec2051c46e5bad844c0`.
+- Exact Push workflow [51201558334](https://github.com/brusvv/server-deployment/actions/runs/51201558334)
+  completed SUCCESS on this SHA. Fast/static and Integration/filesystem
+  regressions both passed.
+- This successful workflow validates the report-only canonical commit, not
+  the separate unmerged PR #71 candidate.
+
+### PR #71 latest exact head — still blocked
+
+- Current PR #71 HEAD: `dc60b6e97b7f4f60ce6a9fcd9a5c8612627584dc`.
+- Parent: `49deb010201d8621be9fda0823ed1124aa31fca4`.
+- PR remains OPEN / Draft / UNMERGED.
+- Exact Push run [51201598573](https://github.com/brusvv/server-deployment/actions/runs/51201598573)
+  and PR run [51201608511](https://github.com/brusvv/server-deployment/actions/runs/51201608511)
+  both FAILED; each run failed both Fast/static and Integration/filesystem.
+- The latest commit `dc60b6e` changes only the test-manifest evidence value
+  from unsupported `isolated_git_and_filesystem_fixtures` to the existing
+  allowed value `local_fixture_and_fault_injection`. This correctly fixes
+  the manifest enum failure; the validator remains strict and unchanged.
+
+### Two remaining concrete CI failures
+
+**Fast/static — digest-admission test harness bug**
+
+- Failure: `tests/egamesapi-digest-admission.py:256`.
+- `EGamesAPIDigestAdmissionTests` is a plain class with a hand-written
+  method-discovery runner; it is not derived from `unittest.TestCase`.
+- The new test calls `self.assertRaisesRegex(...)`, so execution raises
+  `AttributeError: 'EGamesAPIDigestAdmissionTests' object has no attribute
+  'assertRaisesRegex'`.
+- Fix the assertion using the existing runner's style (explicit try/except
+  plus exact exception/message assertion), or consistently convert the
+  class and runner to `unittest.TestCase`. Do not suppress the intended
+  fail-closed assertion.
+
+**Integration/filesystem — incomplete PTY fixture**
+
+- Failure: `tests/egamesapi-tty-handoff.py`, successful hand-off fixture,
+  where `modules/02-remnawave.sh` exits with
+  `Не найден модуль Server Deployment для проверки digest в Compose.`
+- The module now correctly requires non-empty
+  `lib/dependency_lock_gate.py` and
+  `lib/egamesapi-digest-admission.py` under `SD_ROOT/lib` before proceeding.
+- The PTY fixture's `prepare()` copies the pre-existing helper modules but
+  does not stage these two new helpers. Extend the isolated fixture so the
+  new prerequisite contract is represented, and add/retain a negative
+  missing-helper test proving the module blocks before upstream checkout.
+- The test must not create real dependency locks under
+  `/var/lib/server-deployment`, call a live registry, invoke a real Docker
+  daemon, or mutate the runner host. Any helper execution and lock path must
+  remain fixture-scoped/mocked. Preserve the production fail-closed checks.
+
+### PR metadata and disposition
+
+- PR #71 description is still stale: it names
+  `6cb16c7d878e2436c90907a20922780262ff77ed` as the current head and describes
+  only the GHCR resolver, omitting the eGamesAPI digest-lock admission work.
+- Current compare from canonical `6366827...` to PR #71 `dc60b6e...` is
+  **8 commits ahead / 2 behind**. The common base is `fd20e82...`; the two
+  behind commits are the report-only canonical updates `9ec0e4f...` and
+  `6366827...`. Do not rewrite or rebase the PR history just to clear this
+  documentation-only divergence before the functional fixes are accepted.
+- No exact-head independent review of `dc60b6e...` is recorded.
+- Keep #71 Draft. Fix the two failures, run the focused tests locally, then
+  require fresh Push and PR Fast/static + Integration/filesystem PASS on the
+  same exact final SHA. Only then update the PR description and request a
+  fresh independent review.
+- #70 remains OPEN / Draft at
+  `244ef4f3b9eb1a0c3460528976e94526c10975a8`; its previously passing
+  candidate CI/review does not satisfy Ownership VM-01…VM-08 or joint
+  disposable-host acceptance. Keep #35 and #36 as source references.
+
+Integrated readiness remains **54%** (weighted 53.88%, uncertainty 51–57%).
+PR #70 and #71 are not counted because neither is integrated. No branch was
+merged or deleted. No production VPS, live Panel/Node, systemd, firewall,
+Docker deployment, disposable-VM or live network operation was performed.
+
+
+## Superseding PR #71 refresh — exact head 8960e76 — 2026-12-23
+
+This is the newest live PR #71 checkpoint and supersedes the earlier
+`dc60b6e` blocker note.
+
+### Canonical branch
+
+- Integration branch remains `feature/mtproxyl-haproxy-nginx-inspector`.
+- Current canonical report HEAD: `e2c5b273b9e70ee5b808a21933c547e8e8c06885`.
+- Exact Push run [51202229047](https://github.com/brusvv/server-deployment/actions/runs/51202229047)
+  passed Fast/static and Integration/filesystem on this exact SHA.
+- This is documentation/source CI only; it is not runtime or VM acceptance.
+
+### PR #71 current status
+
+- Current exact PR head: `8960e76e072e05db18449a4c3b4c0b3c88046088`.
+- Parent: `e959af7b67fead0ea11abfbdb7cd3a411f415431`.
+- PR remains OPEN / Draft / UNMERGED.
+- Exact Push run [51202641278](https://github.com/brusvv/server-deployment/actions/runs/51202641278)
+  and PR run [51202649458](https://github.com/brusvv/server-deployment/actions/runs/51202649458)
+  were IN_PROGRESS when checked. No success is recorded for this head yet.
+- PR body is still stale: it reports `6cb16c7...` as the current head and
+  describes only the GHCR resolver, not the eGamesAPI digest-lock admission.
+- Candidate compare against canonical `e2c5b27...` remains ahead/behind
+  relative to common ancestor `fd20e82...`; the canonical-only commits are
+  report updates. Do not rewrite history while CI is pending.
+
+### Recent PR #71 test-fix sequence
+
+- `49deb010...`: first integrated eGamesAPI digest-lock admission. Its CI
+  failed because the manifest contained unsupported
+  `isolated_git_and_filesystem_fixtures` and the old PTY fixture lacked the
+  new helper prerequisites.
+- `dc60b6e...`: correctly changed the manifest evidence value to the
+  existing `local_fixture_and_fault_injection`, but both suites still failed.
+  The custom test class used `assertRaisesRegex` without inheriting
+  `unittest.TestCase`; the PTY fixture still lacked the helper files.
+- `b9a87bcc...`: converted the test class to `unittest.TestCase` and staged
+  the new Compose/digest helpers in the temporary `SD_ROOT`. CI still failed:
+  Fast/static asserted that Compose scratch files had been fully removed;
+  Integration failed because the fake helper printed a path different from
+  the path at which the fixture created its lock.
+- `e959af7...`: added cleanup of Compose JSON/stderr scratch files and the
+  scratch directory. Exact Push run [51202278417](https://github.com/brusvv/server-deployment/actions/runs/51202278417)
+  and PR run [51202290071](https://github.com/brusvv/server-deployment/actions/runs/51202290071)
+  both FAILED.
+  - Fast/static: the helper function generation failed with a Python
+    SyntaxError at the new shell cleanup statement in
+    `lib/egamesapi-digest-admission.py:371`.
+  - Integration/filesystem: PTY hand-off still failed with
+    `Dependency lock eGamesAPI не был опубликован`; the fake lock creation
+    and `FAKE_DEPENDENCY_LOCK` path did not match.
+- `8960e76...`: updates the Compose scratch-cleanup implementation and
+  changes the PTY fixture to create the fake lock at the path passed through
+  `FAKE_DEPENDENCY_LOCK`. Its exact-head Push and PR runs remain IN_PROGRESS
+  as of this checkpoint.
+
+### Next exact checks
+
+1. Inspect the generated shell function string in
+   `lib/egamesapi-digest-admission.py` and prove that Bash parameter
+   expansions such as `${rendered:-}` survive Python f-string rendering
+   literally. Verify generated shell with `bash -n` and assert cleanup after
+   both success and gate failure; do not weaken the scratch-cleanup test.
+2. Run `tests/egamesapi-digest-admission.py` and
+   `tests/egamesapi-tty-handoff.py` independently on the exact current head.
+   Verify the fake lock path is identical at creation and consumption, and
+   confirm every helper/lock remains inside the test's temporary root.
+3. Refresh Push and PR runs for `8960e76...`. Do not reuse the failed
+   `e959af7...` or earlier SHA results. If this head fails, inspect the new
+   failing job logs and fix the actual cause on a new small commit.
+4. Only after both exact-head suites pass, refresh the PR body to the real
+   current SHA and full scope, then request independent review. Keep PR #71
+   Draft until review and all remaining AUD-06 gates are complete.
+
+PR #70 remains OPEN / Draft at
+`244ef4f3b9eb1a0c3460528976e94526c10975a8`; it is not integrated.
+Ownership VM-01…VM-08 and the joint disposable-host acceptance remain
+NOT_RUN. PRs #35/#36 remain source references. Integrated readiness remains
+**54%** (weighted 53.88%, uncertainty 51–57%); #70/#71 candidates are
+excluded. No merge, branch deletion, production VPS, live Panel/Node,
+systemd, firewall, Docker or disposable-VM action was performed.
+
+
+## Superseding PR #71 checkpoint — exact head 9b30300 — 2026-12-23
+
+This is the newest inspected PR #71 state. Earlier `ddc1346...` and
+`8960e76...` CI results below remain historical; do not reuse them for this
+new SHA.
+
+### Canonical Integration
+
+- Branch: `feature/mtproxyl-haproxy-nginx-inspector`.
+- Current canonical HEAD: `838117fe74a99c4d139f6d9de3dd15f64c0fc956`.
+- Exact Push workflow [51202945798](https://github.com/brusvv/server-deployment/actions/runs/51202945798)
+  completed SUCCESS; Fast/static and Integration/filesystem jobs passed on
+  this exact SHA.
+- This remains source/fixture evidence, not live VPS, Panel, Node, firewall,
+  production or disposable-VM acceptance.
+
+### PR #71 latest state
+
+- Current exact HEAD: `9b30300eda679a86adc24735f9627a7a816e7369`.
+- Parent: `ddc1346fb014aa13cfa2f60b5018a371c630af3f`.
+- PR is OPEN / Draft / UNMERGED.
+- Exact Push run [51203300436](https://github.com/brusvv/server-deployment/actions/runs/51203300436)
+  and PR run [51203311405](https://github.com/brusvv/server-deployment/actions/runs/51203311405)
+  were IN_PROGRESS when inspected. No green evidence exists yet for this SHA.
+- PR body is stale: it still reports `6cb16c7...` as “Current head” and
+  describes only GHCR resolver work, omitting eGamesAPI dependency-lock
+  admission and Compose gating.
+
+### What changed through the current candidate
+
+The current candidate includes GHCR OCI resolver support, a pinned eGamesAPI
+digest-admission helper, a private dependency-lock record and a Compose
+wrapper that validates the exact rendered JSON bytes that are later passed to
+Compose. The most recent commit `9b30300...` additionally:
+- makes dependency-lock creation time stable from the pinned upstream commit,
+  supporting reproducible lock bytes for the same pinned inputs;
+- adds a regression for reusing the exact lock with unchanged inputs;
+- completes the fake pinned-upstream fixture with the files required by the
+  production shell syntax-validation loop:
+  `src/nginx/install_panel.sh`, `install_node.sh`, `install_sub.sh` and
+  `src/modules/tinyauth.sh`.
+
+### Recent CI failure history — superseded SHAs only
+
+- `49deb010...`: manifest enum and missing PTY helper prerequisites.
+- `dc60b6e...`: manifest evidence level corrected to the existing
+  `local_fixture_and_fault_injection`, but test harness and fixture errors
+  remained.
+- `b9a87bcc...`: class converted to `unittest.TestCase` and helper fixtures
+  added; CI then exposed scratch cleanup and fake-lock path issues.
+- `e959af7...`: attempted scratch cleanup and fake-lock adjustments; Push and
+  PR both failed.
+- `8960e76...`: aligned the fake-lock path and adjusted cleanup, but Push
+  [51202641278](https://github.com/brusvv/server-deployment/actions/runs/51202641278) and PR
+  [51202649458](https://github.com/brusvv/server-deployment/actions/runs/51202649458) both
+  failed:
+  - Fast/static: Python `SyntaxError` in the generated f-string cleanup block
+    at `lib/egamesapi-digest-admission.py:371`.
+  - Integration/filesystem: the fake pinned checkout lacked
+    `src/nginx/install_panel.sh`, so the production `bash -n` validation
+    stopped with “No such file or directory”.
+- `ddc1346...`: attempted to escape Bash parameter expansions in the
+  generated template and ran again, but exact Push [51203012923] and PR
+  [51203023214] failed:
+  - Fast/static still reported a Python `SyntaxError` at cleanup line 371.
+  - Integration still reported missing `src/nginx/install_panel.sh`.
+- `9b30300...` addresses the cleanup-template braces again, completes the
+  pinned-upstream fixture files and adds deterministic-lock coverage. Its
+  exact-head Push and PR runs remain IN_PROGRESS at this checkpoint.
+
+### Next gate for PR #71
+
+1. Inspect the generated Compose wrapper on `9b30300...`; make sure Python
+   emits literal Bash parameter expansions without trying to parse them as
+   f-string expressions. Require Python import/compile, generated-script
+   assertions and `bash -n` on the generated function.
+2. Run the seven-plus digest-admission tests and the PTY hand-off fixture
+   independently. Verify lock reproducibility on repeated identical inputs,
+   lock conflict behavior on changed inputs, and cleanup after both Compose
+   success and gate failure.
+3. Confirm the fake eGamesAPI checkout contains every file in the exact
+   production syntax-validation list; no real registry/Docker/network calls or
+   host writes are permitted.
+4. Refresh exact Push and PR CI for `9b30300...`; require both Fast/static
+   and Integration/filesystem PASS on that same head. If it fails, inspect the
+   actual failing logs and create only a narrowly scoped fix.
+5. Update the stale PR description to the actual exact SHA and complete scope,
+   then request independent review. Keep PR #71 Draft until exact-head CI and
+   review are green.
+
+PR #70 remains OPEN / Draft at
+`244ef4f3b9eb1a0c3460528976e94526c10975a8`; Ownership VM-01…VM-08 and the
+joint disposable-host acceptance remain NOT_RUN. Preserve #35 and #36 as
+source references. Integrated readiness remains **54%** (weighted 53.88%,
+uncertainty 51–57%); #70/#71 candidates are not counted. No merge, branch
+deletion, production VPS, live Panel/Node, firewall, Docker or disposable VM
+operation was performed.
+
+
+## Superseding PR #71 exact-head status — 4a1d8f5 — 2026-12-23
+
+This is the newest inspected status. The previous `9b30300...` addendum is
+now historical for PR #71.
+
+### Canonical branch and documentation CI
+
+- Canonical Integration HEAD: `3ed74b79aae11273a8129b8ffdba53954eb274d9`.
+- Exact Push run [51203597160](https://github.com/brusvv/server-deployment/actions/runs/51203597160)
+  completed SUCCESS; Fast/static and Integration/filesystem both passed on
+  this exact SHA.
+- This is source/fixture CI, not runtime or VM acceptance.
+
+### PR #71 current candidate
+
+- Current exact HEAD: `4a1d8f5dbf97f2c829c50fc11e6c888eed6d74f3`.
+- Parent: `9b30300eda679a86adc24735f9627a7a816e7369`.
+- Still OPEN / Draft / UNMERGED.
+- Exact PR workflow [51203448100](https://github.com/brusvv/server-deployment/actions/runs/51203448100)
+  completed FAILURE:
+  - Integration/filesystem: SUCCESS.
+  - Fast/static: FAILURE.
+- Exact Push workflow [51203433841](https://github.com/brusvv/server-deployment/actions/runs/51203433841):
+  - Fast/static: FAILURE.
+  - Integration/filesystem was still IN_PROGRESS at the latest check.
+- PR body remains stale: it cites `6cb16c7...` as the current head and has
+  only the old GHCR-resolver description, omitting eGamesAPI digest-lock
+  admission.
+
+### Current failing test and candidate history
+
+- `8960e76...` had resolved the prior shell syntax-validation fixture gap
+  sufficiently for later PR changes to move forward, but the cleanup template
+  still produced Python `SyntaxError`.
+- `9b30300...` added the missing pinned upstream fixture shell files and
+  deterministic lock/reuse coverage. Its exact Push and PR runs both passed
+  Integration/filesystem but failed Fast/static on the f-string cleanup
+  template.
+- `4a1d8f5...` replaces the f-string cleanup body with a literal Bash
+  `trap`, removing Bash parameter expansion from Python f-string rendering.
+  On this head the PR Integration/filesystem suite passes. Fast/static now
+  reaches a different failure:
+  `tests/egamesapi-digest-admission.py::test_patches_all_immutable_images_and_all_compose_up_calls`
+  raises `DigestAdmissionError`:
+  `src/nginx/install_panel_node.sh still contains a mutable tagged Compose image`.
+- The failure is after `_patch_checkout_sources(...)`; determine whether the
+  pinned-source fixture is inconsistent with the actual expected image
+  anchors or the patcher leaves a real mutable image. Do not weaken the
+  postcondition. Add an exact fixture assertion for every image occurrence
+  and prove every expected Compose image becomes an immutable digest before
+  publication.
+- The latest `4a1d8f5...` PR run establishes that the complete pinned PTY
+  fixture now reaches/passes its prior Integration gate. The Fast/static
+  mutable-image assertion remains a blocker.
+
+### Immediate next step
+
+1. Re-read the exact image occurrence anchors in all four Nginx Compose
+   source variants and TinyAuth on the pinned eGamesAPI source. Compare them
+   with `make_checkout()` and the seven resolver outputs used by the tests.
+2. Identify why `src/nginx/install_panel_node.sh` still has a mutable tag
+   after patching. Fix the matcher/fixture only where evidence shows it is
+   wrong; preserve exact occurrence counts, no-partial-patch behavior,
+   source/blob pin validation and fail-closed postconditions.
+3. Run digest admission tests directly and the whole fast suite; verify
+   integration/PTY suite also passes. Refresh Push and PR runs for the exact
+   new SHA and require both suites green on the same head.
+4. Then update the stale PR body with the real SHA/full scope and request
+   independent exact-head review. Keep PR #71 Draft until CI and review pass.
+
+PR #70 remains OPEN / Draft at
+`244ef4f3b9eb1a0c3460528976e94526c10975a8`; Ownership VM-01…VM-08 and
+joint disposable-host acceptance remain NOT_RUN. Preserve #35/#36. Integrated
+readiness remains **54%** (weighted 53.88%, uncertainty 51–57%); #70/#71 are
+not integrated and do not increase the score. No merge, branch deletion,
+production VPS, live Panel/Node, firewall, Docker or VM operation was done.
+
+
+## Superseding PR #71 blocker update — 2026-12-23, exact head 4a1d8f5
+
+This addendum supersedes earlier PR #71 status entries in this checkpoint.
+
+### Canonical branch and exact-head CI
+
+- Canonical Integration HEAD: `2078a9e4b1804fd9044d8a563bd55399caf63416`.
+- Exact Push workflow [51204150379](https://github.com/brusvv/server-deployment/actions/runs/51204150379)
+  completed SUCCESS; Fast/static and Integration/filesystem both passed on
+  this exact canonical HEAD.
+- The canonical documentation updates do not alter the integrated readiness
+  estimate. Current integrated estimate remains 54% (weighted 53.88%,
+  uncertainty 51–57%).
+
+### PR #71 current status
+
+- Branch: `feature/aud06-egamesapi-digest-admission-2026-12-23`.
+- PR #71 exact HEAD: `4a1d8f5dbf97f2c829c50fc11e6c888eed6d74f3`.
+- PR #71 remains OPEN / Draft / UNMERGED; the PR description still cites
+  stale head `6cb16c7...` and describes only GHCR resolver work, omitting
+  the eGamesAPI digest-lock admission.
+- Exact Push run [51203433841](https://github.com/brusvv/server-deployment/actions/runs/51203433841):
+  Fast/static FAILURE; Integration/filesystem SUCCESS.
+- Exact Pull Request run [51203448100](https://github.com/brusvv/server-deployment/actions/runs/51203448100):
+  Fast/static FAILURE; Integration/filesystem SUCCESS.
+- The prior manifest evidence-level failure, invalid test-runner
+  `assertRaisesRegex`, incomplete PTY fixture, f-string syntax issue and
+  Compose cleanup fixture errors have been addressed sufficiently for the
+  current Integration/filesystem suite to pass. Do not rely on their old
+  failing-run results as the current blocker.
+
+### Exact current Fast/static root cause
+
+The failing test is
+`tests/egamesapi-digest-admission.py::test_patches_all_immutable_images_and_all_compose_up_calls`.
+The exception is raised from
+`lib/egamesapi-digest-admission.py:482–483`:
+
+`src/nginx/install_panel_node.sh still contains a mutable tagged Compose image`.
+
+The current "mutable tagged image" regex treats the colon in an immutable
+reference such as
+`docker.io/library/postgres@sha256:<64-hex-digest>`
+as though it were a tag separator. A direct regex check against a valid
+digest-only image reference confirms the current expression returns a false
+positive. This is a validator defect, not evidence that the upstream pinned
+source has a missing/changed image anchor.
+
+The upstream pinned commit is `93e6631aae5f7bff28eadfc45faab43150cc22c6`,
+tree `1d489eea6bbcc9744896c0f40436302b7c829ab8`. Its five reviewed source
+files contain the exact expected image lines and six Compose `up` callsites:
+- `src/nginx/install_panel_node.sh`: 6 images, 2 Compose up calls.
+- `src/nginx/install_panel.sh`: 5 images, 2 Compose up calls.
+- `src/nginx/install_node.sh`: 2 images, 1 Compose up call.
+- `src/nginx/install_sub.sh`: 2 images, 1 Compose up call.
+- `src/modules/tinyauth.sh`: two TinyAuth image references (Docker run and
+  embedded Compose service).
+
+Do **not** weaken the postcondition. Replace the ambiguous regex with
+reference-aware validation:
+1. Parse each Compose `image:` scalar as one reference token.
+2. Require exactly one `@sha256:` separator and a 64-character lowercase
+   hexadecimal digest.
+3. Validate that the reference portion before `@` has no tag on its final
+   repository component; a registry port in an earlier path component is
+   not a tag.
+4. Reject malformed, missing or additional image tokens and any image with
+   a mutable tag even if a digest suffix is also present.
+5. Keep exact source/blob pins, expected occurrence counts, no-partial-patch
+   behavior and atomic publication unchanged.
+
+Add focused tests for digest-only references, mutable tags, a mutable tag
+combined with a digest suffix, registry host ports, malformed digest syntax,
+and the actual seven image mappings. The existing suite must continue to
+prove every upstream image becomes immutable before publication.
+
+### Next exact execution sequence
+
+1. Fix the reference parser/postcondition and add the adversarial matrix above.
+2. Run `tests/egamesapi-digest-admission.py`, the complete Fast/static suite
+   and Integration/filesystem suite locally/through CI; preserve all other
+   fail-closed behavior.
+3. Require Push and PR Fast/static + Integration/filesystem SUCCESS on the
+   same exact new PR #71 SHA.
+4. Correct the PR body to the exact HEAD and complete GHCR + eGamesAPI
+   digest-admission scope; request independent review only after exact-head
+   CI is green. Keep PR #71 Draft until review passes.
+5. Compare against the then-current canonical branch and reconcile the
+   report-only base drift deliberately. Do not merge automatically.
+
+PR #70 remains OPEN / Draft at
+`244ef4f3b9eb1a0c3460528976e94526c10975a8`; Ownership VM-01…VM-08 and the
+joint disposable-host acceptance remain NOT_RUN. Preserve #35 and #36.
+No branch merge, deletion, rebase, force-push, production VPS, live Panel/Node,
+firewall, Docker deployment, Restore Apply or disposable-VM operation was
+performed during this refresh.
