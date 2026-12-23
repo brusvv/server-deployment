@@ -567,4 +567,38 @@ with tempfile.TemporaryDirectory() as temporary:
     assert journal.is_file()
 
 
+# A valid interrupted APPLYING transaction rolls both members back to the
+# before-image and removes the journal only after the pair is restored.
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    fx, output, sidecar_path, journal, _, _ = prepare_artifact_pair_recovery(
+        root, "APPLYING", "none"
+    )
+    whitelist_dlc_module.recover_expansion_transaction(output)
+    assert output.read_bytes() == b"previous whitelist artifact\\n"
+    assert sidecar_path.read_bytes() == b"previous whitelist provenance\\n"
+    assert not journal.exists()
+
+
+# Both rollback backups must be verified before the first compensating write.
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    fx, output, sidecar_path, journal, artifact_live, sidecar_live = prepare_artifact_pair_recovery(
+        root, "APPLYING", "none"
+    )
+    backup_name = f".{output.name}.{'a' * 32}.backup"
+    write_private(output.parent / backup_name, b"corrupt rollback backup\\n")
+    try:
+        whitelist_dlc_module.recover_expansion_transaction(output)
+    except whitelist_dlc_module.WhitelistArtifactRecoveryRequired:
+        pass
+    else:
+        raise AssertionError("recovery proceeded with a corrupt pair backup")
+    state = json.loads(journal.read_text(encoding="utf-8"))
+    assert state["phase"] == "RECOVERY_REQUIRED"
+    assert output.read_bytes() == artifact_live == fx["artifact_bytes"]
+    assert sidecar_path.read_bytes() == sidecar_live == fx["sidecar_bytes"]
+    assert journal.is_file()
+
+
 print("Client Whitelist candidate preview/apply transaction tests passed.")
