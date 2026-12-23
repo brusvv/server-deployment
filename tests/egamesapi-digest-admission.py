@@ -13,6 +13,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
@@ -338,7 +339,7 @@ class EGamesAPIDigestAdmissionTests(unittest.TestCase):
                     raise OSError("injected second source replacement failure")
                 return real_replace(*args, **kwargs)
 
-            with unittest.mock.patch.object(admission.os, "replace", side_effect=fail_second_replace):
+            with mock.patch.object(admission.os, "replace", side_effect=fail_second_replace):
                 with self.assertRaises(admission.DigestAdmissionError):
                     admission.patch_pinned_checkout(
                         root,
@@ -358,7 +359,7 @@ class EGamesAPIDigestAdmissionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="egamesapi-lock-rollback-") as temp:
             base = pathlib.Path(temp)
             root, commit, tree, blobs, fixtures = make_checkout(base)
-            with unittest.mock.patch.object(
+            with mock.patch.object(
                 admission,
                 "_publish_idempotent_lock",
                 side_effect=admission.DigestAdmissionError("injected lock publication failure"),
