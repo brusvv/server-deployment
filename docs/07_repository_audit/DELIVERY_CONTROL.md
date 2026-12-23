@@ -1,3 +1,76 @@
+# Current release gate — Extended runtime acceptance (2026-12-24)
+
+**Verdict: MUP_NOT_READY**  
+**Canonical Integration SHA:** 7d7437e125b1a4237ce8324de2dbc156eaa5c531  
+**Main SHA:** 1d32629310802c770547aa352c16e7908cff7378 (unchanged)  
+**PR #73:** merged; merge commit 8c9319acabff7b618c28b774bd93c25a170fbcd8 is an ancestor of the current Canonical HEAD.  
+**PR #70:** remains OPEN / Draft / mergeable=false. No integration was attempted.
+
+## Live snapshot and CI
+
+- Canonical branch: feature/mtproxyl-haproxy-nginx-inspector at 7d7437e125b1a4237ce8324de2dbc156eaa5c531.
+- Latest exact-head push workflow: https://github.com/brusvv/server-deployment/actions/runs/51348323498.
+- Fast and static regressions: SUCCESS, job 158637092454.
+- Integration and filesystem regressions: SUCCESS, job 158637092990. CI installed HAProxy and official Xray core and checked the published Xray SHA-256.
+- These are CI results, not Ubuntu 24.04 runtime acceptance.
+- PR #73 source HEAD was 19a62d26e9fe79cf6566962d0e476f44dfb93e6e; merge commit is 8c9319acabff7b618c28b774bd93c25a170fbcd8.
+- main remains 1d32629310802c770547aa352c16e7908cff7378. No main update was made.
+
+## Runtime environment and result
+
+A separate VM was not available. The tool execution shell was Debian GNU/Linux 13 amd64, not Ubuntu 24.04; Docker/Podman, QEMU, Libvirt/virsh, Vagrant and SSH were unavailable, there was no Docker socket and no remote compute/SSH action. No installer, container, systemd service, firewall, Panel, Node, listener or production host was modified.
+
+Stages A–J are all NOT_RUN. Reproducible procedure and evidence collector were added in this branch:
+- docs/05_quality/EXTENDED_RUNTIME_ACCEPTANCE_RUNBOOK.md
+- scripts/extended-runtime-evidence.sh (read-only host/deployment collector; root-owned evidence, exit codes, hashes, secrets excluded).
+
+The collector passed bash syntax check, help output and invalid-phase rejection in the Debian 13 sandbox. This is not a runtime PASS.
+
+## Canonical source findings
+
+- remnawave-extended declares preflight, backup, system, remnawave, api, proxy-stack, validate and warp-masque stages. Optional stage completion is not proof of runtime readiness.
+- Network Adapter (module 03) is an intentional MANUAL_REQUIRED hand-off. It does not write Config Profile, Node, Host or subscription state. The dedicated inbound is expected on loopback 127.0.0.1:1443, with PROXY acceptance only there.
+- Module 15 defers SNI while the adapter hand-off is pending and can continue independent MTProxyL bootstrap. The two bootstrap listener roles are distinct: MTProto/Telemt direct :24443; temporary SNI/HAProxy :24444. Public Xray :443 remains untouched.
+- MTProxyL install accepts only the reviewed repository wrapper. The selected stable release is resolved through the project release/checksum admission path. No MTProxyL release was selected or installed in this turn.
+- Xray runs inside the eGamesAPI remnanode host-network container and is supervised there. A running container alone is not Xray proof.
+- SNI activation is owned by lib/haproxy_bootstrap_manager.py: it asks for typed READY, backs up/updates paired PROXY flags, invokes candidate preflight/apply, checks read-back and restores flags on failure. READY is an operator attestation, not automatic Panel API proof. No flags or markers were edited.
+- The manager and module 15 re-check live Xray listener/process ownership before treating persisted ACTIVE as resumable after reboot.
+- Repeat installation is deliberately constrained. lib/egamesapi-install-state.sh returns RECOVERY_REQUIRED (exit 20) for existing/partial Panel/Node paths, Docker containers or volumes; automatic resume is explicitly unimplemented. The profile TUI runs preflight/backup/system before the Remnawave stage guard, so effects of a full TUI rerun are not runtime-verified. Repeat-install safety is not accepted.
+- Extended invokes pinned eGamesAPI commit 93e6631aae5f7bff28eadfc45faab43150cc22c6 and selects combined Panel + local Node. The pinned upstream README labels itself an educational example and explicitly says it is not for production; the project module also warns combined Panel + Node is not production-recommended. Remnawave Quick Start allows same-host Node only as not recommended, or a separate host. The current Extended profile does not orchestrate/test the split Panel-only + Node-only topology. A successful combined-mode test cannot prove a production-supported topology.
+- DISPOSABLE_VM_REHEARSAL.md is a later shared-WEB/public :443 cutover rehearsal, not proof of the initial Extended A–J install and client path.
+
+## Current acceptance matrix
+
+| Stage | Status | Evidence / missing dependency |
+|---|---|---|
+| A — Clean Install | NOT_RUN | No Ubuntu 24.04 disposable VM; no installer invoked. |
+| B — Network Adapter | NOT_RUN | Source contract inspected; no live Panel/Node/read-back. |
+| C — MTProxyL | NOT_RUN | No upstream release selected, install or process/listener observed. |
+| D — Xray | NOT_RUN | No live Xray version, process owner or loopback listener. |
+| E — HAProxy | NOT_RUN | No active binary/config/service or Ubuntu 24.04 syntax check. |
+| F — SNI activation | NOT_RUN | No typed READY, apply, post-readback or rollback. |
+| G — Real client traffic | NOT_RUN | No client endpoint or server-side traffic correlation. |
+| H — Restart/reboot | NOT_RUN | No runtime VM/service test. |
+| I — Repeat install | NOT_RUN | Existing guard inspected; full TUI rerun and stage side effects untested. |
+| J — Fault/recovery | NOT_RUN | No disposable snapshots, fault injection or recovery. Unsupported safe injections remain DEFERRED. |
+
+## MUP decision and single next action
+
+MUP_NOT_READY. A clean Ubuntu 24.04 install, actual client traffic, restart/reboot, repeat install and controlled recovery have not been proven. The only implemented Extended topology is the combined eGamesAPI Panel + Node path with an upstream not-for-production caution.
+
+**Next action:** provision one genuine disposable Ubuntu Server 24.04 VM with provider console and verified snapshot restore, test DNS and isolated test credentials; execute Stage A on SHA 7d7437e125b1a4237ce8324de2dbc156eaa5c531 and retain baseline/post-install evidence.
+
+## Live branch disposition (compare against Canonical SHA 7d7437e125b1a4237ce8324de2dbc156eaa5c531)
+
+- SAFE_TO_DELETE: fix/proxy-stack-deferred-sni-resume-2026-12-23 (0 ahead / 2 behind; PR #73 merged); work/aud06-final-security-hardening-20261223 (0 ahead / 81 behind); work/aud06-readback-hardening-20261223 (0 ahead / 108 behind). Not deleted: no branch-delete action is available in the connected GitHub toolset.
+- MUST_KEEP: feature/client-whitelist-transaction-lifecycle (243 ahead / 408 behind); feature/ownership-provenance-lifecycle (278 ahead / 408 behind); reconcile/ownership-whitelist-lifecycle-2026-12-22 (589 ahead / 155 behind, open PR #70).
+- NEEDS_AUDIT: feature/remnawave-user-migration (88 ahead / 2867 behind); fix/warp-local-panel-api (22 ahead / 4124 behind). Unique changes not reviewed here.
+- Always keep feature/mtproxyl-haproxy-nginx-inspector and main.
+- PR #70 remains Draft/open/mergeable=false. Its 589-ahead/155-behind reconciliation branch is not integrated.
+- No unique branch was deleted or rebased in this task.
+
+---
+
 # Delivery Control — server-deployment
 
 Last updated: 2026-12-23 (UTC)
