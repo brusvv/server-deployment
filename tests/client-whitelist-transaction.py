@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 from routing import client_whitelist_candidate  # noqa: E402
 from routing import client_whitelist_lifecycle  # noqa: E402
+from routing.whitelist import dlc as whitelist_dlc_module  # noqa: E402
 from routing.whitelist.dlc import ExpandedClientList  # noqa: E402
 from routing import protection_manager as pm  # noqa: E402
 
@@ -451,5 +452,119 @@ with tempfile.TemporaryDirectory() as temporary:
         "remnawave.subscription_templates": "recovery_required",
     }
     assert fx["output"].is_file()
+
+
+def prepare_artifact_pair_recovery(root: Path, phase: str, drift_target: str):
+    fx = setup_fixture(root)
+    output = fx["output"]
+    sidecar_path = Path(str(output) + ".manifest.json")
+    before_artifact = b"previous whitelist artifact\\n"
+    before_sidecar = b"previous whitelist provenance\\n"
+    after_artifact = fx["artifact_bytes"]
+    after_sidecar = fx["sidecar_bytes"]
+    foreign_artifact = b"operator edit to the committed artifact\\n"
+    foreign_sidecar = b"operator edit to the provenance\\n"
+    operation = "a" * 32
+
+    artifact_live = foreign_artifact if drift_target == "artifact" else after_artifact
+    sidecar_live = foreign_sidecar if drift_target == "sidecar" else after_sidecar
+    write_private(output, artifact_live)
+    write_private(sidecar_path, sidecar_live)
+    entries = {}
+    for key, target, before, after in (
+        ("artifact", output, before_artifact, after_artifact),
+        ("sidecar", sidecar_path, before_sidecar, after_sidecar),
+    ):
+        backup_name = f".{target.name}.{operation}.backup"
+        write_private(target.parent / backup_name, before)
+        entries[key] = {
+            "before_sha256": hashlib.sha256(before).hexdigest(),
+            "after_sha256": hashlib.sha256(after).hexdigest(),
+            "backup_name": backup_name,
+            "stage_name": None,
+        }
+
+    journal = whitelist_dlc_module._tx_journal_path(output)
+    whitelist_dlc_module._tx_journal_write(
+        journal,
+        {
+            "schema_version": 1,
+            "kind": "client-whitelist-artifact-transaction",
+            "operation_id": operation,
+            "phase": phase,
+            "output_path": str(output),
+            "sidecar_path": str(sidecar_path),
+            "artifact": entries["artifact"],
+            "sidecar": entries["sidecar"],
+        },
+    )
+    return fx, output, sidecar_path, journal, artifact_live, sidecar_live
+
+
+# APPLYING recovery must preflight the complete artifact pair before restoring
+# either member. A foreign sidecar must survive and the other member must not
+# be rolled back merely because its own digest was expected.
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    fx, output, sidecar_path, journal, artifact_live, sidecar_live = prepare_artifact_pair_recovery(
+        root, "APPLYING", "sidecar"
+    )
+    try:
+        whitelist_dlc_module.recover_expansion_transaction(output)
+    except whitelist_dlc_module.WhitelistArtifactRecoveryRequired:
+        pass
+    else:
+        raise AssertionError("APPLYING recovery overwrote a drifted artifact pair")
+    state = json.loads(journal.read_text(encoding="utf-8"))
+    assert state["phase"] == "RECOVERY_REQUIRED"
+    assert output.read_bytes() == artifact_live == fx["artifact_bytes"]
+    assert sidecar_path.read_bytes() == sidecar_live
+    assert journal.is_file()
+
+
+# COMMITTED is terminal. A drifted artifact must not cause recovery to roll
+# back the still-expected sidecar or overwrite the operator's edited artifact.
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    fx, output, sidecar_path, journal, artifact_live, sidecar_live = prepare_artifact_pair_recovery(
+        root, "COMMITTED", "artifact"
+    )
+    try:
+        whitelist_dlc_module.recover_expansion_transaction(output)
+    except whitelist_dlc_module.WhitelistArtifactRecoveryRequired:
+        pass
+    else:
+        raise AssertionError("COMMITTED recovery overwrote a drifted artifact")
+    state = json.loads(journal.read_text(encoding="utf-8"))
+    assert state["phase"] == "COMMITTED"
+    assert output.read_bytes() == artifact_live
+    assert sidecar_path.read_bytes() == sidecar_live == fx["sidecar_bytes"]
+    assert journal.is_file()
+
+
+# ROLLED_BACK is terminal too; retry cleanup must not replace drifted bytes.
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    fx, output, sidecar_path, journal, artifact_live, sidecar_live = prepare_artifact_pair_recovery(
+        root, "ROLLED_BACK", "artifact"
+    )
+    # For a ROLLED_BACK journal, both targets should be before-images. Recreate
+    # that state, then inject foreign drift into the artifact.
+    before_artifact = b"previous whitelist artifact\\n"
+    before_sidecar = b"previous whitelist provenance\\n"
+    output.write_bytes(b"operator edit after rollback\\n")
+    sidecar_path.write_bytes(before_sidecar)
+    try:
+        whitelist_dlc_module.recover_expansion_transaction(output)
+    except whitelist_dlc_module.WhitelistArtifactRecoveryRequired:
+        pass
+    else:
+        raise AssertionError("ROLLED_BACK recovery overwrote a drifted artifact")
+    state = json.loads(journal.read_text(encoding="utf-8"))
+    assert state["phase"] == "ROLLED_BACK"
+    assert output.read_bytes() == b"operator edit after rollback\\n"
+    assert sidecar_path.read_bytes() == before_sidecar
+    assert journal.is_file()
+
 
 print("Client Whitelist candidate preview/apply transaction tests passed.")
