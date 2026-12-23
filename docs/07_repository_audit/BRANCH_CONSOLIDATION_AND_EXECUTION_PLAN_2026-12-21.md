@@ -1176,3 +1176,26 @@ Integrated readiness remains 54%; unmerged candidates are excluded.
 PR #70 remains Draft; no Ownership VM acceptance has been run. Readiness is
 still 54% integrated; unmerged #70/#71 work is not counted. No branch merge,
 branch deletion, VM/VPS or production operation was performed.
+
+
+## PR #71 newest candidate — exact head 9b30300 — 2026-12-23
+
+- PR #71 current HEAD: `9b30300eda679a86adc24735f9627a7a816e7369`.
+- Push [51203300436](https://github.com/brusvv/server-deployment/actions/runs/51203300436)
+  and PR [51203311405](https://github.com/brusvv/server-deployment/actions/runs/51203311405)
+  were IN_PROGRESS when last inspected.
+- Commit adds stable lock creation time, same-input lock reuse coverage and
+  missing pinned-upstream fixture shell files (`install_panel.sh`,
+  `install_node.sh`, `install_sub.sh`, `tinyauth.sh`).
+- Previous exact head `ddc1346...` failed in both workflows with Python
+  SyntaxError in the f-string-generated cleanup block and missing
+  `src/nginx/install_panel.sh` in the PTY fixture. The latest head should be
+  checked for both fixes, not assumed green.
+- PR description still references stale `6cb16c7...` and omits the
+  eGamesAPI digest-lock admission scope. Correct only after exact-head CI.
+- Canonical Integration `838117f...` passed exact Push run
+  [51202945798](https://github.com/brusvv/server-deployment/actions/runs/51202945798).
+
+PR #71 remains Draft, and #70 remains Draft with VM acceptance outstanding.
+Readiness remains 54% integrated; no candidate work is counted. No merge,
+branch deletion, VM/VPS or production operation was performed.

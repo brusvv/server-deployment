@@ -1516,3 +1516,102 @@ NOT_RUN. PRs #35/#36 remain source references. Integrated readiness remains
 **54%** (weighted 53.88%, uncertainty 51–57%); #70/#71 candidates are
 excluded. No merge, branch deletion, production VPS, live Panel/Node,
 systemd, firewall, Docker or disposable-VM action was performed.
+
+
+## Superseding PR #71 checkpoint — exact head 9b30300 — 2026-12-23
+
+This is the newest inspected PR #71 state. Earlier `ddc1346...` and
+`8960e76...` CI results below remain historical; do not reuse them for this
+new SHA.
+
+### Canonical Integration
+
+- Branch: `feature/mtproxyl-haproxy-nginx-inspector`.
+- Current canonical HEAD: `838117fe74a99c4d139f6d9de3dd15f64c0fc956`.
+- Exact Push workflow [51202945798](https://github.com/brusvv/server-deployment/actions/runs/51202945798)
+  completed SUCCESS; Fast/static and Integration/filesystem jobs passed on
+  this exact SHA.
+- This remains source/fixture evidence, not live VPS, Panel, Node, firewall,
+  production or disposable-VM acceptance.
+
+### PR #71 latest state
+
+- Current exact HEAD: `9b30300eda679a86adc24735f9627a7a816e7369`.
+- Parent: `ddc1346fb014aa13cfa2f60b5018a371c630af3f`.
+- PR is OPEN / Draft / UNMERGED.
+- Exact Push run [51203300436](https://github.com/brusvv/server-deployment/actions/runs/51203300436)
+  and PR run [51203311405](https://github.com/brusvv/server-deployment/actions/runs/51203311405)
+  were IN_PROGRESS when inspected. No green evidence exists yet for this SHA.
+- PR body is stale: it still reports `6cb16c7...` as “Current head” and
+  describes only GHCR resolver work, omitting eGamesAPI dependency-lock
+  admission and Compose gating.
+
+### What changed through the current candidate
+
+The current candidate includes GHCR OCI resolver support, a pinned eGamesAPI
+digest-admission helper, a private dependency-lock record and a Compose
+wrapper that validates the exact rendered JSON bytes that are later passed to
+Compose. The most recent commit `9b30300...` additionally:
+- makes dependency-lock creation time stable from the pinned upstream commit,
+  supporting reproducible lock bytes for the same pinned inputs;
+- adds a regression for reusing the exact lock with unchanged inputs;
+- completes the fake pinned-upstream fixture with the files required by the
+  production shell syntax-validation loop:
+  `src/nginx/install_panel.sh`, `install_node.sh`, `install_sub.sh` and
+  `src/modules/tinyauth.sh`.
+
+### Recent CI failure history — superseded SHAs only
+
+- `49deb010...`: manifest enum and missing PTY helper prerequisites.
+- `dc60b6e...`: manifest evidence level corrected to the existing
+  `local_fixture_and_fault_injection`, but test harness and fixture errors
+  remained.
+- `b9a87bcc...`: class converted to `unittest.TestCase` and helper fixtures
+  added; CI then exposed scratch cleanup and fake-lock path issues.
+- `e959af7...`: attempted scratch cleanup and fake-lock adjustments; Push and
+  PR both failed.
+- `8960e76...`: aligned the fake-lock path and adjusted cleanup, but Push
+  [51202641278](https://github.com/brusvv/server-deployment/actions/runs/51202641278) and PR
+  [51202649458](https://github.com/brusvv/server-deployment/actions/runs/51202649458) both
+  failed:
+  - Fast/static: Python `SyntaxError` in the generated f-string cleanup block
+    at `lib/egamesapi-digest-admission.py:371`.
+  - Integration/filesystem: the fake pinned checkout lacked
+    `src/nginx/install_panel.sh`, so the production `bash -n` validation
+    stopped with “No such file or directory”.
+- `ddc1346...`: attempted to escape Bash parameter expansions in the
+  generated template and ran again, but exact Push [51203012923] and PR
+  [51203023214] failed:
+  - Fast/static still reported a Python `SyntaxError` at cleanup line 371.
+  - Integration still reported missing `src/nginx/install_panel.sh`.
+- `9b30300...` addresses the cleanup-template braces again, completes the
+  pinned-upstream fixture files and adds deterministic-lock coverage. Its
+  exact-head Push and PR runs remain IN_PROGRESS at this checkpoint.
+
+### Next gate for PR #71
+
+1. Inspect the generated Compose wrapper on `9b30300...`; make sure Python
+   emits literal Bash parameter expansions without trying to parse them as
+   f-string expressions. Require Python import/compile, generated-script
+   assertions and `bash -n` on the generated function.
+2. Run the seven-plus digest-admission tests and the PTY hand-off fixture
+   independently. Verify lock reproducibility on repeated identical inputs,
+   lock conflict behavior on changed inputs, and cleanup after both Compose
+   success and gate failure.
+3. Confirm the fake eGamesAPI checkout contains every file in the exact
+   production syntax-validation list; no real registry/Docker/network calls or
+   host writes are permitted.
+4. Refresh exact Push and PR CI for `9b30300...`; require both Fast/static
+   and Integration/filesystem PASS on that same head. If it fails, inspect the
+   actual failing logs and create only a narrowly scoped fix.
+5. Update the stale PR description to the actual exact SHA and complete scope,
+   then request independent review. Keep PR #71 Draft until exact-head CI and
+   review are green.
+
+PR #70 remains OPEN / Draft at
+`244ef4f3b9eb1a0c3460528976e94526c10975a8`; Ownership VM-01…VM-08 and the
+joint disposable-host acceptance remain NOT_RUN. Preserve #35 and #36 as
+source references. Integrated readiness remains **54%** (weighted 53.88%,
+uncertainty 51–57%); #70/#71 candidates are not counted. No merge, branch
+deletion, production VPS, live Panel/Node, firewall, Docker or disposable VM
+operation was performed.

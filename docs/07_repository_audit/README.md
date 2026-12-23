@@ -167,3 +167,15 @@ temporary fake-lock path in the PTY fixture. The current head attempts to
 address both. See the latest PR #71 addendum in the Branch Checkpoint and
 Refactoring Roadmap. PR remains Draft; no candidate work is counted in
 integrated readiness.
+
+
+### PR #71 latest head — 2026-12-23
+
+PR #71 current candidate is `9b30300eda679a86adc24735f9627a7a816e7369`.
+Push [51203300436](https://github.com/brusvv/server-deployment/actions/runs/51203300436) and
+PR [51203311405](https://github.com/brusvv/server-deployment/actions/runs/51203311405) were
+still running at the latest check. The latest change adds reproducible
+dependency-lock metadata, same-input lock reuse coverage and missing
+upstream fixture shell files. Earlier `ddc1346...` failed due to generated
+Python f-string cleanup syntax and an incomplete PTY checkout fixture.
+PR remains Draft; see the newest Branch Checkpoint addendum for exact gates.

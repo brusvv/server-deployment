@@ -2293,3 +2293,42 @@ integrated readiness estimate until accepted and merged.
 
 PR #70 and VM-01…VM-08 gates remain unchanged. No production or disposable
 runtime work is authorized or claimed.
+
+
+## 56D. PR #71 latest candidate update — 2026-12-23
+
+Canonical Integration remains `838117fe74a99c4d139f6d9de3dd15f64c0fc956`;
+exact Push run [51202945798](https://github.com/brusvv/server-deployment/actions/runs/51202945798)
+passed both regression jobs.
+
+PR #71 current head is
+`9b30300eda679a86adc24735f9627a7a816e7369`, parent
+`ddc1346fb014aa13cfa2f60b5018a371c630af3f`. Push
+[51203300436](https://github.com/brusvv/server-deployment/actions/runs/51203300436) and PR
+[51203311405](https://github.com/brusvv/server-deployment/actions/runs/51203311405) were
+IN_PROGRESS when checked. No success is recorded for this head.
+
+This candidate includes GHCR resolution, pinned eGamesAPI source/blob
+verification, seven immutable OCI image resolutions, a private dependency
+lock and a Compose admission wrapper that validates and deploys the same
+rendered JSON. Commit `9b30300...` adds deterministic lock creation time,
+same-input lock reuse coverage and the missing fixture shell files required
+by the production validation list.
+
+Previous head `8960e76...` failed because the generated f-string cleanup
+block raised Python SyntaxError and the PTY fixture lacked
+`src/nginx/install_panel.sh`. Commit `ddc1346...` still failed both runs
+with the same cleanup SyntaxError and missing fixture file. The latest
+`9b30300...` must prove both defects are resolved on exact-head CI.
+
+Review the new f-string rendering under the CI Python version; assert the
+generated Bash contains correct literal parameter expansions and passes
+`bash -n`. Run isolated digest-admission and PTY tests, assert complete
+pinned fixture coverage and temporary-root-only artifacts, then require
+Push and PR Fast/static + Integration/filesystem PASS on the same SHA.
+Update PR description and request independent review only after green CI.
+PR #71 remains Draft and contributes nothing to integrated readiness until
+accepted/merged; integrated readiness remains 54%.
+
+PR #70 remains Draft with VM-01…VM-08 and joint disposable-host gates
+outstanding. No production or disposable runtime work is claimed.
