@@ -321,6 +321,8 @@ def _publish_evidence(evidence_dir: str | os.PathLike[str], document: dict[str, 
     temp_name = ".readback.tmp." + secrets.token_hex(12)
     filename = "container-readback-" + dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + sha256[:12] + "-" + secrets.token_hex(4) + ".json"
     temp_fd = -1
+    published = False
+    published_identity: tuple[int, int] | None = None
     try:
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
         temp_fd = os.open(temp_name, flags, 0o600, dir_fd=directory_fd)
@@ -337,19 +339,35 @@ def _publish_evidence(evidence_dir: str | os.PathLike[str], document: dict[str, 
         os.fsync(temp_fd)
         os.close(temp_fd)
         temp_fd = -1
+
         # link() is create-only: an existing evidence name can never be replaced.
         os.link(temp_name, filename, src_dir_fd=directory_fd, dst_dir_fd=directory_fd, follow_symlinks=False)
+        published = True
+        published_info = os.stat(filename, dir_fd=directory_fd, follow_symlinks=False)
+        if (
+            not stat.S_ISREG(published_info.st_mode)
+            or published_info.st_uid != os.geteuid()
+            or stat.S_IMODE(published_info.st_mode) != 0o600
+            or published_info.st_nlink != 2
+        ):
+            _fail("runtime evidence candidate identity or permissions are invalid")
+        published_identity = (published_info.st_dev, published_info.st_ino)
+
         os.unlink(temp_name, dir_fd=directory_fd)
         os.fsync(directory_fd)
+
         final_fd = os.open(filename, os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0), dir_fd=directory_fd)
         try:
             final_info = os.fstat(final_fd)
+            named_info = os.stat(filename, dir_fd=directory_fd, follow_symlinks=False)
             if (
                 not stat.S_ISREG(final_info.st_mode)
                 or final_info.st_nlink != 1
                 or final_info.st_uid != os.geteuid()
                 or stat.S_IMODE(final_info.st_mode) != 0o600
                 or final_info.st_size != len(raw)
+                or (named_info.st_dev, named_info.st_ino) != (final_info.st_dev, final_info.st_ino)
+                or (published_identity is not None and published_identity != (final_info.st_dev, final_info.st_ino))
             ):
                 _fail("runtime evidence read-back identity or permissions are invalid")
             readback = os.read(final_fd, len(raw) + 1)
@@ -358,8 +376,34 @@ def _publish_evidence(evidence_dir: str | os.PathLike[str], document: dict[str, 
         finally:
             os.close(final_fd)
         return str(Path(evidence_dir) / filename), sha256
-    except (OSError, dependency_lock_producer.DependencyLockProducerError) as exc:
-        raise RuntimeReadbackError(f"runtime evidence publication failed ({type(exc).__name__})") from exc
+    except Exception as exc:
+        cleanup_error = ""
+        if published:
+            try:
+                named = os.stat(filename, dir_fd=directory_fd, follow_symlinks=False)
+                if (
+                    not stat.S_ISREG(named.st_mode)
+                    or named.st_uid != os.geteuid()
+                    or stat.S_IMODE(named.st_mode) != 0o600
+                    or named.st_nlink not in {1, 2}
+                    or (published_identity is not None and published_identity != (named.st_dev, named.st_ino))
+                ):
+                    raise RuntimeReadbackError("unconfirmed runtime evidence candidate changed identity; manual reconciliation required")
+                os.unlink(filename, dir_fd=directory_fd)
+                os.fsync(directory_fd)
+            except FileNotFoundError:
+                pass
+            except Exception as cleanup_exc:
+                cleanup_error = (
+                    f"; evidence candidate cleanup/directory durability is uncertain "
+                    f"({type(cleanup_exc).__name__}); do not treat any surviving artifact as VERIFIED"
+                )
+        message = f"runtime evidence publication failed ({type(exc).__name__})"
+        if cleanup_error:
+            message += cleanup_error
+        elif published:
+            message += "; unconfirmed evidence candidate was removed and directory fsync completed"
+        raise RuntimeReadbackError(message) from exc
     finally:
         if temp_fd >= 0:
             os.close(temp_fd)
