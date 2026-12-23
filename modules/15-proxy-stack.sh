@@ -163,17 +163,20 @@ else
     fi
   fi
 
-  # Xray adapter preparation is shown only when this optional stack is selected.
+  # Xray adapter preparation is a manual SNI hand-off, not a prerequisite for
+  # installing the independent MTProxyL/HAProxy bootstrap. Keep SNI OFF until
+  # the operator adds the loopback inbound, redeploys Node and passes the
+  # lifecycle manager's READY + live-listener preflight.
   if run_component "Xray loopback inbound preparation" "03-network-adapter.sh"; then
     :
   else
     result=$?
     if (( result == 12 )); then
-      warn "$(sd_msg "Xray adapter requires manual Config Profile and live-Node verification; MTProxyL/HAProxy installation is blocked until that hand-off is complete." "Для адаптера Xray требуется ручная настройка Config Profile и проверка live Node. Установка MTProxyL/HAProxy заблокирована до завершения этой передачи.")"
-      exit 12
+      warn "$(sd_msg "Xray loopback preparation is a manual follow-up. Continuing with MTProxyL/HAProxy installation; the SNI route will remain OFF until the live inbound is verified." "Подготовка loopback Xray — отдельный ручной этап. Продолжается установка MTProxyL/HAProxy; SNI-маршрут останется OFF до проверки действующего inbound.")"
+    else
+      warn "$(sd_msg "Could not inspect the Xray adapter hand-off (exit $result); refusing proxy installation." "Не удалось проверить передачу Xray adapter (код $result). Установка прокси запрещена.")"
+      exit 11
     fi
-    warn "$(sd_msg "Could not complete the Xray adapter preparation step (exit $result)." "Не удалось завершить подготовку адаптера Xray (код выхода $result).")"
-    exit 11
   fi
 
   # The lifecycle manager sets both guard flags after its READY attestation.
@@ -278,12 +281,12 @@ case "$state" in
     xray_port="${XRAY_LOOPBACK_PORT:-1443}"
     xray_hint="${XRAY_LISTENER_PROCESS_HINT:-rw-core}"
     xray_listener="$(ss -H -lntp "( sport = :$xray_port )" 2>/dev/null)" || {
-      warn "$(sd_msg "Could not inspect Xray loopback listener; MTProxyL is installed, but SNI bootstrap remains OFF." "Не удалось проверить loopback listener Xray. MTProxyL установлен, но SNI bootstrap остаётся выключенным.")"
-      exit 0
+      warn "$(sd_msg "Could not inspect Xray loopback listener; MTProxyL is installed, but SNI bootstrap remains OFF and requires manual verification." "Не удалось проверить loopback listener Xray. MTProxyL установлен, но SNI bootstrap остаётся OFF и требует ручной проверки.")"
+      exit 12
     }
     if [[ "$xray_host" != "127.0.0.1" || -z "$xray_listener" || "$xray_listener" != *"127.0.0.1:$xray_port"* || "$xray_listener" != *"$xray_hint"* ]]; then
       warn "$(sd_msg "MTProxyL + HAProxy are installed, but the upstream remains stopped and SNI bootstrap stays OFF because Xray is not listening on 127.0.0.1:$xray_port. Add the dedicated Steal-Haproxy inbound to the Config Profile, enable it for the local Node, apply the profile and restart the Node. Then resume from Manage server → Network Services → Remnawave SNI ingress." "MTProxyL + HAProxy установлены, но upstream остаётся остановленным, а SNI bootstrap выключен, поскольку Xray не прослушивает 127.0.0.1:$xray_port. Добавь выделенный inbound Steal-Haproxy в Config Profile, включи его для локальной Node, примени профиль и перезапусти Node. Затем продолжи через «Управление сервером → Сетевые компоненты → SNI-вход Remnawave».")"
-      exit 0
+      exit 12
     fi
     ;;
   *)
