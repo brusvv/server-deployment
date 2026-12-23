@@ -174,7 +174,11 @@ def check_network_adapter(
     paths = (mtproxyl_cli, settings, haproxy_bin, haproxy_config)
     present = tuple(path.exists() or path.is_symlink() for path in paths)
     if not any(present):
-        return result("SKIPPED", "optional MTProxyL/HAProxy proxy stack is not installed")
+        send_proxy = values.get("XRAY_SEND_PROXY", "0")
+        accept_confirmed = values.get("XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED", "0")
+        if send_proxy != "0" or accept_confirmed != "0":
+            return result("NOT_READY", "proxy stack is absent but Xray PROXY guard flags are not both OFF")
+        return result("SKIPPED", "optional MTProxyL/HAProxy proxy stack is not installed and Xray PROXY guard flags are OFF")
     if not all(present):
         return result("NOT_READY", "partial MTProxyL/HAProxy footprint; inspect and resume recovery before acceptance")
 
