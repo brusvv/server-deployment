@@ -1,0 +1,258 @@
+# Extended Runtime Acceptance — Ubuntu Server 24.04
+
+**Current status: NOT_RUN.** No genuine disposable Ubuntu 24.04 VM, SSH connection or provider control plane was available. This runbook is an execution contract, not evidence that installation has occurred.
+
+**Repository:** brusvv/server-deployment  
+**Acceptance SHA:** 7d7437e125b1a4237ce8324de2dbc156eaa5c531  
+**PR #73:** merged at 8c9319acabff7b618c28b774bd93c25a170fbcd8; this merge commit is an ancestor of the acceptance SHA.  
+**Scope:** first install of remnawave-extended and temporary MTProxyL/HAProxy SNI bootstrap. Final public TCP/443 cutover and shared-WEB release are out of scope.
+
+## 1. Target topology and safety boundary
+
+Expected bootstrap path:
+
+    Test VLESS/REALITY client
+      -> temporary HAProxy SNI frontend, TCP/24444
+      -> matching Remnawave SNI -> 127.0.0.1:1443 -> dedicated Xray inbound in remnanode
+      -> non-matching SNI/default -> 127.0.0.1:24443 -> Telemt
+
+Do not conflate the ports:
+- 24443 is the direct MTProto/Telemt bootstrap listener.
+- 24444 is the temporary SNI/HAProxy frontend.
+- 1443 is a loopback-only Xray backend and must never be published externally.
+- Public 443 remains owned by the original Xray inbound throughout this acceptance.
+- WEB remains disabled. There is no public 443 handover or Host migration in this test.
+
+A running systemd unit, open port, valid JSON, successful HAProxy syntax check or PROXY preamble smoke test is not end-to-end traffic evidence.
+
+### VM prerequisites
+
+Provision a real disposable VM; this runner does not create cloud instances.
+
+- Fresh Ubuntu Server 24.04 LTS; record image ID, VM ID and /etc/os-release.
+- Use amd64/x86_64 for the first run unless every exact dependency is verified for another architecture.
+- Dedicated temporary public IPv4 and test-only DNS. Use IPv6 only when explicitly included in the test.
+- Separate test Panel/Node context, test user and test client. No production credentials, Panel, Node, Host, subscription, UUID, token, key, IP or DNS names.
+- Provider console independent of SSH and a pre-install snapshot. Verify that restoration works before starting.
+- SSH ingress restricted to the test operator IP. Keep the provider console open during service/firewall tests.
+- Confirm VM resources against the selected Panel/Node/container releases; do not assume an unverified minimum.
+
+Do not start if image, isolation, snapshot restore, console, SSH recovery or separation from production cannot be demonstrated.
+
+## 2. Pin the code
+
+Do not install from floating main or a convenience command that follows main. Fetch and detach at exactly:
+
+    7d7437e125b1a4237ce8324de2dbc156eaa5c531
+
+Example:
+
+    sudo install -d -m 0755 /opt
+    sudo git clone --filter=blob:none https://github.com/brusvv/server-deployment.git /opt/server-deployment
+    sudo git -C /opt/server-deployment fetch origin 7d7437e125b1a4237ce8324de2dbc156eaa5c531
+    sudo git -C /opt/server-deployment checkout --detach 7d7437e125b1a4237ce8324de2dbc156eaa5c531
+    test "$(sudo git -C /opt/server-deployment rev-parse HEAD)" = "7d7437e125b1a4237ce8324de2dbc156eaa5c531"
+    test -z "$(sudo git -C /opt/server-deployment status --porcelain)"
+
+Record the exact commit and checkout path. Do not pull or switch branches during a run. A code fix requires a new SHA and a new clean-snapshot run.
+
+## 3. Evidence runner
+
+The companion script scripts/extended-runtime-evidence.sh is read-only with respect to the deployment. It collects OS/kernel/architecture, resources, routes/DNS, TCP/UDP/Unix sockets, package versions, Git identity/status, systemd units, container states/images/network/mount metadata, dependency-lock filenames, profile acceptance output, UFW/nftables state, Xray/HAProxy version and syntax, plus selected config-file metadata and hashes.
+
+Run before mutation and after each meaningful stage:
+
+    sudo bash /opt/server-deployment/scripts/extended-runtime-evidence.sh --phase baseline --project-dir /opt/server-deployment
+
+Use phases baseline, post-install, post-node, post-sni, post-reboot, post-repeat, post-fault and rollback. The tool refuses to overwrite an existing output directory. It writes a new root-owned directory (0700) and evidence files (0600). It never collects secret file contents, Compose .env values, Docker environment variables, API tokens, passwords, user UUIDs or private keys.
+
+Evidence may still reveal hostnames, IPs, listener owners, mount paths and firewall rules. Keep the original bundle private; redact before sharing and verify SHA256SUMS after transfer.
+
+## 4. Stages A–J
+
+Every stage requires its own timestamp, command/UI scenario, exit code, expected/observed result, evidence directory, SSH/console result, rollback outcome and SHA256SUMS verification. Use only PASS, FAIL, BLOCKED, NOT_RUN or DEFERRED.
+
+### A — Clean Install
+
+1. Record VM/image/architecture/snapshot IDs and verify provider restore.
+2. Run the baseline evidence collector. Verify the VM is clean: no prior Panel/Node directories, relevant Docker containers/volumes, matching units or unrelated listeners other than known base services and SSH.
+3. Prepare five distinct operator-owned test names via the supported domain wizard: Panel, subscription page, Node Selfsteal, Selfmask and WEB. Do not hand-edit domains.env to bypass the wizard.
+4. Launch the interactive installer: sudo bash installer/main.sh. Choose the Extended profile; do not select Extended+ or Cascade.
+5. Confirm the displayed profile/stage list and complete the domain wizard. Acknowledge the combined Panel + Node limitation when eGamesAPI asks.
+6. Use only disposable test credentials. Do not wrap the eGamesAPI interactive output in tee or shell tracing: the upstream completion screen can display admin credentials, and the installer deliberately keeps that output on the controlling TTY.
+7. Record safe stage milestones/exit codes, without copying credentials. Run post-install evidence collection.
+8. Verify SSH and provider-console access, public 443 ownership, firewall state and absence of unexpected public listeners.
+
+A PASS requires the exact pinned SHA, a genuinely clean Ubuntu 24.04 host, the expected install flow without manual file edits, evidence for installed components and dependency read-back, and verified recovery. A “mandatory stages complete” banner does not make an outstanding manual handoff PASS.
+
+### B — Network Adapter hand-off
+
+The adapter deliberately does not mutate Config Profile, Node, Host or subscription objects. It prints a manual hand-off and returns MANUAL_REQUIRED when required. Validate the following in the test Panel:
+
+- Add a dedicated VLESS/TCP/REALITY inbound bound to 127.0.0.1:1443.
+- Set acceptProxyProtocol=true only on that inbound; keep the existing public 443 inbound unchanged and without PROXY acceptance.
+- Enable the inbound on the intended test Node, include it in the intended test Internal Squad(s), apply/redeploy the Node through the Panel and confirm Node Online.
+- Do not expose 1443 in a public Host or subscription.
+- Keep XRAY_SEND_PROXY=0 and XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED=0 until the SNI lifecycle manager performs its typed READY transaction.
+- Confirm the manual hand-off is not represented as a runtime PASS. MTProxyL may proceed independently while SNI remains OFF.
+
+If read-only Panel inspection is unavailable, perform the UI check and retain redacted evidence. A live process/listener read-back is still mandatory.
+
+### C — MTProxyL bootstrap
+
+1. Accept only the reviewed repository wrapper scripts/mtproxyl-bootstrap-wrapper.sh. Verify Bash syntax.
+2. During release selection, record the chosen version/tag, immutable upstream commit, installer blob identity and archive SHA-256. Stop if release/checksum/source admission fails; do not execute an unreviewed upstream script.
+3. Confirm public TCP/80 and the selected MTProto bootstrap port (default 24443) are free. Do not stop a process that already owns them.
+4. Keep WEB disabled and run the reviewed interactive installation.
+5. Verify the MTProxyL CLI/settings, bundled HAProxy binary/config, exact systemd unit, process and listener owner. Verify Telemt owns the direct 24443 listener (expected process hint is logwatchd; record the actual process identity).
+6. Verify mtproxyl-haproxy.service uses the configured binary and active config.
+7. Compare pre/post SSH reachability, all listeners, UFW and nftables. No global firewall change or public 443 cutover is authorized.
+
+A Telemt listener on 24443 is not proof that the SNI frontend on 24444 is active.
+
+### D — Xray and Node
+
+1. In the Config Profile actually assigned to the test Node, add/enable the dedicated loopback inbound as described in Stage B. Keep the existing public inbound in place during bootstrap.
+2. Apply/redeploy the test Node through the supported Panel workflow. Confirm Node Online.
+3. Verify with ss that 127.0.0.1:1443 is listening and record exact PID/process ownership. For the current eGamesAPI host-network Node layout, the Xray process hint is rw-core; correlate it with the remnanode container.
+4. Verify public 443 remains owned by the original Xray inbound and 1443 is not externally reachable.
+5. Record the version of the running Xray binary, not just a downloaded archive or config file.
+
+remnanode being running is insufficient. Xray is supervised inside that container; do not assume a host xray.service exists.
+
+### E — HAProxy preflight and candidate
+
+- Verify the live paths: /opt/mtproxyl/haproxy-custom.cfg, /opt/mtproxyl-haproxy/sbin/haproxy and mtproxyl-haproxy.service.
+- Inspect the intended routing: allowlisted Remnawave SNI to 127.0.0.1:1443; default/fallback to 127.0.0.1:24443.
+- Validate the exact installed HAProxy binary against the active config: sudo /opt/mtproxyl-haproxy/sbin/haproxy -c -f /opt/mtproxyl/haproxy-custom.cfg.
+- Read back systemd unit identity, ExecStart, config path, bind address and listener ownership.
+- Confirm 24444 is not activated early, does not overlap another listener and is restricted to the test client at the provider/host firewall.
+- Preserve the config diff and hashes.
+
+Do not invoke --check --stage haproxy-bootstrap as an independent workaround before Stage F. That stage requires paired PROXY flags that must be set by the lifecycle manager. The SNI candidate preflight belongs to the manager transaction after typed READY; do not pre-set flags to make a standalone stage pass.
+
+### F — SNI READY and activation
+
+1. Confirm the dedicated Xray listener is live, loopback-only and owned by the expected process; confirm the test Node has loaded the Config Profile.
+2. Confirm both PROXY guard flags are still 0 before the manager transaction. Do not edit them manually.
+3. Resume through Manage server → Network Services → Remnawave SNI ingress, or the supported resume command sudo ./install.sh --run --stage proxy-stack.
+4. Read-only manager status may be inspected with:
+
+    sudo python3 lib/haproxy_bootstrap_manager.py --services-env config/services.env --config /opt/mtproxyl/haproxy-custom.cfg --service mtproxyl-haproxy.service status --json
+
+5. Type READY only after independently reading back Panel/profile/listener facts. Let the manager exclusively back up/change flags, preflight the candidate, apply the managed block, reload HAProxy, post-verify and roll back on failure.
+6. Read status again. ACTIVE is acceptable only with a valid managed block, service/unit identity, correct listener ownership, both PROXY flags and live Xray loopback evidence.
+7. Keep WEB disabled and public 443 untouched; source-restrict 24444.
+
+READY is an operator attestation, not automatic Panel API verification. Do not edit marker files, force ACTIVE, bypass preflight or set PROXY flags by hand. Without required Panel/Node proof, leave SNI OFF and report BLOCKED.
+
+### G — Real client traffic
+
+Use a dedicated disposable test user/client and test-only Host/Config Profile. Do not place client secrets in evidence.
+
+1. VLESS/REALITY through SNI/HAProxy: connect to test VM TCP/24444 with a configured Remnawave SNI name; make an actual application-layer request to a controlled destination. Correlate client success with receiver-side logs/counters and destination response. TCP connect, TLS hello or PROXY preamble alone is not PASS.
+2. Direct MTProto: connect to Telemt TCP/24443 and complete a real test-client session.
+3. MTProto fallback through SNI: use a non-Remnawave SNI on TCP/24444; verify HAProxy forwards to 127.0.0.1:24443 and complete a real test-client session.
+4. Confirm no client bypass to 1443, no internal port exposure and public 443 remains Xray.
+5. Preserve client-side success and server-side correlation (time window, receiver evidence and destination response), with UUIDs, passwords, keys, tokens and subscription URLs redacted.
+
+### H — Restart and reboot
+
+- Restart MTProxyL only through its supported CLI/lifecycle action; verify process, unit, 24443 and actual test traffic.
+- Restart HAProxy through mtproxyl-haproxy.service; verify config, PID ownership, 24444 and real traffic.
+- Restart/redeploy Node/Xray through the supported Remnawave workflow. Verify 1443, public 443, process identity, manager status and client traffic.
+- Reboot the VM. Verify SSH/console, containers, Node Online, Xray, Telemt, HAProxy, listener ownership, SNI state and both client traffic paths.
+- Restore an ACTIVE checkpoint while making the Xray listener unavailable through a supported test-Panel/Node stop path. Verify resume refuses to trust stale ACTIVE and does not restart MTProxyL against a missing/wrong listener. Recover through the Panel/Node workflow, not a marker edit.
+
+### I — Repeat install / recovery
+
+The current source treats eGamesAPI as fresh-install-only. lib/egamesapi-install-state.sh checks existing Panel/Node paths, containers and volumes, then returns RECOVERY_REQUIRED (exit 20); automatic resume is not implemented.
+
+Use a separate clone restored from a verified completed snapshot:
+1. Capture pre-rerun state/hashes/containers/listeners/SSH.
+2. Run the full Extended TUI rerun once on that disposable clone. Record which earlier stages run before the eGamesAPI guard, exit code and every resulting change.
+3. On a second restored clone, run sudo ./install.sh --run --stage remnawave and verify the guard returns RECOVERY_REQUIRED without mutation.
+4. Restore the original snapshot and compare with the baseline.
+
+Do not choose upstream destructive Reinstall. Do not claim repeat installation is supported merely because the eGamesAPI stage fails closed: the TUI runs preflight/backup/system stages before remnawave, so their effects need runtime observation. Until tested and recovery documented, repeat-install behavior remains an MUP blocker.
+
+### J — Controlled failure and recovery
+
+Run one fault per fresh clone/snapshot; record expected/observed status, exit code, persistent state, SSH/console, rollback and retest.
+
+| Fault | Safe boundary | Required result |
+|---|---|---|
+| Xray listener absent | Test-only Node profile stop/redeploy or snapshot without inbound | MANUAL_REQUIRED / NOT_READY; no SNI apply/resume |
+| Xray process dies | Stop only test Xray/Node through owning supervisor/Panel action | Stale ACTIVE rejected; no MTProxyL resume; SSH unaffected |
+| HAProxy preflight fails | Invalid candidate in isolated clone | Active config/service unchanged; SNI not active |
+| HAProxy apply fails | Controlled manager apply failure on snapshot clone | Prior config/flags restored; explicit rollback-required state if rollback fails |
+| Unexpected owner of 127.0.0.1:1443 | Stop test Node; bind a temporary loopback-only test process | Owner mismatch blocks READY/apply; no public bind |
+| Stale marker | Restore old marker/state from snapshot while live evidence is newer; do not edit marker manually | Read-back mismatch blocks ACTIVE |
+| Orphaned PROXY flag | Only via a purpose-built interruption hook preserving manager transaction semantics | Inconsistent flags block activation/resume |
+| Listener changes after reboot | Reboot clone with test Node/inbound absent or changed | Exact live owner/listener revalidated; manager fails closed |
+
+If no safe supported injection exists (especially orphan-flag and post-write/pre-rollback windows), report DEFERRED and name the missing injector. Never manufacture PASS by editing flags or markers manually. Prove snapshot rollback after each fault; confirm SSH and provider console remain reachable.
+
+## 5. Rollback boundary
+
+- Keep 1443 loopback-only.
+- Keep 24444 restricted to the test client; never open to Anywhere.
+- Do not modify global UFW/nftables policy. Any narrow temporary source rule must have before/after evidence and an explicit rollback.
+- Keep public 443 on Xray; no Host reassignment or WEB enable in this run.
+- Use the lifecycle manager's supported disable/rollback. Do not hand-edit active HAProxy config, markers or flags.
+- Validate restored HAProxy config before reload. Verify 24444 released, 24443 Telemt and 443 Xray still work, and both test paths recover.
+- Restore provider snapshot and repeat a baseline smoke test. Snapshot ID alone is not recovery proof.
+
+Stop and restore the last known-good snapshot if SSH, console, expected listener ownership, rollback or test traffic cannot be verified.
+
+## 6. Remnawave topology decision
+
+The current remnawave-extended profile invokes pinned eGamesAPI commit 93e6631aae5f7bff28eadfc45faab43150cc22c6 and selects combined Panel + local Node. The pinned eGamesAPI README labels the repository an educational example and explicitly says it is not for production. The Server Deployment installer also warns that combined Panel + Node is not recommended for production. Current Remnawave Quick Start permits Node on the same host (not recommended) or on a separate host; eGamesAPI documents panel-only and node-only modes. But the current Extended profile does not orchestrate a separated Panel-only + Node-only pair, test their API/Node connectivity, or prove split topology end-to-end.
+
+A successful disposable combined-mode test would prove only that test topology, not production support. Production MUP remains blocked until a supported separated Panel/Node layout is implemented or expressly accepted, then verified with Panel API, Node secret/connection, assigned Config Profile, inbound read-back, restart/heartbeat and real client traffic. Do not substitute topologies silently.
+
+## 7. Stage evidence template
+
+For each A–J stage, retain this record privately:
+
+    Stage: A–J
+    Status: PASS | FAIL | BLOCKED | NOT_RUN | DEFERRED
+    Repository SHA: 7d7437e125b1a4237ce8324de2dbc156eaa5c531
+    VM image / instance ID:
+    Architecture:
+    Snapshot ID:
+    UTC start / end:
+    Command or exact UI scenario:
+    Exit code:
+    Expected / observed result:
+    SSH / provider console:
+    Evidence directory:
+    SHA256SUMS verified:
+    Rollback result:
+    Redactions completed:
+    Notes / blocker:
+
+Only actual VM evidence can move a stage out of NOT_RUN. CI/source inspection remains separate.
+
+## 8. Current result — 2026-12-24
+
+| Stage | Status | Evidence / blocker |
+|---|---|---|
+| A — Clean Install | NOT_RUN | No Ubuntu 24.04 disposable VM; installer not invoked. |
+| B — Network Adapter | NOT_RUN | Source defines MANUAL_REQUIRED and no Panel mutation; no runtime Panel/Node/listener read-back. |
+| C — MTProxyL | NOT_RUN | Wrapper/release admission inspected; no release selected or runtime listener observed. |
+| D — Xray | NOT_RUN | No test Panel/Node, Xray process or loopback listener observed. |
+| E — HAProxy | NOT_RUN | No live binary/config/unit or syntax/listener check on Ubuntu 24.04. |
+| F — SNI activation | NOT_RUN | Typed READY, managed apply/read-back and rollback not performed. |
+| G — Client traffic | NOT_RUN | No live endpoint, test client or receiver-side correlation. |
+| H — Restart/reboot | NOT_RUN | No VM/services under test. |
+| I — Repeat install | NOT_RUN | Guard behavior reviewed in source; complete TUI rerun and earlier-stage effects untested. |
+| J — Fault/recovery | NOT_RUN | No VM, snapshot, fault injection or recovery run. Unsupported injection rows must remain DEFERRED. |
+
+The evidence collector passed bash syntax check, help output and invalid-phase rejection in a Debian 13 execution sandbox. This does not constitute Ubuntu 24.04 runtime evidence.
+
+## 9. MUP verdict
+
+**MUP_NOT_READY.** No clean Ubuntu 24.04 install or real client traffic has been demonstrated. Restart/reboot, repeat-install behavior, controlled failure and recovery remain untested. The only implemented Extended path selects combined Panel + local Node from an upstream that explicitly warns it is not for production. The eGamesAPI guard is fresh-install-only and automatic resume is not implemented.
+
+**Single next action:** provision one genuinely disposable Ubuntu Server 24.04 VM with provider console, verified snapshot restore, test-only domains and isolated test credentials; execute Stage A on the exact SHA above and preserve baseline/post-install evidence.
