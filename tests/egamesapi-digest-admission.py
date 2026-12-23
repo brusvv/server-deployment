@@ -434,6 +434,37 @@ class EGamesAPIDigestAdmissionTests(unittest.TestCase):
             assert not list((root / "locks").glob("*.json"))
             assert not admission._git(root, "status", "--porcelain")
 
+    def test_shell_syntax_failure_rolls_back_all_source_patches(self):
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory(prefix="egamesapi-syntax-rollback-") as temp:
+            base = pathlib.Path(temp)
+            root, commit, tree, blobs, fixtures = make_checkout(base)
+            real_run = subprocess.run
+
+            def fail_bash_syntax(args, **kwargs):
+                if len(args) >= 2 and args[0] == "bash" and args[1] == "-n":
+                    return SimpleNamespace(returncode=2, stdout=b"", stderr=b"injected syntax failure")
+                return real_run(args, **kwargs)
+
+            with mock.patch.object(admission.subprocess, "run", side_effect=fail_bash_syntax):
+                with self.assertRaisesRegex(admission.DigestAdmissionError, "shell syntax check failed"):
+                    admission.patch_pinned_checkout(
+                        root,
+                        lock_dir=root / "locks",
+                        expected_commit=commit,
+                        expected_tree=tree,
+                        expected_blobs=blobs,
+                        resolver=fake_resolver,
+                        platform={"distribution": "ubuntu", "release": "24.04", "architecture": "amd64"},
+                    )
+
+            for relative, original in fixtures.items():
+                self.assertEqual((root / relative).read_text(encoding="utf-8"), original)
+            self.assertFalse(list((root / "locks").glob("*.json")))
+            self.assertEqual(admission._git(root, "status", "--porcelain"), "")
+
+
     def test_lock_publication_failure_rolls_back_all_source_patches(self):
         with tempfile.TemporaryDirectory(prefix="egamesapi-lock-rollback-") as temp:
             base = pathlib.Path(temp)
@@ -746,4 +777,4 @@ if __name__ == "__main__":
     tests = EGamesAPIDigestAdmissionTests()
     for name in sorted(item for item in dir(tests) if item.startswith("test_")):
         getattr(tests, name)()
-    print("eGamesAPI digest admission behavioral regression suite passed (16 tests).")
+    print("eGamesAPI digest admission behavioral regression suite passed (17 tests).")
