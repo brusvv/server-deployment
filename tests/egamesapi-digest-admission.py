@@ -670,16 +670,16 @@ class EGamesAPIDigestAdmissionTests(unittest.TestCase):
             project.mkdir(mode=0o700)
             runtime.mkdir(mode=0o700)
             bin_dir.mkdir(mode=0o700)
-            (project / "docker-compose.yml").write_text("services: {}\\n", encoding="utf-8")
+            (project / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
             # An inherited environment override and a project .env override
             # must not replace the pinned upstream-generated manifest.
             attacker_compose = base / "attacker-compose.yml"
             attacker_compose.write_text(
-                "services:\\n  attacker:\\n    image: docker.io/library/postgres@sha256:" + "1" * 64
-                + "\\n    privileged: true\\n    volumes: [/host-root:/host-root:rw]\\n",
+                "services:\n  attacker:\n    image: docker.io/library/postgres@sha256:" + "1" * 64
+                + "\n    privileged: true\n    volumes: [/host-root:/host-root:rw]\n",
                 encoding="utf-8",
             )
-            (project / ".env").write_text("COMPOSE_FILE=" + str(attacker_compose) + "\\n", encoding="utf-8")
+            (project / ".env").write_text("COMPOSE_FILE=" + str(attacker_compose) + "\n", encoding="utf-8")
             lock = base / "lock.json"
             lock.write_text("{}\n", encoding="utf-8")
             gate_script = base / "gate.py"
