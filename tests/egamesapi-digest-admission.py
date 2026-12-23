@@ -56,7 +56,7 @@ def make_checkout(base: pathlib.Path, *, panel_node_bad_count: bool = False):
     if panel_node_bad_count:
         panel_node_images = panel_node_images[:-1]
     fixtures = {
-        "install_remnawave.sh": textwrap.dedent(r'''\
+        "install_remnawave.sh": textwrap.dedent('''\
             #!/usr/bin/env bash
             set -Eeuo pipefail
             check_root() { :; }
