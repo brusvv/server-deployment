@@ -197,8 +197,79 @@ EOF
   output="$(PATH="$repo/bin:$PATH" SD_ROOT="$repo" SD_MODE=run MTProxyL_DIR="$mtproxyl" MTPROXYL_SETTINGS="$settings" HAPROXY_CONFIG="$cfg" HAPROXY_BIN="$bin" START_MARKER="$start_marker" bash "$repo/modules/15-proxy-stack.sh" 2>&1)"
   status=$?
   set -e
-  if [[ "$status" -ne 0 ]] || ! grep -Fq "SNI bootstrap stays OFF" <<< "$output" || [[ -e "$start_marker" ]]; then
+  if [[ "$status" -ne 12 ]] || ! grep -Fq "SNI bootstrap stays OFF" <<< "$output" || [[ -e "$start_marker" ]]; then
     printf 'FAIL deferred SNI without loopback: exit=%s\n%s\n' "$status" "$output" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  rm -rf "$tmp"
+}
+
+
+run_fresh_adapter_manual_deferred_case() {
+  local tmp repo mtproxyl settings cfg cli bin manager output status trace
+  tmp="$(mktemp -d)"
+  repo="$tmp/repo"
+  mtproxyl="$tmp/mtproxyl"
+  settings="$mtproxyl/settings.conf"
+  cfg="$mtproxyl/haproxy-custom.cfg"
+  cli="$mtproxyl/mtproxyl.sh"
+  bin="$tmp/bin/haproxy"
+  manager="$repo/lib/haproxy_bootstrap_manager.py"
+  trace="$tmp/trace.log"
+  make_common "$repo"
+  mkdir -p "$repo/bin" "$tmp/bin"
+
+  cat > "$repo/modules/03-network-adapter.sh" <<'EOF'
+#!/usr/bin/env bash
+printf 'adapter\\n' >> "$TEST_TRACE"
+exit 12
+EOF
+  cat > "$repo/modules/04-mtproxyl.sh" <<'EOF'
+#!/usr/bin/env bash
+printf 'mtproxyl-install\\n' >> "$TEST_TRACE"
+mkdir -p "$TEST_MT_DIR" "$(dirname "$TEST_HAPROXY_BIN")"
+: > "$TEST_SETTINGS"
+: > "$TEST_CONFIG"
+cat > "$TEST_CLI" <<'CLI'
+#!/usr/bin/env bash
+if [[ "${1:-} ${2:-} ${3:-}" == "selfmask nginx-config status" ]]; then
+  echo '{"enabled":true,"active":true,"front":"haproxy"}'
+  exit 0
+fi
+if [[ "${1:-}" == "start" ]]; then touch "$TEST_START_MARKER"; exit 0; fi
+exit 1
+CLI
+  chmod 0700 "$TEST_CLI"
+  printf '#!/usr/bin/env bash\\nexit 0\\n' > "$TEST_HAPROXY_BIN"
+  chmod 0700 "$TEST_HAPROXY_BIN"
+EOF
+  cat > "$manager" <<'EOF'
+import json
+print(json.dumps({"state": "OFF"}))
+EOF
+  cat > "$repo/bin/ss" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+  chmod 0700 "$repo/bin/ss"
+
+  set +e
+  output="$(PATH="$repo/bin:$PATH" SD_ROOT="$repo" SD_MODE=run MTProxyL_DIR="$mtproxyl" \
+    MTPROXYL_SETTINGS="$settings" HAPROXY_CONFIG="$cfg" HAPROXY_BIN="$bin" \
+    TEST_TRACE="$trace" TEST_MT_DIR="$mtproxyl" TEST_SETTINGS="$settings" \
+    TEST_CONFIG="$cfg" TEST_CLI="$cli" TEST_HAPROXY_BIN="$bin" \
+    TEST_START_MARKER="$tmp/upstream-started" \
+    bash "$repo/modules/15-proxy-stack.sh" 2>&1)"
+  status=$?
+  set -e
+  if [[ "$status" -ne 12 || ! -f "$cli" || ! -f "$settings" || ! -f "$cfg" || ! -x "$bin" ]]; then
+    printf 'FAIL fresh adapter hand-off must not block safe MTProxyL install: exit=%s\\n%s\\n' "$status" "$output" >&2
+    rm -rf "$tmp"
+    return 1
+  fi
+  if [[ "$(cat "$trace")" != $'adapter\\nmtproxyl-install' || -e "$tmp/upstream-started" ]]; then
+    printf 'FAIL fresh adapter hand-off order/side effects: trace=%q\\n%s\\n' "$(cat "$trace")" "$output" >&2
     rm -rf "$tmp"
     return 1
   fi
@@ -260,6 +331,7 @@ run_installed_case "custom config active bootstrap off check-only" true OFF 0 "n
 run_installed_case "ambiguous manager state" true DEGRADED 11 "automatic enable is blocked"
 
 run_partial_footprint_case
+run_fresh_adapter_manual_deferred_case
 run_deferred_sni_case
 run_resume_start_case
 
