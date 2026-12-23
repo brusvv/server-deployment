@@ -257,6 +257,37 @@ def test_stopped_optional_tinyauth_container_is_not_ignored():
     _run_case(state, expected_ok=False, include_tinyauth=True)
 
 
+def test_malformed_runtime_image_references_are_rejected():
+    digest = "sha256:" + "a" * 64
+    invalid = (
+        "docker.io/library/postgres:18.6@" + digest,
+        "docker.io//postgres@" + digest,
+        "registry.example:abc/team/postgres@" + digest,
+        "registry.example:65536/team/postgres@" + digest,
+        "docker.io/library/постгрес@" + digest,
+        "docker.io/library/postgres@@sha256:" + "b" * 64,
+        "docker.io/library/postgres@sha512:" + "a" * 128,
+    )
+    for reference in invalid:
+        with __import__("unittest").TestCase().subTest(reference=reference):
+            with __import__("unittest").TestCase().assertRaises(RuntimeReadbackError):
+                readback._normalize_digest_reference(reference)
+
+
+def test_docker_failure_does_not_echo_stderr_secrets():
+    from types import SimpleNamespace
+    secret = "registry-password-should-not-leak"
+    result = SimpleNamespace(returncode=1, stdout=b"", stderr=("authorization: " + secret).encode())
+    with patch("remnawave_dependency_lock_readback.subprocess.run", return_value=result):
+        try:
+            readback._run_docker("docker", "ps")
+        except RuntimeReadbackError as exc:
+            assert secret not in str(exc)
+            assert "exit code 1" in str(exc)
+        else:
+            raise AssertionError("Docker failure must be fail-closed")
+
+
 def test_platform_mismatch_is_rejected():
     with tempfile.TemporaryDirectory(prefix="runtime-repo-digest-") as temp:
         root = pathlib.Path(temp)
@@ -279,8 +310,11 @@ if __name__ == "__main__":
         test_wrong_repo_digest_is_rejected,
         test_platform_mismatch_is_rejected,
         test_runtime_image_architecture_mismatch_is_rejected,
+        test_runtime_image_os_mismatch_is_rejected,
         test_stopped_optional_tinyauth_container_is_not_ignored,
+        test_malformed_runtime_image_references_are_rejected,
+        test_docker_failure_does_not_echo_stderr_secrets,
     ]
     for test in tests:
         test()
-    print("runtime dependency lock read-back behavioral tests passed (9 cases).")
+    print("runtime dependency lock read-back behavioral tests passed (11 cases).")
