@@ -110,7 +110,6 @@ sudo bash checks/profile-acceptance.sh --profile remnawave-cascade-exit-panel
 
 Run only the command matching the installed profile. It emits JSON with `mode=READ_ONLY_PROFILE_ACCEPTANCE`, per-check status and an overall `PASS` or `NOT_READY`. Exit code 0 means the automated checks implemented for that profile passed; exit code 2 means at least one check failed or remains unverified.
 
-- Standard checks six expected eGamesAPI containers are running, DB/Redis/Panel health is healthy, and Panel/Subscription/Node domains resolve.
 - **Standard** can return `PASS` when its six expected containers, required DB/Redis/Panel health states and configured Panel/Subscription/Node DNS checks all pass.
 - **Extended, Extended+ and Cascade Exit/Panel always return `NOT_READY` / exit 2 from this checker.** `checks/profile_acceptance.py` unconditionally inserts `MANUAL_REQUIRED` for the Network Adapter; there is no CLI flag, saved attestation or external evidence input that can clear it after an operator completes the hand-off. Do not use this command's exit status as a way to certify a completed manual hand-off.
 - Extended+ additionally checks read-only Routing & Protection prerequisites and the journal. These are local readiness/state evidence, not proof of enforcement or client traffic.
@@ -147,9 +146,9 @@ Exit status meanings are significant:
 - 11: stage failed.
 - 12: manual runtime hand-off is required (MANUAL_REQUIRED).
 
-A manual stage is not a PASS. Resolve the hand-off and verify the external system before continuing to a dependent stage.
+A manual stage is not a PASS. For the Network Adapter, note that the current stage itself always returns 12, and the profile dispatcher has no persisted hand-off attestation to mark that stage complete. External completion of the Xray/Node changes does not change the recorded stage result; rerunning the same stage returns MANUAL_REQUIRED again. Do not assume that completing the manual instructions allows the profile's initial proxy-stack install to resume.
 
-The supported evaluation path should start with the Standard profile on a disposable host. Add Extended/Extended+ only after the base Panel, Node and listeners are proven.
+The supported evaluation path should start with the Standard profile on a disposable host. Add Extended/Extended+ only after the base Panel, Node and listeners are proven. The first-time MTProxyL/HAProxy flow remains a separate product blocker: a clean profile run with the reviewed wrapper reaches the manual adapter and stops before the MTProxyL installer; if the wrapper is not supplied, the optional proxy stage is skipped. A complete pre-existing MTProxyL/HAProxy footprint can enter the later SNI bootstrap resume path, but that is not a supported first-install profile completion.
 
 ## 7. Management commands
 
