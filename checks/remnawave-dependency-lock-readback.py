@@ -409,7 +409,12 @@ def _publish_evidence(evidence_dir: str | os.PathLike[str], document: dict[str, 
             os.close(temp_fd)
         try:
             temp_info = os.stat(temp_name, dir_fd=directory_fd, follow_symlinks=False)
-            if stat.S_ISREG(temp_info.st_mode) and temp_info.st_uid == os.geteuid() and temp_info.st_nlink == 1:
+            if (
+                stat.S_ISREG(temp_info.st_mode)
+                and temp_info.st_uid == os.geteuid()
+                and stat.S_IMODE(temp_info.st_mode) == 0o600
+                and temp_info.st_nlink in {1, 2}
+            ):
                 os.unlink(temp_name, dir_fd=directory_fd)
         except FileNotFoundError:
             pass
