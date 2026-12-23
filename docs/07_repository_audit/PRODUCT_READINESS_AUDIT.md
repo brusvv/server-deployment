@@ -35,6 +35,7 @@ These are real code paths. However, the presence of a function or successful fix
 **Safe to use immediately as read-only tooling, subject to normal host permissions:**
 
 - Installer configuration/preflight inspection: sudo ./install.sh --check.
+- Profile-aware post-install read-only acceptance: `sudo bash checks/profile-acceptance.sh --profile remnawave-standard` (or the matching Extended, Extended+, Cascade Entry or Cascade Exit/Panel profile). It returns PASS/exit 0 only for the automated checks implemented for that profile; otherwise NOT_READY/exit 2.
 - Command discovery: sudo ./manage.sh --help.
 - Partial host/deployment overview: sudo ./manage.sh status --json.
 - Read-only routing inspection, source listing, protection previews and status commands documented by the CLI.
@@ -202,6 +203,7 @@ Status vocabulary: WORKING means the relevant execution path has direct evidence
 | WARP/MASQUE | modules/08-warp-masque.sh, lib/warp_masque.py | Cloudflare device registration, Xray outbound and Panel Config Profile | Mock HTTP/Panel, journal/read-back tests | PARTIAL — apply code exists; live Cloudflare registration and Node egress NOT_VERIFIED |
 | Remnawave user migration | modules/09-remnawave-user-migration.sh, lib/remnawave-users.sh | Reads source DB, creates target users via API, writes migration journal | Fake DB/HTTP/PTy migration tests | PARTIAL — migrates user records only, not complete related operational history |
 | System overview | lib/system_overview.py | Read-only snapshot | Mocked commands and schema fixtures | PARTIAL — v1 explicitly reports overall UNKNOWN and warns protection is not enforcement |
+| Profile-aware acceptance | checks/profile-acceptance.sh, checks/profile_acceptance.py | Read-only Docker/container/domain and optional protection-state inspection | Profile acceptance fixtures and fast CI | PARTIAL — useful post-install gate; Extended/Extended+/Cascade Exit remain NOT_READY for manual Xray/Node hand-off; not traffic/reboot acceptance |
 | Project backup | modules/07-backup.sh, lib/backup_archive.py, backup_operation_journal.py | File archive and journal | Archive/fault-injection tests | PARTIAL — config/application files only, not DB/volumes/certificates/full VPS |
 | Restore Apply | modules/07-backup.sh restore_backup | No mutation; validates then exits fail-closed | Tests assert no destination files changed | DISABLED |
 | Component uninstall | modules/09-uninstall-components.sh | No mutation; exits before service/path deletion | Shell contract tests | DISABLED — resource ownership is not yet proven |
@@ -222,6 +224,7 @@ Status vocabulary: WORKING means the relevant execution path has direct evidence
 |---|---|---|---|---|---|
 | Fresh install, default bootstrap | install.sh → Git clone/ref → installer/main.sh → profile → modules | Real | Shell + pseudo-terminal + source-contract tests | NOT_RUN on disposable VM | PARTIAL / BLOCKED for production |
 | Fresh install, Standard | preflight → system → eGamesAPI Panel+Node → optional API → validate | Real | Installer and Docker contract fixtures | NOT_RUN; combined topology is upstream not recommended for production | PARTIAL |
+| Post-install profile acceptance | checks/profile-acceptance.sh → check_docker/check_domains/check_protection | Real read-only checks | Profile acceptance tests and fast CI | NOT_RUN on disposable VM; for Extended/Extended+/Cascade Exit the hand-off is deliberately MANUAL_REQUIRED | PARTIAL |
 | Fresh install, Extended+ | Standard + proxy stack + required API + three protection applies | Real staged flow | TTY orchestration/fault tests | NOT_RUN; real Panel/Node/nftables behavior unavailable | PARTIAL / BLOCKED |
 | Configure shell settings | ports/services/domains.env → lib/config.sh | Real | Config and shell tests | NOT_RUN on target host | PARTIAL |
 | Configure JSON settings | settings.json → configuration loader/schema/writer | Standalone implementation | Schema/loader/writer tests | Not wired into main installer | NOT_INTEGRATED |
@@ -305,17 +308,19 @@ User impact: a failure at Xray or nftables stage can leave a previously applied 
 
 Required resolution: either implement a tested cross-component compensating plan or present the UI and runbook as a staged partial-apply process with exact recovery instructions and explicit per-component states. Do not label a partial sequence fully applied.
 
-### E2E-06 — Installer validation is diagnostic unless strict service acceptance is explicitly configured
+### E2E-06 — Installer validation is diagnostic; profile acceptance is a limited read-only post-install gate
 
 Evidence:
 - modules/06-validation.sh runs domains and ports checks, then checks/services.sh.
 - Without SD_STRICT_SERVICE_ACCEPTANCE=1 it runs non-authoritative diagnostics and prints that this is not strict service or runtime acceptance.
 - Strict checks require a caller-supplied SD_REQUIRED_SERVICES list; no service set is automatically inferred.
 - checks/services.sh diagnostic mode checks only selected XRAY_SERVICE_HINT and HAPROXY_SERVICE values; it does not declare the entire Remnawave/Node stack healthy.
+- Canonical also contains checks/profile-acceptance.sh → checks/profile_acceptance.py, a read-only profile-aware check. Standard checks six expected eGamesAPI containers running, DB/Redis/Panel health and Panel/Subscription/Node DNS. Extended and Cascade Exit add MANUAL_REQUIRED; Extended+ also inspects the existing protection readiness/journal. Cascade Entry checks only required host tools.
+- That command does not mutate state and intentionally reports NOT_READY if any required check fails or remains unverified. It does not prove live client traffic, external API reachability, reboot persistence, public ingress or A→B routing.
 
-User impact: the installer can complete with warnings while required services remain stopped or unobserved. Completion of a profile is not proof of all expected containers, Panel API, Node connectivity, listeners or real client traffic.
+User impact: the installer can complete with warnings, while the separate acceptance command provides a more specific but still bounded post-install report. Neither command certifies the entire stack or real traffic.
 
-Required resolution: per-profile explicit required-service/container set plus Panel/API/Node/listener probes, followed by a clear acceptance state distinct from “diagnostics completed”.
+Required resolution: keep the profile-aware check as the default read-only post-install checkpoint, then add separately accepted Panel/API/Node/listener/traffic/reboot probes rather than treating local readiness as full runtime acceptance.
 
 ### E2E-07 — Two configuration contracts exist
 
@@ -469,7 +474,8 @@ This is the smallest sensible test/evaluation slice:
 - Use a fresh disposable Debian/Ubuntu VM and an explicitly selected immutable candidate commit.
 - Run read-only preflight and record expected host/DNS/port state.
 - Install one Standard single-host profile only after accepting the eGamesAPI combined Panel+Node limitation.
-- Confirm all expected Docker containers, Docker health, Panel API access, Node Online status and listener ownership.
+- Run `checks/profile-acceptance.sh --profile remnawave-standard` and preserve its JSON output; treat only its implemented checks as local acceptance evidence.
+- Separately confirm Panel API access, Node Online status and listener ownership.
 - Configure the shared API token only if the selected features require it.
 - Do not enable public :443 cutover, A→B bridge, nftables Guard or automatic source update in the first acceptance pass.
 - Exercise management read-only commands, backup create/list/validate and one guarded write with an independent rollback proof.
@@ -554,7 +560,8 @@ One clean VM per supported installation profile initially; later a second host f
 6. Verify Panel API, shared token scope, Config Profile list and Node registration/Online status.
 7. Verify required systemd services and generated source-update timer state.
 8. Verify actual listeners and expected port ownership.
-9. Verify routing generation and actual client egress for the selected topology.
+9. Run `checks/profile-acceptance.sh --profile <selected-profile>` and preserve JSON; do not treat NOT_READY/MANUAL_REQUIRED as PASS.
+10. Verify routing generation and actual client egress for the selected topology.
 10. Exercise only the chosen Client Whitelist/Server Guard/nftables functions after independent previews.
 11. Reboot VM and verify persistent Docker/systemd/nftables behavior.
 12. Inject one recoverable local failure per transactional subsystem and prove the prior state or RECOVERY_REQUIRED state.
