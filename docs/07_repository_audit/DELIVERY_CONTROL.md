@@ -23,8 +23,9 @@ Last updated: 2026-12-23 (UTC)
 
 - Branch: `fix/proxy-stack-deferred-sni-resume-2026-12-23`
 - Source base: canonical HEAD `987dc29439e41411058c08d8d5a0132093e9c85d`
-- Candidate HEAD at this checkpoint: `61a700269b58bdffac9988fe2daf6356f5cbe5ae`
-- Push CI on the candidate: Fast/static QUEUED; Integration/filesystem QUEUED. No PR CI yet.
+- Candidate HEAD: `74469d47b195799b71f3092c0c2cf5e910313231`
+- PR #73: OPEN / Draft, base canonical Integration. GitHub initially reported mergeable=false while computing; exact-head Push and PR CI are being checked.
+- Push CI status on the latest candidate HEAD must be read from GitHub check-runs; do not inherit results from earlier branch commits.
 - Intended change: treat Network Adapter exit 12 as a deferred SNI hand-off, not a prerequisite for installing the independent MTProxyL/HAProxy components. Install the proxy components with SNI OFF and upstream stopped; return MANUAL_REQUIRED if the dedicated Xray loopback listener is absent. Resume with the existing SNI lifecycle manager only after typed READY, live listener preflight, guarded flags, HAProxy apply and post-apply ACTIVE read-back.
 - Profile acceptance candidate: absent optional proxy footprint = SKIPPED; partial footprint or inactive/ambiguous state = NOT_READY; PASS requires manager ACTIVE, valid managed block, HAProxy service/listener ownership, both PROXY flags and live `127.0.0.1:XRAY_LOOPBACK_PORT` listener owned by the configured Xray process.
 - Tests added/changed: proxy-stack orchestration fresh-install/deferred-SNI scenario; profile acceptance tests for skipped, partial, inactive, active, missing listener and public-bind rejection. These are fixtures/CI, not runtime acceptance.
@@ -49,7 +50,7 @@ Last updated: 2026-12-23 (UTC)
 
 ## P0 / P1 delivery blockers
 
-1. **P1 — Clean proxy-stack sequence**: candidate #<pending PR> must pass exact-head Push and PR Fast/static + Integration/filesystem. Then validate on disposable Ubuntu 24.04: fresh install, adapter MANUAL_REQUIRED, MTProxyL/HAProxy installed with SNI OFF, resume after Xray inbound, manager ACTIVE, real client SNI/PROXY path, restart persistence and rollback.
+1. **P1 — Clean proxy-stack sequence**: PR #73 must pass exact-head Push and PR Fast/static + Integration/filesystem. Then validate on disposable Ubuntu 24.04: fresh install, adapter MANUAL_REQUIRED, MTProxyL/HAProxy installed with SNI OFF, resume after Xray inbound, manager ACTIVE, real client SNI/PROXY path, restart persistence and rollback.
 2. **P1 — No production-supported profile yet**: current Standard/Extended/Extended+/Cascade Exit service profiles use eGamesAPI combined Panel + local Node; upstream warns against combined production topology. Define/test supported separated topology before calling this production MUP.
 3. **P1 — #70 lifecycle safety**: fix drift-preserving recovery in `lib/routing/source_provider_transaction.py` and `lib/routing/whitelist/dlc.py`; refresh VM source pin and exact source tree/parents; rerun CI; only then integrate safe ownership/whitelist units. VM-01…VM-08 and 9 joint scenarios NOT_RUN.
 4. **P1 — Runtime proof**: all profiles, systemd/Docker state, actual network listeners, client traffic, restart and update/rollback are NOT_RUN on disposable Ubuntu 24.04.
