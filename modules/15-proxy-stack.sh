@@ -125,14 +125,15 @@ xray_loopback_is_ready() {
   local host="${XRAY_LOOPBACK_HOST:-127.0.0.1}"
   local port="${XRAY_LOOPBACK_PORT:-1443}"
   local process_hint="${XRAY_LISTENER_PROCESS_HINT:-rw-core}"
-  local listener
+  local expected_owner listener
 
   [[ "$host" == "127.0.0.1" ]] || return 1
-  [[ "$port" =~ ^[0-9]{1,5}$ ]] || return 1
-  (( port >= 1 && port <= 65535 )) || return 1
+  [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] || return 1
+  (( port <= 65535 )) || return 1
   [[ -n "$process_hint" ]] || return 1
   listener="$(ss -H -lntp "( sport = :$port )" 2>/dev/null)" || return 1
-  [[ "$listener" == *"127.0.0.1:$port"* && "$listener" == *"$process_hint"* ]]
+  expected_owner="users:((\"$process_hint\",pid="
+  [[ "$listener" == *"127.0.0.1:$port"* && "$listener" == *"$expected_owner"* ]]
 }
 
 # If the complete MTProxyL installation already exists, resume its bootstrap
