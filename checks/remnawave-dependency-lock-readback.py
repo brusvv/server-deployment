@@ -94,7 +94,18 @@ def _run_docker(docker: str, *args: str) -> bytes:
     except (OSError, subprocess.TimeoutExpired) as exc:
         _fail(f"Docker read-only inspection failed ({type(exc).__name__})")
     if result.returncode != 0:
-        _fail("Docker read-only inspection returned a non-zero status")
+        operation = args[0] if args else "unknown"
+        target = args[-1] if args else "unknown"
+        diagnostic = result.stderr.decode("utf-8", errors="replace").strip()
+        diagnostic = re.sub(
+            r"(?i)(authorization|token|password|secret)\\s*[:=]\\s*\\S+",
+            r"\\1=[redacted]",
+            diagnostic,
+        )[:240]
+        _fail(
+            f"Docker read-only inspection returned non-zero for {operation} {target}: "
+            f"{diagnostic or 'no diagnostic'}"
+        )
     if len(result.stdout) > MAX_DOCKER_OUTPUT:
         _fail("Docker inspection output exceeds the configured size limit")
     return result.stdout
