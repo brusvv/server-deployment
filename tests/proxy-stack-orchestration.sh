@@ -65,12 +65,13 @@ EOF
 
 run_installed_case() {
   local name="$1" custom_enabled="$2" manager_state="$3" expected_status="$4" expected_text="$5"
+  local xray_listener="${6:-}"
   local tmp repo mtproxyl cli manager settings cfg bin output status
   tmp="$(mktemp -d)"
   repo="$tmp/repo"
   mtproxyl="$tmp/mtproxyl"
   make_common "$repo"
-  mkdir -p "$mtproxyl"
+  mkdir -p "$mtproxyl" "$repo/bin"
   settings="$mtproxyl/settings.conf"
   cfg="$mtproxyl/haproxy-custom.cfg"
   cli="$mtproxyl/mtproxyl.sh"
@@ -95,9 +96,14 @@ import json, os
 print(json.dumps({"state": os.environ.get("TEST_MANAGER_STATE", "OFF")}))
 EOF
   chmod 0755 "$bin" "$cli"
+  cat > "$repo/bin/ss" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\\n' "${TEST_XRAY_LISTENER:-}"
+EOF
+  chmod 0700 "$repo/bin/ss"
 
   set +e
-  output="$(SD_ROOT="$repo" SD_MODE=check MTProxyL_DIR="$mtproxyl" MTPROXYL_SETTINGS="$settings" HAPROXY_CONFIG="$cfg" HAPROXY_BIN="$bin" TEST_MANAGER_STATE="$manager_state" bash "$repo/modules/15-proxy-stack.sh" 2>&1)"
+  output="$(PATH="$repo/bin:$PATH" SD_ROOT="$repo" SD_MODE=check MTProxyL_DIR="$mtproxyl" MTPROXYL_SETTINGS="$settings" HAPROXY_CONFIG="$cfg" HAPROXY_BIN="$bin" TEST_MANAGER_STATE="$manager_state" TEST_XRAY_LISTENER="$xray_listener" XRAY_LOOPBACK_HOST=127.0.0.1 XRAY_LOOPBACK_PORT=1443 XRAY_LISTENER_PROCESS_HINT=rw-core bash "$repo/modules/15-proxy-stack.sh" 2>&1)"
   status=$?
   set -e
 
@@ -286,7 +292,12 @@ run_resume_start_case() {
   repo="$tmp/repo"
   mtproxyl="$tmp/mtproxyl"
   make_common "$repo"
-  mkdir -p "$mtproxyl"
+  mkdir -p "$mtproxyl" "$repo/bin"
+  cat > "$repo/bin/ss" <<'EOF'
+#!/usr/bin/env bash
+printf 'LISTEN 0 4096 127.0.0.1:1443 users:(("rw-core",pid=1234))\\n'
+EOF
+  chmod 0700 "$repo/bin/ss"
   settings="$mtproxyl/settings.conf"
   cfg="$mtproxyl/haproxy-custom.cfg"
   cli="$mtproxyl/mtproxyl.sh"
@@ -314,7 +325,7 @@ print(json.dumps({"state": "ACTIVE"}))
 EOF
   chmod 0755 "$bin" "$cli"
   set +e
-  output="$(SD_ROOT="$repo" SD_MODE=run MTProxyL_DIR="$mtproxyl" MTPROXYL_SETTINGS="$settings" HAPROXY_CONFIG="$cfg" HAPROXY_BIN="$bin" START_MARKER="$start_marker" bash "$repo/modules/15-proxy-stack.sh" 2>&1)"
+  output="$(PATH="$repo/bin:$PATH" SD_ROOT="$repo" SD_MODE=run MTProxyL_DIR="$mtproxyl" MTPROXYL_SETTINGS="$settings" HAPROXY_CONFIG="$cfg" HAPROXY_BIN="$bin" START_MARKER="$start_marker" XRAY_LOOPBACK_HOST=127.0.0.1 XRAY_LOOPBACK_PORT=1443 XRAY_LISTENER_PROCESS_HINT=rw-core bash "$repo/modules/15-proxy-stack.sh" 2>&1)"
   status=$?
   set -e
   if [[ "$status" -ne 0 || ! -e "$start_marker" ]]; then
@@ -330,7 +341,8 @@ run_fresh_case "adapter guidance failure" 42 0 11 "adapter"
 run_fresh_case "MTProxyL preflight failure" 0 42 11 $'adapter\nmtproxyl-preflight'
 
 run_installed_case "custom config missing" false OFF 11 "custom HAProxy config is not active"
-run_installed_case "bootstrap already active" true ACTIVE 0 "already ACTIVE"
+run_installed_case "ACTIVE but live Xray listener missing" true ACTIVE 12 "SNI manager is ACTIVE, but the live Xray loopback listener is missing or has the wrong owner"
+run_installed_case "bootstrap already active" true ACTIVE 0 "already ACTIVE" 'LISTEN 0 4096 127.0.0.1:1443 users:(("rw-core",pid=1234))'
 run_installed_case "custom config active bootstrap off check-only" true OFF 0 "not enabled yet"
 run_installed_case "ambiguous manager state" true DEGRADED 11 "automatic enable is blocked"
 
