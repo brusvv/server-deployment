@@ -276,4 +276,4 @@ if __name__ == "__main__":
     ]
     for test in tests:
         test()
-    print("runtime dependency lock read-back behavioral tests passed (6 cases).")
+    print("runtime dependency lock read-back behavioral tests passed (8 cases).")
