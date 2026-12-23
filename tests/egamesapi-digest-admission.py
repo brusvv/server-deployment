@@ -8,6 +8,7 @@ import json
 import os
 import pathlib
 import shlex
+import stat
 import subprocess
 import sys
 import tempfile
@@ -352,6 +353,57 @@ class EGamesAPIDigestAdmissionTests(unittest.TestCase):
             assert not (root / "locks").exists()
 
 
+    def test_existing_lock_reuse_requires_directory_durability_reconciliation(self):
+        with tempfile.TemporaryDirectory(prefix="egamesapi-lock-reconcile-") as temp:
+            base = pathlib.Path(temp)
+            lock_dir = base / "shared-locks"
+            first_base = base / "first"
+            second_base = base / "second"
+            first_base.mkdir(mode=0o700)
+            second_base.mkdir(mode=0o700)
+            first_root, first_commit, first_tree, first_blobs, _ = make_checkout(first_base)
+            first = admission.patch_pinned_checkout(
+                first_root,
+                lock_dir=lock_dir,
+                expected_commit=first_commit,
+                expected_tree=first_tree,
+                expected_blobs=first_blobs,
+                resolver=fake_resolver,
+                platform={"distribution": "ubuntu", "release": "24.04", "architecture": "amd64"},
+            )
+            original_lock = pathlib.Path(first["lock_path"]).read_bytes()
+            second_root, second_commit, second_tree, second_blobs, fixtures = make_checkout(second_base)
+            real_publish = admission._publish_idempotent_lock
+            real_fsync = os.fsync
+
+            def fail_reuse_directory_fsync(path, payload):
+                def fail_directory_only(fd):
+                    if stat.S_ISDIR(os.fstat(fd).st_mode):
+                        raise OSError("injected directory fsync failure during lock reuse")
+                    return real_fsync(fd)
+
+                with mock.patch.object(admission.os, "fsync", side_effect=fail_directory_only):
+                    return real_publish(path, payload)
+
+            with mock.patch.object(admission, "_publish_idempotent_lock", side_effect=fail_reuse_directory_fsync):
+                with self.assertRaisesRegex(admission.DigestAdmissionError, "existing digest admission lock is unsafe"):
+                    admission.patch_pinned_checkout(
+                        second_root,
+                        lock_dir=lock_dir,
+                        expected_commit=second_commit,
+                        expected_tree=second_tree,
+                        expected_blobs=second_blobs,
+                        resolver=fake_resolver,
+                        platform={"distribution": "ubuntu", "release": "24.04", "architecture": "amd64"},
+                    )
+
+            for relative, original in fixtures.items():
+                self.assertEqual((second_root / relative).read_text(encoding="utf-8"), original)
+            self.assertEqual(pathlib.Path(first["lock_path"]).read_bytes(), original_lock)
+            self.assertEqual(len(list(lock_dir.glob("*.json"))), 1)
+            self.assertEqual(admission._git(second_root, "status", "--porcelain"), "")
+
+
     def test_source_patch_failure_rolls_back_and_publishes_no_lock(self):
         with tempfile.TemporaryDirectory(prefix="egamesapi-patch-rollback-") as temp:
             base = pathlib.Path(temp)
@@ -694,4 +746,4 @@ if __name__ == "__main__":
     tests = EGamesAPIDigestAdmissionTests()
     for name in sorted(item for item in dir(tests) if item.startswith("test_")):
         getattr(tests, name)()
-    print("eGamesAPI digest admission behavioral regression suite passed (15 tests).")
+    print("eGamesAPI digest admission behavioral regression suite passed (16 tests).")
