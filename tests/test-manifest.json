@@ -343,7 +343,7 @@
         "git",
         "bash"
       ],
-      "notes": "Behaviorally tests exact upstream commit/tree/blob admission, seven mocked OCI image resolutions, immutable-reference parsing (digest-only, registry port, mutable tag, malformed and repeated digest), all seven resolved mappings, atomic private lock publication and no lock/source publication on invalid digest. Covers expected image occurrence counts across all four Nginx Compose variants and TinyAuth, replacement of all six Compose up call sites, and fail-closed source drift. Executes the generated Bash wrapper with fake Docker/gate processes to prove the exact JSON bytes admitted are the same bytes passed to Compose and that a gate rejection/unknown project blocks deployment. No live registry request, Docker daemon, installed service or host mutation."
+      "notes": "Behaviorally tests exact upstream commit/tree/blob admission, seven mocked OCI image resolutions, strict immutable-reference grammar (digest-only, multi-segment repository, registry port, mutable/tagged references, malformed algorithm/digest, repeated separators, invalid host/port, whitespace, control and Unicode), all seven resolved mappings, and atomic private lock publication. Fault-injection verifies multi-file source patch rollback and lock-publication failure restore the exact original checkout without publishing a lock. Covers expected image occurrence counts across all four Nginx Compose variants and TinyAuth, replacement of all six Compose up call sites, and fail-closed source drift. Executes the generated Bash wrapper with fake Docker/gate processes to prove the exact JSON bytes admitted are the same bytes passed to Compose and that a gate rejection/unknown project blocks deployment. No live registry request, Docker daemon, installed service or host mutation."
     },
     {
       "id": "egamesapi-install-state",
@@ -1057,7 +1057,7 @@
         "python3",
         "docker-cli-fixture"
       ],
-      "notes": "Mocks read-only Docker container/image inspection and verifies lock platform, each image's actual Linux OS/architecture, Config.Image, exact RepoDigest, all six required container identities, optional TinyAuth including stopped-container discovery/fail-closed rejection, durable create-only evidence and missing/mismatched digest cases. Uses isolated mode-0700 lock/evidence roots; no live Docker daemon, installed service or host mutation."
+      "notes": "Mocks read-only Docker container/image inspection and verifies lock platform, each image's actual Linux OS/architecture, Config.Image, exact RepoDigest, all six required container identities, optional TinyAuth including stopped-container discovery/fail-closed rejection, strict image-reference parsing, secret-free Docker failure diagnostics, durable create-only evidence and missing/mismatched digest cases. Uses isolated mode-0700 lock/evidence roots; no live Docker daemon, installed service or host mutation."
     },
     {
       "id": "remnawave-nginx-hardening",
