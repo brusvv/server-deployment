@@ -452,6 +452,69 @@ def _atomic_replace(
                 pass
         os.close(parent_fd)
 
+def _read_current_source(root: Path, relative: str) -> tuple[bytes, os.stat_result]:
+    parent_fd, name = _open_source_parent(root, relative)
+    fd = -1
+    try:
+        before = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_uid != os.geteuid():
+            _fail(f"source rollback target has an unsafe identity: {relative}")
+        fd = os.open(
+            name,
+            os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
+            dir_fd=parent_fd,
+        )
+        opened = os.fstat(fd)
+        if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
+            _fail(f"source rollback target changed before read: {relative}")
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = os.read(fd, min(65536, MAX_SOURCE_BYTES - total + 1))
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_SOURCE_BYTES:
+                _fail(f"source rollback target exceeds the size limit: {relative}")
+            chunks.append(chunk)
+        after = os.fstat(fd)
+        named = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        if _stat_signature(opened) != _stat_signature(after) or (named.st_dev, named.st_ino) != (after.st_dev, after.st_ino):
+            _fail(f"source rollback target changed while being read: {relative}")
+        return b"".join(chunks), after
+    except OSError as exc:
+        _fail(f"cannot safely inspect source rollback target {relative}: {type(exc).__name__}")
+    finally:
+        if fd >= 0:
+            os.close(fd)
+        os.close(parent_fd)
+
+
+def _rollback_patched_sources(
+    root: Path,
+    originals: dict[str, tuple[bytes, os.stat_result]],
+    staged: dict[str, bytes],
+    attempted: list[str],
+) -> None:
+    failures: list[str] = []
+    for relative in reversed(attempted):
+        try:
+            current, info = _read_current_source(root, relative)
+            original = originals[relative][0]
+            if current == original:
+                continue
+            if current != staged[relative]:
+                raise DigestAdmissionError(f"source changed to an unknown payload during rollback: {relative}")
+            _atomic_replace(root, relative, original, info)
+            restored, _ = _read_current_source(root, relative)
+            if restored != original:
+                raise DigestAdmissionError(f"source rollback read-back mismatch: {relative}")
+        except Exception as exc:
+            failures.append(f"{relative}:{type(exc).__name__}")
+    if failures:
+        _fail("source rollback incomplete for " + ", ".join(failures))
+
+
 def _replace_exact(text: str, old: str, new: str, expected: int, context: str) -> str:
     count = text.count(old)
     if count != expected:
@@ -460,32 +523,62 @@ def _replace_exact(text: str, old: str, new: str, expected: int, context: str) -
 
 
 def _validate_immutable_image_reference(reference: str, context: str) -> None:
-    """Validate repository@sha256:digest without confusing registry ports or digest colons with tags."""
-    if not isinstance(reference, str) or reference.count("@") != 1:
-        _fail(f"{context}: image reference must contain exactly one repository@digest separator")
+    """Accept only canonical repository@sha256 references with Docker-compatible path syntax."""
+    if (
+        not isinstance(reference, str)
+        or not reference
+        or len(reference) > 512
+        or not reference.isascii()
+        or not reference.isprintable()
+        or reference != reference.strip()
+        or reference.count("@") != 1
+    ):
+        _fail(f"{context}: image reference is empty, non-canonical or has an invalid digest separator")
     repository, digest = reference.rsplit("@", 1)
     if re.fullmatch(r"sha256:[0-9a-f]{64}", digest) is None:
-        _fail(f"{context}: image reference has a malformed SHA-256 digest")
-    if not repository or repository != repository.lower() or any(ch.isspace() for ch in repository):
-        _fail(f"{context}: image repository is empty or non-canonical")
+        _fail(f"{context}: image reference has a malformed or unsupported digest")
     parts = repository.split("/")
     if len(parts) < 2 or any(not part or part in {".", ".."} for part in parts):
         _fail(f"{context}: image repository path is malformed")
+
     first = parts[0]
-    if "." in first or ":" in first or first == "localhost":
+    has_registry = "." in first or ":" in first or first == "localhost"
+    if has_registry:
         if first.count(":") > 1:
             _fail(f"{context}: registry host/port is malformed")
+        host = first
         if ":" in first:
             host, port = first.rsplit(":", 1)
-            if not host or not port.isascii() or not port.isdigit() or not 1 <= int(port) <= 65535:
+            if (
+                not host
+                or not port.isascii()
+                or not port.isdigit()
+                or (len(port) > 1 and port.startswith("0"))
+                or not 1 <= int(port) <= 65535
+            ):
                 _fail(f"{context}: registry port is malformed")
+        if (
+            not host
+            or len(host) > 253
+            or host != host.lower()
+            or any(
+                not label
+                or len(label) > 63
+                or re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", label) is None
+                for label in host.split(".")
+            )
+        ):
+            _fail(f"{context}: registry hostname is malformed")
         path_parts = parts[1:]
     else:
         path_parts = parts
-    if not path_parts or any(":" in part or "@" in part for part in path_parts):
-        _fail(f"{context}: mutable tag or malformed path remains in image reference")
 
-
+    component_pattern = re.compile(r"[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*")
+    if not path_parts or any(
+        len(part) > 255 or component_pattern.fullmatch(part) is None
+        for part in path_parts
+    ):
+        _fail(f"{context}: image repository contains an invalid component, tag or separator")
 def _patch_checkout_sources(
     original_files: dict[str, tuple[bytes, os.stat_result]],
     resolved_images: dict[str, str],
@@ -637,33 +730,47 @@ def patch_pinned_checkout(
     lock_directory = Path(lock_dir)
     _ensure_private_directory(lock_directory)
     lock_path = lock_directory / f"egamesapi-{identity['commit'][:12]}-{host['architecture']}-{lock_sha}.json"
-    publication = _publish_idempotent_lock(lock_path, payload)
+    # Patch the disposable checkout transactionally. Publish the immutable
+    # lock only after every replacement and syntax check succeeds, so a failed
+    # patch cannot leave a newly published lock that looks deployable.
+    attempted: list[str] = []
+    try:
+        for relative, payload_bytes in staged.items():
+            attempted.append(relative)
+            _atomic_replace(root, relative, payload_bytes, original_files[relative][1])
 
-    for relative, payload_bytes in staged.items():
-        _atomic_replace(root, relative, payload_bytes, original_files[relative][1])
+        # Local syntax validation only; the upstream installer is not executed here.
+        for relative in (
+            "install_remnawave.sh",
+            "src/nginx/install_panel_node.sh",
+            "src/nginx/install_panel.sh",
+            "src/nginx/install_node.sh",
+            "src/nginx/install_sub.sh",
+            "src/modules/tinyauth.sh",
+        ):
+            try:
+                result = subprocess.run(
+                    ["bash", "-n", str(root / relative)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    check=False,
+                    timeout=15,
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                _fail(f"patched upstream shell syntax check failed for {relative}: {type(exc).__name__}")
+            if result.returncode != 0:
+                _fail(f"patched upstream shell syntax check failed for {relative}")
 
-    # The patched shell files are syntax checked before the caller runs the
-    # upstream installer. This is local syntax validation only, not deployment.
-    for relative in (
-        "install_remnawave.sh",
-        "src/nginx/install_panel_node.sh",
-        "src/nginx/install_panel.sh",
-        "src/nginx/install_node.sh",
-        "src/nginx/install_sub.sh",
-        "src/modules/tinyauth.sh",
-    ):
+        publication = _publish_idempotent_lock(lock_path, payload)
+    except Exception as exc:
         try:
-            result = subprocess.run(
-                ["bash", "-n", str(root / relative)],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                check=False,
-                timeout=15,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            _fail(f"patched upstream shell syntax check failed for {relative}: {type(exc).__name__}")
-        if result.returncode != 0:
-            _fail(f"patched upstream shell syntax check failed for {relative}")
+            _rollback_patched_sources(root, original_files, staged, attempted)
+        except Exception as rollback_exc:
+            raise DigestAdmissionError(
+                "eGamesAPI source patch failed and rollback is incomplete; discard the temporary checkout "
+                f"and do not execute upstream ({type(rollback_exc).__name__})"
+            ) from exc
+        raise
 
     return {
         "status": "READY",
