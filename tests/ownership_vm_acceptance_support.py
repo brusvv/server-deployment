@@ -21,10 +21,12 @@ from typing import Any, Callable, Iterable
 from urllib.parse import urlparse
 
 EXPECTED_REPOSITORY = "brusvv/server-deployment"
-EXPECTED_ACCEPTANCE_COMMIT = "a6b79e813a57595d2e225ec280e017d64d1857eb"
-EXPECTED_ACCEPTANCE_TREE = "568e78f6d6b80ff4344c13cfde685b400fadaf5e"
+# Immutable source-under-test baseline for consolidated PR #70. The separate
+# harness checkout is pinned independently by the operator/reviewer.
+EXPECTED_ACCEPTANCE_COMMIT = "244ef4f3b9eb1a0c3460528976e94526c10975a8"
+EXPECTED_ACCEPTANCE_TREE = "08a2039d9190ad16b4e27721437640ec9817c020"
 EXPECTED_ACCEPTANCE_PARENTS = (
-    "b86ba9b2267c0a0a55dfda28c8a198330bc04a89",
+    "71a5b11e0afe0c7eaac08fd626f53e40c4a6b95d",
 )
 EXPECTED_MARKER = "DISPOSABLE OWNERSHIP ACCEPTANCE VM — DO NOT USE ON PRODUCTION"
 MARKER_PATH = Path("/etc/server-deployment-ownership-disposable-vm")
