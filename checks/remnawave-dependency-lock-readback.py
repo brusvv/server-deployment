@@ -126,14 +126,18 @@ def _container_inspect(docker: str, container: str) -> dict[str, Any]:
     return value
 
 
-def _repo_digests(docker: str, image_id: str) -> list[str]:
-    raw = _run_docker(docker, "image", "inspect", "--format", "{{json .RepoDigests}}", image_id)
-    value = _decode_json(raw, f"image RepoDigests for {image_id}")
-    if not isinstance(value, list) or not value:
-        _fail(f"image {image_id} has no repository digests; runtime provenance cannot be verified")
-    if any(not isinstance(item, str) for item in value):
-        _fail(f"image {image_id} returned malformed repository digest metadata")
-    return sorted(set(value))
+def _image_metadata(docker: str, image_id: str) -> dict[str, Any]:
+    raw = _run_docker(docker, "image", "inspect", "--format", "{{json .}}", image_id)
+    value = _decode_json(raw, f"image metadata for {image_id}")
+    if not isinstance(value, dict):
+        _fail(f"image {image_id} returned malformed metadata")
+    digests = value.get("RepoDigests")
+    if not isinstance(digests, list) or not digests or any(not isinstance(item, str) for item in digests):
+        _fail(f"image {image_id} has missing or malformed RepoDigests")
+    os_name, architecture = value.get("Os"), value.get("Architecture")
+    if not isinstance(os_name, str) or not isinstance(architecture, str):
+        _fail(f"image {image_id} is missing runtime OS/architecture metadata")
+    return {"repo_digests": sorted(set(digests)), "os": os_name, "architecture": architecture}
 
 
 def _required_lock_references(lock: dict[str, Any]) -> dict[str, str]:
@@ -153,6 +157,7 @@ def _optional_tinyauth_containers(docker: str) -> list[str]:
     raw = _run_docker(
         docker,
         "ps",
+        "--all",
         "--filter",
         "label=com.docker.compose.service=tinyauth",
         "--format",
@@ -177,6 +182,7 @@ def _verify_one(
     expected_reference: str,
     *,
     expected_service: str,
+    expected_architecture: str,
 ) -> dict[str, Any]:
     expected = _normalize_digest_reference(expected_reference)
     inspect = _container_inspect(docker, container)
@@ -207,7 +213,14 @@ def _verify_one(
     image_id = inspect.get("Image")
     if not isinstance(image_id, str) or CONTAINER_IMAGE_ID_RE.fullmatch(image_id) is None:
         _fail(f"container image ID is malformed: {container}")
-    observed_repo_digests = _repo_digests(docker, image_id)
+    image_metadata = _image_metadata(docker, image_id)
+    if image_metadata["os"] != "linux" or image_metadata["architecture"] != expected_architecture:
+        _fail(
+            f"runtime image platform does not match the immutable dependency lock: {container} "
+            f"(observed {image_metadata['os']}/{image_metadata['architecture']}, "
+            f"expected linux/{expected_architecture})"
+        )
+    observed_repo_digests = image_metadata["repo_digests"]
     normalized_digests = sorted({_normalize_digest_reference(item) for item in observed_repo_digests})
     if expected not in normalized_digests:
         _fail(f"container RepoDigests do not contain the locked immutable reference: {container}")
@@ -219,6 +232,7 @@ def _verify_one(
         "config_image": config_image,
         "normalized_config_image": _normalize_digest_reference(config_image),
         "image_id": image_id,
+        "runtime_platform": {"os": image_metadata["os"], "architecture": image_metadata["architecture"]},
         "repo_digests": observed_repo_digests,
         "matched_repo_digest": matched,
         "status": "VERIFIED",
@@ -338,6 +352,7 @@ def verify_runtime_image_readback(
             dependency_id,
             references[dependency_id],
             expected_service=service,
+            expected_architecture=lock["platform"]["architecture"],
         )
         for container, (service, dependency_id) in REQUIRED_CONTAINERS.items()
     ]
@@ -349,6 +364,7 @@ def verify_runtime_image_readback(
                 OPTIONAL_COMPOSE_SERVICES["tinyauth"],
                 references[OPTIONAL_COMPOSE_SERVICES["tinyauth"]],
                 expected_service="tinyauth",
+                expected_architecture=lock["platform"]["architecture"],
             )
         )
 
