@@ -56,7 +56,8 @@ Bootstrap behavior:
 - Remote bootstrap uses SD_GIT_REF; default is main.
 - An existing checkout must be on the requested branch/ref and clean. Bootstrap refuses to switch a dirty or diverged checkout.
 - Updates are fast-forward-only. Bootstrap does not rebase or overwrite local changes.
-- For real deployments, use a published release tag or immutable release commit once the project has one. Do not use a moving feature branch.
+- For a fresh remote bootstrap, `SD_GIT_REF` may name a branch or tag because the initial path uses `git clone --branch`. For an existing checkout, the bootstrap requires the current local branch name to equal `SD_GIT_REF` and fetches only `refs/heads/$REPO_REF`; tag-based updates therefore are not supported. A raw commit SHA is not supported as `SD_GIT_REF` in either path.
+- For an immutable evaluation pin, clone a named branch or release tag, verify the resolved commit, then detach to the reviewed SHA as shown in §3. After detaching, invoke the local checkout directly; do not run the remote-bootstrap update path again. A future release workflow should publish and protect release tags and document the supported update procedure.
 
 ## 4. Prepare local configuration
 
