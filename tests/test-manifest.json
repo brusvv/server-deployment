@@ -773,7 +773,7 @@
       "area": "routing",
       "lifecycle": "active",
       "suite": "fast",
-      "evidence_level": "local_filesystem_and_fault_injection",
+      "evidence_level": "local_fixture_and_fault_injection",
       "requires": [
         "python3",
         "PyYAML",
