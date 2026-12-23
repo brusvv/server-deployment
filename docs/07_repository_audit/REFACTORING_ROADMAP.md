@@ -2419,8 +2419,8 @@ This checkpoint supersedes the earlier PR #71 blocker sections for current-state
 ### Exact GitHub state
 
 - Canonical Integration: `feature/mtproxyl-haproxy-nginx-inspector` at `b64b89dbf2c6aef7646f98dc8784cd0ed06887d9`.
-- PR #71: OPEN / Draft; branch `feature/aud06-egamesapi-digest-admission-2026-12-23`; current candidate after this documentation checkpoint `e856f393caf5c02d9a4ac3910087c518e5c0f390`.
-- Compare to canonical: 59 commits ahead, 0 behind, 17 changed files.
+- PR #71: OPEN / Draft; branch `feature/aud06-egamesapi-digest-admission-2026-12-23`; code checkpoint immediately before this documentation refresh `e1aa140914eb3a0b5c31e204aa8090d326522989`; this section is committed as a documentation-only child. The live PR ref is authoritative for the final SHA.
+- At the pre-refresh compare snapshot: 60 commits ahead, 0 behind, 17 changed files. Re-query GitHub after this documentation-only child commit.
 - The preceding code-only HEAD `dab52f046f3ff199f0ae04897d27ed46799b9dfe` had Push runs `51249671255` and `51249687541` pending/queued and PR run `51249695425` queued. Those runs do not validate the documentation checkpoint SHA; fresh exact-head Push and PR CI are required.
 - PR #70 remains OPEN / Draft at `244ef4f3b9eb1a0c3460528976e94526c10975a8`; Ownership VM-01…VM-08 and joint Ownership/Client Whitelist disposable-host scenarios remain NOT_RUN.
 - PRs #35 and #36 are now CLOSED. Their source branches/history have not been deleted.
@@ -2439,7 +2439,7 @@ This checkpoint supersedes the earlier PR #71 blocker sections for current-state
 ### Review and acceptance boundary
 
 - Previous Codex P1 runtime-platform and P2 stopped-TinyAuth findings have code/test responses on the candidate; their review threads remain open pending fresh independent review.
-- A fresh read-only Codex review was requested for the preceding code HEAD `dab52f046f3ff199f0ae04897d27ed46799b9dfe` (comment `7979729201`); a new review is required for documentation checkpoint HEAD `e856f393caf5c02d9a4ac3910087c518e5c0f390`.
+- A fresh read-only Codex review was requested for the preceding code HEAD `dab52f046f3ff199f0ae04897d27ed46799b9dfe` (comment `7979729201`); a new review is required for the documentation-only child commit at the live PR branch tip.
 - No live registry pull, Docker daemon, disposable VM, VPS, systemd, nftables, Panel, Node, public listener or production traffic acceptance was performed.
 - Git/archive acquisition, signed APT repository/snapshot/index provenance, Telemt pinning, broader install/update rollback admission and live runtime acceptance remain open.
 
