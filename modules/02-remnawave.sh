@@ -130,7 +130,8 @@ SERVER_DEPLOYMENT_DIGEST_HELPER="$SD_ROOT/lib/egamesapi-digest-admission.py"
   die "$(sd_msg "Server Deployment Compose digest gate is missing." "Не найден модуль Server Deployment для проверки digest в Compose.")"
 [[ -s "$SERVER_DEPLOYMENT_DIGEST_HELPER" ]] ||
   die "$(sd_msg "Server Deployment eGamesAPI digest admission helper is missing." "Не найден модуль Server Deployment для закрепления образов eGamesAPI.")"
-export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE SERVER_DEPLOYMENT_API_HELPER SERVER_DEPLOYMENT_SECRET_HELPER SERVER_DEPLOYMENT_BACKUP_HELPER_PIN SERVER_DEPLOYMENT_COMPOSE_GATE SERVER_DEPLOYMENT_DIGEST_HELPER
+SERVER_DEPLOYMENT_MANAGED_INSTALL=1
+export PANEL_DOMAIN SUB_DOMAIN SELFSTEAL_DOMAIN SD_LANGUAGE SERVER_DEPLOYMENT_API_HELPER SERVER_DEPLOYMENT_SECRET_HELPER SERVER_DEPLOYMENT_BACKUP_HELPER_PIN SERVER_DEPLOYMENT_COMPOSE_GATE SERVER_DEPLOYMENT_DIGEST_HELPER SERVER_DEPLOYMENT_MANAGED_INSTALL
 
 have git || die "$(sd_msg "git is required to retrieve the pinned eGamesAPI source." "Для загрузки закреплённой версии eGamesAPI требуется git.")"
 

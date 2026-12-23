@@ -56,7 +56,57 @@ def make_checkout(base: pathlib.Path, *, panel_node_bad_count: bool = False):
     if panel_node_bad_count:
         panel_node_images = panel_node_images[:-1]
     fixtures = {
-        "install_remnawave.sh": "#!/usr/bin/env bash\ncheck_root() { :; }\n",
+        "install_remnawave.sh": textwrap.dedent(r'''\
+            #!/usr/bin/env bash
+            set -Eeuo pipefail
+            check_root() { :; }
+            check_update_status() { :; }
+            show_menu() { :; }
+            show_install_menu() { :; }
+            reading() { echo "unexpected interactive read" >> "$READ_LOG"; printf -v "$2" '3'; }
+            load_install_panel_node_module() { :; }
+            load_api_module() { :; }
+            installation() { printf '%s/%s/%s' "$OPTION" "$INSTALL_OPTION" "$WEBSERVER_OPTION" > "$SELECTED_PATH"; }
+            load_add_node_module() { echo "add-node bypass" > "$UNSUPPORTED_PATH"; }
+            add_node_to_panel() { echo "add-node invoked" > "$UNSUPPORTED_PATH"; }
+            load_manage_panel_module() { echo "manage-panel bypass" > "$UNSUPPORTED_PATH"; }
+            show_manage_panel_menu() { echo "manage-panel invoked" > "$UNSUPPORTED_PATH"; }
+            show_webserver_select() {
+                echo -e ""
+                echo -e "${COLOR_GREEN}${LANG[SELECT_WEBSERVER_TITLE]}${COLOR_RESET}"
+                echo -e ""
+                echo -e "${COLOR_YELLOW}1. Nginx${COLOR_RESET}"
+                echo -e "${COLOR_YELLOW}2. Caddy${COLOR_RESET}"
+                echo -e ""
+                echo -e "${COLOR_YELLOW}0. ${LANG[EXIT]}${COLOR_RESET}"
+                echo -e ""
+                reading "${LANG[SELECT_WEBSERVER_PROMPT]}" WEBSERVER_OPTION
+            }
+            manage_install() {
+                show_install_menu
+                reading "${LANG[INSTALL_PROMPT]}" INSTALL_OPTION || return 0
+                case $INSTALL_OPTION in
+                    1)
+                        show_webserver_select
+                        case $WEBSERVER_OPTION in
+                            1) load_install_panel_node_module; load_api_module; installation ;;
+                            2) echo "Caddy bypass" > "$UNSUPPORTED_PATH" ;;
+                        esac
+                        ;;
+                    3) load_add_node_module; load_api_module; add_node_to_panel ;;
+                esac
+            }
+            check_update_status
+            show_menu
+
+            reading "${LANG[PROMPT_ACTION]}" OPTION
+
+            case $OPTION in
+                1) manage_install ;;
+                3) load_manage_panel_module; show_manage_panel_menu ;;
+            esac
+            '''),
+
         "src/nginx/install_panel_node.sh": fixture_shell(panel_node_images, 2),
         "src/nginx/install_panel.sh": fixture_shell([
             "postgres:18.6",
@@ -239,6 +289,43 @@ class EGamesAPIDigestAdmissionTests(unittest.TestCase):
             assert first["lock_status"] != "REUSED"
             assert second["lock_status"] == "REUSED"
             assert len(list(lock_dir.glob("*.json"))) == 1
+
+    def test_managed_entrypoint_forces_pinned_panel_node_nginx_only(self):
+        with tempfile.TemporaryDirectory(prefix="egamesapi-managed-path-") as temp:
+            base = pathlib.Path(temp)
+            source_base = base / "source"
+            source_base.mkdir(mode=0o700)
+            root, commit, tree, blobs, _ = make_checkout(source_base)
+            admission.patch_pinned_checkout(
+                root,
+                lock_dir=base / "locks",
+                expected_commit=commit,
+                expected_tree=tree,
+                expected_blobs=blobs,
+                resolver=fake_resolver,
+                platform={"distribution": "ubuntu", "release": "24.04", "architecture": "amd64"},
+            )
+            selected = base / "selected.txt"
+            unsupported = base / "unsupported.txt"
+            read_log = base / "read.log"
+            env = dict(os.environ)
+            env.update({
+                "SERVER_DEPLOYMENT_MANAGED_INSTALL": "1",
+                "SELECTED_PATH": str(selected),
+                "UNSUPPORTED_PATH": str(unsupported),
+                "READ_LOG": str(read_log),
+            })
+            run = subprocess.run(
+                ["bash", str(root / "install_remnawave.sh")],
+                env=env,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            assert run.returncode == 0, run.stderr
+            assert selected.read_text(encoding="ascii") == "1/1/1"
+            assert not read_log.exists(), "managed mode must not consume interactive menu selections"
+            assert not unsupported.exists(), "Caddy, Add Node and Manage Panel paths must remain unreachable"
 
     def test_rejects_source_identity_before_writing_or_publishing(self):
         with tempfile.TemporaryDirectory(prefix="egamesapi-digest-test-") as temp:

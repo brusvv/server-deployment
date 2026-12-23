@@ -171,6 +171,7 @@ choose_reinstall_type() {
 }
 [[ -s "${SERVER_DEPLOYMENT_DEPENDENCY_LOCK:-}" ]] || exit 81
 [[ "${SERVER_DEPLOYMENT_COMPOSE_GATE:-}" == "${SD_ROOT}/lib/dependency_lock_gate.py" ]] || exit 82
+[[ "${SERVER_DEPLOYMENT_MANAGED_INSTALL:-}" == "1" ]] || exit 83
 printf 'EGAMESAPI_HANDOFF_TTY_MARKER\\n'
 if [[ -t 1 ]]; then printf 'tty' > "$HANDOFF_RESULT"; else printf 'not-tty' > "$HANDOFF_RESULT"; fi
 exit "${FAKE_INSTALLER_EXIT:-0}"
