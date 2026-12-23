@@ -311,7 +311,21 @@ def _read_existing_lock(path: Path) -> bytes:
             require_private=True,
         )
         dependency_lock_producer._validate_existing_lock(raw)
-        return raw
+        # A previous publisher may have completed rename but failed its
+        # directory fsync. Re-sync and re-read before treating identical bytes
+        # as a reusable, durable lock.
+        os.fsync(directory_fd)
+        durable_readback, _info = dependency_lock_producer._read_regular_at(
+            directory_fd,
+            name,
+            maximum=dependency_lock_producer.MAX_LOCK_BYTES,
+            context="durable existing digest admission lock read-back",
+            require_private=True,
+        )
+        if durable_readback != raw:
+            _fail("existing digest admission lock changed during durability reconciliation")
+        dependency_lock_producer._validate_existing_lock(durable_readback)
+        return durable_readback
     except (OSError, dependency_lock_producer.DependencyLockProducerError) as exc:
         raise DigestAdmissionError(f"existing digest admission lock is unsafe: {exc}") from exc
     finally:
