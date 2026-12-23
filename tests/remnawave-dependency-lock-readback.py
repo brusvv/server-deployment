@@ -244,6 +244,13 @@ def test_runtime_image_architecture_mismatch_is_rejected():
     _run_case(state, expected_ok=False)
 
 
+def test_runtime_image_os_mismatch_is_rejected():
+    state = _state({dep: _reference(dep) for dep, *_ in DEPENDENCIES})
+    image_id = state["containers"]["remnawave"]["Image"]
+    state["images"][image_id]["Os"] = "windows"
+    _run_case(state, expected_ok=False)
+
+
 def test_stopped_optional_tinyauth_container_is_not_ignored():
     state = _state({dep: _reference(dep) for dep, *_ in DEPENDENCIES}, include_tinyauth=True)
     state["containers"]["remnawave-tinyauth-1"]["State"]["Running"] = False
@@ -276,4 +283,4 @@ if __name__ == "__main__":
     ]
     for test in tests:
         test()
-    print("runtime dependency lock read-back behavioral tests passed (8 cases).")
+    print("runtime dependency lock read-back behavioral tests passed (9 cases).")
