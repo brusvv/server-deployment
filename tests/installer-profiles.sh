@@ -100,6 +100,7 @@ grep -Fq '_installer_stage_result manual_required "$stage"' "$ROOT/installer/mai
 grep -Fq 'manual_stages+=("$stage")' "$ROOT/installer/main.sh"
 grep -Fq 'Требуют ручной настройки и проверки:' "$ROOT/installer/main.sh"
 grep -Fq 'later safe stages continue' "$ROOT/installer/main.sh"
-grep -Fq 'Xray adapter requires manual Config Profile and live-Node verification' "$ROOT/modules/15-proxy-stack.sh"
+grep -Fq 'Xray loopback preparation is a manual follow-up. Continuing with MTProxyL/HAProxy installation; the SNI route will remain OFF until the live inbound is verified.' "$ROOT/modules/15-proxy-stack.sh"
+grep -Fq 'if (( result == 12 )); then' "$ROOT/modules/15-proxy-stack.sh"
 grep -Fq 'exit 12' "$ROOT/modules/15-proxy-stack.sh"
 
