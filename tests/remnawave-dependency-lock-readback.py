@@ -327,14 +327,10 @@ def test_evidence_directory_fsync_failure_is_not_reported_as_success():
                 else:
                     raise AssertionError("uncertain evidence publication must not return VERIFIED")
 
-        assert directory_fsyncs == 2
-        candidates = list(evidence_dir.glob("container-readback-*.json"))
-        assert len(candidates) == 1
-        candidate = candidates[0]
-        assert candidate.stat().st_mode & 0o777 == 0o600
-        document = json.loads(candidate.read_text(encoding="utf-8"))
-        assert document["status"] == "VERIFIED"
-        assert document["lock_sha256"] == hashlib.sha256(lock_path.read_bytes()).hexdigest()
+        assert directory_fsyncs == 3
+        assert not list(evidence_dir.glob("container-readback-*.json")), (
+            "an unconfirmed post-link evidence candidate must be removed before returning failure"
+        )
         assert not list(evidence_dir.glob(".readback.tmp.*"))
 
 
