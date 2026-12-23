@@ -508,6 +508,30 @@ def _patch_checkout_sources(
         1, "install_remnawave.sh Compose admission insertion",
     )
 
+
+    main_content = _replace_exact(
+        main_content,
+        '    reading "${LANG[INSTALL_PROMPT]}" INSTALL_OPTION || return 0',
+        '    if [[ "${SERVER_DEPLOYMENT_MANAGED_INSTALL:-}" == "1" ]]; then\n'
+        '        INSTALL_OPTION=1\n'
+        '    else\n'
+        '        reading "${LANG[INSTALL_PROMPT]}" INSTALL_OPTION || return 0\n'
+        '    fi',
+        1,
+        "install_remnawave.sh managed Panel+Node install choice",
+    )
+    main_content = _replace_exact(
+        main_content,
+        'reading "${LANG[PROMPT_ACTION]}" OPTION',
+        'if [[ "${SERVER_DEPLOYMENT_MANAGED_INSTALL:-}" == "1" ]]; then\n'
+        '    OPTION=1\n'
+        'else\n'
+        '    reading "${LANG[PROMPT_ACTION]}" OPTION\n'
+        'fi',
+        1,
+        "install_remnawave.sh managed main-menu install dispatch",
+    )
+
     patched["install_remnawave.sh"] = main_content.encode("utf-8")
     return patched
 
