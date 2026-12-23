@@ -378,6 +378,14 @@ def render_compose_up_function(
       exit 78
       ;;
   esac
+  # Pin the upstream-generated manifest. An inherited COMPOSE_FILE or a
+  # project .env value must never select an additional/alternate model.
+  local compose_file="$project_dir/docker-compose.yml"
+  if [[ -L "$compose_file" || ! -f "$compose_file" ]]; then
+    echo "DEPENDENCY LOCK GATE BLOCKED: pinned Compose manifest is unavailable or unsafe." >&2
+    exit 78
+  fi
+  unset COMPOSE_FILE
   local lock gate
   lock="${{SERVER_DEPLOYMENT_DEPENDENCY_LOCK:-}}"
   gate="${{SERVER_DEPLOYMENT_COMPOSE_GATE:-}}"
@@ -398,7 +406,7 @@ def render_compose_up_function(
   gate_output="$temp_dir/gate.stdout"
   gate_error="$temp_dir/gate.stderr"
   umask 077
-  if ! docker compose --project-directory "$project_dir" config --format json >"$rendered" 2>"$config_error"; then
+  if ! docker compose --project-directory "$project_dir" --file "$compose_file" config --format json >"$rendered" 2>"$config_error"; then
     echo "DEPENDENCY LOCK GATE BLOCKED: Compose JSON rendering failed; no deployment was attempted." >&2
     exit 2
   fi
