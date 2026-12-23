@@ -768,6 +768,20 @@
       "notes": "Validates private runtime source overrides for pinned DLC tags, Client Whitelist domain and IPv4 CIDR lists; tests dynamic counts, generated-artifact provenance invalidation after edits, private file/backup permissions, pinned-tag checks and fail-closed invalid edits. Uses local fixtures and mocks; no live Panel or firewall is modified."
     },
     {
+      "id": "client-whitelist-artifact-pair-transaction",
+      "path": "tests/client-whitelist-transaction.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_filesystem_and_fault_injection",
+      "requires": [
+        "python3",
+        "PyYAML",
+        "symlink_support"
+      ],
+      "notes": "Tests immutable Client Whitelist candidate preview/apply, source and lifecycle fingerprint drift, artifact/sidecar publication and retry, Panel partial/recovery outcomes, and journal recovery for APPLYING, COMMITTED and ROLLED_BACK phases. Injects operator drift into either artifact-pair member and proves recovery preserves both live files and the journal instead of overwriting foreign bytes. Uses private temporary directories and fake Panel collaborators; does not prove live Panel, VM or production acceptance."
+    },
+    {
       "id": "subscription-settings-response-rules",
       "path": "tests/subscription-settings.py",
       "area": "subscriptions",
