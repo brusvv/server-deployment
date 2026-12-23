@@ -325,6 +325,33 @@ class EGamesAPIDigestAdmissionTests(unittest.TestCase):
             assert resolved["kind"] == "oci-image"
             assert resolved["selection"]["policy"] == policy
 
+    def test_resolver_cannot_substitute_another_repository(self):
+        with tempfile.TemporaryDirectory(prefix="egamesapi-wrong-repository-") as temp:
+            base = pathlib.Path(temp)
+            root, commit, tree, blobs, fixtures = make_checkout(base)
+
+            def wrong_repository_resolver(reference, dependency_id, policy, architecture):
+                entry = fake_resolver(reference, dependency_id, policy, architecture)
+                digest = entry["resolved"]["digest"]
+                entry["resolved"]["repository"] = "docker.io/attacker/replacement"
+                entry["resolved"]["reference"] = "docker.io/attacker/replacement@" + digest
+                return entry
+
+            with self.assertRaisesRegex(admission.DigestAdmissionError, "repository, digest, tag, policy or platform mismatch"):
+                admission.patch_pinned_checkout(
+                    root,
+                    lock_dir=root / "locks",
+                    expected_commit=commit,
+                    expected_tree=tree,
+                    expected_blobs=blobs,
+                    resolver=wrong_repository_resolver,
+                    platform={"distribution": "ubuntu", "release": "24.04", "architecture": "amd64"},
+                )
+            for relative, original in fixtures.items():
+                assert (root / relative).read_text(encoding="utf-8") == original
+            assert not (root / "locks").exists()
+
+
     def test_source_patch_failure_rolls_back_and_publishes_no_lock(self):
         with tempfile.TemporaryDirectory(prefix="egamesapi-patch-rollback-") as temp:
             base = pathlib.Path(temp)
