@@ -157,7 +157,9 @@ bash tests/domain-validation.sh
 bash tests/entry-preflight.sh
 bash tests/cascade-config.sh
 bash tests/installer-profiles.sh
-bash tests/management-cli.sh
+echo "[ci-fast] management-cli begin"
+bash -x tests/management-cli.sh
+echo "[ci-fast] management-cli passed"
 python3 tests/management-overview.py
 python3 tests/management-actions-contract.py
 python3 tests/management-action-contracts.py
