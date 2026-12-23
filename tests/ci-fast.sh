@@ -123,6 +123,7 @@ python3 -m py_compile \
   tests/routing-source-data.py \
   tests/whitelist-renderers.py \
   tests/whitelist-api.py \
+  tests/client-whitelist-transaction.py \
   tests/server-guard.py \
   tests/nft-guard.py \
   tests/routing-protection-manager.py \
@@ -238,6 +239,7 @@ python3 tests/domain-sources.py
 python3 tests/client-protection.py
 python3 tests/whitelist-renderers.py
 python3 tests/whitelist-api.py
+python3 tests/client-whitelist-transaction.py
 python3 tests/subscription-settings.py
 python3 tests/routing-source-data.py
 python3 tests/server-guard.py
