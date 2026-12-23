@@ -2447,3 +2447,49 @@ This checkpoint supersedes the earlier PR #71 blocker sections for current-state
 
 The integrated 12-direction weighted score remains **53.88% (uncertainty 51–57%)**. PR #71 is unmerged and contributes no integrated readiness. Potential readiness is not increased until its exact-head CI and independent review are accepted. Runtime acceptance remains **15%** in the existing weighted model; no runtime gate was executed. Do not equate fixture/CI success with runtime acceptance.
 
+
+
+## 56H. AUD-06 Compose model admission hardening and exact-head status — 2026-12-23
+
+This checkpoint supersedes section 56G for current PR #71 status. Earlier sections remain historical evidence; use the live PR ref for its final SHA.
+
+### Exact GitHub state
+
+- Canonical Integration: `feature/mtproxyl-haproxy-nginx-inspector` at `b64b89dbf2c6aef7646f98dc8784cd0ed06887d9`.
+- PR #71 remains OPEN / Draft on `feature/aud06-egamesapi-digest-admission-2026-12-23`; exact code/test HEAD immediately before this documentation-only refresh: `7d2a7965316e942cedaec34d89433feef8887f39`. The current PR ref after this section commit is authoritative.
+- PR #71 compare at that exact SHA: 71 commits ahead / 0 behind, 17 changed files, mergeable=true. No merge or canonical update was performed.
+- On exact code/test SHA `7d2a7965316e942cedaec34d89433feef8887f39`, both required workflows passed:
+  - Push run [51255707056](https://github.com/brusvv/server-deployment/actions/runs/51255707056): Fast/static SUCCESS; Integration/filesystem SUCCESS.
+  - Pull Request run [51255718054](https://github.com/brusvv/server-deployment/actions/runs/51255718054): Fast/static SUCCESS; Integration/filesystem SUCCESS.
+- The CI results above apply to `7d2a796...`, not to the documentation-only child this checkpoint creates. Fresh exact-head Push and PR CI are required after this section commit.
+- PR #70 remains OPEN / Draft at `4503c8615d8e690655f649b891d2edb36763b056`. The PR metadata records stale base `fd20e82...`; live canonical is `b64b89d...`. Compare is diverged: 580 ahead / 7 behind; GitHub reports mergeable=false. Its Ownership VM-01…VM-08 and joint Ownership/Client Whitelist disposable-VM acceptance are NOT_RUN / BLOCKED because no disposable Ubuntu Server 24.04 systemd VM is available in this session.
+- PR #70 and #71 overlap in exactly `tests/ci-fast.sh` and `tests/test-manifest.json`; reconcile via a three-way merge after the PR order and runtime gates allow it.
+- PR #35 and #36 are CLOSED without merge. Their source branches remain preserved because their commits are ancestors of consolidated PR #70, not canonical Integration.
+
+### Compose override finding and fix
+
+A fresh independent Codex review reported a P1 at `lib/egamesapi-digest-admission.py`: the Compose admission render did not explicitly pin the Compose file, so an inherited `COMPOSE_FILE` or project `.env` override could substitute a different model with extra privileged services/host binds while using otherwise locked image digests.
+
+The current candidate fixes this fail-closed:
+
+- Resolve the only allowed manifest as `$project_dir/docker-compose.yml`; reject it when missing or a symlink.
+- Unset inherited `COMPOSE_FILE` before invoking Compose.
+- Render with explicit `docker compose --project-directory "$project_dir" --file "$compose_file" config --format json`.
+- Continue applying the exact admitted rendered JSON file so the deployed model is the same byte sequence that passed the gate.
+- The behavioral fixture constructs a malicious alternate Compose model with a locked image digest, `privileged: true`, and a host-root bind; it injects both inherited `COMPOSE_FILE` and project `.env` override, and asserts the exact pinned manifest is rendered with the environment override removed.
+- The test also asserts the exact rendered-file handoff. The static source assertion was updated to the explicit `--file "$compose_file"` contract.
+
+The Compose override P1 is therefore **addressed in code and regression coverage**, but its final independent review disposition remains pending. Do not resolve the review thread or call it independently cleared until fresh exact-head review confirms the fix.
+
+### Review and acceptance boundary
+
+- Fresh Code Review requested for exact code/test SHA `7d2a796...` (comment `7980664554`): RUNNING at last poll.
+- Separate Security Review requested for the same SHA (comment `7980665340`): no result/status returned at last poll.
+- Earlier review threads for runtime platform, TinyAuth and Compose remain open until current review is complete and the implemented responses are independently checked.
+- The code/test SHA `7d2a796...` has Fast/static and Integration/filesystem PASS on both Push and PR workflows. This is offline/fixture evidence only.
+- Live registry pull, Docker daemon read-back, disposable-VM acceptance and production acceptance were NOT_RUN. No production/VPS, Docker, systemd, nftables, Remnawave Panel, Node or live traffic mutation was performed.
+- Broader Git/archive acquisition, signed APT repository/snapshot/index provenance, Telemt artifact pinning, broader install/update rollback admission and live runtime acceptance remain open.
+
+### Readiness accounting
+
+Integrated 12-direction weighted readiness remains **53.88% (uncertainty 51–57%)**; PR #71 is not merged and contributes no integrated readiness. Potential readiness is not raised on the basis of CI alone while exact-head independent Code/Security review and runtime gates remain incomplete. Runtime acceptance remains **15%** in the existing weighted model. No acceptance gate is waived by this documentation checkpoint.
