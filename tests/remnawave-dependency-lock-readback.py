@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""Behavioral tests for post-install Docker RepoDigest lock read-back."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+sys.path.insert(0, str(ROOT / "checks"))
+
+from dependency_lock import canonical_bytes
+from remnawave_dependency_lock_readback import RuntimeReadbackError, verify_runtime_image_readback
+
+PLATFORM = {"distribution": "ubuntu", "release": "24.04", "architecture": "amd64"}
+DEPENDENCIES = [
+    ("oci/postgres", "postgres", "postgres:18.6"),
+    ("oci/valkey", "valkey", "valkey/valkey:9.1.2-alpine"),
+    ("oci/remnawave-backend", "remnawave/backend", "remnawave/backend:3"),
+    ("oci/nginx", "nginx", "nginx:1.30"),
+    ("oci/remnawave-subscription-page", "remnawave/subscription-page", "remnawave/subscription-page:latest"),
+    ("oci/remnawave-node", "remnawave/node", "remnawave/node:latest"),
+    ("oci/remnawave-tinyauth", "maposia/remnawave-tinyauth", "ghcr.io/maposia/remnawave-tinyauth:v5"),
+]
+CONTAINERS = {
+    "remnawave-db": "oci/postgres",
+    "remnawave-redis": "oci/valkey",
+    "remnawave": "oci/remnawave-backend",
+    "remnawave-nginx": "oci/nginx",
+    "remnawave-subscription-page": "oci/remnawave-subscription-page",
+    "remnanode": "oci/remnawave-node",
+}
+
+
+def _reference(dependency_id: str) -> str:
+    _dependency, repository, _tag = next(x for x in DEPENDENCIES if x[0] == dependency_id)
+    if repository == "postgres":
+        repository = "docker.io/library/postgres"
+    elif repository == "valkey/valkey":
+        repository = "docker.io/valkey/valkey"
+    elif repository == "nginx":
+        repository = "docker.io/library/nginx"
+    else:
+        repository = "docker.io/" + repository
+    if dependency_id == "oci/remnawave-tinyauth":
+        repository = "ghcr.io/maposia/remnawave-tinyauth"
+    digest = "sha256:" + hashlib.sha256(dependency_id.encode("ascii")).hexdigest()
+    return f"{repository}@{digest}"
+
+
+def _make_lock(path: pathlib.Path) -> dict[str, str]:
+    entries = []
+    refs = {}
+    for dep_id, _repository, version in sorted(DEPENDENCIES):
+        reference = _reference(dep_id)
+        repository, digest = reference.rsplit("@", 1)
+        refs[dep_id] = reference
+        entries.append({
+            "id": dep_id,
+            "kind": "oci-image",
+            "selection": {"policy": "pinned", "requested": version.split(":", 1)[-1]},
+            "resolved": {
+                "repository": repository,
+                "version": version.split(":", 1)[-1],
+                "digest": digest,
+                "reference": reference,
+                "architecture": "amd64",
+            },
+        })
+    # Keep the id list sorted, as required by the canonical lock contract.
+    entries.sort(key=lambda item: item["id"])
+    doc = {
+        "schema_version": 1,
+        "manifest_type": "server-deployment-dependency-lock",
+        "created_at": "2026-12-23T00:00:00Z",
+        "platform": PLATFORM,
+        "dependencies": entries,
+    }
+    path.write_bytes(canonical_bytes(doc))
+    os.chmod(path, 0o600)
+    return refs
+
+
+def _docker_fixture(root: pathlib.Path, state: dict) -> pathlib.Path:
+    path = root / "docker"
+    path.write_text("""#!/usr/bin/env python3
+import json, os, sys
+state = json.loads(open(os.environ["FAKE_DOCKER_STATE"], encoding="utf-8").read())
+args = sys.argv[1:]
+if args[:1] == ["ps"]:
+    names = state.get("tinyauth_names", [])
+    sys.stdout.write("".join(name + "\\\\n" for name in names))
+    raise SystemExit(0)
+if args[:1] == ["inspect"]:
+    name = args[-1]
+    item = state.get("containers", {}).get(name)
+    if item is None:
+        raise SystemExit(1)
+    sys.stdout.write(json.dumps(item))
+    raise SystemExit(0)
+if args[:2] == ["image", "inspect"]:
+    image_id = args[-1]
+    digests = state.get("images", {}).get(image_id)
+    if digests is None:
+        raise SystemExit(1)
+    sys.stdout.write(json.dumps(digests))
+    raise SystemExit(0)
+raise SystemExit(97)
+""", encoding="utf-8")
+    os.chmod(path, 0o700)
+    return path
+
+
+def _state(refs: dict[str, str], *, include_tinyauth: bool = False) -> dict:
+    containers = {}
+    images = {}
+    for container, dep_id in CONTAINERS.items():
+        ref = refs[dep_id]
+        image_id = "sha256:" + hashlib.sha256(container.encode("ascii")).hexdigest()
+        service = container
+        containers[container] = {
+            "Name": "/" + container,
+            "State": {"Running": True},
+            "Config": {
+                "Image": ref,
+                "Labels": {"com.docker.compose.service": service},
+            },
+            "Image": image_id,
+        }
+        images[image_id] = [ref]
+    tiny_names = []
+    if include_tinyauth:
+        container = "remnawave-tinyauth-1"
+        dep_id = "oci/remnawave-tinyauth"
+        ref = refs[dep_id]
+        image_id = "sha256:" + hashlib.sha256(container.encode("ascii")).hexdigest()
+        containers[container] = {
+            "Name": "/" + container,
+            "State": {"Running": True},
+            "Config": {
+                "Image": ref,
+                "Labels": {"com.docker.compose.service": "tinyauth"},
+            },
+            "Image": image_id,
+        }
+        images[image_id] = [ref]
+        tiny_names = [container]
+    return {"containers": containers, "images": images, "tinyauth_names": tiny_names}
+
+
+def _run_case(state: dict, *, expected_ok: bool, include_tinyauth: bool = False):
+    with tempfile.TemporaryDirectory(prefix="runtime-repo-digest-") as temp:
+        root = pathlib.Path(temp)
+        lock_dir = root / "locks"
+        lock_dir.mkdir(mode=0o700)
+        lock_path = lock_dir / "dependency-lock.json"
+        refs = _make_lock(lock_path)
+        state_path = root / "docker-state.json"
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        docker = _docker_fixture(root, state)
+        evidence_dir = lock_dir / "runtime-readback"
+        try:
+            result = verify_runtime_image_readback(
+                lock_path,
+                evidence_dir,
+                docker=str(docker),
+                host_platform=PLATFORM,
+            )
+        except RuntimeReadbackError:
+            if expected_ok:
+                raise
+            assert not evidence_dir.exists() or not list(evidence_dir.iterdir())
+            return
+        assert expected_ok, "runtime read-back should have failed closed"
+        assert result["status"] == "VERIFIED"
+        assert result["container_count"] == 7 if include_tinyauth else result["container_count"] == 6
+        evidence = pathlib.Path(result["evidence_path"])
+        assert evidence.is_file()
+        assert evidence.stat().st_mode & 0o777 == 0o600
+        assert evidence.parent.stat().st_mode & 0o777 == 0o700
+        doc = json.loads(evidence.read_text(encoding="utf-8"))
+        assert doc["status"] == "VERIFIED"
+        assert doc["lock_sha256"] == hashlib.sha256(lock_path.read_bytes()).hexdigest()
+        assert len(doc["containers"]) == result["container_count"]
+        assert all(item["status"] == "VERIFIED" for item in doc["containers"])
+
+
+def test_all_required_containers_match_locked_repo_digest():
+    _run_case(_state({dep: _reference(dep) for dep, *_ in DEPENDENCIES}), expected_ok=True)
+
+
+def test_optional_tinyauth_container_is_verified_when_running():
+    _run_case(
+        _state({dep: _reference(dep) for dep, *_ in DEPENDENCIES}, include_tinyauth=True),
+        expected_ok=True,
+        include_tinyauth=True,
+    )
+
+
+def test_mutable_config_image_is_rejected():
+    state = _state({dep: _reference(dep) for dep, *_ in DEPENDENCIES})
+    state["containers"]["remnawave"]["Config"]["Image"] = "remnawave/backend:3"
+    _run_case(state, expected_ok=False)
+
+
+def test_missing_repo_digest_is_rejected():
+    state = _state({dep: _reference(dep) for dep, *_ in DEPENDENCIES})
+    image_id = state["containers"]["remnawave"]["Image"]
+    state["images"][image_id] = []
+    _run_case(state, expected_ok=False)
+
+
+def test_wrong_repo_digest_is_rejected():
+    state = _state({dep: _reference(dep) for dep, *_ in DEPENDENCIES})
+    image_id = state["containers"]["remnawave-db"]["Image"]
+    state["images"][image_id] = ["docker.io/library/postgres@sha256:" + "f" * 64]
+    _run_case(state, expected_ok=False)
+
+
+def test_platform_mismatch_is_rejected():
+    with tempfile.TemporaryDirectory(prefix="runtime-repo-digest-") as temp:
+        root = pathlib.Path(temp)
+        lock_dir = root / "locks"
+        lock_dir.mkdir(mode=0o700)
+        lock_path = lock_dir / "dependency-lock.json"
+        refs = _make_lock(lock_path)
+        state = _state(refs)
+        docker = _docker_fixture(root, state)
+        with __import__("unittest").TestCase().assertRaisesRegex(RuntimeReadbackError, "host distribution/release/architecture"):
+            verify_runtime_image_readback(lock_path, lock_dir / "runtime-readback", docker=str(docker), host_platform={"distribution": "debian", "release": "12", "architecture": "amd64"})
+
+
+if __name__ == "__main__":
+    tests = [
+        test_all_required_containers_match_locked_repo_digest,
+        test_optional_tinyauth_container_is_verified_when_running,
+        test_mutable_config_image_is_rejected,
+        test_missing_repo_digest_is_rejected,
+        test_wrong_repo_digest_is_rejected,
+        test_platform_mismatch_is_rejected,
+    ]
+    for test in tests:
+        test()
+    print("runtime dependency lock read-back behavioral tests passed (6 cases).")
