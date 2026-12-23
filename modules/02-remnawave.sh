@@ -195,6 +195,11 @@ have docker || die "$(sd_msg "eGamesAPI returned without making the Docker CLI a
 
 bash "$SD_ROOT/checks/remnawave-container-audit.sh"
 
+python3 "$SD_ROOT/checks/remnawave-dependency-lock-readback.py" \
+  --lock "$SERVER_DEPLOYMENT_DEPENDENCY_LOCK" \
+  --evidence-dir "$dependency_lock_dir/runtime-readback" ||
+  die "$(sd_msg "Installed container RepoDigest provenance does not match the pre-install dependency lock." "RepoDigest установленных контейнеров не совпадают с dependency lock до установки.")"
+
 # Harden the generated Nginx response before declaring the eGamesAPI stage complete.
 # The helper backs up the host config, validates it inside the container and reloads
 # only remnawave-nginx; it is idempotent and restores the backup on failure.

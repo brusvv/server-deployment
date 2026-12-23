@@ -127,7 +127,7 @@ python3 -m py_compile \
   tests/domain-sources.py \
   tests/uninstall-contracts.py
 
-python3 -m py_compile lib/routing/dlc_prepare.py tests/routing-dlc-prepare-resolver.py lib/dependency_lock.py tests/dependency-lock.py lib/oci_image_resolver.py tests/oci-image-resolver.py tests/oci-image-resolver-ghcr.py lib/egamesapi-digest-admission.py tests/egamesapi-digest-admission.py lib/dependency_lock_producer.py tests/dependency-lock-producer.py lib/dependency_lock_gate.py tests/dependency-lock-gate.py
+python3 -m py_compile lib/routing/dlc_prepare.py tests/routing-dlc-prepare-resolver.py lib/dependency_lock.py tests/dependency-lock.py lib/oci_image_resolver.py tests/oci-image-resolver.py tests/oci-image-resolver-ghcr.py lib/egamesapi-digest-admission.py tests/egamesapi-digest-admission.py lib/dependency_lock_producer.py tests/dependency-lock-producer.py lib/dependency_lock_gate.py tests/dependency-lock-gate.py checks/remnawave-dependency-lock-readback.py tests/remnawave-dependency-lock-readback.py
 python3 tests/routing-dlc-prepare-resolver.py
 
 echo "== Test manifest integrity =="
@@ -166,6 +166,7 @@ python3 tests/installer-contracts.py
 python3 tests/installer-system-guard.py
 python3 tests/egamesapi-prefill.py
 python3 tests/egamesapi-digest-admission.py
+python3 tests/remnawave-dependency-lock-readback.py
 python3 tests/backup-restore-source-pin.py
 bash tests/egamesapi-install-state.sh
 python3 tests/remnanode-secret.py

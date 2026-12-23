@@ -161,6 +161,11 @@ WEB_SERVER_SELECT_NEW = '''# Server Deployment's managed installer path currentl
 # Caddy is rejected before install or reinstall because the post-install
 # container audit and hardening acceptance are Nginx-specific.
 show_webserver_select() {
+    if [[ "${SERVER_DEPLOYMENT_MANAGED_INSTALL:-}" == "1" ]]; then
+        WEBSERVER_OPTION=1
+        echo "Managed installation: Nginx is enforced by the immutable OCI dependency lock."
+        return 0
+    fi
     echo -e ""
     echo -e "${COLOR_GREEN}${LANG[SELECT_WEBSERVER_TITLE]}${COLOR_RESET}"
     echo -e ""

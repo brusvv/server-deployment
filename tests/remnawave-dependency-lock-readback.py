@@ -9,6 +9,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
@@ -94,7 +95,7 @@ state = json.loads(open(os.environ["FAKE_DOCKER_STATE"], encoding="utf-8").read(
 args = sys.argv[1:]
 if args[:1] == ["ps"]:
     names = state.get("tinyauth_names", [])
-    sys.stdout.write("".join(name + "\\n" for name in names))
+    sys.stdout.write("".join(name + "\n" for name in names))
     raise SystemExit(0)
 if args[:1] == ["inspect"]:
     name = args[-1]
@@ -165,12 +166,13 @@ def _run_case(state: dict, *, expected_ok: bool, include_tinyauth: bool = False)
         docker = _docker_fixture(root, state)
         evidence_dir = lock_dir / "runtime-readback"
         try:
-            result = verify_runtime_image_readback(
-                lock_path,
-                evidence_dir,
-                docker=str(docker),
-                host_platform=PLATFORM,
-            )
+            with patch.dict(os.environ, {"FAKE_DOCKER_STATE": str(state_path)}):
+                result = verify_runtime_image_readback(
+                    lock_path,
+                    evidence_dir,
+                    docker=str(docker),
+                    host_platform=PLATFORM,
+                )
         except RuntimeReadbackError:
             if expected_ok:
                 raise

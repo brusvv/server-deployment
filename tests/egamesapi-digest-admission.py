@@ -29,6 +29,15 @@ admission = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = admission
 SPEC.loader.exec_module(admission)
 
+PREFILL_SPEC = importlib.util.spec_from_file_location(
+    "egamesapi_prefill",
+    ROOT / "lib" / "egamesapi-prefill.py",
+)
+assert PREFILL_SPEC is not None and PREFILL_SPEC.loader is not None
+prefill = importlib.util.module_from_spec(PREFILL_SPEC)
+sys.modules[PREFILL_SPEC.name] = prefill
+PREFILL_SPEC.loader.exec_module(prefill)
+
 
 def fixture_shell(compose_images: list[str], compose_calls: int) -> str:
     lines = ["#!/usr/bin/env bash", "set -e", "cat <<'COMPOSE_YAML'"]
@@ -71,11 +80,13 @@ def make_checkout(base: pathlib.Path, *, panel_node_bad_count: bool = False):
             add_node_to_panel() { echo "add-node invoked" > "$UNSUPPORTED_PATH"; }
             load_manage_panel_module() { echo "manage-panel bypass" > "$UNSUPPORTED_PATH"; }
             show_manage_panel_menu() { echo "manage-panel invoked" > "$UNSUPPORTED_PATH"; }
+            # Web server selection
             show_webserver_select() {
                 echo -e ""
                 echo -e "${COLOR_GREEN}${LANG[SELECT_WEBSERVER_TITLE]}${COLOR_RESET}"
                 echo -e ""
                 echo -e "${COLOR_YELLOW}1. Nginx${COLOR_RESET}"
+                echo -e ""
                 echo -e "${COLOR_YELLOW}2. Caddy${COLOR_RESET}"
                 echo -e ""
                 echo -e "${COLOR_YELLOW}0. ${LANG[EXIT]}${COLOR_RESET}"
@@ -150,6 +161,11 @@ def make_checkout(base: pathlib.Path, *, panel_node_bad_count: bool = False):
             text=True,
             capture_output=True,
             check=False,
+            env={
+                **os.environ,
+                "GIT_AUTHOR_DATE": "2026-01-01T00:00:00+00:00",
+                "GIT_COMMITTER_DATE": "2026-01-01T00:00:00+00:00",
+            },
         )
         assert result.returncode == 0, result.stderr
         return result.stdout.strip()
@@ -304,6 +320,13 @@ class EGamesAPIDigestAdmissionTests(unittest.TestCase):
                 expected_blobs=blobs,
                 resolver=fake_resolver,
                 platform={"distribution": "ubuntu", "release": "24.04", "architecture": "amd64"},
+            )
+            # This is the production patch order: digest admission leaves the
+            # original selector anchor for the verified prefill patcher.
+            prefill.replace_once(
+                root / "install_remnawave.sh",
+                prefill.WEB_SERVER_SELECT_OLD,
+                prefill.WEB_SERVER_SELECT_NEW,
             )
             selected = base / "selected.txt"
             unsupported = base / "unsupported.txt"

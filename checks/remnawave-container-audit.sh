@@ -57,4 +57,4 @@ for container in remnawave-db remnawave-redis remnawave; do
 done
 
 info "All expected eGamesAPI Panel + Node containers are running; database, cache and Panel health checks are healthy." "Все ожидаемые контейнеры eGamesAPI Panel + Node запущены; health check базы данных, кеша и Panel пройдены."
-info "Image references, local image IDs and available repository digests are displayed in this audit output; no durable dependency lock/manifest is written yet." "Ссылки на образы, локальные image ID и доступные repository digest отображаются в этом отчёте; постоянный lock/manifest зависимостей пока не сохраняется."
+info "This report is read-only. The subsequent dependency-lock read-back gate verifies and persists the locked RepoDigest evidence." "Этот отчёт работает только на чтение. Следующий этап read-back проверяет RepoDigest по dependency lock и сохраняет подтверждённые данные."

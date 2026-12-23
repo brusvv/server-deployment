@@ -508,60 +508,6 @@ def _patch_checkout_sources(
         1, "install_remnawave.sh Compose admission insertion",
     )
 
-    original_webserver_selector = """show_webserver_select() {
-    echo -e ""
-    echo -e "${COLOR_GREEN}${LANG[SELECT_WEBSERVER_TITLE]}${COLOR_RESET}"
-    echo -e ""
-    echo -e "${COLOR_YELLOW}1. Nginx${COLOR_RESET}"
-    echo -e "${COLOR_YELLOW}2. Caddy${COLOR_RESET}"
-    echo -e ""
-    echo -e "${COLOR_YELLOW}0. ${LANG[EXIT]}${COLOR_RESET}"
-    echo -e ""
-    reading "${LANG[SELECT_WEBSERVER_PROMPT]}" WEBSERVER_OPTION
-}"""
-    managed_webserver_selector = """show_webserver_select() {
-    if [[ "${SERVER_DEPLOYMENT_MANAGED_INSTALL:-}" == "1" ]]; then
-        WEBSERVER_OPTION=1
-        echo "Managed installation: Nginx is enforced by the immutable dependency lock."
-        return 0
-    fi
-    echo -e ""
-    echo -e "${COLOR_GREEN}${LANG[SELECT_WEBSERVER_TITLE]}${COLOR_RESET}"
-    echo -e ""
-    echo -e "${COLOR_YELLOW}1. Nginx${COLOR_RESET}"
-    echo -e "${COLOR_YELLOW}2. Caddy${COLOR_RESET}"
-    echo -e ""
-    echo -e "${COLOR_YELLOW}0. ${LANG[EXIT]}${COLOR_RESET}"
-    echo -e ""
-    reading "${LANG[SELECT_WEBSERVER_PROMPT]}" WEBSERVER_OPTION
-}"""
-    main_content = _replace_exact(
-        main_content, original_webserver_selector, managed_webserver_selector,
-        1, "install_remnawave.sh managed Nginx-only webserver selector",
-    )
-    main_content = _replace_exact(
-        main_content,
-        '    reading "${LANG[INSTALL_PROMPT]}" INSTALL_OPTION || return 0',
-        '    if [[ "${SERVER_DEPLOYMENT_MANAGED_INSTALL:-}" == "1" ]]; then\n'
-        '        INSTALL_OPTION=1\n'
-        '    else\n'
-        '        reading "${LANG[INSTALL_PROMPT]}" INSTALL_OPTION || return 0\n'
-        '    fi',
-        1,
-        "install_remnawave.sh managed Panel+Node install choice",
-    )
-    main_content = _replace_exact(
-        main_content,
-        'reading "${LANG[PROMPT_ACTION]}" OPTION',
-        'if [[ "${SERVER_DEPLOYMENT_MANAGED_INSTALL:-}" == "1" ]]; then\n'
-        '    OPTION=1\n'
-        'else\n'
-        '    reading "${LANG[PROMPT_ACTION]}" OPTION\n'
-        'fi',
-        1,
-        "install_remnawave.sh managed main-menu install dispatch",
-    )
-
     patched["install_remnawave.sh"] = main_content.encode("utf-8")
     return patched
 
