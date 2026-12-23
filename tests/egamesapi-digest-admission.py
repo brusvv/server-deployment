@@ -295,6 +295,33 @@ class EGamesAPIDigestAdmissionTests(unittest.TestCase):
             resolved = fake_resolver(reference, dependency_id, policy, "amd64")
             admission._validate_immutable_image_reference(resolved["resolved"]["reference"], dependency_id)
 
+    def test_invalid_resolved_digest_fails_before_lock_or_source_publication(self):
+        with tempfile.TemporaryDirectory(prefix="egamesapi-invalid-digest-") as temp:
+            base = pathlib.Path(temp)
+            root, commit, tree, blobs, fixtures = make_checkout(base)
+
+            def malformed_resolver(reference, dependency_id, policy, architecture):
+                entry = fake_resolver(reference, dependency_id, policy, architecture)
+                if dependency_id == "oci/postgres":
+                    entry["resolved"]["reference"] = "docker.io/library/postgres@sha256:abc"
+                return entry
+
+            with self.assertRaises(admission.DigestAdmissionError):
+                admission.patch_pinned_checkout(
+                    root,
+                    lock_dir=root / "locks",
+                    expected_commit=commit,
+                    expected_tree=tree,
+                    expected_blobs=blobs,
+                    resolver=malformed_resolver,
+                    platform={"distribution": "ubuntu", "release": "24.04", "architecture": "amd64"},
+                )
+            assert not (root / "locks").exists(), "invalid digest must not publish a dependency lock"
+            for relative, original in fixtures.items():
+                assert (root / relative).read_text(encoding="utf-8") == original
+            assert not admission._git(root, "status", "--porcelain")
+
+
     def test_same_pinned_inputs_reuse_the_exact_dependency_lock(self):
         with tempfile.TemporaryDirectory(prefix="egamesapi-digest-idempotent-") as temp:
             base = pathlib.Path(temp)
@@ -556,4 +583,4 @@ if __name__ == "__main__":
     tests = EGamesAPIDigestAdmissionTests()
     for name in sorted(item for item in dir(tests) if item.startswith("test_")):
         getattr(tests, name)()
-    print("eGamesAPI digest admission behavioral regression suite passed (9 tests).")
+    print("eGamesAPI digest admission behavioral regression suite passed (10 tests).")
