@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Read-only Docker Hub tag resolver that emits immutable OCI lock entries.
+"""Read-only Docker Hub and GHCR tag resolver for immutable OCI lock entries.
 
-Only public Docker Hub repositories are supported in this initial resolver.
+Only public Docker Hub/GHCR repositories are supported in this resolver.
 The command performs GET requests only. It never pulls, installs, writes or
 changes Docker Compose. Registry metadata and the selected platform are
 validated before returning repository@sha256:<manifest digest>.
@@ -18,10 +18,13 @@ import urllib.parse
 import urllib.request
 from typing import Any, Callable, Mapping
 
-REGISTRY_HOST = "registry-1.docker.io"
-AUTH_URL = "https://auth.docker.io/token"
-REGISTRY_BASE = f"https://{REGISTRY_HOST}"
-USER_AGENT = "server-deployment-oci-lock-resolver/1"
+DOCKER_REGISTRY_HOST = "registry-1.docker.io"
+DOCKER_AUTH_URL = "https://auth.docker.io/token"
+DOCKER_REGISTRY_BASE = f"https://{DOCKER_REGISTRY_HOST}"
+GHCR_REGISTRY_HOST = "ghcr.io"
+GHCR_AUTH_URL = "https://ghcr.io/token"
+GHCR_REGISTRY_BASE = "https://ghcr.io"
+USER_AGENT = "server-deployment-oci-lock-resolver/2"
 MAX_HTTP_BODY = 4 * 1024 * 1024
 MAX_CONFIG_BODY = 2 * 1024 * 1024
 TOKEN_MAX_LENGTH = 16 * 1024
@@ -94,6 +97,7 @@ def _fail(message: str) -> None:
 
 
 DOCKER_CDN_HOSTS = {"cdn.docker.io", "production.cloudflare.docker.com"}
+GHCR_CDN_HOSTS = {"pkg-containers.githubusercontent.com"}
 
 
 def _call_fetcher(
@@ -120,11 +124,11 @@ def _request(
     *,
     context: str,
     max_bytes: int = MAX_HTTP_BODY,
-    allow_docker_cdn_redirect: bool = False,
+    allowed_redirect_hosts: set[str] | None = None,
 ) -> tuple[Mapping[str, str], bytes]:
     status, response_headers, body = _call_fetcher(fetcher, url, headers, context)
     if type(status) is int and status in {301, 302, 303, 307, 308}:
-        if not allow_docker_cdn_redirect or status not in {302, 307, 308}:
+        if not allowed_redirect_hosts or status not in {302, 307, 308}:
             _fail(f"{context}: HTTPS endpoint {urllib.parse.urlsplit(url).netloc} returned status {status}")
         location = _header(response_headers, "Location") if isinstance(response_headers, Mapping) else None
         if not isinstance(location, str) or not location or len(location) > 4096:
@@ -136,14 +140,15 @@ def _request(
             _fail(f"{context}: blob redirect Location is malformed")
         if (
             target.scheme != "https"
-            or target.hostname not in DOCKER_CDN_HOSTS
+            or target.hostname not in allowed_redirect_hosts
             or target.username is not None
             or target.password is not None
             or target.fragment
             or target_port not in {None, 443}
             or not target.path.startswith("/")
         ):
-            _fail(f"{context}: blob redirect target is outside the approved Docker Hub CDN allowlist")
+            registry_label = "Docker Hub" if allowed_redirect_hosts == DOCKER_CDN_HOSTS else "GHCR"
+            _fail(f"{context}: blob redirect target is outside the approved {registry_label} CDN allowlist")
         # Never forward the registry bearer token or any caller-supplied headers
         # to the CDN. The content is trusted only after its descriptor digest is
         # recomputed below.
@@ -222,19 +227,29 @@ def _descriptor_digest(value: Any, context: str) -> str:
     return value
 
 
-def _parse_reference(reference: str) -> tuple[str, str]:
+def _registry_settings(registry: str) -> tuple[str, str, str, set[str]]:
+    if registry == "docker.io":
+        return DOCKER_REGISTRY_BASE, DOCKER_AUTH_URL, "registry.docker.io", DOCKER_CDN_HOSTS
+    if registry == "ghcr.io":
+        return GHCR_REGISTRY_BASE, GHCR_AUTH_URL, "ghcr.io", GHCR_CDN_HOSTS
+    _fail(f"unsupported OCI registry: {registry}")
+    raise AssertionError("unreachable")
+
+
+def _parse_reference(reference: str) -> tuple[str, str, str]:
     if not isinstance(reference, str) or not reference or len(reference) > 512:
         _fail("image reference must be a non-empty string of at most 512 characters")
     if reference != reference.strip() or not reference.isprintable():
         _fail("image reference contains whitespace padding or non-printable characters")
     if "@" in reference or reference.count(":") > 1:
-        _fail("only explicit tag references on Docker Hub are supported; digest and port forms are not accepted here")
+        _fail("only explicit tag references for Docker Hub or GHCR are supported; digest and port forms are not accepted here")
 
     parts = reference.split("/")
-    if parts[0] == "docker.io":
-        parts = parts[1:]
+    registry = "docker.io"
+    if parts[0] in {"docker.io", "ghcr.io"}:
+        registry = parts.pop(0)
     elif len(parts) > 1 and ("." in parts[0] or ":" in parts[0] or parts[0] == "localhost"):
-        _fail("only Docker Hub references are supported by this resolver")
+        _fail("only Docker Hub and ghcr.io image references are supported")
 
     if not parts or not parts[-1]:
         _fail("image reference has no repository/tag component")
@@ -246,31 +261,35 @@ def _parse_reference(reference: str) -> tuple[str, str]:
         _fail("image tag is malformed")
     parts[-1] = image_name
     repository = "/".join(parts)
-    if "/" not in repository:
+    if registry == "docker.io" and "/" not in repository:
         repository = "library/" + repository
+    if registry == "ghcr.io" and "/" not in repository:
+        _fail("GHCR image references must include an owner namespace")
     if REPOSITORY_RE.fullmatch(repository) is None:
-        _fail("Docker Hub repository path must use canonical lower-case segments")
-    return repository, tag
+        _fail(f"{registry} repository path must use canonical lower-case segments")
+    return registry, repository, tag
 
 
-def _token(fetcher: Fetcher, repository: str) -> str:
-    query = urllib.parse.urlencode({
-        "service": "registry.docker.io",
+def _token(fetcher: Fetcher, registry: str, repository: str) -> str:
+    _registry_base, auth_url, service, _redirects = _registry_settings(registry)
+    query_values = {
+        "service": service,
         "scope": f"repository:{repository}:pull",
-    })
+    }
+    query = urllib.parse.urlencode(query_values)
     _, body = _request(
         fetcher,
-        AUTH_URL + "?" + query,
+        auth_url + "?" + query,
         {"Accept": "application/json"},
-        context="Docker Hub token request",
+        context=f"{registry} token request",
         max_bytes=64 * 1024,
     )
-    payload = _json_object(body, "Docker Hub token response")
+    payload = _json_object(body, f"{registry} token response")
     token = payload.get("token") or payload.get("access_token")
     if not isinstance(token, str) or not token or len(token) > TOKEN_MAX_LENGTH:
-        _fail("Docker Hub token response contains no valid pull token")
+        _fail(f"{registry} token response contains no valid pull token")
     if TOKEN_RE.fullmatch(token) is None:
-        _fail("Docker Hub token contains characters outside the accepted bearer-token alphabet")
+        _fail(f"{registry} token contains characters outside the accepted bearer-token alphabet")
     return token
 
 
@@ -281,6 +300,8 @@ def _validate_config(
     manifest: Mapping[str, Any],
     architecture: str,
     context: str,
+    registry_base: str,
+    redirect_hosts: set[str],
 ) -> None:
     config = manifest.get("config")
     if not isinstance(config, dict):
@@ -295,14 +316,14 @@ def _validate_config(
     if type(size) is not int or size <= 0 or size > MAX_CONFIG_BODY:
         _fail(f"{context}: image config descriptor size is invalid")
 
-    url = f"{REGISTRY_BASE}/v2/{repository}/blobs/{expected}"
+    url = f"{registry_base}/v2/{repository}/blobs/{expected}"
     headers, body = _request(
         fetcher,
         url,
         {"Authorization": f"Bearer {token}", "Accept": "application/octet-stream"},
         context=f"{context} config blob",
         max_bytes=MAX_CONFIG_BODY,
-        allow_docker_cdn_redirect=True,
+        allowed_redirect_hosts=redirect_hosts,
     )
     if len(body) != size:
         _fail(f"{context}: image config size differs from its descriptor")
@@ -321,6 +342,8 @@ def _validate_image_manifest(
     expected_digest: str,
     architecture: str,
     context: str,
+    registry_base: str,
+    redirect_hosts: set[str],
 ) -> None:
     _verify_digest(body, expected_digest, headers, context)
     manifest = _json_object(body, context)
@@ -329,7 +352,7 @@ def _validate_image_manifest(
     media_type = _media_type(headers, manifest)
     if media_type not in {OCI_MANIFEST, DOCKER_MANIFEST}:
         _fail(f"{context}: descriptor is not an OCI/Docker image manifest")
-    _validate_config(fetcher, token, repository, manifest, architecture, context)
+    _validate_config(fetcher, token, repository, manifest, architecture, context, registry_base, redirect_hosts)
 
 
 def resolve_oci_image(
@@ -341,11 +364,11 @@ def resolve_oci_image(
     requested: str | None = None,
     fetcher: Fetcher | None = None,
 ) -> dict[str, Any]:
-    """Resolve a tagged Docker Hub image to a verified immutable lock entry."""
+    """Resolve a tagged Docker Hub or GHCR image to a verified immutable lock entry."""
     if policy not in POLICIES:
         _fail("selection policy must be latest, pinned or custom")
     if architecture not in ARCHITECTURES:
-        _fail("initial Docker Hub resolver supports linux/amd64 and linux/arm64 only")
+        _fail("supported OCI architectures are linux/amd64 and linux/arm64")
     if (
         not isinstance(dependency_id, str)
         or re.fullmatch(r"[a-z0-9][a-z0-9._/-]{0,127}", dependency_id) is None
@@ -354,7 +377,8 @@ def resolve_oci_image(
     ):
         _fail("dependency id must be a canonical lower-case identifier")
 
-    repository, tag = _parse_reference(reference)
+    registry, repository, tag = _parse_reference(reference)
+    registry_base, _auth_url, _service, redirect_hosts = _registry_settings(registry)
     requested_value = requested if requested is not None else tag
     if (
         not isinstance(requested_value, str)
@@ -368,17 +392,17 @@ def resolve_oci_image(
         _fail("pinned selection must equal the requested image tag")
 
     fetch = fetcher or _default_fetch
-    token = _token(fetch, repository)
-    image_url = f"{REGISTRY_BASE}/v2/{repository}/manifests/{urllib.parse.quote(tag, safe='._-')}"
+    token = _token(fetch, registry, repository)
+    image_url = f"{registry_base}/v2/{repository}/manifests/{urllib.parse.quote(tag, safe='._-')}"
     accept_headers = {
         "Authorization": f"Bearer {token}",
         "Accept": ACCEPT_MANIFESTS,
     }
-    headers, body = _request(fetch, image_url, accept_headers, context="Docker Hub manifest request")
-    root_digest = _verify_digest(body, None, headers, "Docker Hub manifest")
-    payload = _json_object(body, "Docker Hub manifest")
+    headers, body = _request(fetch, image_url, accept_headers, context=f"{registry} manifest request")
+    root_digest = _verify_digest(body, None, headers, f"{registry} manifest")
+    payload = _json_object(body, f"{registry} manifest")
     if payload.get("schemaVersion") != 2:
-        _fail("Docker Hub manifest has an unsupported schema version")
+        _fail(f"{registry} manifest has an unsupported schema version")
     media_type = _media_type(headers, payload)
 
     if media_type in {OCI_INDEX, DOCKER_INDEX}:
@@ -407,12 +431,12 @@ def resolve_oci_image(
         child_size = selected.get("size")
         if type(child_size) is not int or child_size <= 0 or child_size > MAX_HTTP_BODY:
             _fail("image index platform manifest size is invalid")
-        child_url = f"{REGISTRY_BASE}/v2/{repository}/manifests/{child_digest}"
+        child_url = f"{registry_base}/v2/{repository}/manifests/{child_digest}"
         child_headers, child_body = _request(
             fetch,
             child_url,
             accept_headers,
-            context="Docker Hub platform manifest",
+            context=f"{registry} platform manifest",
         )
         if len(child_body) != child_size:
             _fail("platform manifest size differs from its image-index descriptor")
@@ -424,7 +448,9 @@ def resolve_oci_image(
             child_headers,
             child_digest,
             architecture,
-            "Docker Hub platform manifest",
+            f"{registry} platform manifest",
+            registry_base,
+            redirect_hosts,
         )
     elif media_type in {OCI_MANIFEST, DOCKER_MANIFEST}:
         _validate_image_manifest(
@@ -435,12 +461,14 @@ def resolve_oci_image(
             headers,
             root_digest,
             architecture,
-            "Docker Hub image manifest",
+            f"{registry} image manifest",
+            registry_base,
+            redirect_hosts,
         )
     else:
-        _fail(f"unsupported Docker Hub manifest media type: {media_type or 'missing'}")
+        _fail(f"unsupported {registry} manifest media type: {media_type or 'missing'}")
 
-    canonical_repository = "docker.io/" + repository
+    canonical_repository = registry + "/" + repository
     return {
         "id": dependency_id,
         "kind": "oci-image",
@@ -458,10 +486,11 @@ def resolve_oci_image(
     }
 
 
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--id", required=True, help="canonical dependency id")
-    parser.add_argument("--reference", required=True, help="Docker Hub image:tag (tag is mandatory)")
+    parser.add_argument("--reference", required=True, help="Docker Hub or GHCR image:tag (tag is mandatory)")
     parser.add_argument("--policy", choices=sorted(POLICIES), required=True)
     parser.add_argument("--requested", help="operator-facing selection value; defaults to the image tag")
     parser.add_argument("--architecture", choices=sorted(ARCHITECTURES), required=True)

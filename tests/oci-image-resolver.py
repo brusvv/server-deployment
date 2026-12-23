@@ -317,7 +317,7 @@ class OCIImageResolverTests(unittest.TestCase):
     def test_unsupported_registry_host_is_rejected_before_network(self) -> None:
         fake = FakeRegistry(single_manifest=b"{}", configs={})
         with self.assertRaisesRegex(OCIResolutionError, "only Docker Hub"):
-            resolve_oci_image("ghcr.io/org/image:1.0", "org/image", "pinned", "amd64", fetcher=fake)
+            resolve_oci_image("registry.example.invalid/org/image:1.0", "org/image", "pinned", "amd64", fetcher=fake)
         self.assertEqual(fake.calls, [])
 
     def test_implicit_latest_is_rejected(self) -> None:

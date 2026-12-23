@@ -55,7 +55,7 @@ chmod +x "$tmp/bin/docker" "$tmp/bin/sleep"
 PATH="$tmp/bin:$PATH" bash "$ROOT/checks/remnawave-container-audit.sh" >"$tmp/success.out"
 grep -q "All expected eGamesAPI Panel + Node containers are running" "$tmp/success.out"
 grep -q "repo_digests=example/" "$tmp/success.out"
-grep -q "no durable dependency lock/manifest is written yet" "$tmp/success.out"
+grep -q "subsequent dependency-lock read-back gate verifies and persists" "$tmp/success.out"
 
 PATH="$tmp/bin:$PATH" FAKE_DOCKER_STARTING_ONCE=remnawave FAKE_DOCKER_STATE_FILE="$tmp/starting.once" \
   bash "$ROOT/checks/remnawave-container-audit.sh" >"$tmp/starting.out"
@@ -82,13 +82,13 @@ grep -q "Container remnawave-redis is not healthy" "$tmp/unhealthy.out"
 ru_output="$(PATH="$tmp/bin:$PATH" SD_LANGUAGE=ru bash "$ROOT/checks/remnawave-container-audit.sh")"
 [[ "$ru_output" == *"ИНФО: Все ожидаемые контейнеры eGamesAPI Panel + Node запущены"* ]]
 [[ "$ru_output" == *"Health status контейнера — healthy: remnawave"* ]]
-[[ "$ru_output" == *"Ссылки на образы, локальные image ID и доступные repository digest отображаются в этом отчёте"* ]]
-[[ "$ru_output" == *"постоянный lock/manifest зависимостей пока не сохраняется"* ]]
+[[ "$ru_output" == *"Этот отчёт работает только на чтение"* ]]
+[[ "$ru_output" == *"Следующий этап read-back проверяет RepoDigest по dependency lock и сохраняет подтверждённые данные."* ]]
 
 # Regional Russian locale aliases use the same translated operator messages.
 ru_regional="$(PATH="$tmp/bin:$PATH" SD_LANGUAGE=ru_RU bash "$ROOT/checks/remnawave-container-audit.sh")"
 [[ "$ru_regional" == *"ИНФО: Все ожидаемые контейнеры eGamesAPI Panel + Node запущены"* ]]
-[[ "$ru_regional" == *"постоянный lock/manifest зависимостей пока не сохраняется"* ]]
+[[ "$ru_regional" == *"Следующий этап read-back проверяет RepoDigest по dependency lock и сохраняет подтверждённые данные."* ]]
 if ru_regional_missing="$(PATH="$tmp/bin:$PATH" SD_LANGUAGE=ru_RU FAKE_DOCKER_MISSING=remnawave-nginx bash "$ROOT/checks/remnawave-container-audit.sh" 2>&1)"; then
   echo "Missing Nginx container unexpectedly passed in ru_RU mode" >&2
   exit 1
