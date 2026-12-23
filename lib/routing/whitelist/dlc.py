@@ -995,47 +995,174 @@ def _tx_journal_read(path: Path, output: Path, sidecar: Path) -> dict[str, Any] 
 def _tx_matches(path: Path, digest: str) -> bool: return _tx_digest(_tx_read(path,"whitelist transaction target"))==digest
 
 def _tx_restore(target: Path, entry: dict[str, Any]) -> None:
-    before=entry["before_sha256"]
-    if before==_TX_ABSENT:
-        try: target.unlink()
-        except FileNotFoundError: pass
+    before = entry["before_sha256"]
+    after = entry["after_sha256"]
+    current = _tx_digest(_tx_read(target, "whitelist transaction target"))
+    if current == before:
+        return
+    if current != after:
+        raise WhitelistArtifactRecoveryRequired(
+            f"refusing to overwrite drifted whitelist transaction target: {target}"
+        )
+
+    if before == _TX_ABSENT:
+        # Re-observe immediately before unlink. The ordered artifact lock
+        # serializes cooperating writers; this check also narrows races with
+        # an uncoordinated path replacement.
+        current = _tx_digest(_tx_read(target, "whitelist transaction target"))
+        if current == before:
+            return
+        if current != after:
+            raise WhitelistArtifactRecoveryRequired(
+                f"whitelist transaction target drifted during rollback: {target}"
+            )
+        try:
+            target.unlink()
+        except FileNotFoundError:
+            pass
         _tx_fsync_dir(target.parent)
     else:
-        name=entry.get("backup_name")
-        if not name: raise WhitelistArtifactRecoveryRequired(f"missing rollback backup: {target}")
-        raw=_tx_read(target.parent/name,"whitelist transaction backup")
-        if raw is None or _tx_digest(raw)!=before: raise WhitelistArtifactRecoveryRequired(f"rollback backup verification failed: {target}")
-        stage=_tx_stage(target.parent,target.name,raw)
-        try: os.replace(stage,target); os.chmod(target,0o600); _tx_fsync_dir(target.parent)
+        name = entry.get("backup_name")
+        if not name:
+            raise WhitelistArtifactRecoveryRequired(f"missing rollback backup: {target}")
+        raw = _tx_read(target.parent / name, "whitelist transaction backup")
+        if raw is None or _tx_digest(raw) != before:
+            raise WhitelistArtifactRecoveryRequired(
+                f"rollback backup verification failed: {target}"
+            )
+        stage = _tx_stage(target.parent, target.name, raw)
+        try:
+            # Do not publish the before-image if the target changed while the
+            # backup/stage was being prepared.
+            current = _tx_digest(_tx_read(target, "whitelist transaction target"))
+            if current == before:
+                return
+            if current != after:
+                raise WhitelistArtifactRecoveryRequired(
+                    f"whitelist transaction target drifted during rollback: {target}"
+                )
+            os.replace(stage, target)
+            os.chmod(target, 0o600)
+            _tx_fsync_dir(target.parent)
         finally:
-            try: stage.unlink()
-            except FileNotFoundError: pass
-    if not _tx_matches(target,before): raise WhitelistArtifactRecoveryRequired(f"rollback read-back failed: {target}")
+            try:
+                stage.unlink()
+            except FileNotFoundError:
+                pass
+    if not _tx_matches(target, before):
+        raise WhitelistArtifactRecoveryRequired(f"rollback read-back failed: {target}")
+
 
 def _tx_cleanup(journal: Path, doc: dict[str, Any], output: Path, sidecar: Path) -> None:
-    for key,target in (("artifact",output),("sidecar",sidecar)):
-        for field in ("backup_name","stage_name"):
-            name=doc[key].get(field)
+    for key, target in (("artifact", output), ("sidecar", sidecar)):
+        for field in ("backup_name", "stage_name"):
+            name = doc[key].get(field)
             if name:
-                try: (target.parent/name).unlink()
-                except FileNotFoundError: pass
-    try: journal.unlink()
-    except FileNotFoundError: pass
+                try:
+                    (target.parent / name).unlink()
+                except FileNotFoundError:
+                    pass
+    try:
+        journal.unlink()
+    except FileNotFoundError:
+        pass
     _tx_fsync_dir(output.parent)
 
+
 def _tx_recover_locked(output: Path, sidecar: Path, journal: Path) -> None:
+    doc: dict[str, Any] | None = None
     try:
-        doc=_tx_journal_read(journal,output,sidecar)
-        if doc is None: return
-        if doc["phase"]=="COMMITTED" and _tx_matches(output,doc["artifact"]["after_sha256"]) and _tx_matches(sidecar,doc["sidecar"]["after_sha256"]): _tx_cleanup(journal,doc,output,sidecar); return
-        if doc["phase"]=="ROLLED_BACK" and _tx_matches(output,doc["artifact"]["before_sha256"]) and _tx_matches(sidecar,doc["sidecar"]["before_sha256"]): _tx_cleanup(journal,doc,output,sidecar); return
-        _tx_restore(output,doc["artifact"]); _tx_restore(sidecar,doc["sidecar"]); doc["phase"]="ROLLED_BACK"; _tx_journal_write(journal,doc); _tx_cleanup(journal,doc,output,sidecar)
-    except WhitelistArtifactRecoveryRequired: raise
+        doc = _tx_journal_read(journal, output, sidecar)
+        if doc is None:
+            return
+
+        phase = doc["phase"]
+        artifact = doc["artifact"]
+        sidecar_entry = doc["sidecar"]
+        artifact_live = _tx_digest(_tx_read(output, "whitelist transaction artifact"))
+        sidecar_live = _tx_digest(_tx_read(sidecar, "whitelist transaction sidecar"))
+        before_pair = (
+            artifact["before_sha256"],
+            sidecar_entry["before_sha256"],
+        )
+        after_pair = (
+            artifact["after_sha256"],
+            sidecar_entry["after_sha256"],
+        )
+        live_pair = (artifact_live, sidecar_live)
+
+        if phase == "COMMITTED":
+            if live_pair == after_pair:
+                _tx_cleanup(journal, doc, output, sidecar)
+                return
+            raise WhitelistArtifactRecoveryRequired(
+                f"committed whitelist artifact pair drifted; preserving both targets and journal: {journal}"
+            )
+
+        if phase == "ROLLED_BACK":
+            if live_pair == before_pair:
+                _tx_cleanup(journal, doc, output, sidecar)
+                return
+            raise WhitelistArtifactRecoveryRequired(
+                f"rolled-back whitelist artifact pair drifted; preserving both targets and journal: {journal}"
+            )
+
+        if phase == "PREPARED":
+            if live_pair != before_pair:
+                raise WhitelistArtifactRecoveryRequired(
+                    f"prepared whitelist artifact pair changed before apply; preserving both targets and journal: {journal}"
+                )
+        elif phase in {"APPLYING", "RECOVERY_REQUIRED"}:
+            # Validate BOTH targets before the first compensating write. A
+            # third fingerprint on either member must not cause the other
+            # member to be restored over an operator's concurrent change.
+            for target, label, live, before, after in (
+                (output, "artifact", artifact_live, artifact["before_sha256"], artifact["after_sha256"]),
+                (sidecar, "sidecar", sidecar_live, sidecar_entry["before_sha256"], sidecar_entry["after_sha256"]),
+            ):
+                if live not in {before, after}:
+                    raise WhitelistArtifactRecoveryRequired(
+                        f"{label} has foreign drift; preserving the complete whitelist artifact pair: {target}"
+                    )
+        else:
+            raise WhitelistArtifactRecoveryRequired(
+                f"unsupported whitelist artifact transaction phase: {phase}"
+            )
+
+        _tx_restore(output, artifact)
+        _tx_restore(sidecar, sidecar_entry)
+        doc["phase"] = "ROLLED_BACK"
+        doc.pop("recovery_error", None)
+        _tx_journal_write(journal, doc)
+        _tx_cleanup(journal, doc, output, sidecar)
+    except WhitelistArtifactRecoveryRequired as exc:
+        # Terminal records remain terminal: never turn a drifted COMMITTED or
+        # ROLLED_BACK transaction into a rollback instruction.
+        if (
+            doc is not None
+            and doc.get("phase") not in {"COMMITTED", "ROLLED_BACK"}
+        ):
+            try:
+                doc["phase"] = "RECOVERY_REQUIRED"
+                doc["recovery_error"] = str(exc)
+                _tx_journal_write(journal, doc)
+            except Exception:
+                pass
+        raise
     except Exception as exc:
-        try:
-            if "doc" in locals() and isinstance(doc,dict): doc["phase"]="RECOVERY_REQUIRED"; _tx_journal_write(journal,doc)
-        except Exception: pass
-        raise WhitelistArtifactRecoveryRequired(f"Client Whitelist artifact transaction needs recovery; inspect {journal}") from exc
+        if (
+            doc is not None
+            and doc.get("phase") not in {"COMMITTED", "ROLLED_BACK"}
+        ):
+            try:
+                doc["phase"] = "RECOVERY_REQUIRED"
+                doc["recovery_error"] = str(exc)
+                _tx_journal_write(journal, doc)
+            except Exception:
+                pass
+        raise WhitelistArtifactRecoveryRequired(
+            f"Client Whitelist artifact transaction needs recovery; inspect {journal}"
+        ) from exc
 
 def _tx_lock(output: Path) -> int:
     for component in (output,*output.parents):
