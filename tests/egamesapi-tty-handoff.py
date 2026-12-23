@@ -64,6 +64,27 @@ confirm() { [[ "${TEST_CONFIRM:-yes}" == yes ]]; }
         "#!/usr/bin/env bash\nprintf 'nginx-hardening\\n' >> \"$CHECKS_LOG\"\n",
         encoding="utf-8",
     )
+    (root / "checks" / "remnawave-dependency-lock-readback.py").write_text(
+        """#!/usr/bin/env python3
+import argparse
+import os
+import pathlib
+import sys
+parser = argparse.ArgumentParser()
+parser.add_argument("--lock", required=True)
+parser.add_argument("--evidence-dir", required=True)
+args = parser.parse_args()
+expected = os.environ.get("FAKE_DEPENDENCY_LOCK", "")
+if args.lock != expected or not pathlib.Path(args.lock).is_file():
+    sys.exit(2)
+if not args.evidence_dir.endswith("/runtime-readback"):
+    sys.exit(3)
+with open(os.environ["CHECKS_LOG"], "a", encoding="utf-8") as stream:
+    stream.write("repo-digest-readback\\\\n")
+""",
+        encoding="utf-8",
+    )
+
     module = root / "modules" / "02-remnawave.sh"
     module.write_bytes((ROOT / "modules" / "02-remnawave.sh").read_bytes())
 
@@ -336,6 +357,7 @@ def main():
         checks_log = tmp / "checks.log"
         assert checks_log.read_text(encoding="utf-8").splitlines() == [
             "container-audit",
+            "repo-digest-readback",
             "nginx-hardening",
         ]
 
