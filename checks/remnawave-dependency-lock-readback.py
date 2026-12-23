@@ -48,27 +48,71 @@ def _fail(message: str) -> None:
 
 
 def _normalize_repository(repository: str) -> str:
-    if not isinstance(repository, str) or not repository or repository != repository.strip():
-        _fail("container image repository is empty or malformed")
-    if repository != repository.lower() or any(ch.isspace() for ch in repository):
-        _fail("container image repository must use canonical lower-case characters")
+    if (
+        not isinstance(repository, str)
+        or not repository
+        or len(repository) > 512
+        or not repository.isascii()
+        or not repository.isprintable()
+        or repository != repository.strip()
+        or "@" in repository
+    ):
+        _fail("container image repository is empty or non-canonical")
     parts = repository.split("/")
     if any(not part or part in {".", ".."} for part in parts):
         _fail("container image repository contains an invalid path segment")
+
     first = parts[0]
     if first in {"index.docker.io", "registry-1.docker.io"}:
         parts[0] = "docker.io"
         first = "docker.io"
+
+    has_registry = first == "localhost" or "." in first or ":" in first
+    if has_registry:
+        if first.count(":") > 1:
+            _fail("container image registry host/port is malformed")
+        host = first
+        if ":" in first:
+            host, port = first.rsplit(":", 1)
+            if (
+                not host
+                or not port.isascii()
+                or not port.isdigit()
+                or (len(port) > 1 and port.startswith("0"))
+                or not 1 <= int(port) <= 65535
+            ):
+                _fail("container image registry port is malformed")
+        if (
+            not host
+            or len(host) > 253
+            or host != host.lower()
+            or any(
+                not label
+                or len(label) > 63
+                or re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", label) is None
+                for label in host.split(".")
+            )
+        ):
+            _fail("container image registry hostname is malformed")
+        path_parts = parts[1:]
+    else:
+        path_parts = parts
+
+    component_pattern = re.compile(r"[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*")
+    if not path_parts or any(
+        len(part) > 255 or component_pattern.fullmatch(part) is None
+        for part in path_parts
+    ):
+        _fail("container image repository contains an invalid component or separator")
+
     if first == "docker.io":
-        if len(parts) == 1:
-            _fail("Docker Hub repository path is missing")
-        if len(parts) == 2:
-            parts.insert(1, "library")
-        return "/".join(parts)
-    if len(parts) == 1 or ("." not in first and ":" not in first and first != "localhost"):
-        if len(parts) == 1:
-            return "docker.io/library/" + parts[0]
-        return "docker.io/" + "/".join(parts)
+        if len(path_parts) == 1:
+            path_parts.insert(0, "library")
+        return "docker.io/" + "/".join(path_parts)
+    if not has_registry:
+        if len(path_parts) == 1:
+            return "docker.io/library/" + path_parts[0]
+        return "docker.io/" + "/".join(path_parts)
     return "/".join(parts)
 
 
@@ -96,15 +140,11 @@ def _run_docker(docker: str, *args: str) -> bytes:
     if result.returncode != 0:
         operation = args[0] if args else "unknown"
         target = args[-1] if args else "unknown"
-        diagnostic = result.stderr.decode("utf-8", errors="replace").strip()
-        diagnostic = re.sub(
-            r"(?i)(authorization|token|password|secret)\\s*[:=]\\s*\\S+",
-            r"\\1=[redacted]",
-            diagnostic,
-        )[:240]
+        # Docker stderr is untrusted and may contain registry credentials or
+        # environment-derived secrets. Never echo it into installer logs.
         _fail(
-            f"Docker read-only inspection returned non-zero for {operation} {target}: "
-            f"{diagnostic or 'no diagnostic'}"
+            f"Docker read-only inspection returned non-zero for {operation} {target} "
+            f"(exit code {result.returncode})"
         )
     if len(result.stdout) > MAX_DOCKER_OUTPUT:
         _fail("Docker inspection output exceeds the configured size limit")
