@@ -556,4 +556,4 @@ if __name__ == "__main__":
     tests = EGamesAPIDigestAdmissionTests()
     for name in sorted(item for item in dir(tests) if item.startswith("test_")):
         getattr(tests, name)()
-    print("eGamesAPI digest admission behavioral regression suite passed (7 tests).")
+    print("eGamesAPI digest admission behavioral regression suite passed (9 tests).")
