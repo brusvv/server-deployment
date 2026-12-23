@@ -140,6 +140,19 @@ class ProfileAcceptanceTests(unittest.TestCase):
             self.assertEqual(missing["status"], "NOT_READY")
             self.assertIn("live Xray listener", missing["detail"])
 
+            def wrong_process_runner(args):
+                if "status" in args:
+                    return SimpleNamespace(returncode=0, stdout=json.dumps(active_status), stderr="")
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout='LISTEN 0 4096 127.0.0.1:1443 users:(("rw-core-helper",pid=1234,fd=5))\\n',
+                    stderr="",
+                )
+
+            wrong_process = MODULE.check_network_adapter(root, wrong_process_runner)
+            self.assertEqual(wrong_process["status"], "NOT_READY")
+            self.assertIn("live Xray listener", wrong_process["detail"])
+
             def active_runner(args):
                 if "status" in args:
                     return SimpleNamespace(returncode=0, stdout=json.dumps(active_status), stderr="")
