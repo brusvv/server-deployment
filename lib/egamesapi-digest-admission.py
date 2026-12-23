@@ -459,6 +459,33 @@ def _replace_exact(text: str, old: str, new: str, expected: int, context: str) -
     return text.replace(old, new)
 
 
+def _validate_immutable_image_reference(reference: str, context: str) -> None:
+    """Validate repository@sha256:digest without confusing registry ports or digest colons with tags."""
+    if not isinstance(reference, str) or reference.count("@") != 1:
+        _fail(f"{context}: image reference must contain exactly one repository@digest separator")
+    repository, digest = reference.rsplit("@", 1)
+    if re.fullmatch(r"sha256:[0-9a-f]{64}", digest) is None:
+        _fail(f"{context}: image reference has a malformed SHA-256 digest")
+    if not repository or repository != repository.lower() or any(ch.isspace() for ch in repository):
+        _fail(f"{context}: image repository is empty or non-canonical")
+    parts = repository.split("/")
+    if len(parts) < 2 or any(not part or part in {".", ".."} for part in parts):
+        _fail(f"{context}: image repository path is malformed")
+    first = parts[0]
+    if "." in first or ":" in first or first == "localhost":
+        if first.count(":") > 1:
+            _fail(f"{context}: registry host/port is malformed")
+        if ":" in first:
+            host, port = first.rsplit(":", 1)
+            if not host or not port.isascii() or not port.isdigit() or not 1 <= int(port) <= 65535:
+                _fail(f"{context}: registry port is malformed")
+        path_parts = parts[1:]
+    else:
+        path_parts = parts
+    if not path_parts or any(":" in part or "@" in part for part in path_parts):
+        _fail(f"{context}: mutable tag or malformed path remains in image reference")
+
+
 def _patch_checkout_sources(
     original_files: dict[str, tuple[bytes, os.stat_result]],
     resolved_images: dict[str, str],
@@ -481,10 +508,7 @@ def _patch_checkout_sources(
         if not image_lines or any("@sha256:" not in image for image in image_lines):
             _fail(f"{relative} still contains a non-digest Compose image reference")
         for image in image_lines:
-            repository = image.split("@", 1)[0]
-            leaf = repository.rsplit("/", 1)[-1]
-            if ":" in leaf:
-                _fail(f"{relative} still contains a mutable tagged Compose image")
+            _validate_immutable_image_reference(image, f"{relative} Compose image")
         patched[relative] = content.encode("utf-8")
 
     for relative, expected_count in COMPOSE_UP_OCCURRENCES.items():
