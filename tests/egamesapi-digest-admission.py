@@ -264,7 +264,7 @@ class EGamesAPIDigestAdmissionTests(unittest.TestCase):
             root, commit, tree, blobs, fixtures = make_checkout(base)
             wrong = dict(blobs)
             wrong["install_remnawave.sh"] = "0" * 40
-            with self.assertRaisesRegex(admission.DigestAdmissionError, "Git tree blob mismatch"):
+            with self.assertRaisesRegex(admission.DigestAdmissionError, "pinned upstream blob mismatch"):
                 admission.patch_pinned_checkout(
                     root,
                     lock_dir=root / "locks",
