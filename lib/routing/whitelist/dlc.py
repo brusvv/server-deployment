@@ -1124,7 +1124,7 @@ def _tx_recover_locked(output: Path, sidecar: Path, journal: Path) -> None:
                     raise WhitelistArtifactRecoveryRequired(
                         f"{label} has foreign drift; preserving the complete whitelist artifact pair: {target}"
                     )
-                if before != _TX_ABSENT:
+                if live == after and before != _TX_ABSENT:
                     backup_name = entry.get("backup_name")
                     if not backup_name:
                         raise WhitelistArtifactRecoveryRequired(
