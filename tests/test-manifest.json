@@ -971,7 +971,7 @@
       "requires": [
         "python3"
       ],
-      "notes": "Tests profile-aware read-only acceptance policy: Standard excludes optional adapter/protection; Extended, Extended+ and Cascade Exit remain NOT_READY while the adapter hand-off is MANUAL_REQUIRED; Extended+ additionally requires local protection state and an APPLIED journal; Cascade Entry checks host tools only. No configuration, service, firewall, Panel or subscription state is changed."
+      "notes": "Tests profile-aware read-only acceptance: optional proxy stack is SKIPPED only when no footprint exists; partial footprint or inactive SNI is NOT_READY; PASS requires persisted SNI ACTIVE, both PROXY flags, HAProxy systemd/listener identity and the live 127.0.0.1 Xray listener. Extended+ additionally requires local protection state and an APPLIED journal; Cascade Entry checks host tools only. No configuration, service, firewall, Panel or subscription state is changed."
     },
     {
       "id": "proxy-stack-orchestration",
@@ -983,7 +983,7 @@
       "requires": [
         "bash"
       ],
-      "notes": "Checks clean-install MANUAL_REQUIRED propagation and existing-install resume behavior. When SNI is OFF and Xray loopback is absent, MTProxyL upstream must remain stopped; for a new SNI enable, the wrapper delegates upstream start to the manager after typed READY. ACTIVE state permits only an idempotent upstream restart after systemd/listener/PROXY-flag evidence. Mocked commands only; no service or VPS state is changed."
+      "notes": "Checks fresh-install ordering when Network Adapter returns MANUAL_REQUIRED: MTProxyL/HAProxy files may be installed, but SNI remains OFF and stage returns 12 until Xray loopback is live. Existing-install resume still refuses partial footprints; absent loopback never starts MTProxyL upstream. A new SNI enable delegates upstream start to the manager only after typed READY and live preflight. Mocked commands only; no service or VPS state is changed."
     },
     {
       "id": "remnanode-secret-key",
