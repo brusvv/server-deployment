@@ -983,7 +983,7 @@
       "requires": [
         "bash"
       ],
-      "notes": "Checks fresh-install ordering when Network Adapter returns MANUAL_REQUIRED: MTProxyL/HAProxy files may be installed, but SNI remains OFF and stage returns 12 until Xray loopback is live. Existing-install resume still refuses partial footprints; absent loopback never starts MTProxyL upstream. A new SNI enable delegates upstream start to the manager only after typed READY and live preflight. Mocked commands only; no service or VPS state is changed."
+      "notes": "Checks fresh-install ordering when Network Adapter returns MANUAL_REQUIRED: the pinned upstream installer may start its separate MTProto bootstrap engine on temporary TCP/24443 with WEB disabled; this does not activate the Remnawave SNI/HAProxy ingress. The SNI ingress remains OFF and stage returns 12 until Xray loopback is live. Existing-install resume still refuses partial footprints. SNI activation delegates the additional upstream start/configuration to the manager only after typed READY and live preflight. Mocked commands only; no service or VPS state is changed."
     },
     {
       "id": "remnanode-secret-key",
