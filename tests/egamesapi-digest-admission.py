@@ -280,20 +280,103 @@ class EGamesAPIDigestAdmissionTests(unittest.TestCase):
     def test_digest_reference_validation_matrix(self):
         digest = "sha256:" + "a" * 64
         admission._validate_immutable_image_reference("docker.io/library/postgres@" + digest, "digest-only")
-        admission._validate_immutable_image_reference("registry.example:5000/team/postgres@" + digest, "registry-port")
-        for invalid in (
+        admission._validate_immutable_image_reference(
+            "registry.example:5000/team/platform/postgres@" + digest, "registry-port-and-multi-segment"
+        )
+        admission._validate_immutable_image_reference("localhost:5000/team/postgres@" + digest, "localhost-port")
+        invalid = (
             "docker.io/library/postgres:18.6",
             "docker.io/library/postgres:18.6@" + digest,
             "docker.io/library/postgres@sha256:abc",
+            "docker.io/library/postgres@sha512:" + "a" * 128,
             "docker.io/library/postgres@" + digest + "@sha256:" + "b" * 64,
-        ):
-            with self.assertRaises(admission.DigestAdmissionError, msg=invalid):
-                admission._validate_immutable_image_reference(invalid, "negative-case")
+            "@" + digest,
+            "docker.io/library/postgres@",
+            "docker.io//postgres@" + digest,
+            "registry.example:abc/team/postgres@" + digest,
+            "registry.example:0/team/postgres@" + digest,
+            "registry.example:65536/team/postgres@" + digest,
+            "registry.example:05000/team/postgres@" + digest,
+            "registry.example:5000:2/team/postgres@" + digest,
+            "reg!stry.example:5000/team/postgres@" + digest,
+            "registry..example/team/postgres@" + digest,
+            "docker.io/library/postgres:18.6@" + digest,
+            "docker.io/library/../postgres@" + digest,
+            "docker.io/library/постгрес@" + digest,
+            "docker.io/library/post gres@" + digest,
+            "docker.io/library/postgres\n@" + digest,
+            "docker.io/library/postgres@" + digest.upper(),
+        )
+        for reference in invalid:
+            with self.subTest(reference=reference):
+                with self.assertRaises(admission.DigestAdmissionError):
+                    admission._validate_immutable_image_reference(reference, "negative-case")
 
     def test_all_seven_resolved_image_mappings_are_immutable(self):
         for reference, dependency_id, policy in admission.IMAGE_SPECS:
             resolved = fake_resolver(reference, dependency_id, policy, "amd64")
-            admission._validate_immutable_image_reference(resolved["resolved"]["reference"], dependency_id)
+            record = resolved["resolved"]
+            admission._validate_immutable_image_reference(record["reference"], dependency_id)
+            repository, digest = record["reference"].rsplit("@", 1)
+            assert record["repository"] == repository
+            assert record["digest"] == digest
+            assert record["architecture"] == "amd64"
+            assert resolved["kind"] == "oci-image"
+            assert resolved["selection"]["policy"] == policy
+
+    def test_source_patch_failure_rolls_back_and_publishes_no_lock(self):
+        with tempfile.TemporaryDirectory(prefix="egamesapi-patch-rollback-") as temp:
+            base = pathlib.Path(temp)
+            root, commit, tree, blobs, fixtures = make_checkout(base)
+            real_replace = os.replace
+            calls = 0
+
+            def fail_second_replace(*args, **kwargs):
+                nonlocal calls
+                calls += 1
+                if calls == 2:
+                    raise OSError("injected second source replacement failure")
+                return real_replace(*args, **kwargs)
+
+            with unittest.mock.patch.object(admission.os, "replace", side_effect=fail_second_replace):
+                with self.assertRaises(admission.DigestAdmissionError):
+                    admission.patch_pinned_checkout(
+                        root,
+                        lock_dir=root / "locks",
+                        expected_commit=commit,
+                        expected_tree=tree,
+                        expected_blobs=blobs,
+                        resolver=fake_resolver,
+                        platform={"distribution": "ubuntu", "release": "24.04", "architecture": "amd64"},
+                    )
+            for relative, original in fixtures.items():
+                assert (root / relative).read_text(encoding="utf-8") == original
+            assert not list((root / "locks").glob("*.json"))
+            assert not admission._git(root, "status", "--porcelain")
+
+    def test_lock_publication_failure_rolls_back_all_source_patches(self):
+        with tempfile.TemporaryDirectory(prefix="egamesapi-lock-rollback-") as temp:
+            base = pathlib.Path(temp)
+            root, commit, tree, blobs, fixtures = make_checkout(base)
+            with unittest.mock.patch.object(
+                admission,
+                "_publish_idempotent_lock",
+                side_effect=admission.DigestAdmissionError("injected lock publication failure"),
+            ):
+                with self.assertRaisesRegex(admission.DigestAdmissionError, "injected lock publication failure"):
+                    admission.patch_pinned_checkout(
+                        root,
+                        lock_dir=root / "locks",
+                        expected_commit=commit,
+                        expected_tree=tree,
+                        expected_blobs=blobs,
+                        resolver=fake_resolver,
+                        platform={"distribution": "ubuntu", "release": "24.04", "architecture": "amd64"},
+                    )
+            for relative, original in fixtures.items():
+                assert (root / relative).read_text(encoding="utf-8") == original
+            assert not list((root / "locks").glob("*.json"))
+            assert not admission._git(root, "status", "--porcelain")
 
     def test_invalid_resolved_digest_fails_before_lock_or_source_publication(self):
         with tempfile.TemporaryDirectory(prefix="egamesapi-invalid-digest-") as temp:
