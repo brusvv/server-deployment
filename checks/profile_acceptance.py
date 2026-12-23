@@ -132,7 +132,7 @@ def _parse_services_env(path: Path) -> dict[str, str]:
 
     if path.is_symlink() or not path.is_file():
         raise ValueError("config/services.env is missing or is not a regular file")
-    pattern = re.compile(r"""^\s*([A-Z][A-Z0-9_]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s#]+))\s*(?:#.*)?$""")
+    pattern = re.compile(r"""^\s*([A-Za-z][A-Za-z0-9_]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s#]+))\s*(?:#.*)?$""")
     values: dict[str, str] = {}
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         stripped = line.strip()
