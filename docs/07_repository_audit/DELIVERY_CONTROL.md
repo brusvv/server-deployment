@@ -67,12 +67,14 @@ Last updated: 2026-12-23 (UTC)
 
 ## Branch cleanup
 
-### Can delete after verifying no open PR references
+### SAFE_TO_DELETE (not deleted; connector has no delete-ref action)
 
-- `docs/product-readiness-audit-2026-12-23` — `6d620a5393132722eab2018c7a6f90a529895816`; 0 ahead / 75 behind canonical, no unique commits.
-- `feature/aud06-egamesapi-digest-admission-2026-12-23` — `236823f0b7a43b210eae8fcf1adfd7c082a2b342`; 0 ahead / 1 behind canonical, fully integrated in #71.
-- `work/aud06-final-security-hardening-20261223` — `ead408407f9d3b48d9d4e262fbb7768a2f1f55b7`; 0 ahead / 25 behind canonical, no unique commits.
-- `work/aud06-readback-hardening-20261223` — `513ba1683778e721be4ede2428b49af647ff9d2c`; 0 ahead / 52 behind canonical, no unique commits.
+- `work/aud06-final-security-hardening-20261223` — `ead408407f9d3b48d9d4e262fbb7768a2f1f55b7`; 0 ahead / 25 behind canonical, no unique commits, not referenced by an open PR.
+- `work/aud06-readback-hardening20261223` — `513ba1683778e721be4ede2428b49af647ff9d2c`; 0 ahead / 52 behind canonical, no unique commits, not referenced by an open PR.
+
+### NEEDS_AUDIT (do not delete)
+
+- `docs/product-readiness-audit-2026-12-23` and `feature/aud06-egamesapi-digest-admission-2026-12-23` were absent from the live branch listing; no deletion action was attempted. Verify from GitHub UI if their historical refs should be pruned.
 
 ### Must keep
 
