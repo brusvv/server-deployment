@@ -57,7 +57,7 @@ def proxy_fixture(root: Path) -> tuple[Path, Path, Path]:
 
 class ProfileAcceptanceTests(unittest.TestCase):
     def test_standard_profile_does_not_require_adapter_or_protection(self):
-        with patch.object(MODULE, "check_docker", return_value={"remnawave": {"status": "PASS"}}), \\
+        with patch.object(MODULE, "check_docker", return_value={"remnawave": {"status": "PASS"}}), \
              patch.object(MODULE, "check_domains", return_value={"PANEL_DOMAIN": {"status": "PASS"}}):
             report = MODULE.evaluate("remnawave-standard", {})
         self.assertEqual(report["overall"], "PASS")
@@ -71,8 +71,8 @@ class ProfileAcceptanceTests(unittest.TestCase):
             (root / "config" / "services.env").write_text(
                 'MTProxyL_DIR="/missing/mtproxyl"\n', encoding="utf-8"
             )
-            with patch.object(MODULE, "ROOT", root), \\
-                 patch.object(MODULE, "check_docker", return_value={"remnawave": {"status": "PASS"}}), \\
+            with patch.object(MODULE, "ROOT", root), \
+                 patch.object(MODULE, "check_docker", return_value={"remnawave": {"status": "PASS"}}), \
                  patch.object(MODULE, "check_domains", return_value={"PANEL_DOMAIN": {"status": "PASS"}}):
                 report = MODULE.evaluate("remnawave-extended", {})
         self.assertEqual(report["overall"], "PASS")
@@ -192,9 +192,9 @@ class ProfileAcceptanceTests(unittest.TestCase):
         self.assertIn("expected loopback endpoint", check["detail"])
 
     def test_extended_plus_requires_protection_and_proxy_state(self):
-        with patch.object(MODULE, "check_docker", return_value={"remnawave": {"status": "PASS"}}), \\
-             patch.object(MODULE, "check_domains", return_value={"PANEL_DOMAIN": {"status": "PASS"}}), \\
-             patch.object(MODULE, "check_network_adapter", return_value={"status": "SKIPPED", "detail": "not installed"}), \\
+        with patch.object(MODULE, "check_docker", return_value={"remnawave": {"status": "PASS"}}), \
+             patch.object(MODULE, "check_domains", return_value={"PANEL_DOMAIN": {"status": "PASS"}}), \
+             patch.object(MODULE, "check_network_adapter", return_value={"status": "SKIPPED", "detail": "not installed"}), \
              patch.object(MODULE, "check_protection", return_value={"nftables": {"status": "PASS"}}):
             report = MODULE.evaluate("remnawave-extended-plus", {})
         self.assertEqual(report["overall"], "PASS")
