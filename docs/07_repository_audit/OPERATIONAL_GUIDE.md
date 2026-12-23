@@ -41,12 +41,12 @@ The following example is for a disposable evaluation host only. It pins the audi
 git clone --filter=blob:none --single-branch \
   --branch feature/mtproxyl-haproxy-nginx-inspector \
   https://github.com/brusvv/server-deployment.git \
-  /opt/server-deployment
+  "$HOME/server-deployment"
 
-git -C /opt/server-deployment checkout --detach \
+git -C "$HOME/server-deployment" checkout --detach \
   b64b89dbf2c6aef7646f98dc8784cd0ed06887d9
 
-cd /opt/server-deployment
+cd "$HOME/server-deployment"
 git rev-parse HEAD
 ~~~
 
@@ -72,7 +72,7 @@ The normal installer loads these files through lib/config.sh:
 Create the local domain file only if it does not already exist:
 
 ~~~bash
-cd /opt/server-deployment
+cd $HOME/server-deployment
 # -n preserves host-specific values when this setup is repeated.
 sudo cp -n config/domains.env.example config/domains.env
 sudo chmod 0600 config/domains.env
@@ -88,7 +88,7 @@ There is also a strict JSON configuration package under lib/configuration/. The 
 Run the read-only preflight first:
 
 ~~~bash
-cd /opt/server-deployment
+cd $HOME/server-deployment
 sudo bash ./install.sh --check
 ~~~
 
@@ -126,7 +126,7 @@ Resolve all unexpected DNS/port/configuration warnings before proceeding. A clea
 On a terminal, with no arguments, install.sh opens the profile menu:
 
 ~~~bash
-cd /opt/server-deployment
+cd $HOME/server-deployment
 sudo bash ./install.sh
 ~~~
 
