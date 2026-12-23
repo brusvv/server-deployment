@@ -26,6 +26,17 @@ def prepare(tmp):
     shutil.copy(ROOT / "lib" / "egamesapi-install-state.sh", root / "lib" / "egamesapi-install-state.sh")
     shutil.copy(ROOT / "lib" / "remnawave_api.py", root / "lib" / "remnawave_api.py")
     shutil.copy(ROOT / "lib" / "remnanode-secret.py", root / "lib" / "remnanode-secret.py")
+    (root / "lib" / "dependency_lock_gate.py").write_text("# fixture gate; never invoked by this handoff test\n", encoding="utf-8")
+    fake_lock = tmp / "fixture-dependency-lock.json"
+    fake_lock.write_text("fixture lock evidence\n", encoding="utf-8")
+    (root / "lib" / "egamesapi-digest-admission.py").write_text(
+        "#!/usr/bin/env python3\n"
+        "import os\n"
+        "from pathlib import Path\n"
+        "p = Path(os.environ['FAKE_DEPENDENCY_LOCK'])\n"
+        "print(p)\n",
+        encoding="utf-8",
+    )
     (root / "lib" / "common.sh").write_text("""#!/usr/bin/env bash
 set -Eeuo pipefail
 require_root() { :; }
@@ -53,6 +64,27 @@ confirm() { [[ "${TEST_CONFIRM:-yes}" == yes ]]; }
         "#!/usr/bin/env bash\nprintf 'nginx-hardening\\n' >> \"$CHECKS_LOG\"\n",
         encoding="utf-8",
     )
+    (root / "checks" / "remnawave-dependency-lock-readback.py").write_text(
+        """#!/usr/bin/env python3
+import argparse
+import os
+import pathlib
+import sys
+parser = argparse.ArgumentParser()
+parser.add_argument("--lock", required=True)
+parser.add_argument("--evidence-dir", required=True)
+args = parser.parse_args()
+expected = os.environ.get("FAKE_DEPENDENCY_LOCK", "")
+if args.lock != expected or not pathlib.Path(args.lock).is_file():
+    sys.exit(2)
+if not args.evidence_dir.endswith("/runtime-readback"):
+    sys.exit(3)
+with open(os.environ["CHECKS_LOG"], "a", encoding="utf-8") as stream:
+    stream.write("repo-digest-readback" + chr(10))
+""",
+        encoding="utf-8",
+    )
+
     module = root / "modules" / "02-remnawave.sh"
     module.write_bytes((ROOT / "modules" / "02-remnawave.sh").read_bytes())
 
@@ -158,6 +190,9 @@ choose_reinstall_type() {
                 ;;
     esac
 }
+[[ -s "${SERVER_DEPLOYMENT_DEPENDENCY_LOCK:-}" ]] || exit 81
+[[ "${SERVER_DEPLOYMENT_COMPOSE_GATE:-}" == "${SD_ROOT}/lib/dependency_lock_gate.py" ]] || exit 82
+[[ "${SERVER_DEPLOYMENT_MANAGED_INSTALL:-}" == "1" ]] || exit 83
 printf 'EGAMESAPI_HANDOFF_TTY_MARKER\\n'
 if [[ -t 1 ]]; then printf 'tty' > "$HANDOFF_RESULT"; else printf 'not-tty' > "$HANDOFF_RESULT"; fi
 exit "${FAKE_INSTALLER_EXIT:-0}"
@@ -179,6 +214,11 @@ install_panel_node() {
 }
 MODULE
   done
+  for module in install_panel.sh install_node.sh install_sub.sh; do
+    printf '#!/usr/bin/env bash\\n: \\n' > "$work/src/nginx/$module"
+  done
+  mkdir -p "$work/src/modules"
+  printf '#!/usr/bin/env bash\\n: \\n' > "$work/src/modules/tinyauth.sh"
   ;;
  rev-parse)
   case "${2:-}" in
@@ -258,6 +298,7 @@ def main():
             SD_DRY_RUN="0",
             SD_ASSUME_YES="1",
             HANDOFF_RESULT=str(result_file),
+            FAKE_DEPENDENCY_LOCK=str(tmp / "fixture-dependency-lock.json"),
             GIT_CALL_LOG=str(tmp / "git-calls.log"),
             CHECKS_LOG=str(tmp / "checks.log"),
             FAKE_INSTALLER_EXIT="0",
@@ -316,6 +357,7 @@ def main():
         checks_log = tmp / "checks.log"
         assert checks_log.read_text(encoding="utf-8").splitlines() == [
             "container-audit",
+            "repo-digest-readback",
             "nginx-hardening",
         ]
 

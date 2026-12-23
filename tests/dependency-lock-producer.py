@@ -205,6 +205,37 @@ class DependencyLockProducerTests(unittest.TestCase):
         self.assertFalse(self.output.exists())
         self.assertFalse(list(self.root.glob(".dependency-lock.json.tmp.*")))
 
+    def test_partial_write_failure_preserves_previous_lock_and_cleans_candidate(self):
+        original_payload = producer.build_lock_bytes(producer.load_resolution_bundle(self.bundle_path))
+        producer.publish_lock(original_payload, self.output)
+        original_sha = hashlib.sha256(original_payload).hexdigest()
+
+        updated = bundle()
+        updated["created_at"] = "2026-12-21T05:00:00Z"
+        self.write_bundle(updated)
+        candidate_payload = producer.build_lock_bytes(producer.load_resolution_bundle(self.bundle_path))
+        real_write = os.write
+        calls = 0
+
+        def partial_then_enospc(fd: int, data: bytes) -> int:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return real_write(fd, data[: max(1, len(data) // 2)])
+            raise OSError(28, "injected no space left on device")
+
+        with mock.patch.object(producer.os, "write", side_effect=partial_then_enospc):
+            with self.assertRaises(producer.DependencyLockProducerError):
+                producer.publish_lock(
+                    candidate_payload,
+                    self.output,
+                    expected_current_sha256=original_sha,
+                )
+
+        self.assertEqual(self.output.read_bytes(), original_payload)
+        self.assertFalse(list(self.root.glob(".dependency-lock.json.tmp.*")))
+
+
     def test_directory_fsync_failure_reports_uncertain_and_preserves_published_bytes(self):
         payload = producer.build_lock_bytes(producer.load_resolution_bundle(self.bundle_path))
         real_fsync = os.fsync

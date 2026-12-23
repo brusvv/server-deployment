@@ -231,6 +231,31 @@ def main() -> None:
             assert probe_result.returncode == 0, probe_result.stderr
             assert not network_marker.exists()
         assert "Caddy is not supported by the Server Deployment managed workflow yet" in patched
+
+        # Managed mode must select Nginx without consulting interactive input.
+        selector_match = re.search(
+            r"(?ms)^show_webserver_select\(\) \{.*?^\}",
+            patched,
+        )
+        assert selector_match is not None
+        selector_probe = "\n".join((
+            "#!/usr/bin/env bash",
+            "set -Eeuo pipefail",
+            "reading() { : > " + shlex.quote(str(root / "selector-read")) + "; return 0; }",
+            selector_match.group(0),
+            "show_webserver_select",
+            '[[ "$WEBSERVER_OPTION" == "1" ]]',
+            '[ ! -e ' + shlex.quote(str(root / "selector-read")) + ' ]',
+        ))
+        selector_result = subprocess.run(
+            ["bash", "-c", selector_probe],
+            env={**os.environ, "SERVER_DEPLOYMENT_MANAGED_INSTALL": "1"},
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        assert selector_result.returncode == 0, selector_result.stderr
+        assert not (root / "selector-read").exists()
         assert "Install or reinstall will not be started" in patched
         assert "Reinstall cancelled before removing the existing Remnawave stack." in patched
         assert "Subscription reinstall cancelled before removing the existing service." in patched
