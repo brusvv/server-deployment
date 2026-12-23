@@ -11,7 +11,7 @@ This guide documents commands and flows that exist in the current repository. It
 
 The GitHub default branch is main. The audited Integration candidate is a different branch and the two refs are significantly diverged. The bootstrap defaults to main unless SD_GIT_REF is set. Do not assume that a normal bootstrap installs the Integration candidate described in this guide.
 
-The current candidate is explicitly an unmerged integration candidate, not a tagged release. No clean-host end-to-end VM acceptance has been completed for this exact Integration SHA. The built-in Remnawave profiles use an eGamesAPI combined Panel + local Node installation path; the upstream path warns that this combined topology is not recommended for production.
+The current candidate is explicitly an unmerged integration candidate, not a tagged release. No clean-host end-to-end VM acceptance has been completed for this exact Integration SHA. The profiles that actually install Remnawave services (Standard, Extended, Extended+ and Cascade Exit/Panel) use the eGamesAPI combined Panel + local Node path; the upstream path warns that this combined topology is not recommended for production. Cascade Entry/A is host preparation only and does not install Panel or Node.
 
 **Recommendation:** use this branch only for development or a disposable-host evaluation. Do not deploy it to a production VPS until a reviewed release ref, supported Panel/Node topology and fresh-VM acceptance are published.
 
@@ -111,8 +111,9 @@ sudo bash checks/profile-acceptance.sh --profile remnawave-cascade-exit-panel
 Run only the command matching the installed profile. It emits JSON with `mode=READ_ONLY_PROFILE_ACCEPTANCE`, per-check status and an overall `PASS` or `NOT_READY`. Exit code 0 means the automated checks implemented for that profile passed; exit code 2 means at least one check failed or remains unverified.
 
 - Standard checks six expected eGamesAPI containers are running, DB/Redis/Panel health is healthy, and Panel/Subscription/Node domains resolve.
-- Extended and Cascade Exit add a `MANUAL_REQUIRED` Network Adapter result, so they remain `NOT_READY` until the Xray Config Profile and live Node hand-off is independently completed. The checker itself does not change the Panel profile or prove the Node loaded it.
-- Extended+ adds read-only Routing & Protection prerequisites and journal checks. These are local readiness/state evidence, not proof of enforcement or client traffic.
+- **Standard** can return `PASS` when its six expected containers, required DB/Redis/Panel health states and configured Panel/Subscription/Node DNS checks all pass.
+- **Extended, Extended+ and Cascade Exit/Panel always return `NOT_READY` / exit 2 from this checker.** `checks/profile_acceptance.py` unconditionally inserts `MANUAL_REQUIRED` for the Network Adapter; there is no CLI flag, saved attestation or external evidence input that can clear it after an operator completes the hand-off. Do not use this command's exit status as a way to certify a completed manual hand-off.
+- Extended+ additionally checks read-only Routing & Protection prerequisites and the journal. These are local readiness/state evidence, not proof of enforcement or client traffic.
 - Cascade Entry checks only the host preparation tools; it intentionally has no Panel/Node runtime.
 
 This is the most useful built-in post-install read-only acceptance command, but it does not test external client traffic, reboot persistence, public ingress cutover, cross-VPS bridge routing or full service recovery.
@@ -133,10 +134,12 @@ Review the selected profile, topology and stage list before confirming. The prof
 | Profile | What the current code does | Important limitation |
 |---|---|---|
 | Standard | eGamesAPI Remnawave Panel + local Node, then optional API setup and validation | Combined Panel+Node topology; upstream warns against this arrangement for production. |
-| Extended | Standard plus optional MTProxyL/HAProxy proxy stack and optional WARP/MASQUE | Xray loopback inbound/Node hand-off remains manual. |
-| Extended+ | Extended plus required API authorization and Routing & Protection | Three component applies are separate; a later failure can leave an earlier component applied. |
+| Extended | Standard plus optional MTProxyL/HAProxy proxy stack and optional WARP/MASQUE | The Network Adapter stage always records `MANUAL_REQUIRED`. On a clean proxy-stack run, that exit is propagated before the MTProxyL bootstrap installer is invoked; profile summary remains incomplete. |
+| Extended+ | Extended plus required API authorization and Routing & Protection | The adapter stage remains `MANUAL_REQUIRED`; the optional clean proxy-stack path is blocked before initial MTProxyL install. Profile acceptance is permanently `NOT_READY`; the three protection applies are separate. |
 | Cascade Entry A | Preflight, backup, system preparation and validation | Host preparation only; it does not create the live A→B routing bridge. |
-| Cascade Exit B | Combined Panel + local Node, optional API/proxy/WARP | A→B bridge still requires the separate eGamesAPI Server Routing workflow. |
+| Cascade Exit B | Combined Panel + local Node, optional API/proxy/WARP | Its adapter stage always records `MANUAL_REQUIRED`; a clean proxy-stack path is blocked before MTProxyL bootstrap. A→B bridge still requires the separate eGamesAPI Server Routing workflow. |
+
+Important proxy-stack limitation: `modules/15-proxy-stack.sh` invokes the Network Adapter before the clean MTProxyL bootstrap. Because the adapter always exits 12, the profile dispatcher records `MANUAL_REQUIRED` and the proxy-stack module stops before running the MTProxyL installer. This is not a resumable “complete the manual step and rerun the same stage” flow: the adapter still exits 12 on the next run. The code only skips that adapter gate when a complete MTProxyL/HAProxy installation footprint already exists, in which case it can resume the later custom-config/SNI bootstrap. The current standard profile path does not provide a persisted manual-acceptance record or a first-time MTProxyL continuation command. Treat first-time Extended/Extended+/Cascade Exit proxy installation as a product limitation requiring separate operator procedure, not as a completed profile stage.
 
 Exit status meanings are significant:
 - 0: stage completed.
@@ -249,7 +252,7 @@ Before enabling the SNI route, the operator must:
 - restart/redeploy the Node;
 - verify the loopback listener is actually present and the Node remains Online.
 
-The network adapter helper only provides guidance and optional read-only Config Profile inspection. It does not edit the profile or restart the Node. It exits with MANUAL_REQUIRED when the hand-off is incomplete.
+The network adapter helper only provides guidance and optional read-only Config Profile inspection. It does not edit the profile or restart the Node. In normal run mode it **always exits with 12 (`MANUAL_REQUIRED`)**, even if the operator has already changed the Config Profile and verified the Node listener externally. A successful GET-only profile inspection does not change that result.
 
 Temporary SNI bootstrap lifecycle has guarded enable/disable, config backup and HAProxy reload/read-back. It does not perform the final public :443 cutover automatically. The public cutover must be treated as a separate operational change with external client tests and rollback. Client-IP preservation is not proven by this guide.
 
