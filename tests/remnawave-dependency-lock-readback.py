@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import pathlib
@@ -16,7 +17,16 @@ sys.path.insert(0, str(ROOT / "lib"))
 sys.path.insert(0, str(ROOT / "checks"))
 
 from dependency_lock import canonical_bytes
-from remnawave_dependency_lock_readback import RuntimeReadbackError, verify_runtime_image_readback
+SPEC = importlib.util.spec_from_file_location(
+    "remnawave_dependency_lock_readback",
+    ROOT / "checks" / "remnawave-dependency-lock-readback.py",
+)
+assert SPEC is not None and SPEC.loader is not None
+readback = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = readback
+SPEC.loader.exec_module(readback)
+RuntimeReadbackError = readback.RuntimeReadbackError
+verify_runtime_image_readback = readback.verify_runtime_image_readback
 
 PLATFORM = {"distribution": "ubuntu", "release": "24.04", "architecture": "amd64"}
 DEPENDENCIES = [
