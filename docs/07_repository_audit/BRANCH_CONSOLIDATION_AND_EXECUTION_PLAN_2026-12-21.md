@@ -1199,3 +1199,28 @@ branch deletion, VM/VPS or production operation was performed.
 PR #71 remains Draft, and #70 remains Draft with VM acceptance outstanding.
 Readiness remains 54% integrated; no candidate work is counted. No merge,
 branch deletion, VM/VPS or production operation was performed.
+
+
+## PR #71 current state — 4a1d8f5
+
+- Latest inspected PR head: `4a1d8f5dbf97f2c829c50fc11e6c888eed6d74f3`.
+- PR run [51203448100](https://github.com/brusvv/server-deployment/actions/runs/51203448100):
+  Integration/filesystem PASS; Fast/static FAIL.
+- Push run [51203433841](https://github.com/brusvv/server-deployment/actions/runs/51203433841):
+  Fast/static FAIL; Integration/filesystem still IN_PROGRESS at the last
+  check.
+- The remaining Fast/static failure is the immutable-image postcondition:
+  `src/nginx/install_panel_node.sh` still contains a mutable tagged Compose
+  image after patching. Inspect real pinned-source anchors against fixture
+  and resolver outputs; keep the postcondition strict.
+- The previous f-string cleanup failure is addressed by the literal Bash
+  trap on this head; PR Integration has now passed the PTY hand-off suite.
+- PR description remains stale and omits the digest-lock admission work.
+  Correct it and request independent review only after fresh exact-head CI
+  passes both suites.
+- Canonical Integration `3ed74b7...` passed exact Push
+  [51203597160](https://github.com/brusvv/server-deployment/actions/runs/51203597160).
+
+PR #71 remains Draft; readiness remains 54% integrated. PR #70 remains Draft
+with VM acceptance outstanding. No merges, branch deletions, VM/VPS or
+production operations were performed.

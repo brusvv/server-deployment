@@ -179,3 +179,13 @@ dependency-lock metadata, same-input lock reuse coverage and missing
 upstream fixture shell files. Earlier `ddc1346...` failed due to generated
 Python f-string cleanup syntax and an incomplete PTY checkout fixture.
 PR remains Draft; see the newest Branch Checkpoint addendum for exact gates.
+
+
+### PR #71 latest CI blocker — 2026-12-23
+
+PR #71 current head is `4a1d8f5dbf97f2c829c50fc11e6c888eed6d74f3`.
+Its PR workflow [51203448100](https://github.com/brusvv/server-deployment/actions/runs/51203448100)
+has Integration/filesystem PASS but Fast/static FAIL. The Fast failure is
+the post-patch assertion that `src/nginx/install_panel_node.sh` still
+contains a mutable tagged Compose image. See the latest dated Branch
+Checkpoint and Roadmap sections for the exact next steps. Keep PR Draft.

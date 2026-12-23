@@ -1615,3 +1615,81 @@ source references. Integrated readiness remains **54%** (weighted 53.88%,
 uncertainty 51–57%); #70/#71 candidates are not counted. No merge, branch
 deletion, production VPS, live Panel/Node, firewall, Docker or disposable VM
 operation was performed.
+
+
+## Superseding PR #71 exact-head status — 4a1d8f5 — 2026-12-23
+
+This is the newest inspected status. The previous `9b30300...` addendum is
+now historical for PR #71.
+
+### Canonical branch and documentation CI
+
+- Canonical Integration HEAD: `3ed74b79aae11273a8129b8ffdba53954eb274d9`.
+- Exact Push run [51203597160](https://github.com/brusvv/server-deployment/actions/runs/51203597160)
+  completed SUCCESS; Fast/static and Integration/filesystem both passed on
+  this exact SHA.
+- This is source/fixture CI, not runtime or VM acceptance.
+
+### PR #71 current candidate
+
+- Current exact HEAD: `4a1d8f5dbf97f2c829c50fc11e6c888eed6d74f3`.
+- Parent: `9b30300eda679a86adc24735f9627a7a816e7369`.
+- Still OPEN / Draft / UNMERGED.
+- Exact PR workflow [51203448100](https://github.com/brusvv/server-deployment/actions/runs/51203448100)
+  completed FAILURE:
+  - Integration/filesystem: SUCCESS.
+  - Fast/static: FAILURE.
+- Exact Push workflow [51203433841](https://github.com/brusvv/server-deployment/actions/runs/51203433841):
+  - Fast/static: FAILURE.
+  - Integration/filesystem was still IN_PROGRESS at the latest check.
+- PR body remains stale: it cites `6cb16c7...` as the current head and has
+  only the old GHCR-resolver description, omitting eGamesAPI digest-lock
+  admission.
+
+### Current failing test and candidate history
+
+- `8960e76...` had resolved the prior shell syntax-validation fixture gap
+  sufficiently for later PR changes to move forward, but the cleanup template
+  still produced Python `SyntaxError`.
+- `9b30300...` added the missing pinned upstream fixture shell files and
+  deterministic lock/reuse coverage. Its exact Push and PR runs both passed
+  Integration/filesystem but failed Fast/static on the f-string cleanup
+  template.
+- `4a1d8f5...` replaces the f-string cleanup body with a literal Bash
+  `trap`, removing Bash parameter expansion from Python f-string rendering.
+  On this head the PR Integration/filesystem suite passes. Fast/static now
+  reaches a different failure:
+  `tests/egamesapi-digest-admission.py::test_patches_all_immutable_images_and_all_compose_up_calls`
+  raises `DigestAdmissionError`:
+  `src/nginx/install_panel_node.sh still contains a mutable tagged Compose image`.
+- The failure is after `_patch_checkout_sources(...)`; determine whether the
+  pinned-source fixture is inconsistent with the actual expected image
+  anchors or the patcher leaves a real mutable image. Do not weaken the
+  postcondition. Add an exact fixture assertion for every image occurrence
+  and prove every expected Compose image becomes an immutable digest before
+  publication.
+- The latest `4a1d8f5...` PR run establishes that the complete pinned PTY
+  fixture now reaches/passes its prior Integration gate. The Fast/static
+  mutable-image assertion remains a blocker.
+
+### Immediate next step
+
+1. Re-read the exact image occurrence anchors in all four Nginx Compose
+   source variants and TinyAuth on the pinned eGamesAPI source. Compare them
+   with `make_checkout()` and the seven resolver outputs used by the tests.
+2. Identify why `src/nginx/install_panel_node.sh` still has a mutable tag
+   after patching. Fix the matcher/fixture only where evidence shows it is
+   wrong; preserve exact occurrence counts, no-partial-patch behavior,
+   source/blob pin validation and fail-closed postconditions.
+3. Run digest admission tests directly and the whole fast suite; verify
+   integration/PTY suite also passes. Refresh Push and PR runs for the exact
+   new SHA and require both suites green on the same head.
+4. Then update the stale PR body with the real SHA/full scope and request
+   independent exact-head review. Keep PR #71 Draft until CI and review pass.
+
+PR #70 remains OPEN / Draft at
+`244ef4f3b9eb1a0c3460528976e94526c10975a8`; Ownership VM-01…VM-08 and
+joint disposable-host acceptance remain NOT_RUN. Preserve #35/#36. Integrated
+readiness remains **54%** (weighted 53.88%, uncertainty 51–57%); #70/#71 are
+not integrated and do not increase the score. No merge, branch deletion,
+production VPS, live Panel/Node, firewall, Docker or VM operation was done.

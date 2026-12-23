@@ -2332,3 +2332,38 @@ accepted/merged; integrated readiness remains 54%.
 
 PR #70 remains Draft with VM-01…VM-08 and joint disposable-host gates
 outstanding. No production or disposable runtime work is claimed.
+
+
+## 56E. PR #71 current blocker — exact head 4a1d8f5 — 2026-12-23
+
+Canonical Integration HEAD `3ed74b79aae11273a8129b8ffdba53954eb274d9`
+passed exact Push run
+[51203597160](https://github.com/brusvv/server-deployment/actions/runs/51203597160) in both
+Fast/static and Integration/filesystem.
+
+PR #71 current HEAD is
+`4a1d8f5dbf97f2c829c50fc11e6c888eed6d74f3`. Exact PR run
+[51203448100](https://github.com/brusvv/server-deployment/actions/runs/51203448100) completed
+with Integration/filesystem SUCCESS and Fast/static FAILURE. Push run
+[51203433841](https://github.com/brusvv/server-deployment/actions/runs/51203433841) had
+Fast/static FAILURE and Integration/filesystem still IN_PROGRESS at the
+latest check.
+
+The latest commit replaces the f-string generated cleanup handler with a
+literal Bash trap; the PR integration suite now passes the pinned PTY
+fixture. The remaining fast failure is
+`tests/egamesapi-digest-admission.py::test_patches_all_immutable_images_and_all_compose_up_calls`:
+`src/nginx/install_panel_node.sh still contains a mutable tagged Compose
+image` after patching.
+
+Inspect the pinned eGamesAPI source anchors for all supported Compose files
+and TinyAuth against the fixture, exact image resolver output and expected
+occurrence counts. Do not weaken the post-patch mutable-tag rejection. Test
+every source occurrence and make the transaction fail before publication
+when any expected image anchor is missing or remains mutable. Then rerun the
+focused tests, both full suites and fresh exact-head Push + PR CI.
+
+PR #71 description remains stale (old `6cb16c7...` SHA and GHCR-only scope).
+Update the body and request independent review only after exact-head CI is
+green. Keep it Draft and exclude it from the integrated 54% score until
+accepted/merged. PR #70 remains Draft with VM acceptance outstanding.
