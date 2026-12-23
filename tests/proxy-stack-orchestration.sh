@@ -98,7 +98,7 @@ EOF
   chmod 0755 "$bin" "$cli"
   cat > "$repo/bin/ss" <<'EOF'
 #!/usr/bin/env bash
-printf '%s\\n' "${TEST_XRAY_LISTENER:-}"
+printf '%s\n' "${TEST_XRAY_LISTENER:-}"
 EOF
   chmod 0700 "$repo/bin/ss"
 
@@ -295,7 +295,7 @@ run_resume_start_case() {
   mkdir -p "$mtproxyl" "$repo/bin"
   cat > "$repo/bin/ss" <<'EOF'
 #!/usr/bin/env bash
-printf 'LISTEN 0 4096 127.0.0.1:1443 users:(("rw-core",pid=1234))\\n'
+printf 'LISTEN 0 4096 127.0.0.1:1443 users:(("rw-core",pid=1234))\n'
 EOF
   chmod 0700 "$repo/bin/ss"
   settings="$mtproxyl/settings.conf"
