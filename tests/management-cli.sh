@@ -2,6 +2,7 @@
 set -Eeuo pipefail
 # shellcheck disable=SC2154
 trap 'status=$?; printf "[management-cli] failure at line %s: %s (exit %s)\\n" "$LINENO" "$BASH_COMMAND" "$status" >&2; exit "$status"' ERR
+trap 'status=$?; if [[ "$status" -ne 0 ]]; then printf "[management-cli] EXIT failure: exit %s (last command: %s)\\n" "$status" "$BASH_COMMAND" >&2; fi' EXIT
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 TMP="$(mktemp -d)"
