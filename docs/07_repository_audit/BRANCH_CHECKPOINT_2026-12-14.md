@@ -1693,3 +1693,101 @@ joint disposable-host acceptance remain NOT_RUN. Preserve #35/#36. Integrated
 readiness remains **54%** (weighted 53.88%, uncertainty 51–57%); #70/#71 are
 not integrated and do not increase the score. No merge, branch deletion,
 production VPS, live Panel/Node, firewall, Docker or VM operation was done.
+
+
+## Superseding PR #71 blocker update — 2026-12-23, exact head 4a1d8f5
+
+This addendum supersedes earlier PR #71 status entries in this checkpoint.
+
+### Canonical branch and exact-head CI
+
+- Canonical Integration HEAD: `2078a9e4b1804fd9044d8a563bd55399caf63416`.
+- Exact Push workflow [51204150379](https://github.com/brusvv/server-deployment/actions/runs/51204150379)
+  completed SUCCESS; Fast/static and Integration/filesystem both passed on
+  this exact canonical HEAD.
+- The canonical documentation updates do not alter the integrated readiness
+  estimate. Current integrated estimate remains 54% (weighted 53.88%,
+  uncertainty 51–57%).
+
+### PR #71 current status
+
+- Branch: `feature/aud06-egamesapi-digest-admission-2026-12-23`.
+- PR #71 exact HEAD: `4a1d8f5dbf97f2c829c50fc11e6c888eed6d74f3`.
+- PR #71 remains OPEN / Draft / UNMERGED; the PR description still cites
+  stale head `6cb16c7...` and describes only GHCR resolver work, omitting
+  the eGamesAPI digest-lock admission.
+- Exact Push run [51203433841](https://github.com/brusvv/server-deployment/actions/runs/51203433841):
+  Fast/static FAILURE; Integration/filesystem SUCCESS.
+- Exact Pull Request run [51203448100](https://github.com/brusvv/server-deployment/actions/runs/51203448100):
+  Fast/static FAILURE; Integration/filesystem SUCCESS.
+- The prior manifest evidence-level failure, invalid test-runner
+  `assertRaisesRegex`, incomplete PTY fixture, f-string syntax issue and
+  Compose cleanup fixture errors have been addressed sufficiently for the
+  current Integration/filesystem suite to pass. Do not rely on their old
+  failing-run results as the current blocker.
+
+### Exact current Fast/static root cause
+
+The failing test is
+`tests/egamesapi-digest-admission.py::test_patches_all_immutable_images_and_all_compose_up_calls`.
+The exception is raised from
+`lib/egamesapi-digest-admission.py:482–483`:
+
+`src/nginx/install_panel_node.sh still contains a mutable tagged Compose image`.
+
+The current "mutable tagged image" regex treats the colon in an immutable
+reference such as
+`docker.io/library/postgres@sha256:<64-hex-digest>`
+as though it were a tag separator. A direct regex check against a valid
+digest-only image reference confirms the current expression returns a false
+positive. This is a validator defect, not evidence that the upstream pinned
+source has a missing/changed image anchor.
+
+The upstream pinned commit is `93e6631aae5f7bff28eadfc45faab43150cc22c6`,
+tree `1d489eea6bbcc9744896c0f40436302b7c829ab8`. Its five reviewed source
+files contain the exact expected image lines and six Compose `up` callsites:
+- `src/nginx/install_panel_node.sh`: 6 images, 2 Compose up calls.
+- `src/nginx/install_panel.sh`: 5 images, 2 Compose up calls.
+- `src/nginx/install_node.sh`: 2 images, 1 Compose up call.
+- `src/nginx/install_sub.sh`: 2 images, 1 Compose up call.
+- `src/modules/tinyauth.sh`: two TinyAuth image references (Docker run and
+  embedded Compose service).
+
+Do **not** weaken the postcondition. Replace the ambiguous regex with
+reference-aware validation:
+1. Parse each Compose `image:` scalar as one reference token.
+2. Require exactly one `@sha256:` separator and a 64-character lowercase
+   hexadecimal digest.
+3. Validate that the reference portion before `@` has no tag on its final
+   repository component; a registry port in an earlier path component is
+   not a tag.
+4. Reject malformed, missing or additional image tokens and any image with
+   a mutable tag even if a digest suffix is also present.
+5. Keep exact source/blob pins, expected occurrence counts, no-partial-patch
+   behavior and atomic publication unchanged.
+
+Add focused tests for digest-only references, mutable tags, a mutable tag
+combined with a digest suffix, registry host ports, malformed digest syntax,
+and the actual seven image mappings. The existing suite must continue to
+prove every upstream image becomes immutable before publication.
+
+### Next exact execution sequence
+
+1. Fix the reference parser/postcondition and add the adversarial matrix above.
+2. Run `tests/egamesapi-digest-admission.py`, the complete Fast/static suite
+   and Integration/filesystem suite locally/through CI; preserve all other
+   fail-closed behavior.
+3. Require Push and PR Fast/static + Integration/filesystem SUCCESS on the
+   same exact new PR #71 SHA.
+4. Correct the PR body to the exact HEAD and complete GHCR + eGamesAPI
+   digest-admission scope; request independent review only after exact-head
+   CI is green. Keep PR #71 Draft until review passes.
+5. Compare against the then-current canonical branch and reconcile the
+   report-only base drift deliberately. Do not merge automatically.
+
+PR #70 remains OPEN / Draft at
+`244ef4f3b9eb1a0c3460528976e94526c10975a8`; Ownership VM-01…VM-08 and the
+joint disposable-host acceptance remain NOT_RUN. Preserve #35 and #36.
+No branch merge, deletion, rebase, force-push, production VPS, live Panel/Node,
+firewall, Docker deployment, Restore Apply or disposable-VM operation was
+performed during this refresh.

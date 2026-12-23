@@ -2367,3 +2367,46 @@ PR #71 description remains stale (old `6cb16c7...` SHA and GHCR-only scope).
 Update the body and request independent review only after exact-head CI is
 green. Keep it Draft and exclude it from the integrated 54% score until
 accepted/merged. PR #70 remains Draft with VM acceptance outstanding.
+
+
+## 56F. PR #71 current exact-head blocker — 2026-12-23
+
+Canonical Integration is
+`feature/mtproxyl-haproxy-nginx-inspector` at
+`2078a9e4b1804fd9044d8a563bd55399caf63416`. Exact Push run
+[51204150379](https://github.com/brusvv/server-deployment/actions/runs/51204150379) passed both
+Fast/static and Integration/filesystem jobs.
+
+PR #71 remains OPEN / Draft at
+`4a1d8f5dbf97f2c829c50fc11e6c888eed6d74f3`. Exact Push run
+[51203433841](https://github.com/brusvv/server-deployment/actions/runs/51203433841) and PR run
+[51203448100](https://github.com/brusvv/server-deployment/actions/runs/51203448100) both show
+Integration/filesystem SUCCESS and Fast/static FAILURE.
+
+The current failure is a **false positive in the mutable-image postcondition**
+at `lib/egamesapi-digest-admission.py:482–483`. The current regex interprets
+the colon in `@sha256:<digest>` as a mutable tag delimiter. A valid
+digest-only image reference is therefore rejected. The pinned upstream
+eGamesAPI commit/tree and the expected image anchors were separately inspected:
+the exact image lines and six Compose `up` callsites exist in the five
+pinned source files. Do not change occurrence counts or relax immutability.
+
+Implement reference-aware parsing: require one valid `@sha256:` digest, then
+check the final repository path component before `@` for a mutable tag. Do
+not mistake a registry port in an earlier path component for a tag. Add
+negative/positive cases for digest-only, tagged, tagged-plus-digest, registry
+port, malformed digest and actual expected mappings. Preserve exact blob
+pins, atomic no-partial publication, temporary-file cleanup and same-rendered-
+JSON admission/deployment.
+
+Earlier PR #71 failures (unknown manifest evidence level, test-runner method,
+incomplete PTY fixture and f-string cleanup) are no longer the current
+Integration blocker; the exact Integration job now passes. Do not confuse
+their old run results with the latest current-head failure.
+
+After the parser fix: run the focused digest test and both full suites; require
+Push and PR Fast/static + Integration/filesystem SUCCESS for one exact SHA.
+Only then correct the stale PR body (still old `6cb16c7...`, GHCR-only) and
+request independent exact-head review. Keep Draft until review completes.
+PR #70 VM-01…VM-08 remains NOT_RUN; global Backup/Restore Apply stays disabled.
+Integrated readiness remains 54%; neither Draft candidate is counted.

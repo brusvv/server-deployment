@@ -189,3 +189,19 @@ has Integration/filesystem PASS but Fast/static FAIL. The Fast failure is
 the post-patch assertion that `src/nginx/install_panel_node.sh` still
 contains a mutable tagged Compose image. See the latest dated Branch
 Checkpoint and Roadmap sections for the exact next steps. Keep PR Draft.
+
+
+## PR #71 exact-head status correction — 2026-12-23
+
+Canonical Integration HEAD
+`2078a9e4b1804fd9044d8a563bd55399caf63416` passed exact Push
+[51204150379](https://github.com/brusvv/server-deployment/actions/runs/51204150379) with both
+regression jobs green.
+
+PR #71 HEAD `4a1d8f5dbf97f2c829c50fc11e6c888eed6d74f3` remains Draft; exact
+Push [51203433841](https://github.com/brusvv/server-deployment/actions/runs/51203433841) and PR
+[51203448100](https://github.com/brusvv/server-deployment/actions/runs/51203448100) passed
+Integration/filesystem but failed Fast/static. Root cause is a false-positive
+mutable-tag regex matching the colon in valid `@sha256:<digest>` references.
+See the newest checkpoint/roadmap sections for the reference-aware parser
+fix and adversarial test matrix. Do not count #71 as integrated readiness.

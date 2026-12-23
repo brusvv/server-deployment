@@ -1224,3 +1224,37 @@ branch deletion, VM/VPS or production operation was performed.
 PR #71 remains Draft; readiness remains 54% integrated. PR #70 remains Draft
 with VM acceptance outstanding. No merges, branch deletions, VM/VPS or
 production operations were performed.
+
+
+## PR #71 newest exact-head correction — 2026-12-23
+
+Current canonical Integration HEAD is
+`2078a9e4b1804fd9044d8a563bd55399caf63416`, and exact Push
+[51204150379](https://github.com/brusvv/server-deployment/actions/runs/51204150379) passed both
+regression jobs.
+
+PR #71 current HEAD is
+`4a1d8f5dbf97f2c829c50fc11e6c888eed6d74f3`. Exact Push
+[51203433841](https://github.com/brusvv/server-deployment/actions/runs/51203433841) and PR
+[51203448100](https://github.com/brusvv/server-deployment/actions/runs/51203448100) both have
+Integration/filesystem SUCCESS and Fast/static FAILURE.
+
+The Fast failure is not an upstream image-anchor mismatch. The current
+mutable-tag regex in `lib/egamesapi-digest-admission.py:482–483` falsely
+matches the colon in `@sha256:<digest>` for valid digest-only references.
+It was checked directly against a synthetic valid image reference and
+returns true. The pinned upstream commit contains the exact expected image
+lines and all six Compose `up` callsites across four Nginx files; TinyAuth
+has two references.
+
+Next action: implement a reference-aware validator, preserving strict
+immutable-digest requirements. Add fixtures for digest-only, tag-only,
+tag-plus-digest, registry port, malformed digest and every actual pinned
+image mapping. Then run the focused digest suite, both full suites, and
+fresh exact-head Push and PR workflows. Do not edit the manifest validator,
+drop tests, loosen occurrence counts or skip the failing postcondition.
+Correct PR #71's stale SHA/scope and request independent review only after
+both exact-head CI workflows pass. Keep Draft until then.
+
+PR #70 remains Draft with VM-01…VM-08 and joint disposable-host acceptance
+outstanding. Integrated readiness remains 54%; no candidate work is counted.
