@@ -132,7 +132,7 @@ def _parse_services_env(path: Path) -> dict[str, str]:
 
     if path.is_symlink() or not path.is_file():
         raise ValueError("config/services.env is missing or is not a regular file")
-    pattern = re.compile(r"""^\\s*([A-Z][A-Z0-9_]*)\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s#]+))\\s*(?:#.*)?$""")
+    pattern = re.compile(r"""^\s*([A-Z][A-Z0-9_]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s#]+))\s*(?:#.*)?$""")
     values: dict[str, str] = {}
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         stripped = line.strip()
@@ -140,7 +140,7 @@ def _parse_services_env(path: Path) -> dict[str, str]:
             continue
         match = pattern.match(line)
         if not match:
-            continue
+            raise ValueError(f"unsupported services.env syntax at line {number}")
         key = match.group(1)
         if key in values:
             raise ValueError(f"duplicate {key} setting in services.env at line {number}")
@@ -197,6 +197,8 @@ def check_network_adapter(
         status = json.loads(manager_result.stdout)
     except (TypeError, json.JSONDecodeError):
         return result("NOT_READY", "SNI bootstrap lifecycle returned invalid JSON")
+    if not isinstance(status, dict):
+        return result("NOT_READY", "SNI bootstrap lifecycle result is not an object")
 
     required_true = ("managed_block", "marker_valid", "service_active", "unit_identity_verified", "listener_unit_verified")
     if status.get("state") != "ACTIVE" or any(status.get(key) is not True for key in required_true):
