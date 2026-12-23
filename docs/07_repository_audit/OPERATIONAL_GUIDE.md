@@ -253,7 +253,7 @@ Before enabling the SNI route, the operator must:
 - restart/redeploy the Node;
 - verify the loopback listener is actually present and the Node remains Online.
 
-The network adapter helper only provides guidance and optional read-only Config Profile inspection. It does not edit the profile or restart the Node. In normal run mode it **always exits with 12 (`MANUAL_REQUIRED`)**, even if the operator has already changed the Config Profile and verified the Node listener externally. A successful GET-only profile inspection does not change that result.
+The network adapter helper provides guidance and optional read-only Config Profile inspection; it does not edit the profile or restart the Node. In normal run mode it returns `12 (MANUAL_REQUIRED)` to record the operator hand-off. The profile-level proxy stack now treats that result as a deferred SNI step: it may install MTProxyL/HAProxy with SNI OFF and upstream stopped. After the dedicated loopback inbound is applied to Node and restarted, continue through Manage server → Network Services → Remnawave SNI ingress. The typed READY flow and live preflight gate activation. A GET-only profile inspection is not sufficient by itself.
 
 Temporary SNI bootstrap lifecycle has guarded enable/disable, config backup and HAProxy reload/read-back. It does not perform the final public :443 cutover automatically. The public cutover must be treated as a separate operational change with external client tests and rollback. Client-IP preservation is not proven by this guide.
 
