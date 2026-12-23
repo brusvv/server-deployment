@@ -279,7 +279,7 @@
       "requires": [
         "python3"
       ],
-      "notes": "Aggregates already-resolved OCI/Git/archive/APT records into one canonical lock. Tests duplicate/invalid input, path and link boundaries, create-only and SHA-256 CAS, flock serialization, failed-rename cleanup and post-rename directory-fsync uncertainty. Fixture-only; no upstream resolution, Compose rewrite or host mutation."
+      "notes": "Aggregates already-resolved OCI/Git/archive/APT records into one canonical lock. Tests duplicate/invalid input, path and link boundaries, create-only and SHA-256 CAS, flock serialization, partial-write/ENOSPC preservation of the prior lock, failed-rename cleanup and post-rename directory-fsync uncertainty. Fixture-only; no upstream resolution, Compose rewrite or host mutation."
     },
     {
       "id": "domain-route-inspector-mvp",
