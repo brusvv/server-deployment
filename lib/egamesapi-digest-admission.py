@@ -376,14 +376,7 @@ def render_compose_up_function(
   fi
   local temp_dir rendered="" config_error="" gate_output="" gate_error=""
   temp_dir="$(mktemp -d {temp_literal}/server-deployment-compose.XXXXXX)" || exit 1
-  cleanup_server_deployment_compose_tmp() {
-    [[ -n "${{rendered:-}}" ]] && rm -f -- "$rendered"
-    [[ -n "${{config_error:-}}" ]] && rm -f -- "$config_error"
-    [[ -n "${{gate_output:-}}" ]] && rm -f -- "$gate_output"
-    [[ -n "${{gate_error:-}}" ]] && rm -f -- "$gate_error"
-    [[ -n "${{temp_dir:-}}" ]] && rmdir -- "$temp_dir" 2>/dev/null || true
-  }
-  trap cleanup_server_deployment_compose_tmp EXIT
+  trap 'rm -f -- "$rendered" "$config_error" "$gate_output" "$gate_error"; rmdir -- "$temp_dir" 2>/dev/null || true' EXIT
   chmod 0700 "$temp_dir" || exit 1
   rendered="$temp_dir/compose.json"
   config_error="$temp_dir/config.stderr"
