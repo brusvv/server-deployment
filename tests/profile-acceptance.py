@@ -85,9 +85,9 @@ class ProfileAcceptanceTests(unittest.TestCase):
             config_dir = root / "config"
             config_dir.mkdir()
             (config_dir / "services.env").write_text(
-                'MTProxyL_DIR="/missing/mtproxyl"\\n'
-                'XRAY_SEND_PROXY="1"\\n'
-                'XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED="1"\\n',
+                'MTProxyL_DIR="/missing/mtproxyl"\n'
+                'XRAY_SEND_PROXY="1"\n'
+                'XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED="1"\n',
                 encoding="utf-8",
             )
             check = MODULE.check_network_adapter(root)
