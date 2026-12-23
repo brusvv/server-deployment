@@ -457,8 +457,13 @@ def _read_current_source(root: Path, relative: str) -> tuple[bytes, os.stat_resu
     fd = -1
     try:
         before = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
-        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_uid != os.geteuid():
-            _fail(f"source rollback target has an unsafe identity: {relative}")
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or before.st_nlink != 1
+            or before.st_uid != os.geteuid()
+            or before.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+        ):
+            _fail(f"source rollback target has an unsafe identity or permissions: {relative}")
         fd = os.open(
             name,
             os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
@@ -697,16 +702,40 @@ def patch_pinned_checkout(
     resolved_images: dict[str, str] = {}
     for reference, dependency_id, policy in IMAGE_SPECS:
         entry = resolver(reference, dependency_id, policy, host["architecture"])
-        if not isinstance(entry, dict) or entry.get("id") != dependency_id:
+        if (
+            not isinstance(entry, dict)
+            or entry.get("id") != dependency_id
+            or entry.get("kind") != "oci-image"
+        ):
             _fail(f"OCI resolver returned an unexpected dependency record for {reference}")
         resolved = entry.get("resolved")
-        if not isinstance(resolved, dict) or not isinstance(resolved.get("reference"), str):
+        selection = entry.get("selection")
+        if not isinstance(resolved, dict) or not isinstance(selection, dict):
+            _fail(f"OCI resolver returned an incomplete dependency record for {reference}")
+        pinned_reference = resolved.get("reference")
+        if not isinstance(pinned_reference, str):
             _fail(f"OCI resolver returned no immutable reference for {reference}")
-        pinned_reference = resolved["reference"]
-        if "@sha256:" not in pinned_reference or pinned_reference.count("@sha256:") != 1:
-            _fail(f"OCI resolver returned a mutable or malformed reference for {reference}")
-        if resolved.get("architecture") != host["architecture"]:
-            _fail(f"OCI resolver architecture differs from the host for {reference}")
+        _validate_immutable_image_reference(pinned_reference, f"resolved image {reference}")
+        resolved_repository, resolved_digest = pinned_reference.rsplit("@", 1)
+        requested_repository, requested_tag = reference.rsplit(":", 1)
+        requested_parts = requested_repository.split("/")
+        if len(requested_parts) == 1:
+            expected_repository = "docker.io/library/" + requested_repository
+        elif "." in requested_parts[0] or ":" in requested_parts[0] or requested_parts[0] == "localhost":
+            expected_repository = requested_repository
+        else:
+            expected_repository = "docker.io/" + requested_repository
+        if (
+            resolved.get("repository") != expected_repository
+            or resolved_repository != expected_repository
+            or resolved.get("digest") != resolved_digest
+            or re.fullmatch(r"sha256:[0-9a-f]{64}", resolved_digest) is None
+            or resolved.get("version") != requested_tag
+            or resolved.get("architecture") != host["architecture"]
+            or selection.get("policy") != policy
+            or selection.get("requested") != requested_tag
+        ):
+            _fail(f"OCI resolver returned a repository, digest, tag, policy or platform mismatch for {reference}")
         dependency_entries.append(entry)
         resolved_images[reference] = pinned_reference
 
