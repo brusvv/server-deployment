@@ -80,7 +80,7 @@ if args.lock != expected or not pathlib.Path(args.lock).is_file():
 if not args.evidence_dir.endswith("/runtime-readback"):
     sys.exit(3)
 with open(os.environ["CHECKS_LOG"], "a", encoding="utf-8") as stream:
-    stream.write("repo-digest-readback\\\\n")
+    stream.write("repo-digest-readback" + chr(10))
 """,
         encoding="utf-8",
     )
