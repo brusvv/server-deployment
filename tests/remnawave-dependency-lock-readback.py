@@ -288,6 +288,57 @@ def test_docker_failure_does_not_echo_stderr_secrets():
             raise AssertionError("Docker failure must be fail-closed")
 
 
+def test_evidence_directory_fsync_failure_is_not_reported_as_success():
+    from types import SimpleNamespace
+    import stat
+
+    with tempfile.TemporaryDirectory(prefix="runtime-evidence-fsync-") as temp:
+        root = pathlib.Path(temp)
+        lock_dir = root / "locks"
+        lock_dir.mkdir(mode=0o700)
+        lock_path = lock_dir / "dependency-lock.json"
+        refs = _make_lock(lock_path)
+        state = _state(refs)
+        state_path = root / "docker-state.json"
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        docker = _docker_fixture(root, state)
+        evidence_dir = lock_dir / "runtime-readback"
+        real_fsync = os.fsync
+        directory_fsyncs = 0
+
+        def fail_after_evidence_link(fd):
+            nonlocal directory_fsyncs
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                directory_fsyncs += 1
+                if directory_fsyncs == 2:
+                    raise OSError(5, "injected evidence directory fsync failure")
+            return real_fsync(fd)
+
+        with patch.dict(os.environ, {"FAKE_DOCKER_STATE": str(state_path)}):
+            with patch("remnawave_dependency_lock_readback.os.fsync", side_effect=fail_after_evidence_link):
+                try:
+                    verify_runtime_image_readback(
+                        lock_path,
+                        evidence_dir,
+                        docker=str(docker),
+                        host_platform=PLATFORM,
+                    )
+                except RuntimeReadbackError as exc:
+                    assert "runtime evidence publication failed" in str(exc)
+                else:
+                    raise AssertionError("uncertain evidence publication must not return VERIFIED")
+
+        assert directory_fsyncs == 2
+        candidates = list(evidence_dir.glob("container-readback-*.json"))
+        assert len(candidates) == 1
+        candidate = candidates[0]
+        assert candidate.stat().st_mode & 0o777 == 0o600
+        document = json.loads(candidate.read_text(encoding="utf-8"))
+        assert document["status"] == "VERIFIED"
+        assert document["lock_sha256"] == hashlib.sha256(lock_path.read_bytes()).hexdigest()
+        assert not list(evidence_dir.glob(".readback.tmp.*"))
+
+
 def test_platform_mismatch_is_rejected():
     with tempfile.TemporaryDirectory(prefix="runtime-repo-digest-") as temp:
         root = pathlib.Path(temp)
@@ -314,7 +365,8 @@ if __name__ == "__main__":
         test_stopped_optional_tinyauth_container_is_not_ignored,
         test_malformed_runtime_image_references_are_rejected,
         test_docker_failure_does_not_echo_stderr_secrets,
+        test_evidence_directory_fsync_failure_is_not_reported_as_success,
     ]
     for test in tests:
         test()
-    print("runtime dependency lock read-back behavioral tests passed (11 cases).")
+    print("runtime dependency lock read-back behavioral tests passed (12 cases).")
