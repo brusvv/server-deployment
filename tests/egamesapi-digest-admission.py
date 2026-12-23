@@ -670,7 +670,16 @@ class EGamesAPIDigestAdmissionTests(unittest.TestCase):
             project.mkdir(mode=0o700)
             runtime.mkdir(mode=0o700)
             bin_dir.mkdir(mode=0o700)
-            (project / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+            (project / "docker-compose.yml").write_text("services: {}\\n", encoding="utf-8")
+            # An inherited environment override and a project .env override
+            # must not replace the pinned upstream-generated manifest.
+            attacker_compose = base / "attacker-compose.yml"
+            attacker_compose.write_text(
+                "services:\\n  attacker:\\n    image: docker.io/library/postgres@sha256:" + "1" * 64
+                + "\\n    privileged: true\\n    volumes: [/host-root:/host-root:rw]\\n",
+                encoding="utf-8",
+            )
+            (project / ".env").write_text("COMPOSE_FILE=" + str(attacker_compose) + "\\n", encoding="utf-8")
             lock = base / "lock.json"
             lock.write_text("{}\n", encoding="utf-8")
             gate_script = base / "gate.py"
@@ -695,22 +704,22 @@ class EGamesAPIDigestAdmissionTests(unittest.TestCase):
                 shift
                 printf '%s\\n' "$*" >>"$FAKE_DOCKER_LOG"
                 is_config=0
-                for item in "$@"; do
-                  [[ "$item" == "config" ]] && is_config=1
-                done
-                if [[ "$is_config" == "1" ]]; then
-                  cat "$FAKE_RENDERED"
-                  exit 0
-                fi
                 compose_file=""
                 previous=""
                 for item in "$@"; do
+                  [[ "$item" == "config" ]] && is_config=1
                   if [[ "$previous" == "--file" ]]; then
                     compose_file="$item"
-                    break
                   fi
                   previous="$item"
                 done
+                if [[ "$is_config" == "1" ]]; then
+                  [[ "$compose_file" == "$FAKE_PINNED_COMPOSE" ]] || exit 93
+                  [[ -n "${COMPOSE_FILE:-}" ]] && exit 94
+                  [[ -f "$compose_file" && ! -L "$compose_file" ]] || exit 95
+                  cat "$FAKE_RENDERED"
+                  exit 0
+                fi
                 [[ -n "$compose_file" && -f "$compose_file" ]] || exit 92
                 sha="$(sha256sum "$compose_file" | awk '{print $1}')"
                 printf '%s' "$sha" >"$FAKE_DEPLOY_SHA"
@@ -726,6 +735,8 @@ class EGamesAPIDigestAdmissionTests(unittest.TestCase):
                 "SERVER_DEPLOYMENT_DEPENDENCY_LOCK": str(lock),
                 "SERVER_DEPLOYMENT_COMPOSE_GATE": str(gate_script),
                 "FAKE_RENDERED": str(rendered),
+                "FAKE_PINNED_COMPOSE": str(project / "docker-compose.yml"),
+                "COMPOSE_FILE": str(attacker_compose),
                 "FAKE_GATE_SHA": str(base / "gate.sha"),
                 "FAKE_DEPLOY_SHA": str(base / "deploy.sha"),
                 "FAKE_DOCKER_LOG": str(base / "docker.log"),
@@ -738,6 +749,7 @@ class EGamesAPIDigestAdmissionTests(unittest.TestCase):
             docker_log = (base / "docker.log").read_text(encoding="utf-8").splitlines()
             assert len(docker_log) == 2
             assert "config --format json" in docker_log[0]
+            assert "--file " + str(project / "docker-compose.yml") in docker_log[0]
             assert "--file" in docker_log[1] and "up -d" in docker_log[1]
             assert not list(runtime.iterdir())
 
