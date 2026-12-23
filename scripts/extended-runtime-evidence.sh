@@ -91,7 +91,7 @@ capture docker_images bash -c 'docker image ls --digests --no-trunc'
 capture docker_compose_projects bash -c 'docker compose ls --format json'
 capture docker_container_runtime bash -c 'docker inspect --format "{{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.NetworkMode}}|{{json .Mounts}}" remnawave remnawave-db remnawave-redis remnawave-nginx remnawave-subscription-page remnanode'
 capture dependency_lock_files bash -c 'if [[ -d /var/lib/server-deployment/dependency-locks ]]; then find /var/lib/server-deployment/dependency-locks -maxdepth 3 -type f -printf "%m %u:%g %s %p\n" | sort; else echo "dependency lock directory absent"; exit 127; fi'
-capture profile_acceptance bash -c 'cd "$1" && bash checks/profile-acceptance.sh' _ "$PROJECT_DIR"
+capture profile_acceptance bash "$PROJECT_DIR/checks/profile-acceptance.sh"
 capture ufw_status ufw status verbose
 capture nft_ruleset nft list ruleset
 capture xray_version bash -c 'docker exec remnanode xray version'
@@ -139,9 +139,12 @@ Secret file contents, Docker environment variables, API tokens, passwords, UUIDs
 private keys and full Compose .env values are intentionally not collected.
 EOF
 chmod 0600 "$OUTPUT_DIR/README.txt"
+SUMS_TMP="$(mktemp /tmp/server-deployment-runtime-sums.XXXXXX)"
+chmod 0600 "$SUMS_TMP"
 (
   cd "$OUTPUT_DIR"
-  find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+  find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > "$SUMS_TMP"
 )
-chmod 0600 "$OUTPUT_DIR/SHA256SUMS"
+install -m 0600 "$SUMS_TMP" "$OUTPUT_DIR/SHA256SUMS"
+rm -f -- "$SUMS_TMP"
 printf 'Evidence captured in: %s\nRead-only capture complete; review and redact before sharing.\n' "$OUTPUT_DIR"
