@@ -23,12 +23,12 @@ Last updated: 2026-12-23 (UTC)
 
 - Branch: `fix/proxy-stack-deferred-sni-resume-2026-12-23`
 - Source base: canonical HEAD `987dc29439e41411058c08d8d5a0132093e9c85d`
-- Candidate HEAD: `74469d47b195799b71f3092c0c2cf5e910313231`
+- Candidate HEAD at the time of this update is recorded by the live PR #73 ref; the PR's current exact HEAD is authoritative.
 - PR #73: OPEN / Draft, base canonical Integration. GitHub initially reported mergeable=false while computing; exact-head Push and PR CI are being checked.
 - Push CI status on the latest candidate HEAD must be read from GitHub check-runs; do not inherit results from earlier branch commits.
-- Intended change: treat Network Adapter exit 12 as a deferred SNI hand-off, not a prerequisite for installing the independent MTProxyL/HAProxy components. Install the proxy components with SNI OFF and upstream stopped; return MANUAL_REQUIRED if the dedicated Xray loopback listener is absent. Resume with the existing SNI lifecycle manager only after typed READY, live listener preflight, guarded flags, HAProxy apply and post-apply ACTIVE read-back.
+- Intended change: treat Network Adapter exit 12 as a deferred SNI hand-off, not a prerequisite for installing the optional MTProxyL/HAProxy components. The pinned upstream may start the separate MTProto bootstrap engine on temporary TCP/24443 with WEB disabled. Keep the Remnawave SNI/HAProxy ingress OFF and return MANUAL_REQUIRED until the dedicated Xray loopback listener exists; then resume with the SNI lifecycle manager only after typed READY, live listener preflight, guarded flags, HAProxy apply and post-apply ACTIVE read-back.
 - Profile acceptance candidate: absent optional proxy footprint = SKIPPED; partial footprint or inactive/ambiguous state = NOT_READY; PASS requires manager ACTIVE, valid managed block, HAProxy service/listener ownership, both PROXY flags and live `127.0.0.1:XRAY_LOOPBACK_PORT` listener owned by the configured Xray process.
-- Tests added/changed: proxy-stack orchestration fresh-install/deferred-SNI scenario; profile acceptance tests for skipped, partial, inactive, active, missing listener and public-bind rejection. These are fixtures/CI, not runtime acceptance.
+- Tests added/changed: proxy-stack orchestration fresh-install/deferred-SNI scenario explicitly distinguishes the MTProto bootstrap listener on TCP/24443 from SNI manager activation; profile acceptance tests cover skipped, partial, inactive, active, missing listener and public-bind rejection. These are fixtures/CI, not runtime acceptance.
 - No Panel mutation, Node restart, firewall apply, service mutation on a real host, Docker deployment, or production/VM runtime test was performed by this delivery slice.
 
 ## MUP acceptance checklist
