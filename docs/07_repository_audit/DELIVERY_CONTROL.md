@@ -24,11 +24,11 @@ Last updated: 2026-12-23 (UTC)
 - Branch: `fix/proxy-stack-deferred-sni-resume-2026-12-23`
 - Source base: canonical HEAD `987dc29439e41411058c08d8d5a0132093e9c85d`
 - Candidate HEAD at the time of this update is recorded by the live PR #73 ref; the PR's current exact HEAD is authoritative.
-- PR #73: OPEN / Draft, base canonical Integration. GitHub initially reported mergeable=false while computing; exact-head Push and PR CI are being checked.
-- Push CI status on the latest candidate HEAD must be read from GitHub check-runs; do not inherit results from earlier branch commits.
-- Intended change: treat Network Adapter exit 12 as a deferred SNI hand-off, not a prerequisite for installing the optional MTProxyL/HAProxy components. The pinned upstream may start the separate MTProto bootstrap engine on temporary TCP/24443 with WEB disabled. Keep the Remnawave SNI/HAProxy ingress OFF and return MANUAL_REQUIRED until the dedicated Xray loopback listener exists; then resume with the SNI lifecycle manager only after typed READY, live listener preflight, guarded flags, HAProxy apply and post-apply ACTIVE read-back.
+- PR #73: OPEN / Draft, base canonical Integration, mergeable=true, 27 commits ahead / 0 behind, 10 changed paths.
+- Exact-head Push run `51301382952` is PENDING on `84b9510...`; check-runs have not materialized yet. No PR run result is yet recorded on this exact SHA. Previous commits' CI must not be inherited.
+- Intended change: treat Network Adapter exit 12 as a deferred SNI hand-off, not a prerequisite for installing the optional MTProxyL/HAProxy components. The pinned upstream may start the separate MTProto bootstrap engine on temporary TCP/24443 with WEB disabled. Keep the Remnawave SNI/HAProxy ingress OFF until the dedicated Xray loopback listener exists; the stage returns MANUAL_REQUIRED and later resumes through the lifecycle manager only after typed READY, live listener preflight, guarded flags, HAProxy apply and post-apply ACTIVE read-back. If manager reports ACTIVE after a reboot, the module now revalidates the live loopback listener/process before calling MTProxyL start. Absent proxy footprint maps to SKIPPED only when both persisted PROXY guard flags are OFF; orphan flags are NOT_READY.
 - Profile acceptance candidate: absent optional proxy footprint = SKIPPED; partial footprint or inactive/ambiguous state = NOT_READY; PASS requires manager ACTIVE, valid managed block, HAProxy service/listener ownership, both PROXY flags and live `127.0.0.1:XRAY_LOOPBACK_PORT` listener owned by the configured Xray process.
-- Tests added/changed: proxy-stack orchestration fresh-install/deferred-SNI scenario explicitly distinguishes the MTProto bootstrap listener on TCP/24443 from SNI manager activation; profile acceptance tests cover skipped, partial, inactive, active, missing listener and public-bind rejection. These are fixtures/CI, not runtime acceptance.
+- Tests added/changed: proxy-stack orchestration covers adapter MANUAL_REQUIRED continuation, MTProto bootstrap marker versus deferred SNI manager call, stale ACTIVE state without loopback, and process-name prefix rejection. Profile acceptance covers optional SKIPPED, orphan guard flags, partial footprint, inactive manager, missing/wrong Xray process, active loopback and public-bind rejection. These are fixtures/CI, not runtime acceptance.
 - No Panel mutation, Node restart, firewall apply, service mutation on a real host, Docker deployment, or production/VM runtime test was performed by this delivery slice.
 
 ## MUP acceptance checklist
@@ -38,8 +38,8 @@ Last updated: 2026-12-23 (UTC)
 | Canonical Integration and exact CI | PASS | Canonical `987dc294...` Push and PR Fast/static + Integration/filesystem all SUCCESS. |
 | Clean Ubuntu 24.04 install | NOT_RUN | No disposable Ubuntu Server 24.04 VM in this session. |
 | Standard Panel + local Node install | NOT_RUN | Source path and profile exist; combined Panel+Node upstream topology is not recommended for production. |
-| Extended proxy first-install continuation | IN_PROGRESS | Candidate branch removes early adapter stop; exact-head CI pending; disposable VM required after merge. |
-| SNI activation safety | SOURCE_GUARDED / NOT_RUN | Typed READY, live Xray preflight, guarded PROXY flags, HAProxy post-apply ACTIVE are implemented; end-to-end traffic not tested. |
+| Extended proxy first-install continuation | IN_PROGRESS | PR #73 candidate defers only SNI ingress; separate MTProto bootstrap may run on :24443; exact-head CI pending; disposable VM required after merge. |
+| SNI activation safety | SOURCE_GUARDED / NOT_RUN | PR #73 rechecks exact live Xray process both before OFF→READY enable and before ACTIVE resume; typed READY, guarded PROXY flags and post-apply ACTIVE remain required; end-to-end traffic not tested. |
 | Extended / Extended+ / Cascade Exit profile acceptance | IN_PROGRESS | Candidate checker consumes persisted lifecycle evidence and live loopback listener; exact-head CI pending, VM/traffic NOT_RUN. |
 | Cascade Entry host preparation | SOURCE_ONLY | Profile path exists; no VM acceptance. |
 | CLI/TUI management | SOURCE_ONLY | Code paths exist; no live management/restart/upgrade acceptance. |
@@ -50,7 +50,7 @@ Last updated: 2026-12-23 (UTC)
 
 ## P0 / P1 delivery blockers
 
-1. **P1 — Clean proxy-stack sequence**: PR #73 must pass exact-head Push and PR Fast/static + Integration/filesystem. Then validate on disposable Ubuntu 24.04: fresh install, adapter MANUAL_REQUIRED, MTProxyL/HAProxy installed with SNI OFF, resume after Xray inbound, manager ACTIVE, real client SNI/PROXY path, restart persistence and rollback.
+1. **P1 — Clean proxy-stack sequence**: PR #73 must pass exact-head Push and PR Fast/static + Integration/filesystem. Then validate on disposable Ubuntu 24.04: fresh install, adapter MANUAL_REQUIRED, separate MTProto bootstrap on :24443, SNI ingress OFF, resume after Xray inbound, manager ACTIVE, real client SNI/PROXY path, reboot with Xray missing, restart persistence and rollback.
 2. **P1 — No production-supported profile yet**: current Standard/Extended/Extended+/Cascade Exit service profiles use eGamesAPI combined Panel + local Node; upstream warns against combined production topology. Define/test supported separated topology before calling this production MUP.
 3. **P1 — #70 lifecycle safety**: fix drift-preserving recovery in `lib/routing/source_provider_transaction.py` and `lib/routing/whitelist/dlc.py`; refresh VM source pin and exact source tree/parents; rerun CI; only then integrate safe ownership/whitelist units. VM-01…VM-08 and 9 joint scenarios NOT_RUN.
 4. **P1 — Runtime proof**: all profiles, systemd/Docker state, actual network listeners, client traffic, restart and update/rollback are NOT_RUN on disposable Ubuntu 24.04.
