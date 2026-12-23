@@ -1057,7 +1057,7 @@
         "python3",
         "docker-cli-fixture"
       ],
-      "notes": "Runs 11 mocked-Docker/filesystem cases covering lock platform, each image's actual Linux OS/architecture, Config.Image, exact RepoDigest, all six required container identities, optional TinyAuth including stopped-container discovery/fail-closed rejection, strict image-reference parsing, secret-free Docker failure diagnostics, durable create-only evidence and missing/mismatched digest cases. Uses isolated mode-0700 lock/evidence roots; no live Docker daemon, installed service or host mutation."
+      "notes": "Runs 12 mocked-Docker/filesystem cases covering lock platform, each image's actual Linux OS/architecture, Config.Image, exact RepoDigest, all six required container identities, optional TinyAuth including stopped-container discovery/fail-closed rejection, strict image-reference parsing, secret-free Docker failure diagnostics, create-only evidence/read-back and injected post-link directory-fsync uncertainty (which must not return success), plus missing/mismatched digest cases. Uses isolated mode-0700 lock/evidence roots; no live Docker daemon, installed service or host mutation."
     },
     {
       "id": "remnawave-nginx-hardening",
