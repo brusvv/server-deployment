@@ -222,12 +222,12 @@ run_fresh_adapter_manual_deferred_case() {
 
   cat > "$repo/modules/03-network-adapter.sh" <<'EOF'
 #!/usr/bin/env bash
-printf 'adapter\\n' >> "$TEST_TRACE"
+printf 'adapter\n' >> "$TEST_TRACE"
 exit 12
 EOF
   cat > "$repo/modules/04-mtproxyl.sh" <<'EOF'
 #!/usr/bin/env bash
-printf 'mtproxyl-install\\n' >> "$TEST_TRACE"
+printf 'mtproxyl-install\n' >> "$TEST_TRACE"
 # Pinned upstream MTProxyL install starts its own MTProto bootstrap on :24443.
 # This is distinct from the project SNI/HAProxy manager activation.
 touch "$TEST_BOOTSTRAP_START_MARKER"
@@ -244,7 +244,7 @@ if [[ "${1:-}" == "start" ]]; then touch "$TEST_START_MARKER"; exit 0; fi
 exit 1
 CLI
 chmod 0700 "$TEST_CLI"
-printf '#!/usr/bin/env bash\\nexit 0\\n' > "$TEST_HAPROXY_BIN"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$TEST_HAPROXY_BIN"
 chmod 0700 "$TEST_HAPROXY_BIN"
 EOF
   cat > "$manager" <<'EOF'
@@ -268,12 +268,12 @@ EOF
   status=$?
   set -e
   if [[ "$status" -ne 12 || ! -f "$cli" || ! -f "$settings" || ! -f "$cfg" || ! -x "$bin" ]]; then
-    printf 'FAIL fresh adapter hand-off must not block safe MTProxyL install: exit=%s\\n%s\\n' "$status" "$output" >&2
+    printf 'FAIL fresh adapter hand-off must not block safe MTProxyL install: exit=%s\n%s\n' "$status" "$output" >&2
     rm -rf "$tmp"
     return 1
   fi
-  if [[ "$(cat "$trace")" != $'adapter\\nmtproxyl-install' || ! -e "$tmp/mtproto-bootstrap-started" || -e "$tmp/sni-manager-started" ]]; then
-    printf 'FAIL bootstrap MTProto may start, but SNI manager must remain deferred: trace=%q bootstrap=%s sni=%s\\n%s\\n' "$(cat "$trace")" "$([[ -e "$tmp/mtproto-bootstrap-started" ]] && echo yes || echo no)" "$([[ -e "$tmp/sni-manager-started" ]] && echo yes || echo no)" "$output" >&2
+  if [[ "$(cat "$trace")" != $'adapter\nmtproxyl-install' || ! -e "$tmp/mtproto-bootstrap-started" || -e "$tmp/sni-manager-started" ]]; then
+    printf 'FAIL bootstrap MTProto may start, but SNI manager must remain deferred: trace=%q bootstrap=%s sni=%s\n%s\n' "$(cat "$trace")" "$([[ -e "$tmp/mtproto-bootstrap-started" ]] && echo yes || echo no)" "$([[ -e "$tmp/sni-manager-started" ]] && echo yes || echo no)" "$output" >&2
     rm -rf "$tmp"
     return 1
   fi
