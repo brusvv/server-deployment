@@ -10,7 +10,7 @@ eGamesAPI combined mode устанавливает Panel + локальную No
 
 Стадии: `preflight → backup → system → remnawave → api → proxy-stack → validate → warp-masque`.
 
-API token, MTProxyL/HAProxy proxy stack и WARP/MASQUE — optional stages. Чистая установка может поставить MTProxyL/HAProxy до появления Xray loopback inbound; в этом случае SNI bootstrap остаётся OFF, upstream не запускается, а профиль показывает MANUAL_REQUIRED. После добавления inbound `127.0.0.1:1443`, применения Config Profile и перезапуска Node оператор продолжает через Manage server → Network Services → Remnawave SNI ingress. Только typed READY + live Xray preflight разрешают запуск upstream и включение PROXY flags.
+API token, MTProxyL/HAProxy proxy stack и WARP/MASQUE — optional stages. На чистой установке upstream installer может запустить отдельный MTProto bootstrap на временном TCP/24443 с WEB disabled. Это не включает Remnawave SNI/HAProxy ingress: тот остаётся OFF и стадия возвращает `MANUAL_REQUIRED`, пока нет loopback inbound Xray. После добавления inbound `127.0.0.1:1443`, применения Config Profile и перезапуска Node оператор продолжает через Manage server → Network Services → Remnawave SNI ingress. Только typed READY + live Xray preflight разрешают включить SNI/HAProxy ingress, PROXY flags и соответствующий путь к Xray.
 
 ## Extended+
 
@@ -34,7 +34,7 @@ API token, MTProxyL/HAProxy proxy stack и WARP/MASQUE — optional stages. Чи
 
 Стадии: `preflight → backup → system → remnawave → api → proxy-stack → validate → warp-masque`.
 
-API token, MTProxyL/HAProxy proxy stack и WARP/MASQUE — optional stages. Размещает Panel и локальную Exit Node на VPS B. Не создаёт автоматически live A→B Shadowsocks bridge. Proxy components can be installed before the loopback inbound; SNI remains OFF until the typed READY and live-Node preflight succeed.
+API token, MTProxyL/HAProxy proxy stack и WARP/MASQUE — optional stages. Размещает Panel и локальную Exit Node на VPS B. Не создаёт автоматически live A→B Shadowsocks bridge. The upstream may run its separate MTProto bootstrap listener on TCP/24443 with WEB disabled; SNI/HAProxy ingress remains OFF until typed READY and live-Node preflight succeed.
 
 ## Общие правила
 
