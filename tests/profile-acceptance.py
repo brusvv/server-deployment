@@ -47,7 +47,9 @@ def proxy_fixture(root: Path) -> tuple[Path, Path, Path]:
         'HAPROXY_SERVICE="haproxy-fixture.service"\n'
         'XRAY_LOOPBACK_HOST="127.0.0.1"\n'
         'XRAY_LOOPBACK_PORT="1443"\n'
-        'XRAY_LISTENER_PROCESS_HINT="rw-core"\n',
+        'XRAY_LISTENER_PROCESS_HINT="rw-core"\n'
+        'XRAY_SEND_PROXY="1"\n'
+        'XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED="1"\n',
         encoding="utf-8",
     )
     return services, config, proxy_dir
@@ -75,6 +77,23 @@ class ProfileAcceptanceTests(unittest.TestCase):
                 report = MODULE.evaluate("remnawave-extended", {})
         self.assertEqual(report["overall"], "PASS")
         self.assertEqual(report["checks"]["network_adapter"]["status"], "SKIPPED")
+
+
+    def test_absent_proxy_with_orphaned_proxy_flags_is_not_skipped(self):
+        with tempfile.TemporaryDirectory(prefix="profile-acceptance-orphan-proxy-flags-") as directory:
+            root = Path(directory)
+            config_dir = root / "config"
+            config_dir.mkdir()
+            (config_dir / "services.env").write_text(
+                'MTProxyL_DIR="/missing/mtproxyl"\\n'
+                'XRAY_SEND_PROXY="1"\\n'
+                'XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED="1"\\n',
+                encoding="utf-8",
+            )
+            check = MODULE.check_network_adapter(root)
+        self.assertEqual(check["status"], "NOT_READY")
+        self.assertIn("guard flags", check["detail"])
+
 
     def test_partial_proxy_stack_is_not_ready(self):
         with tempfile.TemporaryDirectory(prefix="profile-acceptance-partial-proxy-") as directory:
