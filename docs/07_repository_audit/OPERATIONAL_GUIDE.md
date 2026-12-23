@@ -72,7 +72,8 @@ Create the local domain file only if it does not already exist:
 
 ~~~bash
 cd /opt/server-deployment
-sudo cp config/domains.env.example config/domains.env
+# -n preserves host-specific values when this setup is repeated.
+sudo cp -n config/domains.env.example config/domains.env
 sudo chmod 0600 config/domains.env
 sudoedit config/domains.env
 ~~~
