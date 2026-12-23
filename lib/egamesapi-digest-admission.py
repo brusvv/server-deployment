@@ -479,8 +479,11 @@ def _patch_checkout_sources(
         image_lines = re.findall(r"(?m)^[ \t]*image:[ \t]*([^ \t\r\n]+)", content)
         if not image_lines or any("@sha256:" not in image for image in image_lines):
             _fail(f"{relative} still contains a non-digest Compose image reference")
-        if re.search(r"(?m)^[ \t]*image:[ \t]*[^ \t\r\n]+:[^ \t\r\n@]+(?:[ \t]*$)", content):
-            _fail(f"{relative} still contains a mutable tagged Compose image")
+        for image in image_lines:
+            repository = image.split("@", 1)[0]
+            leaf = repository.rsplit("/", 1)[-1]
+            if ":" in leaf:
+                _fail(f"{relative} still contains a mutable tagged Compose image")
         patched[relative] = content.encode("utf-8")
 
     for relative, expected_count in COMPOSE_UP_OCCURRENCES.items():
