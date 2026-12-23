@@ -86,7 +86,6 @@ def make_checkout(base: pathlib.Path, *, panel_node_bad_count: bool = False):
                 echo -e "${COLOR_GREEN}${LANG[SELECT_WEBSERVER_TITLE]}${COLOR_RESET}"
                 echo -e ""
                 echo -e "${COLOR_YELLOW}1. Nginx${COLOR_RESET}"
-                echo -e ""
                 echo -e "${COLOR_YELLOW}2. Caddy${COLOR_RESET}"
                 echo -e ""
                 echo -e "${COLOR_YELLOW}0. ${LANG[EXIT]}${COLOR_RESET}"
