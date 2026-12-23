@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import socket
@@ -128,8 +129,6 @@ def check_protection() -> dict[str, Any]:
 
 def _parse_services_env(path: Path) -> dict[str, str]:
     """Read only simple KEY=value settings; never execute the shell file."""
-    import re
-
     if path.is_symlink() or not path.is_file():
         raise ValueError("config/services.env is missing or is not a regular file")
     pattern = re.compile(r"""^\s*([A-Za-z][A-Za-z0-9_]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s#]+))\s*(?:#.*)?$""")
@@ -165,6 +164,10 @@ def check_network_adapter(
         haproxy_config = Path(values.get("HAPROXY_CONFIG", str(mtproxyl_dir / "haproxy-custom.cfg")))
         haproxy_bin = Path(values.get("HAPROXY_BIN", "/opt/mtproxyl-haproxy/sbin/haproxy"))
         service = values.get("HAPROXY_SERVICE", "mtproxyl-haproxy.service")
+        if any(not path.is_absolute() for path in (settings, haproxy_config, haproxy_bin)):
+            raise ValueError("MTProxyL settings, HAProxy config and binary paths must be absolute")
+        if not service:
+            raise ValueError("HAPROXY_SERVICE is empty")
     except (OSError, UnicodeError, ValueError) as exc:
         return result("NOT_READY", f"could not safely read proxy configuration: {exc}")
 
@@ -209,18 +212,18 @@ def check_network_adapter(
     host = values.get("XRAY_LOOPBACK_HOST", "127.0.0.1")
     port_text = values.get("XRAY_LOOPBACK_PORT", "1443")
     process_hint = values.get("XRAY_LISTENER_PROCESS_HINT", "rw-core")
-    try:
-        port = int(port_text, 10)
-    except (TypeError, ValueError):
-        return result("NOT_READY", "XRAY_LOOPBACK_PORT is not a valid TCP port")
+    if not isinstance(port_text, str) or re.fullmatch(r"[0-9]{1,5}", port_text) is None:
+        return result("NOT_READY", "XRAY_LOOPBACK_PORT is not a canonical TCP port")
+    port = int(port_text, 10)
     if host != "127.0.0.1" or not 1 <= port <= 65535 or not process_hint:
         return result("NOT_READY", "Xray adapter target is not the expected loopback endpoint")
 
     listener = runner(["ss", "-H", "-lntp", f"( sport = :{port} )"])
-    if listener.returncode not in (0, 1):
+    if listener.returncode != 0:
         return result("NOT_READY", "could not inspect the live Xray loopback listener")
     output = listener.stdout or ""
-    if f"{host}:{port}" not in output or process_hint not in output:
+    process_pattern = rf'users:\\(\\("{re.escape(process_hint)}",pid=[0-9]+'
+    if f"{host}:{port}" not in output or re.search(process_pattern, output) is None:
         return result("NOT_READY", f"live Xray listener {host}:{port} with process {process_hint} is not verified")
     return result("PASS", "SNI lifecycle ACTIVE, PROXY flags confirmed, HAProxy listener owned by its service, and live Xray loopback listener verified")
 
