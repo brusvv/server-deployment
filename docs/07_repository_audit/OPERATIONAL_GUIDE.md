@@ -87,8 +87,10 @@ Run the read-only preflight first:
 
 ~~~bash
 cd /opt/server-deployment
-sudo ./install.sh --check
+sudo bash ./install.sh --check
 ~~~
+
+The tracked `install.sh` currently has Git mode `100644` (not executable), so invoke it through Bash as shown; do not use `sudo ./install.sh` in a normal checkout.
 
 This is a check-only path. It reads OS, configuration, DNS/domain and port conditions. It does not install packages, run the eGamesAPI installer, register WARP, edit a Remnawave Config Profile or apply nftables rules.
 
@@ -123,7 +125,7 @@ On a terminal, with no arguments, install.sh opens the profile menu:
 
 ~~~bash
 cd /opt/server-deployment
-sudo ./install.sh
+sudo bash ./install.sh
 ~~~
 
 Review the selected profile, topology and stage list before confirming. The profile flows are:
@@ -258,7 +260,7 @@ Do not enable acceptProxyProtocol on the original public inbound while direct cl
 The A→B bridge is opt-in. The bridge settings wizard:
 
 ~~~bash
-sudo ./install.sh --configure-bridge
+sudo bash ./install.sh --configure-bridge
 ~~~
 
 only writes the desired local configuration and saves a backup of config/ports.env. It does not create a live inbound/outbound, routing rule, service user/squad or firewall rule.
@@ -280,9 +282,9 @@ The code checks the minimum Xray version and offers h2/h3 transport options. Thi
 Available operations:
 
 ~~~bash
-sudo ./install.sh backup create
-sudo ./install.sh backup list
-sudo ./install.sh backup validate /path/to/archive.tar.gz
+sudo bash ./install.sh backup create
+sudo bash ./install.sh backup list
+sudo bash ./install.sh backup validate /path/to/archive.tar.gz
 ~~~
 
 Creation requires interactive confirmation, builds an operation journal, validates the archive, publishes a unique file and verifies its SHA-256 at the final path.
@@ -292,7 +294,7 @@ The archive contains configured application/config paths only. It is not a datab
 ### Restore
 
 ~~~bash
-sudo ./install.sh backup restore /path/to/archive.tar.gz
+sudo bash ./install.sh backup restore /path/to/archive.tar.gz
 ~~~
 
 This command is intentionally DISABLED. It validates the archive and then exits without changing files. Do not use a manual tar extraction as a substitute for the disabled transactional Restore Apply unless you have a separate, application-specific recovery procedure and independent snapshot.
@@ -308,7 +310,7 @@ This command is intentionally DISABLED. It validates the archive and then exits 
 Bootstrap updates only the explicitly selected ref and only by fast-forward. It refuses to overwrite a dirty checkout or automatically resolve a diverged branch. There is no approved production release channel at the time of this guide.
 
 Useful read-only checks:
-- sudo ./install.sh --check
+- sudo bash ./install.sh --check
 - sudo ./manage.sh status --json
 - sudo ./manage.sh ingress haproxy-bootstrap status
 - sudo ./manage.sh ingress mtproxyl inspect
