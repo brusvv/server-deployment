@@ -342,6 +342,7 @@ run_fresh_case "MTProxyL preflight failure" 0 42 11 $'adapter\nmtproxyl-prefligh
 
 run_installed_case "custom config missing" false OFF 11 "custom HAProxy config is not active"
 run_installed_case "ACTIVE but live Xray listener missing" true ACTIVE 12 "SNI manager is ACTIVE, but the live Xray loopback listener is missing or has the wrong owner"
+run_installed_case "ACTIVE but Xray process hint is only a prefix" true ACTIVE 12 "SNI manager is ACTIVE, but the live Xray loopback listener is missing or has the wrong owner" 'LISTEN 0 4096 127.0.0.1:1443 users:(("rw-core-helper",pid=1234))'
 run_installed_case "bootstrap already active" true ACTIVE 0 "already ACTIVE" 'LISTEN 0 4096 127.0.0.1:1443 users:(("rw-core",pid=1234))'
 run_installed_case "custom config active bootstrap off check-only" true OFF 0 "not enabled yet"
 run_installed_case "ambiguous manager state" true DEGRADED 11 "automatic enable is blocked"
