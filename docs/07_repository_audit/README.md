@@ -1,5 +1,15 @@
 # Repository-wide audit and refactoring
 
+**Current Product Readiness entrypoint (2026-12-23):**
+- [Product Readiness Audit](PRODUCT_READINESS_AUDIT.md) — source-grounded current product inventory, user-journey status, E2E findings, MUP, prioritised backlog and readiness metrics.
+- [Operational Guide](OPERATIONAL_GUIDE.md) — verified current commands and explicit boundaries for read-only, mutating, manual, disabled and unverified operations.
+
+These two documents supersede older audit snapshots for the question “what can a user safely use today?”. Historical architecture and refactoring checkpoints below remain useful for provenance and implementation history, but must not be used as evidence that a feature is integrated or runtime-accepted today.
+
+**Audited source snapshot:** `feature/mtproxyl-haproxy-nginx-inspector` at `b64b89dbf2c6aef7646f98dc8784cd0ed06887d9`.  
+**Evidence boundary:** canonical exact-head CI passed; no fresh disposable-VM, live Panel/Node, firewall, ingress or production acceptance was performed in this audit.  
+**Product readiness estimate:** 47.75% (~48%); MUP-Production ~25%; Runtime verification 15%.
+
 **Scope:** `brusvv/server-deployment`  
 **Working branch:** `feature/mtproxyl-haproxy-nginx-inspector`  
 **Baseline inspected:** `dd1562b0e3a4a4121ee07144455f4f0c6aac407f` (2026-12-13)  
