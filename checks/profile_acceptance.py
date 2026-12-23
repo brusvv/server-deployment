@@ -222,8 +222,8 @@ def check_network_adapter(
     if listener.returncode != 0:
         return result("NOT_READY", "could not inspect the live Xray loopback listener")
     output = listener.stdout or ""
-    process_pattern = rf'users:\\(\\("{re.escape(process_hint)}",pid=[0-9]+'
-    if f"{host}:{port}" not in output or re.search(process_pattern, output) is None:
+    expected_owner = f'users:(("{process_hint}",pid='
+    if f"{host}:{port}" not in output or expected_owner not in output:
         return result("NOT_READY", f"live Xray listener {host}:{port} with process {process_hint} is not verified")
     return result("PASS", "SNI lifecycle ACTIVE, PROXY flags confirmed, HAProxy listener owned by its service, and live Xray loopback listener verified")
 
