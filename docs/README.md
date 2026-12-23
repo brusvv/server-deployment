@@ -9,6 +9,8 @@
 - [05 — Quality](05_quality/README.md) — validation plan, test catalog, lifecycle and evidence template.
 - [06 — History](06_history/README.md) — branch audit, decisions and dated baseline.
 - [07 — Repository audit](07_repository_audit/README.md) — repository-wide source audit, architecture review, optimization plan and refactoring roadmap.
+- [Product Readiness Audit](07_repository_audit/PRODUCT_READINESS_AUDIT.md) — current end-to-end product state, user journeys, MUP, critical backlog and readiness scores.
+- [Operational Guide](07_repository_audit/OPERATIONAL_GUIDE.md) — verified install, management, routing, protection, backup and recovery commands; explicitly labels disabled/unverified flows.
 
 ## Documentation conventions
 
