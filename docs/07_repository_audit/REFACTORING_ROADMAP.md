@@ -2410,3 +2410,40 @@ Only then correct the stale PR body (still old `6cb16c7...`, GHCR-only) and
 request independent exact-head review. Keep Draft until review completes.
 PR #70 VM-01…VM-08 remains NOT_RUN; global Backup/Restore Apply stays disabled.
 Integrated readiness remains 54%; neither Draft candidate is counted.
+
+
+## 56G. PR #71 AUD-06 security hardening checkpoint — 2026-12-23
+
+This checkpoint supersedes the earlier PR #71 blocker sections for current-state reporting; those sections remain historical evidence.
+
+### Exact GitHub state
+
+- Canonical Integration: `feature/mtproxyl-haproxy-nginx-inspector` at `b64b89dbf2c6aef7646f98dc8784cd0ed06887d9`.
+- PR #71: OPEN / Draft; branch `feature/aud06-egamesapi-digest-admission-2026-12-23`; current candidate at checkpoint `dab52f046f3ff199f0ae04897d27ed46799b9dfe`.
+- Compare to canonical: 58 commits ahead, 0 behind, 16 changed files.
+- Exact-head Push runs `51249671255` and `51249687541` were pending/queued; exact-head PR run `51249695425` was queued. These are not acceptance evidence until completed on this exact SHA.
+- PR #70 remains OPEN / Draft at `244ef4f3b9eb1a0c3460528976e94526c10975a8`; Ownership VM-01…VM-08 and joint Ownership/Client Whitelist disposable-host scenarios remain NOT_RUN.
+- PRs #35 and #36 are now CLOSED. Their source branches/history have not been deleted.
+- PR #70 and #71 both modify `tests/ci-fast.sh` and `tests/test-manifest.json`; reconcile these shared files explicitly during any future integration. The observed CI-fast hunks are separate, but the manifest requires a three-way merge audit. No merge is implied.
+
+### AUD-06 changes on the candidate branch
+
+- Strict immutable Docker reference parsing now checks ASCII/printability, one separator, lowercase SHA-256, registry hostname/port, and Docker-compatible repository path components. The resolver output is bound to the exact requested repository, tag, selection policy and platform for all seven image mappings.
+- eGamesAPI source patching now applies to the disposable checkout before publishing the lock. Any replacement, syntax or lock-publication failure triggers reverse-order source rollback; injected mid-sequence failure tests prove original bytes and clean Git state are restored.
+- Existing-lock reuse now fsyncs the containing directory and performs a second no-follow read-back. If durability cannot be confirmed, reuse fails closed and source changes are rolled back.
+- Dependency-lock producer tests inject partial write/ENOSPC, failed rename, post-rename directory-fsync uncertainty and concurrent create-only publishers.
+- Runtime image read-back verifies each actual image's Linux OS and architecture, exact Config.Image and RepoDigest. TinyAuth inventory includes stopped containers and refuses VERIFIED for a present non-running instance. Docker stderr is not echoed into installer logs.
+- Runtime evidence tests inject a post-link directory-fsync failure and prove the verifier does not return success on uncertain evidence publication.
+- Current suites execute 16 eGamesAPI admission cases and 12 runtime read-back cases; dependency-lock producer suite includes the partial-write/ENOSPC regression. CI must still confirm this checkpoint's exact SHA.
+
+### Review and acceptance boundary
+
+- Previous Codex P1 runtime-platform and P2 stopped-TinyAuth findings have code/test responses on the candidate; their review threads remain open pending fresh independent review.
+- A fresh read-only Codex review was requested for exact HEAD `dab52f046f3ff199f0ae04897d27ed46799b9dfe` (comment `7979729201`); no new Codex result had been received at this checkpoint.
+- No live registry pull, Docker daemon, disposable VM, VPS, systemd, nftables, Panel, Node, public listener or production traffic acceptance was performed.
+- Git/archive acquisition, signed APT repository/snapshot/index provenance, Telemt pinning, broader install/update rollback admission and live runtime acceptance remain open.
+
+### Readiness accounting
+
+The integrated 12-direction weighted score remains **53.88% (uncertainty 51–57%)**. PR #71 is unmerged and contributes no integrated readiness. Potential readiness is not increased until its exact-head CI and independent review are accepted. Runtime acceptance remains **15%** in the existing weighted model; no runtime gate was executed. Do not equate fixture/CI success with runtime acceptance.
+
