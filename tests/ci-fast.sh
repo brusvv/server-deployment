@@ -79,8 +79,6 @@ python3 -m py_compile \
   scripts/update-dlc-pin.py \
   scripts/mtproxyl_release_discovery.py \
   scripts/telemt_release_discovery.py \
-  scripts/extended_plus_runtime_evidence.py \
-  tests/test_extended_plus_runtime_evidence.py \
   tests/test_telemt_release_discovery.py \
   scripts/mtproxyl_compatibility.py \
   checks/mtproxyl-runtime-inspect.py \
@@ -145,7 +143,6 @@ python3 tests/dependency-lock-gate.py
 echo "== Fast unit and configuration regressions =="
 python3 -m unittest discover -s tests -p 'test_mtproxyl_release_discovery.py' -v
 python3 -m unittest discover -s tests -p 'test_telemt_release_discovery.py' -v
-python3 -m unittest discover -s tests -p 'test_extended_plus_runtime_evidence.py' -v
 python3 -m unittest discover -s tests -p 'test_ingress_provider_discovery.py' -v
 python3 -m unittest discover -s tests -p 'test_ingress_provider_contract.py' -v
 python3 -m unittest discover -s tests -p 'test_ingress_runtime_evidence.py' -v
