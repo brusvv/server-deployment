@@ -32,7 +32,7 @@ PHASES = {
     "post-nftables-preview", "post-nftables-apply", "post-traffic",
     "post-reboot", "rollback",
 }
-ACCEPTANCE_STATUSES = {"PASS", "FAIL", "BLOCKED", "NOT_READY", "SKIPPED", "NOT_RUN"}
+ACCEPTANCE_STATUSES = ("PASS", "FAIL", "BLOCKED", "NOT_READY", "SKIPPED", "NOT_RUN")
 DOMAIN_PATTERN = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
 _SECRET_ASSIGNMENT = re.compile(
     r"(?i)\b(token|password|passwd|secret|api[_-]?key|authorization)\b(\s*[:=]\s*)([^\s,;]+)"
