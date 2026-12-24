@@ -4,10 +4,10 @@
   "baseline": "feature/mtproxyl-haproxy-nginx-inspector",
   "candidate_branch": "reconcile/pr70-into-current-canonical-20261224",
   "run_status": {
-    "result": "RECONCILIATION_CI_PENDING",
-    "scope": "PR #70 source branch 6e3228cce58895b26492aac6255eb3a950564f23 was reconciled from Canonical Integration d87d0604994d71f1f21bcc5ab03ce5015a40a248. The reconciliation imports 56 PR #70-only paths and semantically merges eight shared paths; later Canonical test registrations and acceptance changes are preserved. Reconciliation-head Fast/static and Integration/filesystem CI are pending. Source PR #70 Push run 51594055293 attempt 2 passed on its unchanged head, but does not validate this new reconciliation tree. Ownership VM-01..VM-08, live systemd, live Panel/Client Whitelist, disposable VM and production acceptance remain NOT_RUN; CI is not runtime acceptance.",
-    "last_verified_sha": "d87d0604994d71f1f21bcc5ab03ce5015a40a248",
-    "workflow_run_id": 51595173193
+    "result": "RECONCILIATION_SOURCE_CI_PASS_VM_AND_REVIEW_PENDING",
+    "scope": "Exact product/source/test reconciliation HEAD 4c65c4b873aab5ebedc85904bd1efcff9f21fdbf passed Push shell workflow #8811 (run 51609714922: Fast/static SUCCESS; Integration/filesystem SUCCESS), Pull Request shell workflow #8812 (run 51609721069: both SUCCESS), and Client Whitelist candidate workflow #387 (run 51609721021: all filesystem/manager/source/admission/format checks SUCCESS). This status update is documentation/test-manifest metadata only; the new resulting PR HEAD must receive its own exact-head Push and PR CI. Ownership VM-01..VM-08, live systemd, live Panel/Client Whitelist, disposable-host and production acceptance remain NOT_RUN. Independent Code Review is blocked by the configured review service usage limit; separate Security Review remains outstanding. CI does not establish runtime acceptance or MUP.",
+    "last_verified_sha": "4c65c4b873aab5ebedc85904bd1efcff9f21fdbf",
+    "workflow_run_id": 51609714922
   },
   "tests": [
     {

@@ -1270,3 +1270,11 @@ outstanding. Integrated readiness remains 54%; no candidate work is counted.
 - Newer Canonical runners and manifest coverage are the base. Ownership, updater recovery, immutable Client Whitelist candidate/artifact-pair tests and Routing Sources menu PTY test are added explicitly; exact reconciliation CI is required before review.
 - PR #70 remains OPEN / Draft until every unique source change is either integrated via the new PR or explicitly dispositioned. Do not delete source branches #35/#36/#70 or the reconciliation branch.
 - Disposable Ubuntu 24.04 Ownership VM-01…VM-08, live systemd, live Panel/Node, joint Client Whitelist acceptance and production acceptance remain separate gates. No production changes were made.
+
+
+## PR #83 CI checkpoint — 2026-12-24
+
+- Exact source/test HEAD `4c65c4b873aab5ebedc85904bd1efcff9f21fdbf` passed Push [51609714922](https://github.com/brusvv/server-deployment/actions/runs/51609714922), PR [51609721069](https://github.com/brusvv/server-deployment/actions/runs/51609721069) and candidate [51609721021](https://github.com/brusvv/server-deployment/actions/runs/51609721021). Both shell jobs passed in Push and PR; the candidate workflow passed all steps.
+- These runs validate source/test HEAD `4c65c4b...` only. Any subsequent commit needs its own exact-head validation.
+- The independent Codex Code Review request is blocked by the configured usage limit; a separate Security Review is still outstanding. PR #83 remains Draft; do not merge on CI alone.
+- Ownership VM-01…VM-08, systemd/Panel and joint disposable-host acceptance remain NOT_RUN. Runtime/MUP are not achieved. No production operation was performed.
