@@ -92,10 +92,8 @@ def summarize_protection(data: Any) -> dict[str, Any]:
     artifact = client.get("generated_artifact")
     if isinstance(artifact, dict):
         artifact_status = _status(artifact)
-        artifact_detail = artifact.get("message", "")
     else:
         artifact_status = _status(artifact)
-        artifact_detail = ""
     return {
         "ru_zone": {"status": _status(zone), "sha256": zone.get("sha256") if isinstance(zone, dict) else None,
                     "record_count": zone.get("raw_record_count") if isinstance(zone, dict) else None,
@@ -110,7 +108,7 @@ def summarize_protection(data: Any) -> dict[str, Any]:
             },
             "manifest": _status(client.get("manifest")),
             "dlc_checkout": _status(client.get("dlc_checkout")),
-            "artifact": {"status": artifact_status, "detail": redact_text(str(artifact_detail))[:500]},
+            "artifact": {"status": artifact_status},
             "api_credentials": _credential_status(client.get("api_credentials")),
             "domain_source_counts": {
                 "dlc_tags": sources.get("dlc_tags"),
