@@ -185,7 +185,7 @@ FETCH_FUNCTION_TEMPLATE = """_binengine_fetch_into() {
 
 def _render_resolver_function(template: str, resolver_path: str) -> str:
     path = pathlib.Path(resolver_path)
-    if not path.is_absolute() or any(ch in str(path) for ch in ("\\n", "\\r", "\\x00")):
+    if not path.is_absolute() or any(ch in str(path) for ch in ("\n", "\r", "\x00")):
         raise InstallerPatchError("Telemt resolver path must be an absolute safe path")
     return template.replace("@@RESOLVER@@", shlex.quote(str(path)))
 
