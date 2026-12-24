@@ -314,7 +314,7 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
         self.assertIn("post-client-apply", collector.PHASES)
         self.assertIn("post-nftables-apply", collector.PHASES)
         self.assertIn("post-reboot", collector.PHASES)
-        self.assertEqual(collector.ACCEPTANCE_STATUSES, {
+        self.assertEqual(set(collector.ACCEPTANCE_STATUSES), {
             "PASS", "FAIL", "BLOCKED", "NOT_READY", "SKIPPED", "NOT_RUN"
         })
 
