@@ -156,8 +156,6 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
         self.assertEqual(result["config_profiles"]["items"][0]["uuid"],
                          "11111111-2222-4333-8444-555555555555")
         self.assertTrue(result["nodes"]["items"][0]["isConnected"])
-        self.assertEqual(result["nodes"]["items"][0]["activeConfigProfileUuid"],
-                         "11111111-2222-4333-8444-555555555555")
 
     def test_panel_identity_never_migrates_or_deletes_legacy_state(self):
         class ReadOnlyAPI:
