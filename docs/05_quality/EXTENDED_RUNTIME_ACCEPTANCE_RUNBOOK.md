@@ -4,6 +4,7 @@
 
 **Repository:** brusvv/server-deployment  
 **Acceptance SHA:** 70d5f55eb9490dafe16927deece6487dd0c802bc  
+**Product code SHA (Canonical base):** 7d7437e125b1a4237ce8324de2dbc156eaa5c531  
 **PR #73:** merged at 8c9319acabff7b618c28b774bd93c25a170fbcd8; this merge commit is an ancestor of the acceptance SHA.  
 **Scope:** first install of remnawave-extended and temporary MTProxyL/HAProxy SNI bootstrap. Final public TCP/443 cutover and shared-WEB release are out of scope.
 
