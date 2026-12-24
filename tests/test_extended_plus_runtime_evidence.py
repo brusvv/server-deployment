@@ -278,11 +278,11 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
                 "checks": {},
                 "runtime_assertions": {"client_traffic": {"status": "NOT_RUN"}},
                 "privacy": {
-                    "secret_values_collected": False,
-                    "docker_environment_collected": False,
-                    "compose_env_contents_collected": False,
-                    "private_key_contents_collected": False,
-                    "token_values_collected": False,
+                    "secret_values_serialized": False,
+                    "docker_environment_serialized": False,
+                    "compose_env_contents_serialized": False,
+                    "private_key_contents_serialized": False,
+                    "token_values_serialized": False,
                 },
             }
             collector.write_bundle(evidence, output)
@@ -307,20 +307,20 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
             "checks": {},
             "runtime_assertions": {"client_traffic": {"status": "NOT_RUN"}},
             "privacy": {
-                "secret_values_collected": False,
-                "docker_environment_collected": False,
-                "compose_env_contents_collected": False,
-                "private_key_contents_collected": False,
-                "token_values_collected": False,
+                "secret_values_serialized": False,
+                "docker_environment_serialized": False,
+                "compose_env_contents_serialized": False,
+                "private_key_contents_serialized": False,
+                "token_values_serialized": False,
             },
         }
         self.assertEqual(collector.validate_evidence_document(valid), [])
         bad = json.loads(json.dumps(valid))
         bad["runtime_assertions"]["client_traffic"]["status"] = "PASS_BY_ASSUMPTION"
-        bad["privacy"]["token_values_collected"] = True
+        bad["privacy"]["token_values_serialized"] = True
         errors = collector.validate_evidence_document(bad)
         self.assertTrue(any("invalid acceptance status" in item for item in errors))
-        self.assertTrue(any("token_values_collected" in item for item in errors))
+        self.assertTrue(any("token_values_serialized" in item for item in errors))
 
     def test_evidence_file_parser_loads_valid_json_and_rejects_invalid_json(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -335,11 +335,11 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
                 "checks": {},
                 "runtime_assertions": {"client_traffic": {"status": "NOT_RUN"}},
                 "privacy": {
-                    "secret_values_collected": False,
-                    "docker_environment_collected": False,
-                    "compose_env_contents_collected": False,
-                    "private_key_contents_collected": False,
-                    "token_values_collected": False,
+                    "secret_values_serialized": False,
+                    "docker_environment_serialized": False,
+                    "compose_env_contents_serialized": False,
+                    "private_key_contents_serialized": False,
+                    "token_values_serialized": False,
                 },
             }
             path.write_text(json.dumps(payload), encoding="utf-8")
