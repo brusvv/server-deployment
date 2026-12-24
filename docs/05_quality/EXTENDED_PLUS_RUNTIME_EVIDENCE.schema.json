@@ -235,6 +235,12 @@
         },
         "token_values_serialized": {
           "const": false
+        },
+        "subscription_route_serialized": {
+          "const": false
+        },
+        "subscription_uuid_serialized": {
+          "const": false
         }
       }
     },
