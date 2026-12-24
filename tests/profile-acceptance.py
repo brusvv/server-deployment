@@ -191,15 +191,51 @@ class ProfileAcceptanceTests(unittest.TestCase):
         self.assertEqual(check["status"], "NOT_READY")
         self.assertIn("expected loopback endpoint", check["detail"])
 
-    def test_extended_plus_requires_protection_and_proxy_state(self):
+    def test_extended_plus_requires_all_protection_checks(self):
+        required_protection = {
+            "ru_zone": {"status": "PASS"},
+            "client_manifest": {"status": "PASS"},
+            "client_dlc_checkout": {"status": "PASS"},
+            "client_artifact": {"status": "PASS"},
+            "client_api_token": {"status": "PRESENT"},
+            "server_guard_source": {"status": "PASS"},
+            "server_guard_api_token": {"status": "PRESENT"},
+            "nftables_guard": {"status": "PASS"},
+            "extended_plus_journal": {"status": "APPLIED"},
+        }
         with patch.object(MODULE, "check_docker", return_value={"remnawave": {"status": "PASS"}}), \
              patch.object(MODULE, "check_domains", return_value={"PANEL_DOMAIN": {"status": "PASS"}}), \
              patch.object(MODULE, "check_network_adapter", return_value={"status": "SKIPPED", "detail": "not installed"}), \
-             patch.object(MODULE, "check_protection", return_value={"nftables": {"status": "PASS"}}):
+             patch.object(MODULE, "check_protection", return_value=required_protection):
             report = MODULE.evaluate("remnawave-extended-plus", {})
         self.assertEqual(report["overall"], "PASS")
-        self.assertIn("routing_protection", report["checks"])
+        self.assertEqual(report["checks"]["routing_protection"], required_protection)
         self.assertEqual(report["checks"]["network_adapter"]["status"], "SKIPPED")
+
+    def test_extended_plus_fails_when_any_protection_check_is_not_ready(self):
+        required_protection = {
+            "ru_zone": {"status": "PASS"},
+            "client_manifest": {"status": "PASS"},
+            "client_dlc_checkout": {"status": "PASS"},
+            "client_artifact": {"status": "PASS"},
+            "client_api_token": {"status": "PRESENT"},
+            "server_guard_source": {"status": "PASS"},
+            "server_guard_api_token": {"status": "PRESENT"},
+            "nftables_guard": {"status": "PASS"},
+            "extended_plus_journal": {"status": "APPLIED"},
+        }
+        for failed_key in required_protection:
+            with self.subTest(failed_key=failed_key):
+                protection = dict(required_protection)
+                protection[failed_key] = {"status": "NOT_READY", "detail": "fixture"}
+                with patch.object(MODULE, "check_docker", return_value={"remnawave": {"status": "PASS"}}), \
+                     patch.object(MODULE, "check_domains", return_value={"PANEL_DOMAIN": {"status": "PASS"}}), \
+                     patch.object(MODULE, "check_network_adapter", return_value={"status": "SKIPPED", "detail": "not installed"}), \
+                     patch.object(MODULE, "check_protection", return_value=protection):
+                    report = MODULE.evaluate("remnawave-extended-plus", {})
+                self.assertEqual(report["overall"], "NOT_READY")
+                self.assertEqual(report["checks"]["routing_protection"][failed_key]["status"], "NOT_READY")
+
 
     def test_status_normalizer_handles_sentinel_and_object_contracts(self):
         for raw, expected in (
@@ -310,6 +346,32 @@ class ProfileAcceptanceTests(unittest.TestCase):
             check = MODULE.check_protection()
         self.assertEqual(check["status"], "NOT_READY")
         self.assertIn("root is not an object", check["detail"])
+
+    def test_check_protection_rejects_malformed_json(self):
+        runner = lambda _args: SimpleNamespace(
+            returncode=0, stdout="{not-json", stderr=""
+        )
+        with patch.object(MODULE, "ROOT", Path("/fixture")), \
+             patch.object(MODULE, "run", side_effect=runner):
+            check = MODULE.check_protection()
+        self.assertEqual(check["status"], "NOT_READY")
+        self.assertEqual(check["detail"], "Routing & Protection returned invalid JSON")
+
+    def test_check_protection_rejects_malformed_nested_sections(self):
+        payload = {
+            "ru_zone": "PASS",
+            "client_whitelist": "NOT_CONFIGURED",
+            "server_xray_guard": ["invalid"],
+            "nftables_guard": None,
+            "extended_plus_journal": "APPLIED",
+        }
+        runner = lambda _args: SimpleNamespace(
+            returncode=0, stdout=json.dumps(payload), stderr=""
+        )
+        with patch.object(MODULE, "ROOT", Path("/fixture")), \
+             patch.object(MODULE, "run", side_effect=runner):
+            checks = MODULE.check_protection()
+        self.assertTrue(all(item["status"] == "NOT_READY" for item in checks.values()), checks)
 
     def test_entry_profile_checks_host_tools_only(self):
         with patch.object(MODULE.shutil, "which", return_value="/usr/bin/fake"):
