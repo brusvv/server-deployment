@@ -351,6 +351,11 @@ class ProfileAcceptanceTests(unittest.TestCase):
         with patch.object(MODULE, "ROOT", Path("/fixture")), \
              patch.object(MODULE, "run", side_effect=runner):
             checks = MODULE.check_protection()
+        # Missing prerequisites must not be hidden by otherwise healthy flags.
+        self.assertEqual(checks["client_artifact"]["status"], "NOT_READY")
+        self.assertEqual(checks["client_api_token"]["status"], "NOT_READY")
+        self.assertEqual(checks["server_guard_api_token"]["status"], "NOT_READY")
+        self.assertEqual(checks["extended_plus_journal"]["status"], "NOT_READY")
         self.assertEqual(checks["client_artifact"]["detail"], "NOT_BUILT")
         self.assertEqual(checks["client_api_token"]["detail"], "NOT_CONFIGURED")
         self.assertEqual(checks["server_guard_api_token"]["detail"], "NOT_CONFIGURED")
