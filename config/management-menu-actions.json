@@ -476,28 +476,6 @@
       "ownership_gate": "workflow_specific"
     },
     {
-      "menu_key": "manage_routing_auto_change_weekly",
-      "action_id": "routing.source_updates.schedule.weekly",
-      "domain": "routing",
-      "safety_class": "mutating",
-      "implementation": "legacy_direct",
-      "cli_exposure": "not_exposed",
-      "plan_required": true,
-      "confirmation_required": true,
-      "ownership_gate": "required_when_managed_resource_is_touched"
-    },
-    {
-      "menu_key": "manage_routing_auto_change_daily",
-      "action_id": "routing.source_updates.schedule.daily",
-      "domain": "routing",
-      "safety_class": "mutating",
-      "implementation": "legacy_direct",
-      "cli_exposure": "not_exposed",
-      "plan_required": true,
-      "confirmation_required": true,
-      "ownership_gate": "required_when_managed_resource_is_touched"
-    },
-    {
       "menu_key": "manage_routing_auto_disable",
       "action_id": "routing.source_updates.disable",
       "domain": "routing",

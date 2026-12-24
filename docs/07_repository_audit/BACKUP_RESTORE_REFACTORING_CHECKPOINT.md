@@ -1,6 +1,6 @@
 # Backup / Restore transaction hardening checkpoint
 
-**Updated:** 2026-12-19  
+**Updated:** 2026-12-19
 **Decision:** fixture-level implementation and CI evidence only. Restore remains **DISABLED / NOT ACCEPTED**. Disposable-VM acceptance is **NOT RUN**.
 
 ## 1. Repository and exact revisions

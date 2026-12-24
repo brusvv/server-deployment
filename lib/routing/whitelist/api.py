@@ -33,6 +33,8 @@ if str(_LIB) not in sys.path:
 
 import remnawave_api  # noqa: E402
 from routing.whitelist.dlc import (  # noqa: E402
+    DEFAULT_OVERRIDE_FILE,
+    DEFAULT_PROVIDER_FILE,
     DLCExpansionError,
     ExpandedClientList,
     load_generated_expansion,
@@ -1242,10 +1244,22 @@ def preview_client_whitelist(
     selectors_file: str | Path = DEFAULT_SELECTORS_FILE,
     sidecar_file: str | Path = DEFAULT_SIDECAR_FILE,
     api_call_fn: Callable | None = None,
+    overrides_path: str | Path = DEFAULT_OVERRIDE_FILE,
+    provider_config_path: str | Path = DEFAULT_PROVIDER_FILE,
+    expected_candidate_artifact_sha256: str | None = None,
+    expected_candidate_sidecar_sha256: str | None = None,
+    enforce_current_sources: bool = True,
 ) -> dict[str, Any]:
     """Read-only discovery and local render for all or selected formats."""
     requested_formats = _normalize_formats(formats)
-    data = load_generated_expansion(expanded_list_path)
+    data = load_generated_expansion(
+        expanded_list_path,
+        overrides_path=overrides_path,
+        provider_config_path=provider_config_path,
+        expected_artifact_sha256=expected_candidate_artifact_sha256,
+        expected_sidecar_sha256=expected_candidate_sidecar_sha256,
+        enforce_current_sources=enforce_current_sources,
+    )
     panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
     selectors = load_template_selectors(selectors_file)
     discovered = discover_templates(
@@ -1270,47 +1284,112 @@ def apply_client_whitelist(
     confirmed: bool = False,
     formats: Iterable[str] | None = None,
     state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
+    lifecycle_state_file: str | Path | None = None,
     host_state_file: str | Path = DEFAULT_HOST_INSPECTOR_STATE_FILE,
     selectors_file: str | Path = DEFAULT_SELECTORS_FILE,
     sidecar_file: str | Path = DEFAULT_SIDECAR_FILE,
     backup_dir: str | Path = DEFAULT_BACKUP_DIR,
     api_call_fn: Callable | None = None,
     before_apply_check: Callable[[], None] | None = None,
+    overrides_path: str | Path = DEFAULT_OVERRIDE_FILE,
+    provider_config_path: str | Path = DEFAULT_PROVIDER_FILE,
+    expected_candidate_artifact_sha256: str | None = None,
+    expected_candidate_sidecar_sha256: str | None = None,
+    enforce_current_sources: bool = True,
 ) -> dict[str, Any]:
-    """Backup, PATCH, read back and compensate every attempted template."""
+    """Compatibility API routed through the typed Client Whitelist action registry."""
     if confirmed is not True:
         raise WhitelistApplyCancelled(
             "apply requires explicit operator confirmation; preview is read-only"
         )
-    requested_formats = _normalize_formats(formats)
-    data = load_generated_expansion(expanded_list_path)
-    panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
-    selectors = load_template_selectors(selectors_file)
-    discovered = discover_templates(
-        panel, selectors=selectors, formats=requested_formats, api_call_fn=api_call_fn
-    )
-    sidecar_path = Path(sidecar_file)
-    sidecar_existed = sidecar_path.exists()
-    plan = build_plan(
-        panel,
-        data,
-        discovered,
-        formats=requested_formats,
-        sidecar_file=sidecar_path,
-        host_state_file=host_state_file,
-        xray_proxy_tag=load_xray_proxy_tag(selectors_file),
-        api_call_fn=api_call_fn,
-    )
-    return _apply_plan(
-        panel,
-        plan,
-        sidecar_file=sidecar_path,
-        sidecar_existed=sidecar_existed,
-        backup_dir=backup_dir,
-        api_call_fn=api_call_fn,
-        before_apply_check=before_apply_check,
-    )
+    from routing import client_whitelist_lifecycle
+    from routing import client_whitelist_actions as actions
 
+    requested_formats = _normalize_formats(formats)
+    if lifecycle_state_file is None:
+        if (
+            Path(state_file).expanduser().absolute()
+            == Path(remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE).expanduser().absolute()
+        ):
+            lifecycle_state_file = client_whitelist_lifecycle.DEFAULT_STATE_FILE
+        else:
+            lifecycle_state_file = (
+                Path(state_file).expanduser().absolute().parent
+                / "client-whitelist-lifecycle.json"
+            )
+
+    try:
+        preview = actions.dispatch(
+            "routing.clientwhitelist.enable",
+            "preview",
+            expanded_list_path=expanded_list_path,
+            formats=list(requested_formats),
+            scope_mode="EXPLICIT_API_FORMAT_SCOPE",
+            client_whitelist_state_file=state_file,
+            host_inspector_state_file=host_state_file,
+            selectors_file=selectors_file,
+            sidecar_file=sidecar_file,
+            lifecycle_state_file=lifecycle_state_file,
+            template_api_call_fn=api_call_fn,
+            overrides_path=overrides_path,
+            provider_config_path=provider_config_path,
+            expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+            expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+            enforce_current_sources=enforce_current_sources,
+        )
+        if preview.get("status") != "READY":
+            raise WhitelistAPIError(
+                "Client Whitelist action preview is not READY: "
+                + str(preview.get("status", "UNKNOWN"))
+            )
+
+        result = actions.dispatch(
+            "routing.clientwhitelist.enable",
+            "apply",
+            confirmed=True,
+            action_plan=preview["action_plan"],
+            expected_plan_sha256=preview["plan_sha256"],
+            expanded_list_path=expanded_list_path,
+            formats=list(requested_formats),
+            scope_mode="EXPLICIT_API_FORMAT_SCOPE",
+            client_whitelist_state_file=state_file,
+            host_inspector_state_file=host_state_file,
+            selectors_file=selectors_file,
+            sidecar_file=sidecar_file,
+            lifecycle_state_file=lifecycle_state_file,
+            backup_dir=backup_dir,
+            template_api_call_fn=api_call_fn,
+            before_apply_check=before_apply_check,
+            overrides_path=overrides_path,
+            provider_config_path=provider_config_path,
+            expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+            expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+            enforce_current_sources=enforce_current_sources,
+        )
+    except actions.ClientWhitelistDispatchError as exc:
+        raise WhitelistAPIError(str(exc)) from exc
+
+    typed = result.get("action_result", {})
+    if typed.get("status") != "verified":
+        diagnostic = result.get("error") or typed.get("message")
+        raise WhitelistAPIError(
+            str(diagnostic or "Client Whitelist Lifecycle did not verify the apply result")
+        )
+
+    template_result = result.get("template_apply", {})
+    return {
+        **template_result,
+        "applied": bool(template_result.get("applied")),
+        "changed_templates": result.get("changed_templates", template_result.get("changed_templates", 0)),
+        "lifecycle": {
+            "status": result.get("status"),
+            "scope_mode": result.get("scope_mode"),
+            "state_file": result.get("state_file"),
+        },
+        "action_id": result.get("action_id"),
+        "operation_id": result.get("operation_id"),
+        "action_result": typed,
+    }
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=_operator_text(

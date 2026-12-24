@@ -1,8 +1,8 @@
 # Extended+ — установка и приёмочный чек-лист тестового VPS
 
-> Актуально для ветки `reconcile/profile-readiness-inspector-2026-12-22`. Это отдельный профиль **Foreign Single**: Panel + локальная Node + Client Whitelist + Xray Server RU Guard + host-wide nftables RU Guard. Это не сценарий VPS A / RU Entry и не сценарий VPS B / Cascade Exit.
+> Актуально для объединённой кандидатной ветки `reconcile/ownership-whitelist-lifecycle-2026-12-22` (PR #70). Это отдельный профиль **Foreign Single**: Panel + локальная Node + Client Whitelist + Xray Server RU Guard + host-wide nftables RU Guard. Это не сценарий VPS A / RU Entry и не сценарий VPS B / Cascade Exit.
 
-> **Статус на 22.12.2026:** указанная ветка — stacked Draft PR #69 поверх PR #68 и #67, а не production release. Exact-head Push/PR CI PASS подтверждает только static/fixture/integration tests. Эта инструкция предназначена для будущей отдельной disposable-VM приёмки; она не разрешает запуск на production или VPS. Перед тестом обязательно сверяйте текущий head SHA с PR #69 и получайте отдельное разрешение на VM.
+> **Статус на 24.12.2026:** PR #70 остаётся Draft и не готов к merge: current Canonical Integration diverges from this candidate and needs merge-based reconciliation. Проверенные code/workflow baselines: `6663dafb46274edb06bdb4015aff3bb5d29ed576` / `32a51161674bf2157cec7344e7f2eb45b489ef55`; immutable Node 24 action SHA закреплены в обоих workflows. Текущий source-under-test pin для Ownership VM runner: `015c876726a37765d3cb93811f36e37cb9045838` (tree `9c8ff3847cd9800d1037451948e5fd4f8e475702`); отдельный harness: `e2e6be273dded15046f5dee283ec108a3ff7d73b` (tree `5ccae09af72bc6c8b6248b963eb86c8aadd4fb02`). Точный source/test baseline этого guard: `7c7e6393dacc50535b384bd4810b92fbb3fb879b` (tree `33a3c768b6793d59315355245dbdc209284e0c1e`). На нём GitHub Push run [51593513191](https://github.com/brusvv/server-deployment/actions/runs/51593513191) завершил Fast/static и Integration/filesystem с SUCCESS. Это не PR review, не independent Code/Security approval, не disposable-VM/Panel/VPS acceptance и не MUP certification. После baseline `7c7e639` допускаются только этот checklist и `tests/test-manifest.json` с точным blob SHA, закреплённым ниже; любые иные source/workflow/test changes требуют нового review/CI baseline. Инструкция не разрешает запуск на production или VPS.
 
 ## 0. Важные ограничения и подготовка
 
@@ -22,8 +22,15 @@
 sudo apt-get update
 sudo apt-get install -y ca-certificates git
 
-sudo git clone --filter=blob:none --no-checkout --depth 1 --single-branch \
-  --branch reconcile/profile-readiness-inspector-2026-12-22 \
+CANDIDATE_BRANCH="reconcile/ownership-whitelist-lifecycle-2026-12-22"
+EXPECTED_CODE_BASELINE="6663dafb46274edb06bdb4015aff3bb5d29ed576"
+EXPECTED_WORKFLOW_BASELINE="32a51161674bf2157cec7344e7f2eb45b489ef55"
+EXPECTED_RECONCILED_BASELINE="7c7e6393dacc50535b384bd4810b92fbb3fb879b"
+EXPECTED_RECONCILED_TREE="33a3c768b6793d59315355245dbdc209284e0c1e"
+EXPECTED_TEST_MANIFEST_BLOB="95904cd6e89301598702f87408a5be6de0c3c01d"
+
+sudo git clone --filter=blob:none --no-checkout --single-branch \
+  --branch "$CANDIDATE_BRANCH" \
   https://github.com/brusvv/server-deployment.git \
   /opt/server-deployment
 
@@ -31,6 +38,51 @@ sudo git -C /opt/server-deployment sparse-checkout init --no-cone
 sudo git -C /opt/server-deployment sparse-checkout set --no-cone '/*' '!*.md' '!/docs/'
 sudo git -C /opt/server-deployment checkout --quiet
 cd /opt/server-deployment
+sudo git -C /opt/server-deployment cat-file -e "$EXPECTED_CODE_BASELINE^{commit}"
+sudo git -C /opt/server-deployment cat-file -e "$EXPECTED_WORKFLOW_BASELINE^{commit}"
+sudo git -C /opt/server-deployment merge-base --is-ancestor "$EXPECTED_CODE_BASELINE" HEAD || {
+  echo "ERROR: PR #70 branch does not contain the reviewed code baseline; stop and refresh the acceptance review." >&2
+  exit 1
+}
+sudo git -C /opt/server-deployment merge-base --is-ancestor "$EXPECTED_WORKFLOW_BASELINE" HEAD || {
+  echo "ERROR: PR #70 branch does not contain the reviewed workflow baseline; stop and refresh the acceptance review." >&2
+  exit 1
+}
+sudo git -C /opt/server-deployment cat-file -e "$EXPECTED_RECONCILED_BASELINE^{commit}"
+test "$(sudo git -C /opt/server-deployment rev-parse "$EXPECTED_RECONCILED_BASELINE^{tree}")" = "$EXPECTED_RECONCILED_TREE" || {
+  echo "ERROR: reconciled candidate baseline tree does not match the reviewed pin." >&2
+  exit 1
+}
+sudo git -C /opt/server-deployment merge-base --is-ancestor "$EXPECTED_RECONCILED_BASELINE" HEAD || {
+  echo "ERROR: checked-out candidate does not descend from the exact reconciled baseline." >&2
+  exit 1
+}
+test "$(sudo git -C /opt/server-deployment rev-parse HEAD:tests/test-manifest.json)" = "$EXPECTED_TEST_MANIFEST_BLOB" || {
+  echo "ERROR: test manifest differs from the exact validated merged-head status record." >&2
+  exit 1
+}
+sudo git -C /opt/server-deployment diff --quiet "$EXPECTED_CODE_BASELINE" "$EXPECTED_WORKFLOW_BASELINE" -- . \
+  ':(exclude).github/workflows/ci.yml' \
+  ':(exclude).github/workflows/client-whitelist-candidate.yml' || {
+  echo "ERROR: unexpected source/config/test changes exist between the reviewed code and workflow baselines." >&2
+  exit 1
+}
+for workflow in .github/workflows/ci.yml .github/workflows/client-whitelist-candidate.yml; do
+  grep -Fqx '        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24' "$workflow" || {
+    echo "ERROR: checkout action pin does not match the reviewed workflow baseline in $workflow." >&2
+    exit 1
+  }
+  grep -Fqx '        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0, Node 24' "$workflow" || {
+    echo "ERROR: setup-python action pin does not match the reviewed workflow baseline in $workflow." >&2
+    exit 1
+  }
+done
+sudo git -C /opt/server-deployment diff --quiet "$EXPECTED_RECONCILED_BASELINE" HEAD -- . \
+  ':(exclude)docs/extended-plus-vps-acceptance-checklist.md' \
+  ':(exclude)tests/test-manifest.json' || {
+  echo "ERROR: non-checklist/non-manifest paths changed after the reconciled candidate baseline." >&2
+  exit 1
+}
 ```
 
 На сервере остаются исполняемые исходники и конфигурация, но не Markdown-файлы и не каталог `docs/`. Параметр `--filter=blob:none` не загружает содержимое исключённых Markdown-файлов.
@@ -45,11 +97,63 @@ sudo git -C /opt/server-deployment sparse-checkout init --no-cone
 sudo git -C /opt/server-deployment sparse-checkout set --no-cone '/*' '!*.md' '!/docs/'
 ```
 
-Будущие обновления можно получать через filtered remote `origin`:
+Будущие обновления можно получать через filtered remote `origin`. Выполняйте весь блок в одной shell-сессии; переменные объявляются повторно, поэтому он не зависит от состояния shell из шага клонирования:
 
 ```bash
-sudo git -C /opt/server-deployment fetch --filter=blob:none origin reconcile/profile-readiness-inspector-2026-12-22
+set -euo pipefail
+CANDIDATE_BRANCH="reconcile/ownership-whitelist-lifecycle-2026-12-22"
+EXPECTED_CODE_BASELINE="6663dafb46274edb06bdb4015aff3bb5d29ed576"
+EXPECTED_WORKFLOW_BASELINE="32a51161674bf2157cec7344e7f2eb45b489ef55"
+EXPECTED_RECONCILED_BASELINE="7c7e6393dacc50535b384bd4810b92fbb3fb879b"
+EXPECTED_RECONCILED_TREE="33a3c768b6793d59315355245dbdc209284e0c1e"
+EXPECTED_TEST_MANIFEST_BLOB="95904cd6e89301598702f87408a5be6de0c3c01d"
+
+cd /opt/server-deployment
+sudo git -C /opt/server-deployment fetch --filter=blob:none origin "$CANDIDATE_BRANCH"
 sudo git -C /opt/server-deployment merge --ff-only FETCH_HEAD
+sudo git -C /opt/server-deployment merge-base --is-ancestor "$EXPECTED_CODE_BASELINE" HEAD || {
+  echo "ERROR: fetched branch no longer contains the reviewed code baseline; stop and re-review before testing." >&2
+  exit 1
+}
+sudo git -C /opt/server-deployment merge-base --is-ancestor "$EXPECTED_WORKFLOW_BASELINE" HEAD || {
+  echo "ERROR: fetched branch no longer contains the reviewed workflow baseline; stop and re-review before testing." >&2
+  exit 1
+}
+sudo git -C /opt/server-deployment cat-file -e "$EXPECTED_RECONCILED_BASELINE^{commit}"
+test "$(sudo git -C /opt/server-deployment rev-parse "$EXPECTED_RECONCILED_BASELINE^{tree}")" = "$EXPECTED_RECONCILED_TREE" || {
+  echo "ERROR: reconciled candidate baseline tree does not match the reviewed pin." >&2
+  exit 1
+}
+sudo git -C /opt/server-deployment merge-base --is-ancestor "$EXPECTED_RECONCILED_BASELINE" HEAD || {
+  echo "ERROR: checked-out candidate does not descend from the exact reconciled baseline." >&2
+  exit 1
+}
+test "$(sudo git -C /opt/server-deployment rev-parse HEAD:tests/test-manifest.json)" = "$EXPECTED_TEST_MANIFEST_BLOB" || {
+  echo "ERROR: test manifest differs from the exact validated merged-head status record." >&2
+  exit 1
+}
+sudo git -C /opt/server-deployment diff --quiet "$EXPECTED_CODE_BASELINE" "$EXPECTED_WORKFLOW_BASELINE" -- . \
+  ':(exclude).github/workflows/ci.yml' \
+  ':(exclude).github/workflows/client-whitelist-candidate.yml' || {
+  echo "ERROR: unexpected source/config/test changes exist between the reviewed code and workflow baselines." >&2
+  exit 1
+}
+for workflow in .github/workflows/ci.yml .github/workflows/client-whitelist-candidate.yml; do
+  grep -Fqx '        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24' "$workflow" || {
+    echo "ERROR: checkout action pin does not match the reviewed workflow baseline in $workflow." >&2
+    exit 1
+  }
+  grep -Fqx '        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0, Node 24' "$workflow" || {
+    echo "ERROR: setup-python action pin does not match the reviewed workflow baseline in $workflow." >&2
+    exit 1
+  }
+done
+sudo git -C /opt/server-deployment diff --quiet "$EXPECTED_RECONCILED_BASELINE" HEAD -- . \
+  ':(exclude)docs/extended-plus-vps-acceptance-checklist.md' \
+  ':(exclude)tests/test-manifest.json' || {
+  echo "ERROR: non-checklist/non-manifest paths changed after the reconciled candidate baseline." >&2
+  exit 1
+}
 ```
 
 Уже скачанный полный clone сохраняет старые Markdown Git-объекты внутри `.git`: sparse checkout удалит их копии из рабочей директории, но не отменит первоначальную загрузку и не уменьшит старый pack-файл. Чтобы не скачивать их изначально, нужен новый filtered clone.
@@ -61,13 +165,21 @@ sudo git -C /opt/server-deployment remote -v
 sudo git -C /opt/server-deployment branch --show-current
 sudo git -C /opt/server-deployment log -1 --oneline
 sudo git -C /opt/server-deployment status --short
+sudo git -C /opt/server-deployment diff --quiet HEAD -- . || {
+  echo "ERROR: tracked working-tree changes exist; restore the checked-out candidate before acceptance." >&2
+  exit 1
+}
+test -z "$(sudo git -C /opt/server-deployment status --porcelain --untracked-files=normal)" || {
+  echo "ERROR: untracked files exist; inspect and remove them before acceptance." >&2
+  exit 1
+}
 sudo git -C /opt/server-deployment diff --check
 ```
 
 Ожидаемая ветка:
 
 ```text
-reconcile/profile-readiness-inspector-2026-12-22
+reconcile/ownership-whitelist-lifecycle-2026-12-22
 ```
 
 Подготовьте домены:
@@ -516,7 +628,7 @@ sudo python3 lib/routing/source_auto_update.py status
 ## 10. Финальный acceptance
 
 - [ ] VPS — отдельный чистый Debian/Ubuntu test host, snapshot сделан.
-- [ ] Клонирована ветка `reconcile/profile-readiness-inspector-2026-12-22`, рабочее дерево чистое.
+- [ ] Клонирована ветка PR #70 `reconcile/ownership-whitelist-lifecycle-2026-12-22`; code/workflow baselines `6663daf` / `32a5116` и source/test baseline `f5bed8c` с tree `b9d99b30...` являются предками `HEAD`. Workflow action SHA проверены. `tests/test-manifest.json` имеет точный pinned blob SHA `95904cd6e89301598702f87408a5be6de0c3c01d`; после baseline `f5bed8c` изменены только этот checklist и manifest. Рабочее дерево чистое. Live acceptance выполняется только на отдельном disposable test VPS после отдельного согласования.
 - [ ] `tests/ci-fast.sh` завершился успешно.
 - [ ] `tests/ci-integration.sh` завершился успешно.
 - [ ] Все четыре домена разрешаются в ожидаемый адрес.
