@@ -167,7 +167,7 @@ confirm "$(_sd_msg "I understand the host-wide nftables scope and want to prepar
 prepare_ru_zone
 
 info "$(_sd_msg "Preparing the manifest-pinned Domain List Community checkout." "Подготавливается закреплённая в манифесте копия Domain List Community.")"
-python3 "$PROTECTION_MANAGER" prepare-dlc --ru-zone "$ZONE_FILE"
+python3 "$PROTECTION_MANAGER" prepare-dlc-action --ru-zone "$ZONE_FILE"
 
 info "$(_sd_msg "Checking and building the Client Whitelist source artifact." "Проверка и сборка исходного артефакта Client Whitelist.")"
 python3 "$PROTECTION_MANAGER" client-source-preview --ru-zone "$ZONE_FILE"
