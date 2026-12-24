@@ -2,7 +2,7 @@
 
 > Актуально для объединённой кандидатной ветки `reconcile/ownership-whitelist-lifecycle-2026-12-22` (PR #70). Это отдельный профиль **Foreign Single**: Panel + локальная Node + Client Whitelist + Xray Server RU Guard + host-wide nftables RU Guard. Это не сценарий VPS A / RU Entry и не сценарий VPS B / Cascade Exit.
 
-> **Статус на 23.12.2026:** PR #70 остаётся Draft. Проверенный code baseline: `6663dafb46274edb06bdb4015aff3bb5d29ed576`; workflow baseline: `32a51161674bf2157cec7344e7f2eb45b489ef55`. Между ними изменены только `.github/workflows/ci.yml` и `.github/workflows/client-whitelist-candidate.yml`, с проверенными immutable Node 24 action SHA. После объединения актуальной Integration и PR #67–#69 точка reconciled candidate baseline зафиксирована на `71a5b11e0afe0c7eaac08fd626f53e40c4a6b95d` (tree `734894b30729463ae4c830da45b2a1863e3a79fe`). На этом точном SHA прошли Push/PR Fast-static и Integration/filesystem, а также Client Whitelist immutable filesystem suite. В `tests/test-manifest.json` после этого SHA обновлена только запись результата этих запусков; её точный blob SHA закреплён отдельно в командах ниже. После reconciled baseline любые изменения исходников, workflow и тестов запрещены; допускается только этот checklist и manifest blob с закреплённым SHA. Codex review обнаружил и помог исправить именно этот guard/status drift. Это не production release: CI/review не заменяют disposable-VM/VPS acceptance. Инструкция не разрешает запуск на production или VPS.
+> **Статус на 24.12.2026:** PR #70 остаётся Draft и не готов к merge: current Canonical Integration diverges from this candidate and needs merge-based reconciliation. Проверенные code/workflow baselines: `6663dafb46274edb06bdb4015aff3bb5d29ed576` / `32a51161674bf2157cec7344e7f2eb45b489ef55`; immutable Node 24 action SHA закреплены в обоих workflows. Текущий source-under-test pin для Ownership VM runner: `015c876726a37765d3cb93811f36e37cb9045838` (tree `9c8ff3847cd9800d1037451948e5fd4f8e475702`); отдельный harness: `e2e6be273dded15046f5dee283ec108a3ff7d73b` (tree `5ccae09af72bc6c8b6248b963eb86c8aadd4fb02`). Точный source/test baseline этого guard: `f5bed8c4768919b4376a67df780957ad84a8918d` (tree `b9d99b302083d67c14526b3c3af34a4614b56025`). На нём GitHub Push run [51592714586](https://github.com/brusvv/server-deployment/actions/runs/51592714586) завершил Fast/static и Integration/filesystem с SUCCESS. Это не PR review, не independent Code/Security approval, не disposable-VM/Panel/VPS acceptance и не MUP certification. После baseline `f5bed8c` допускаются только этот checklist и `tests/test-manifest.json` с точным blob SHA, закреплённым ниже; любые иные source/workflow/test changes требуют нового review/CI baseline. Инструкция не разрешает запуск на production или VPS.
 
 ## 0. Важные ограничения и подготовка
 
@@ -25,9 +25,9 @@ sudo apt-get install -y ca-certificates git
 CANDIDATE_BRANCH="reconcile/ownership-whitelist-lifecycle-2026-12-22"
 EXPECTED_CODE_BASELINE="6663dafb46274edb06bdb4015aff3bb5d29ed576"
 EXPECTED_WORKFLOW_BASELINE="32a51161674bf2157cec7344e7f2eb45b489ef55"
-EXPECTED_RECONCILED_BASELINE="71a5b11e0afe0c7eaac08fd626f53e40c4a6b95d"
-EXPECTED_RECONCILED_TREE="734894b30729463ae4c830da45b2a1863e3a79fe"
-EXPECTED_TEST_MANIFEST_BLOB="2bdc35fb0f36c9a6b7ec33ed4377e007129c1b78"
+EXPECTED_RECONCILED_BASELINE="f5bed8c4768919b4376a67df780957ad84a8918d"
+EXPECTED_RECONCILED_TREE="b9d99b302083d67c14526b3c3af34a4614b56025"
+EXPECTED_TEST_MANIFEST_BLOB="3263794c78af6a84066f1bbce9bf16f0501e7220"
 
 sudo git clone --filter=blob:none --no-checkout --single-branch \
   --branch "$CANDIDATE_BRANCH" \
@@ -104,9 +104,9 @@ set -euo pipefail
 CANDIDATE_BRANCH="reconcile/ownership-whitelist-lifecycle-2026-12-22"
 EXPECTED_CODE_BASELINE="6663dafb46274edb06bdb4015aff3bb5d29ed576"
 EXPECTED_WORKFLOW_BASELINE="32a51161674bf2157cec7344e7f2eb45b489ef55"
-EXPECTED_RECONCILED_BASELINE="71a5b11e0afe0c7eaac08fd626f53e40c4a6b95d"
-EXPECTED_RECONCILED_TREE="734894b30729463ae4c830da45b2a1863e3a79fe"
-EXPECTED_TEST_MANIFEST_BLOB="2bdc35fb0f36c9a6b7ec33ed4377e007129c1b78"
+EXPECTED_RECONCILED_BASELINE="f5bed8c4768919b4376a67df780957ad84a8918d"
+EXPECTED_RECONCILED_TREE="b9d99b302083d67c14526b3c3af34a4614b56025"
+EXPECTED_TEST_MANIFEST_BLOB="3263794c78af6a84066f1bbce9bf16f0501e7220"
 
 cd /opt/server-deployment
 sudo git -C /opt/server-deployment fetch --filter=blob:none origin "$CANDIDATE_BRANCH"
@@ -628,7 +628,7 @@ sudo python3 lib/routing/source_auto_update.py status
 ## 10. Финальный acceptance
 
 - [ ] VPS — отдельный чистый Debian/Ubuntu test host, snapshot сделан.
-- [ ] Клонирована ветка PR #70 `reconcile/ownership-whitelist-lifecycle-2026-12-22`; code/workflow baselines `6663daf` / `32a5116` и reconciled candidate baseline `71a5b11` с tree `734894b3...` являются предками `HEAD`. Workflow action SHA проверены. `tests/test-manifest.json` имеет точный pinned blob SHA `2bdc35fb0f36c9a6b7ec33ed4377e007129c1b78`; после reconciled baseline ни один другой source/workflow/test path не менялся, кроме этого checklist. Рабочее дерево чистое.
+- [ ] Клонирована ветка PR #70 `reconcile/ownership-whitelist-lifecycle-2026-12-22`; code/workflow baselines `6663daf` / `32a5116` и source/test baseline `f5bed8c` с tree `b9d99b30...` являются предками `HEAD`. Workflow action SHA проверены. `tests/test-manifest.json` имеет точный pinned blob SHA `3263794c78af6a84066f1bbce9bf16f0501e7220`; после baseline `f5bed8c` изменены только этот checklist и manifest. Рабочее дерево чистое. Live acceptance выполняется только на отдельном disposable test VPS после отдельного согласования.
 - [ ] `tests/ci-fast.sh` завершился успешно.
 - [ ] `tests/ci-integration.sh` завершился успешно.
 - [ ] Все четыре домена разрешаются в ожидаемый адрес.
