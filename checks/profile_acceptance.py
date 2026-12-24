@@ -84,6 +84,23 @@ def check_domains(env: dict[str, str]) -> dict[str, Any]:
     return checks
 
 
+def _status_value(value: Any, *, default: str = "missing") -> str:
+    """Return a stable display status from either a status object or sentinel string."""
+    if isinstance(value, dict):
+        status = value.get("status", default)
+        return str(status) if status is not None else default
+    if isinstance(value, str):
+        return value
+    if value is None:
+        return default
+    return default
+
+
+def _is_status(value: Any, expected: str) -> bool:
+    """Compare status without assuming the producer's representation."""
+    return _status_value(value) == expected
+
+
 def check_protection() -> dict[str, Any]:
     manager = ROOT / "lib/routing/protection_manager.py"
     p = run([sys.executable, str(manager), "status"])
@@ -91,33 +108,41 @@ def check_protection() -> dict[str, Any]:
         return result("NOT_READY", f"Routing & Protection status command failed: {p.stderr.strip()}")
     try:
         data = json.loads(p.stdout)
-    except json.JSONDecodeError:
+    except (TypeError, json.JSONDecodeError):
         return result("NOT_READY", "Routing & Protection returned invalid JSON")
-    client = data.get("client_whitelist", {})
-    server = data.get("server_xray_guard", {})
-    nft = data.get("nftables_guard", {})
-    journal = data.get("extended_plus_journal", {})
+    if not isinstance(data, dict):
+        return result("NOT_READY", "Routing & Protection status root is not an object")
+    client = data.get("client_whitelist")
+    server = data.get("server_xray_guard")
+    nft = data.get("nftables_guard")
+    journal = data.get("extended_plus_journal")
+    client = client if isinstance(client, dict) else {}
+    server = server if isinstance(server, dict) else {}
+    nft = nft if isinstance(nft, dict) else {}
+    journal = journal if isinstance(journal, dict) else {}
+
+    artifact = client.get("generated_artifact")
+    client_credentials = client.get("api_credentials")
+    server_credentials = server.get("panel_api_token")
+    ru_zone = data.get("ru_zone")
     checks = {
-        "ru_zone": result("PASS" if data.get("ru_zone", {}).get("status") == "PASS" else "NOT_READY",
-                          str(data.get("ru_zone", {}).get("status", "missing"))),
-        "client_manifest": result("PASS" if client.get("manifest") == "PASS" else "NOT_READY",
-                                  str(client.get("manifest", "missing"))),
-        "client_dlc_checkout": result("PASS" if client.get("dlc_checkout") == "PASS" else "NOT_READY",
-                                      str(client.get("dlc_checkout", "missing"))),
-        "client_artifact": result("PASS" if isinstance(client.get("generated_artifact"), dict)
-                                  and client["generated_artifact"].get("status") == "PASS" else "NOT_READY",
-                                  str(client.get("generated_artifact", {}).get("status", "missing"))),
-        "client_api_token": result("PASS" if isinstance(client.get("api_credentials"), dict)
-                                   and client["api_credentials"].get("status") == "PRESENT" else "NOT_READY",
-                                   str(client.get("api_credentials", {}).get("status", "missing"))),
-        "server_guard_source": result("PASS" if server.get("source") == "PASS" else "NOT_READY",
-                                      str(server.get("source", "missing"))),
-        "server_guard_api_token": result("PASS" if isinstance(server.get("panel_api_token"), dict)
-                                         and server["panel_api_token"].get("status") == "PRESENT" else "NOT_READY",
-                                         str(server.get("panel_api_token", "missing"))),
+        "ru_zone": result("PASS" if _is_status(ru_zone, "PASS") else "NOT_READY",
+                          _status_value(ru_zone)),
+        "client_manifest": result("PASS" if _is_status(client.get("manifest"), "PASS") else "NOT_READY",
+                                  _status_value(client.get("manifest"))),
+        "client_dlc_checkout": result("PASS" if _is_status(client.get("dlc_checkout"), "PASS") else "NOT_READY",
+                                      _status_value(client.get("dlc_checkout"))),
+        "client_artifact": result("PASS" if _is_status(artifact, "PASS") else "NOT_READY",
+                                  _status_value(artifact)),
+        "client_api_token": result("PASS" if _is_status(client_credentials, "PRESENT") else "NOT_READY",
+                                   _status_value(client_credentials)),
+        "server_guard_source": result("PASS" if _is_status(server.get("source"), "PASS") else "NOT_READY",
+                                      _status_value(server.get("source"))),
+        "server_guard_api_token": result("PASS" if _is_status(server_credentials, "PRESENT") else "NOT_READY",
+                                         _status_value(server_credentials)),
         "nftables_guard": result("PASS" if nft.get("status") == "PASS" and nft.get("table_owned") is True
                                 and nft.get("table_exists") is True else "NOT_READY",
-                                f"status={nft.get('status')}; owned={nft.get('table_owned')}; exists={nft.get('table_exists')}"),
+                                f"status={_status_value(nft.get('status'))}; owned={nft.get('table_owned')}; exists={nft.get('table_exists')}"),
         "extended_plus_journal": result("PASS" if journal.get("status") == "APPLIED" else "NOT_READY",
                                         str(journal.get("status", "missing"))),
     }
