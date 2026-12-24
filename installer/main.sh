@@ -164,6 +164,19 @@ if [[ "${EUID:-$(id -u)}" != 0 ]]; then
   exit 1
 fi
 
+# Full profile admission must happen before the Domain Wizard or any stage that
+# can mutate the host. Profiles without the eGamesAPI hand-off (for example
+# Cascade Entry) intentionally do not run this fresh-install guard.
+if [[ " ${PROFILE_STAGES[*]:-} " == *" remnawave "* ]]; then
+  source "$ROOT_DIR/lib/egamesapi-install-state.sh"
+  if egamesapi_install_state_check; then
+    :
+  else
+    result=$?
+    exit "$result"
+  fi
+fi
+
 printf '\n'
 # VPS A / Entry is host preparation only; all other profiles use application domains.
 if [[ "$PROFILE_ID" != "remnawave-cascade-entry" ]]; then

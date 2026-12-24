@@ -39,3 +39,38 @@ API token, MTProxyL/HAProxy proxy stack и WARP/MASQUE — optional stages. Ра
 ## Общие правила
 
 Профиль не должен объявлять компонент установленным, если соответствующая стадия была skipped. Не расширяйте обязанности профиля без кода, проверок предусловий, rollback и тестов.
+
+
+## Fresh-install guard and direct CLI boundaries
+
+The interactive profile installer checks root first, then runs the read-only eGamesAPI
+fresh-install guard for profiles that contain the `remnawave` hand-off stage. This
+happens **before** the Domain Wizard, Backup, System Preparation, or any other profile
+stage. If the guard returns `RECOVERY_REQUIRED` (currently exit code 20), the exact
+status is propagated and the profile stops: the Domain Wizard is not started and
+`config/domains.env` is not changed. The guard fails closed when Docker daemon or
+inventory inspection is unavailable, or when known eGamesAPI component paths,
+containers, or volumes already exist. It never cleans up, reinstalls, or resumes an
+existing deployment. `modules/02-remnawave.sh` independently repeats this check
+immediately before the eGamesAPI installation hand-off.
+
+Direct CLI entry points have a deliberately narrower contract:
+
+- `sudo ./install.sh --run` applies the full guard before the all-stage run.
+- `sudo ./install.sh --run --stage remnawave` applies the guard before the stage;
+  `modules/02-remnawave.sh` then repeats it at the hand-off.
+- `sudo ./install.sh --check` is read-only and intentionally does not run the
+  fresh-install profile guard.
+- `sudo ./install.sh --configure-bridge` changes only explicit local bridge
+  configuration and exits before the profile guard.
+- `sudo ./install.sh backup ...` is a standalone Backup utility and intentionally
+  does not certify the full profile's fresh-install state.
+- Other individual stage commands such as `sudo ./install.sh --run --stage system`,
+  `backup`, or `api` are lower-level stage entry points, not a full profile run,
+  and intentionally do not claim to execute the full profile guard. The Remnawave
+  module retains its own guard whenever that stage is invoked.
+
+The Standard and Extended profiles treat Backup as optional because a clean VPS has
+no existing source tree to archive and the Backup stage can return exit code 10 for
+a deliberate skip. Extended+ already declares Backup optional and remains unchanged.
+A non-optional stage failure still stops the profile.

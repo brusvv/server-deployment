@@ -5,7 +5,7 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 
 source "$ROOT/profiles/remnawave-standard/profile.sh"
 [[ "$PROFILE_ID" == "remnawave-standard" ]]
-[[ "${PROFILE_OPTIONAL_STAGES[*]}" == "api" ]]
+[[ "${PROFILE_OPTIONAL_STAGES[*]}" == "backup api" ]]
 [[ "${PROFILE_STAGES[*]}" == "preflight backup system remnawave api validate" ]]
 # The standard profile must stay free of optional components and adapters.
 [[ ! " ${PROFILE_STAGES[*]} " =~ " mtproxyl " ]]
@@ -17,7 +17,7 @@ source "$ROOT/profiles/remnawave-standard/profile.sh"
 source "$ROOT/profiles/remnawave-extended/profile.sh"
 [[ "$PROFILE_ID" == "remnawave-extended" ]]
 [[ "${PROFILE_STAGES[*]}" == "preflight backup system remnawave api proxy-stack validate warp-masque" ]]
-[[ "${PROFILE_OPTIONAL_STAGES[*]}" == "api proxy-stack warp-masque" ]]
+[[ "${PROFILE_OPTIONAL_STAGES[*]}" == "backup api proxy-stack warp-masque" ]]
 
 source "$ROOT/profiles/remnawave-extended-plus/profile.sh"
 [[ "$PROFILE_ID" == "remnawave-extended-plus" ]]

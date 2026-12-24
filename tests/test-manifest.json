@@ -643,6 +643,20 @@
       "notes": "Runs the actual domain wizard in a PTY. Covers required hostname collection, invalid input retry, full Remnawave SNI allowlist generation, comma-separated redirect selection, all-host redirect, disabled redirects, preserved defaults, secure mode 0600 and timestamped backup."
     },
     {
+      "id": "installer-fresh-install-guard",
+      "path": "tests/installer-fresh-install-guard.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3",
+        "bash",
+        "sudo"
+      ],
+      "notes": "Runs the actual interactive profile orchestrator against isolated menu, guard, Domain Wizard and stage fixtures. Confirms root/guard/Domain Wizard ordering, RECOVERY_REQUIRED early exit without domains.env mutation, Backup exit-10 SKIPPED handling for Standard and Extended, mandatory-stage failure propagation, Cascade Entry exclusion, and retention of direct CLI plus eGamesAPI hand-off checks. No Docker daemon, package installation, firewall change or live Panel is used."
+    },
+    {
       "id": "installer-orchestration",
       "path": "tests/installer-orchestration.py",
       "area": "installer",
