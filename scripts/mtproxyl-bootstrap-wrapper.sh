@@ -214,6 +214,9 @@ python3 "$SD_ROOT/scripts/mtproxyl_pinned_installer.py" \
 chmod 0700 "$PATCHED_INSTALLER"
 export MTPROXYL_EXPECTED_ARCHIVE_SHA256="$PINNED_ARCHIVE_SHA256"
 export MTPROXYL_BINENGINE_PATCHER="$SD_ROOT/scripts/mtproxyl_pinned_installer.py"
+export MTPROXYL_TELEMT_RESOLVER="$SD_ROOT/scripts/telemt_release_discovery.py"
+[[ -r "$MTPROXYL_TELEMT_RESOLVER" ]] || die "$(ui_msg "Telemt release resolver is missing." "Не найден resolver релизов Telemt.")" "Не найден resolver релизов Telemt."
+python3 -m py_compile "$MTPROXYL_TELEMT_RESOLVER" || die "$(ui_msg "Telemt release resolver failed Python syntax validation." "Resolver релизов Telemt не прошёл проверку Python.")" "Resolver релизов Telemt не прошёл проверку Python."
 bash "$PATCHED_INSTALLER" -- \
   --mode manager \
   --engine binary \

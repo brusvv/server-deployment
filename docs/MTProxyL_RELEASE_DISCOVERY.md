@@ -1,58 +1,115 @@
-# MTProxyL release discovery
+# MTProxyL release discovery and install trust policy
 
-This helper discovers stable MTProxyL releases from GitHub without a fixed
-release-version allowlist. It does not download, extract, or execute release
-archives. If the GitHub REST API returns HTTP 403 (rate limit), it falls back
-to the public Releases Atom feed, Git smart HTTP tag resolution, and the
-release's published `.sha256` sidecar.
+## 1. Separate release availability from installation trust
 
-A release is selectable only when all of the following hold:
+Release discovery reports three distinct trust/availability states:
 
-- its tag is a stable three-part SemVer;
-- exactly one asset named `mtproxyl-X.Y.Z.tar.gz` exists in that release;
-- the release publishes a valid SHA-256 `.sha256` sidecar (from REST metadata
-  when available, or directly from the release download endpoint in fallback mode);
-- the asset URL exactly matches the release tag and asset name;
-- the tag resolves (including annotated tags) to an immutable commit, using
-  the REST API normally or `git ls-remote` in fallback mode;
-- the root `install.sh` at that commit has the reviewed bootstrap blob
-  `c91373ffcebefdc5938233bd2fe7e0fb6ce926f1` (computed from the raw file's
-  Git blob header and bytes in fallback mode).
+- `VERIFIED`: the stable release passed the project's immutable metadata and
+  reviewed bootstrap checks.
+- `AVAILABLE_UNVERIFIED`: the official stable release and exact archive are
+  discoverable and pinned (tag, commit, asset URL and SHA-256), but one or more
+  project trust/compatibility checks still require review. It is visible to the
+  operator but **cannot be selected for installation**.
+- `BLOCKED`: an integrity, origin, format or required metadata check failed.
+  The menu shows the reason, but the release cannot be selected.
 
-The reviewed bootstrap installer blob is currently identical across upstream
-releases 1.8.21 through 1.8.24. This is an installer-implementation constraint,
-not a fixed release-version pin: newer stable releases can be selected as long
-as they retain the reviewed bootstrap installer. If upstream changes
-`install.sh`, the release is blocked until that installer implementation is
-reviewed and the local bootstrap is updated.
+Topology compatibility is a separate field. It is read from
+`config/mtproxyl-compatibility.json`; it is not collapsed into the release
+trust state and is not used as a hard-coded list of version numbers.
+An unknown topology is not silently treated as compatible.
 
-At install time the wrapper resolves the selected release's immutable commit
-and SHA-256 from GitHub metadata, exports the commit to the upstream installer,
-and injects an additional check that compares the downloaded archive bytes to
-the resolved SHA-256 before extraction. This closes the download-time TOCTOU
-gap. Because the expected digest is obtained dynamically from GitHub Release
-metadata rather than an independently maintained local allowlist, this design
-does not protect against a compromised upstream GitHub release or compromised
-GitHub metadata; it protects against mismatched or substituted bytes between
-metadata resolution and installation.
+The installation permission is stricter than availability: the resolver used
+by the installer only returns a commit and archive digest for a
+`VERIFIED` release. The wrapper never starts an upstream `install.sh` from
+the selected release archive. It runs only the repository's reviewed,
+vendored bootstrap wrapper and the locally pinned installer source.
 
-The fallback feed is GitHub's public Releases Atom feed; it contains the
-latest published release entries. The interactive selector shows only the
-five newest verified stable releases available from the selected discovery source.
-Older versions can be entered manually, but they must still appear in the discovered
-stable release metadata and pass the same immutable tag, asset, digest and installer
-verification. Unverified releases are never selectable and are not listed as
-blocked entries in the menu.
+## 2. Required checks
 
-The compatibility registry remains in use for the separate WEB topology/source
-preflight. It no longer gates which stable release versions appear as
-installable in the release selector.
+For a release to be `VERIFIED`, discovery requires:
 
-Run tests with:
+- stable three-component SemVer tag; draft and prerelease releases are
+  excluded;
+- exact release tag identity, including annotated-tag object name;
+- immutable commit SHA resolved from the official tag;
+- exactly one expected archive asset name for the release version;
+- exact official GitHub release URL for that asset;
+- valid SHA-256 metadata or official checksum sidecar;
+- positive archive size;
+- the root upstream `install.sh` Git blob at the pinned commit must match the
+  locally reviewed bootstrap blob;
+- independent compatibility data is reported separately for the intended
+  topology.
 
-```sh
+All metadata requests use HTTPS and an official GitHub host. Redirects are
+checked against an explicit host allowlist. GitHub Releases REST API is the
+primary discovery source; when rate limited, the public Releases Atom feed and
+Git Smart HTTP are explicit fallbacks. Fallback results retain their source
+identity and do not silently become API-verified results.
+
+## 3. Install-time pinning
+
+At install hand-off, the selected version is rediscovered and its immutable
+commit and SHA-256 are resolved again. This narrows the discovery/download
+time-of-check/time-of-use window.
+
+The reviewed bootstrap installer is copied to a temporary path and patched at
+a unique, expected archive-checksum anchor. Before extraction, it verifies
+both the upstream checksum sidecar and the independently resolved SHA-256
+against the downloaded archive bytes.
+
+The installer also exports the immutable MTProxyL commit so upstream helper
+files are fetched from that commit rather than a mutable branch. The wrapper
+checks the reviewed vendored installer Git blob and Bash syntax before
+execution. If any expected anchor or source pin differs, it fails closed.
+
+A checksum published by the same upstream release is useful for detecting
+mismatched or substituted bytes, but it does not independently protect against
+a compromised upstream account or compromised GitHub release metadata.
+The project therefore keeps the bootstrap installer review and compatibility
+policy as separate trust gates.
+
+## 4. Example: MTProxyL 1.9.0
+
+The official stable `v1.9.0` release was confirmed to exist. Its tag resolves
+to an immutable commit and the release publishes an archive and SHA-256
+sidecar. However, the `install.sh` blob at that commit differs from the
+project's reviewed vendored bootstrap blob. Its tag is also unsigned.
+
+Therefore this release is represented as `AVAILABLE_UNVERIFIED`, not
+`VERIFIED`. It may be inspected in the release menu, but the current reviewed
+installer resolver denies installation until the changed bootstrap has been
+reviewed and the relevant compatibility policy is updated. This does not
+execute or replace the local reviewed installer.
+
+## 5. Operator behavior
+
+- The menu displays stable releases with their state and reason.
+- A `VERIFIED` release is selectable only after the resolver's full
+  install-time revalidation.
+- An `AVAILABLE_UNVERIFIED` release is visible but rejected by both menu and
+  manual version resolution.
+- A `BLOCKED` release is visible with its integrity/origin reason but cannot
+  be selected.
+- Manual entry accepts only a discovered, stable, exactly matched release that
+  is already `VERIFIED`; arbitrary shell arguments, URLs, branches and commit
+  strings are not accepted as versions.
+- The separate compatibility registry describes supported source/topology
+  combinations. It must not be silently expanded or used to enable WEB/SNI or
+  modify the public ingress.
+
+## 6. Tests
+
+Run the offline deterministic release-discovery and patcher suites with:
+
+~~~bash
 python3 -m unittest discover -s tests -p 'test_mtproxyl_release_discovery.py' -v
-```
+~~~
 
-The `--check` wrapper mode remains offline and read-only; it does not resolve
-release metadata or contact GitHub.
+The tests cover stable/draft/prerelease filtering, tag/commit identity,
+annotated tags, release assets/URLs, SHA-256 mismatch, changed bootstrap blob,
+manual selection and install denial, discovery fallback, untrusted redirects,
+shell-injection rejection, and the archive digest check at extraction time.
+
+The wrapper `--check` mode remains read-only/offline; it does not resolve
+release metadata, download assets, install MTProxyL or start services.

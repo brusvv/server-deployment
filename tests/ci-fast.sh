@@ -78,6 +78,8 @@ python3 -m py_compile \
   tests/source-intelligence.py \
   scripts/update-dlc-pin.py \
   scripts/mtproxyl_release_discovery.py \
+  scripts/telemt_release_discovery.py \
+  tests/test_telemt_release_discovery.py \
   scripts/mtproxyl_compatibility.py \
   checks/mtproxyl-runtime-inspect.py \
   checks/ingress-provider-discover.py \
@@ -140,6 +142,7 @@ python3 tests/dependency-lock-gate.py
 
 echo "== Fast unit and configuration regressions =="
 python3 -m unittest discover -s tests -p 'test_mtproxyl_release_discovery.py' -v
+python3 -m unittest discover -s tests -p 'test_telemt_release_discovery.py' -v
 python3 -m unittest discover -s tests -p 'test_ingress_provider_discovery.py' -v
 python3 -m unittest discover -s tests -p 'test_ingress_provider_contract.py' -v
 python3 -m unittest discover -s tests -p 'test_ingress_runtime_evidence.py' -v
@@ -214,6 +217,7 @@ python3 tests/server-guard.py
 python3 tests/nft-guard.py
 python3 tests/extended-plus-journal.py
 python3 tests/routing-protection-manager.py
+python3 tests/extended-plus-cli-contract.py
 python3 tests/dlc-update-pin.py
 
 echo "Fast/static suite passed."

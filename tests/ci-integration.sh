@@ -3,6 +3,9 @@ set -Eeuo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$ROOT"
 
+echo "== Extended+ shell-to-Python CLI contract =="
+python3 tests/extended-plus-cli-contract.py
+
 echo "== Installer orchestration =="
 python3 tests/uninstall-pty.py
 python3 tests/installer-orchestration.py
