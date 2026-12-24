@@ -1278,3 +1278,11 @@ outstanding. Integrated readiness remains 54%; no candidate work is counted.
 - These runs validate source/test HEAD `4c65c4b...` only. Any subsequent commit needs its own exact-head validation.
 - The independent Codex Code Review request is blocked by the configured usage limit; a separate Security Review is still outstanding. PR #83 remains Draft; do not merge on CI alone.
 - Ownership VM-01…VM-08, systemd/Panel and joint disposable-host acceptance remain NOT_RUN. Runtime/MUP are not achieved. No production operation was performed.
+
+
+## PR #83 latest current-head validation — 2026-12-24
+
+- Product/source/test SHA `4c65c4b873aab5ebedc85904bd1efcff9f21fdbf`: Push #8811 and PR #8812 passed Fast/static and Integration/filesystem; candidate #387 passed.
+- Current PR HEAD at this checkpoint `2c374e214a598476143616b85dbadd020c431e8a`: Push #8813 [51610590693](https://github.com/brusvv/server-deployment/actions/runs/51610590693) and PR #8814 [51610601044](https://github.com/brusvv/server-deployment/actions/runs/51610601044) both passed Fast/static and Integration/filesystem; candidate #388 [51610600999](https://github.com/brusvv/server-deployment/actions/runs/51610600999) passed.
+- The branch is conflict-free against Canonical and remains Draft. The configured Code Review service is blocked by usage limits; no independent Code Review or separate Security Review has approved the current head.
+- Ownership VM-01…VM-08, live systemd/Panel and joint disposable-host acceptance remain NOT_RUN. No production operation was performed.

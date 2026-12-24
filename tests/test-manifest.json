@@ -4,10 +4,10 @@
   "baseline": "feature/mtproxyl-haproxy-nginx-inspector",
   "candidate_branch": "reconcile/pr70-into-current-canonical-20261224",
   "run_status": {
-    "result": "RECONCILIATION_SOURCE_CI_PASS_VM_AND_REVIEW_PENDING",
-    "scope": "Exact product/source/test reconciliation HEAD 4c65c4b873aab5ebedc85904bd1efcff9f21fdbf passed Push shell workflow #8811 (run 51609714922: Fast/static SUCCESS; Integration/filesystem SUCCESS), Pull Request shell workflow #8812 (run 51609721069: both SUCCESS), and Client Whitelist candidate workflow #387 (run 51609721021: all filesystem/manager/source/admission/format checks SUCCESS). This status update is documentation/test-manifest metadata only; the new resulting PR HEAD must receive its own exact-head Push and PR CI. Ownership VM-01..VM-08, live systemd, live Panel/Client Whitelist, disposable-host and production acceptance remain NOT_RUN. Independent Code Review is blocked by the configured review service usage limit; separate Security Review remains outstanding. CI does not establish runtime acceptance or MUP.",
-    "last_verified_sha": "4c65c4b873aab5ebedc85904bd1efcff9f21fdbf",
-    "workflow_run_id": 51609714922
+    "result": "RECONCILIATION_CI_PASS_VM_AND_INDEPENDENT_REVIEW_PENDING",
+    "scope": "The product/source/test tree at 4c65c4b873aab5ebedc85904bd1efcff9f21fdbf passed Push #8811 (51609714922), PR #8812 (51609721069) and candidate #387 (51609721021). The subsequent docs/manifest status HEAD 2c374e214a598476143616b85dbadd020c431e8a also passed Push #8813 (51610590693: Fast/static SUCCESS; Integration/filesystem SUCCESS), PR #8814 (51610601044: both SUCCESS) and candidate #388 (51610600999: SUCCESS). This next commit only refreshes the recorded CI/review status. Ownership VM-01..VM-08, live systemd, live Panel/Client Whitelist, disposable-host and production acceptance remain NOT_RUN. Independent Code Review is blocked by the configured review service usage limit; separate Security Review remains outstanding. CI does not establish runtime acceptance or MUP.",
+    "last_verified_sha": "2c374e214a598476143616b85dbadd020c431e8a",
+    "workflow_run_id": 51610590693
   },
   "tests": [
     {
