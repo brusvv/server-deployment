@@ -202,13 +202,6 @@ class ProfileAcceptanceTests(unittest.TestCase):
         self.assertEqual(report["checks"]["network_adapter"]["status"], "SKIPPED")
 
     def test_status_normalizer_handles_sentinel_and_object_contracts(self):
-        cases = {
-            "NOT_CONFIGURED": ("NOT_CONFIGURED", False),
-            "PRESENT": ("PRESENT", True),
-            "BLOCKED": ("BLOCKED", False),
-            "FAILED": ("FAILED", False),
-            {"status": "PRESENT"}.__class__.__name__: ("PRESENT", True),
-        }
         for raw, expected in (
             ("NOT_CONFIGURED", ("NOT_CONFIGURED", False)),
             ({"status": "PRESENT"}, ("PRESENT", True)),
