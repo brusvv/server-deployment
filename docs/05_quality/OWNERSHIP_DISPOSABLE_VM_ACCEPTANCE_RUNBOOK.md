@@ -8,7 +8,7 @@ Current source parent: `311d4a46b0de6efe3484aea307f0b4a41e33ce8a`
 Current harness commit: `e2e6be273dded15046f5dee283ec108a3ff7d73b`
 Current harness tree: `5ccae09af72bc6c8b6248b963eb86c8aadd4fb02`
 Canonical Integration at the 2026-12-24 audit snapshot: `feature/mtproxyl-haproxy-nginx-inspector` — `a183cab6590d9784585d5e9adbbbd1b26b5ac1f5`.
-PR #70 was OPEN / Draft / `mergeable=false` (`mergeable_state=dirty`). At the initial audit snapshot (PR HEAD `a3e240dea931021faa10132fbb68bc28abb25d6c`) it compared as 589 commits ahead / 187 behind current Integration. Recalculate after this pin/documentation update; a merge-based reconciliation is still required.
+PR #70 was OPEN / Draft / `mergeable=false` (`mergeable_state=dirty`). At the pin/documentation update snapshot (PR HEAD `c463fd8731c51a746ccf3708e95d4b3c0a4c519e`) it compared as 593 commits ahead / 187 behind current Integration. Recalculate after further commits; a merge-based reconciliation is still required.
 Scope: exact Routing Sources systemd service/timer lifecycle only. Client Whitelist acceptance remains a separate test/evidence workstream.
 
 ## 0. Immutable acceptance baseline and provenance
@@ -43,15 +43,16 @@ The current candidate is pinned to immutable identities:
   `tests/ownership-vm-runner-tests.py` are taken from the separately pinned
   harness checkout, not imported from the source-under-test checkout.
 
-The retired source baseline is not equivalent to this candidate:
-`lib/routing/source_auto_update.py` changed from blob
-`1cb2e3cd6222cd356068f261a79525cb498cb027` (1,327 lines) to
-`c962317a390e79577a16d855c3a08c1094cb20b9` (3,306 lines);
-`tests/ownership-vm-acceptance.py` changed from blob
-`223641c93dce8ab85100b50fe4d255741cb81f26` to
-`540cc2afa82237c152601f28be1dda4b48908b37`; and the preflight/support and
-runner regression files also changed. The former runbook therefore pinned an
-older tested program and could not establish acceptance of current PR #70.
+The retired source pin `244ef4f3b9eb1a0c3460528976e94526c10975a8`
+predates the final Client Whitelist artifact-pair recovery fix at
+`015c876726a37765d3cb93811f36e37cb9045838`. That code commit changes
+`lib/routing/whitelist/dlc.py` from blob
+`34a8d360b4eb866a605e5d906cbce715acdbf9ba` to
+`371560c66bd51c46ca0fe19bdcd17da3d41bb6a7`; the latter is the source
+baseline used here. The Ownership VM scenarios still exercise the Routing
+Sources systemd service/timer only. Client Whitelist artifact-pair recovery
+has separate local filesystem/fault-injection coverage and is not certified by
+this VM matrix or by live Panel acceptance.
 
 Keep the two checkouts separate and verify each independently before every
 preflight, scenario and report operation. The source checkout must remain
