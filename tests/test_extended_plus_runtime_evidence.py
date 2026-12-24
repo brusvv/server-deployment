@@ -43,6 +43,17 @@ class FakeRunner:
             })
         elif "extended_plus_journal.py" in joined:
             stdout = json.dumps({"runs": []})
+        elif "validate_panel_token" in joined:
+            stdout = json.dumps({
+                "status": "AVAILABLE",
+                "nodes": [{
+                    "uuid": "22222222-3333-4444-8555-666666666666",
+                    "name": "local-node",
+                    "isConnected": True,
+                    "isDisabled": False,
+                    "activeConfigProfileUuid": "11111111-2222-4333-8444-555555555555",
+                }],
+            })
         elif "list_config_profiles" in joined:
             stdout = json.dumps([{"name": "local-node", "uuid": "11111111-2222-4333-8444-555555555555"}])
         elif "docker inspect" in joined and "image inspect" not in joined:
@@ -157,6 +168,9 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
             self.assertIn("remnawave", evidence["checks"]["container_image_repo_digests"])
             self.assertEqual(evidence["protection_summary"]["client_whitelist"]["generation_source"], "local")
             self.assertEqual(evidence["protection_summary"]["ru_zone"]["status"], "PASS")
+            node_api = json.loads(evidence["node_api_status"]["stdout"])
+            self.assertTrue(node_api["nodes"][0]["isConnected"])
+            self.assertFalse(node_api["nodes"][0]["isDisabled"])
             self.assertTrue(all(
                 value["status"] == "NOT_RUN"
                 for value in evidence["runtime_assertions"].values()
