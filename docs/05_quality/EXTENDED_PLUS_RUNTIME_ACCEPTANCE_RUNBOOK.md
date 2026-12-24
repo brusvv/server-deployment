@@ -101,8 +101,11 @@ The collector records:
   current SSH_CONNECTION tuple when launched inside SSH.
 - UFW status and the complete nftables ruleset.
 - Relevant systemd unit/service state.
-- Safe Config Profile name/UUID pairs from a read-only Panel API list request;
-  no profile bodies or credentials are serialized.
+- Safe Config Profile name/UUID pairs and Node connection flags from read-only
+  Panel API GET requests when existing token scopes permit. The existing API
+  token is read in memory only for those GET requests; token values and profile
+  bodies are never serialized. If a scope is absent, the observation is
+  unavailable and no token migration or scope expansion is attempted.
 - Extended+ protection status, journal summary, RU-zone metadata/hash and
   domain file metadata/hash. The domain file contents are never stored.
 - Profile acceptance output and unauthenticated HTTPS reachability probes for
