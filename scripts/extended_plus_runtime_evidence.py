@@ -1,0 +1,451 @@
+#!/usr/bin/env python3
+"""Read-only Extended+ runtime evidence collector.
+
+This tool records observations and never applies configuration, starts/stops
+services, edits firewall rules, changes Panel profiles, or performs installs.
+Creating the private evidence directory is its only filesystem write.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from typing import Any, Callable
+
+SCHEMA_VERSION = "1.0"
+EXPECTED_CONTAINERS = (
+    "remnawave-db", "remnawave-redis", "remnawave",
+    "remnawave-nginx", "remnawave-subscription-page", "remnanode",
+)
+PHASES = {
+    "baseline", "post-source-preparation", "post-client-preview",
+    "post-client-apply", "post-server-guard-preview", "post-server-guard-apply",
+    "post-nftables-preview", "post-nftables-apply", "post-traffic",
+    "post-reboot", "rollback",
+}
+ACCEPTANCE_STATUSES = {"PASS", "FAIL", "BLOCKED", "NOT_READY", "SKIPPED", "NOT_RUN"}
+DOMAIN_PATTERN = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
+_SECRET_ASSIGNMENT = re.compile(
+    r"(?i)\b(token|password|passwd|secret|api[_-]?key|authorization)\b(\s*[:=]\s*)([^\s,;]+)"
+)
+_BEARER = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/\-=]+")
+_JWT = re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")
+
+
+def redact_text(value: str) -> str:
+    """Redact common credential forms before evidence is persisted."""
+    value = _BEARER.sub("Bearer [REDACTED]", value)
+    value = _JWT.sub("[REDACTED_JWT]", value)
+    return _SECRET_ASSIGNMENT.sub(lambda match: match.group(1) + match.group(2) + "[REDACTED]", value)
+
+
+def _status(value: Any) -> str:
+    if isinstance(value, dict):
+        return str(value.get("status", "UNKNOWN"))
+    if isinstance(value, str):
+        return value
+    if value is None:
+        return "MISSING"
+    return "UNKNOWN"
+
+
+def summarize_protection(data: Any) -> dict[str, Any]:
+    """Project the manager status to non-secret acceptance fields only."""
+    if not isinstance(data, dict):
+        return {"capture_status": "INVALID", "detail": "status root is not an object"}
+    client = data.get("client_whitelist") if isinstance(data.get("client_whitelist"), dict) else {}
+    server = data.get("server_xray_guard") if isinstance(data.get("server_xray_guard"), dict) else {}
+    nft = data.get("nftables_guard") if isinstance(data.get("nftables_guard"), dict) else {}
+    zone = data.get("ru_zone")
+    generation = client.get("generation_source") if isinstance(client.get("generation_source"), dict) else {}
+    provider = client.get("source_provider") if isinstance(client.get("source_provider"), dict) else {}
+    sources = client.get("domain_sources") if isinstance(client.get("domain_sources"), dict) else {}
+    journal = data.get("extended_plus_journal")
+    journal = journal if isinstance(journal, dict) else {}
+    artifact = client.get("generated_artifact")
+    if isinstance(artifact, dict):
+        artifact_status = _status(artifact)
+        artifact_detail = artifact.get("message", "")
+    else:
+        artifact_status = _status(artifact)
+        artifact_detail = ""
+    return {
+        "ru_zone": {"status": _status(zone), "sha256": zone.get("sha256") if isinstance(zone, dict) else None,
+                    "record_count": zone.get("raw_record_count") if isinstance(zone, dict) else None,
+                    "unique_ipv4_count": zone.get("unique_network_count") if isinstance(zone, dict) else None},
+        "client_whitelist": {
+            "generation_source": generation.get("source"),
+            "source_provider": {
+                "provider_id": provider.get("provider_id"),
+                "repository": provider.get("repository"),
+                "ref": provider.get("ref"),
+                "commit": provider.get("commit"),
+            },
+            "manifest": _status(client.get("manifest")),
+            "dlc_checkout": _status(client.get("dlc_checkout")),
+            "artifact": {"status": artifact_status, "detail": redact_text(str(artifact_detail))[:500]},
+            "api_credentials": _status(client.get("api_credentials")),
+            "domain_source_counts": {
+                "dlc_tags": sources.get("dlc_tags"),
+                "extra_domains": sources.get("extra_domains"),
+                "extra_cidrs": sources.get("extra_cidrs"),
+            },
+        },
+        "server_xray_guard": {
+            "source": _status(server.get("source")),
+            "api_credentials": _status(server.get("panel_api_token")),
+        },
+        "nftables_guard": {
+            "status": _status(nft.get("status")),
+            "table_exists": nft.get("table_exists"),
+            "table_owned": nft.get("table_owned"),
+            "rules_file_exists": nft.get("rules_file_exists"),
+            "hook_file_exists": nft.get("hook_file_exists"),
+            "ipv6_policy": nft.get("ipv6_policy"),
+        },
+        "extended_plus_journal": {
+            "status": _status(journal),
+            "retained_runs": journal.get("retained_runs"),
+            "unresolved_run_count": len(journal.get("unresolved_runs", []))
+                if isinstance(journal.get("unresolved_runs"), list) else None,
+            "latest_run": {
+                "run_id": (journal.get("latest_run") or {}).get("run_id")
+                    if isinstance(journal.get("latest_run"), dict) else None,
+                "profile": (journal.get("latest_run") or {}).get("profile")
+                    if isinstance(journal.get("latest_run"), dict) else None,
+                "components": (journal.get("latest_run") or {}).get("components")
+                    if isinstance(journal.get("latest_run"), dict) else None,
+            },
+        },
+    }
+
+
+def summarize_journal(data: Any) -> dict[str, Any]:
+    if not isinstance(data, dict) or not isinstance(data.get("runs"), list):
+        return {"capture_status": "INVALID"}
+    runs = data["runs"]
+    terminal = {"APPLIED", "FAILED", "CANCELLED", "ROLLED_BACK", "SKIPPED"}
+    unresolved = [run for run in runs if isinstance(run, dict) and run.get("status") not in terminal]
+    latest = runs[-1] if runs and isinstance(runs[-1], dict) else {}
+    components = latest.get("components", {}) if isinstance(latest, dict) else {}
+    safe_components = {}
+    if isinstance(components, dict):
+        for name, value in components.items():
+            if isinstance(value, dict):
+                safe_components[str(name)] = {
+                    "status": value.get("status"),
+                    "started_at": value.get("started_at"),
+                    "completed_at": value.get("completed_at"),
+                }
+    status = "RECOVERY_REQUIRED" if any(run.get("status") == "RECOVERY_REQUIRED" for run in unresolved) else (
+        "IN_PROGRESS" if unresolved else latest.get("status", "EMPTY")
+    )
+    return {
+        "status": status,
+        "retained_runs": len(runs),
+        "unresolved_run_count": len(unresolved),
+        "latest_run": {
+            "run_id": latest.get("run_id"),
+            "profile": latest.get("profile"),
+            "status": latest.get("status"),
+            "components": safe_components,
+        },
+    }
+
+
+def parse_domains_env(path: Path) -> dict[str, str]:
+    """Parse only hostname assignments; never source or execute the file."""
+    wanted = {"PANEL_DOMAIN", "SUBSCRIPTION_DOMAIN", "SELFSTEAL_DOMAIN"}
+    found: dict[str, str] = {}
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return found
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        key, value = stripped.split("=", 1)
+        key = key.strip()
+        if key not in wanted:
+            continue
+        value = value.strip().strip("\"'").lower()
+        if DOMAIN_PATTERN.fullmatch(value):
+            found[key] = value
+    return found
+
+
+def _run(argv: list[str], runner: Callable[..., Any]) -> dict[str, Any]:
+    try:
+        result = runner(argv, capture_output=True, text=True, timeout=30, check=False)
+        stdout = redact_text(str(result.stdout or ""))[:100_000]
+        stderr = redact_text(str(result.stderr or ""))[:20_000]
+        return {
+            "capture_status": "CAPTURED" if result.returncode == 0 else "UNAVAILABLE",
+            "exit_code": int(result.returncode),
+            "stdout": stdout,
+            "stderr": stderr,
+        }
+    except (OSError, subprocess.SubprocessError, TimeoutError) as exc:
+        return {
+            "capture_status": "UNAVAILABLE",
+            "exit_code": 127,
+            "stdout": "",
+            "stderr": redact_text(str(exc))[:2000],
+        }
+
+
+def _json_stdout(record: dict[str, Any]) -> Any:
+    if record.get("exit_code") != 0:
+        return None
+    try:
+        return json.loads(record.get("stdout", ""))
+    except (TypeError, json.JSONDecodeError):
+        return None
+
+
+def _file_metadata(path: Path) -> dict[str, Any]:
+    try:
+        info = path.lstat()
+    except OSError as exc:
+        return {"status": "NOT_FOUND", "detail": redact_text(str(exc))}
+    if stat.S_ISLNK(info.st_mode):
+        return {"status": "BLOCKED", "detail": "symbolic link not followed"}
+    if not stat.S_ISREG(info.st_mode):
+        return {"status": "BLOCKED", "detail": "not a regular file"}
+    digest = hashlib.sha256()
+    line_count = 0
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+            line_count += chunk.count(b"\n")
+    return {
+        "status": "PRESENT",
+        "size_bytes": info.st_size,
+        "mode": stat.S_IMODE(info.st_mode),
+        "owner_uid": info.st_uid,
+        "group_gid": info.st_gid,
+        "mtime_utc": dt.datetime.fromtimestamp(info.st_mtime, tz=dt.timezone.utc).isoformat(),
+        "sha256": digest.hexdigest(),
+        "line_count": line_count,
+    }
+
+
+def collect_snapshot(project_dir: Path, phase: str,
+                     runner: Callable[..., Any] = subprocess.run,
+                     environ: dict[str, str] | None = None) -> dict[str, Any]:
+    environ = os.environ if environ is None else environ
+    root = project_dir.resolve()
+    checks: dict[str, Any] = {}
+
+    commands = {
+        "kernel": ["uname", "-srmo"],
+        "cpu_memory": ["bash", "-c", "nproc; free -b; df -B1 -T /; swapon --show --noheadings --bytes"],
+        "network_addresses": ["ip", "-brief", "address"],
+        "network_routes": ["ip", "route", "show", "table", "all"],
+        "listeners_tcp_udp": ["ss", "-H", "-lntup"],
+        "listeners_unix": ["ss", "-H", "-lxnp"],
+        "docker_service": ["systemctl", "show", "docker.service", "-p", "LoadState", "-p", "ActiveState", "-p", "SubState", "-p", "MainPID"],
+        "docker_version": ["docker", "version", "--format", "{{.Client.Version}}|{{.Server.Version}}"],
+        "docker_compose_version": ["docker", "compose", "version", "--short"],
+        "docker_info": ["docker", "info", "--format", "{{.ServerVersion}}|{{.DockerRootDir}}|{{.Driver}}"],
+        "containers": ["docker", "ps", "-a", "--no-trunc", "--format",
+                       "{{.Names}}|{{.Image}}|{{.ID}}|{{.Status}}|{{.Ports}}"],
+        "container_inspect": ["docker", "inspect", "--format",
+            "{{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.RestartCount}}|{{.Image}}|{{.Config.Image}}|{{json .NetworkSettings.Ports}}",
+            *EXPECTED_CONTAINERS],
+        "image_digests": ["docker", "image", "ls", "--digests", "--no-trunc"],
+        "nginx_syntax": ["docker", "exec", "remnawave-nginx", "nginx", "-t"],
+        "xray_version": ["docker", "exec", "remnanode", "xray", "version"],
+        "ufw_status": ["ufw", "status", "verbose"],
+        "nftables_ruleset": ["nft", "list", "ruleset"],
+        "systemd_services": ["systemctl", "list-units", "--all", "--type=service", "--no-legend", "--no-pager"],
+        "systemd_unit_files": ["systemctl", "list-unit-files", "--type=service", "--no-legend", "--no-pager"],
+        "ssh_service": ["systemctl", "show", "ssh.service", "-p", "LoadState", "-p", "ActiveState", "-p", "SubState", "-p", "MainPID"],
+        "ssh_sessions": ["who", "-u"],
+        "profile_acceptance": ["bash", str(root / "checks" / "profile-acceptance.sh"),
+                               "--profile", "remnawave-extended-plus"],
+        "protection_status": [sys.executable, str(root / "lib" / "routing" / "protection_manager.py"),
+                              "status", "--ru-zone", "/etc/nftables.d/ru.zone"],
+        "extended_plus_journal": [sys.executable, str(root / "lib" / "routing" / "extended_plus_journal.py"),
+                                  "--journal", "/var/lib/server-deployment/routing/extended-plus-journal.json", "status"],
+    }
+    for name, argv in commands.items():
+        checks[name] = _run(argv, runner)
+
+    os_release: dict[str, str] = {}
+    try:
+        for line in Path("/etc/os-release").read_text(encoding="utf-8").splitlines():
+            if "=" in line:
+                key, value = line.split("=", 1)
+                if key in {"PRETTY_NAME", "VERSION_ID", "VERSION_CODENAME", "ID"}:
+                    os_release[key] = value.strip().strip("\"'")
+        checks["os_release"] = {"capture_status": "CAPTURED", "exit_code": 0, "data": os_release}
+    except OSError as exc:
+        checks["os_release"] = {"capture_status": "UNAVAILABLE", "exit_code": 127, "stderr": redact_text(str(exc))}
+
+    project = {
+        "head": _run(["git", "-C", str(root), "rev-parse", "HEAD"], runner),
+        "branch": _run(["git", "-C", str(root), "branch", "--show-current"], runner),
+        "status": _run(["git", "-C", str(root), "status", "--short", "--branch"], runner),
+    }
+    evidence = {
+        "schema_version": SCHEMA_VERSION,
+        "collector": "server-deployment Extended+ read-only runtime evidence",
+        "mode": "READ_ONLY_CAPTURE",
+        "phase": phase,
+        "captured_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "project_dir": str(root),
+        "project": project,
+        "ssh_session": {
+            "present": bool(environ.get("SSH_CONNECTION")),
+            "remote_address": environ.get("SSH_CONNECTION", "").split()[0]
+                if len(environ.get("SSH_CONNECTION", "").split()) == 4 else None,
+            "remote_port": environ.get("SSH_CONNECTION", "").split()[1]
+                if len(environ.get("SSH_CONNECTION", "").split()) == 4 else None,
+            "local_address": environ.get("SSH_CONNECTION", "").split()[2]
+                if len(environ.get("SSH_CONNECTION", "").split()) == 4 else None,
+            "local_port": environ.get("SSH_CONNECTION", "").split()[3]
+                if len(environ.get("SSH_CONNECTION", "").split()) == 4 else None,
+        },
+        "checks": checks,
+        "runtime_assertions": {
+            name: {"status": "NOT_RUN", "reason": "collector records baseline observations only; separate acceptance evidence is required"}
+            for name in (
+                "panel_external_access", "subscription_external_access", "node_connected",
+                "xray_core_healthy", "client_connection", "client_traffic",
+                "client_whitelist_effective", "ru_zone_routing_effective",
+                "xray_guard_preserves_access", "nftables_guard_preserves_ssh_and_docker",
+                "ipv4_traffic", "ipv6_traffic", "no_critical_log_errors",
+                "reboot_persistence", "rollback_recovery",
+            )
+        },
+        "acceptance_statuses": ACCEPTANCE_STATUSES,
+    }
+
+    domains_path = root / "config" / "domains.env"
+    domains = parse_domains_env(domains_path)
+    evidence["configured_domains"] = domains
+    evidence["domain_file"] = _file_metadata(domains_path)
+    evidence["ru_zone_file"] = _file_metadata(Path("/etc/nftables.d/ru.zone"))
+
+    # Safe Config Profile identity projection. list_config_profiles is a GET-only API read;
+    # neither token nor profile body/inbounds are serialized.
+    profile_code = (
+        "import json,sys; from pathlib import Path; "
+        "sys.path.insert(0,str(Path(sys.argv[1])/'lib')); "
+        "import remnawave_api; "
+        "items=remnawave_api.list_config_profiles(); "
+        "print(json.dumps([{'name':x.get('name'),'uuid':x.get('uuid')} for x in items]))"
+    )
+    evidence["config_profiles"] = _run([sys.executable, "-c", profile_code, str(root)], runner)
+
+    protection_data = _json_stdout(checks["protection_status"])
+    evidence["protection_summary"] = summarize_protection(protection_data)
+    journal_data = _json_stdout(checks["extended_plus_journal"])
+    evidence["journal_summary"] = summarize_journal(journal_data)
+
+    # HTTPS probes are GET/HEAD-like read-only reachability observations. They do
+    # not submit credentials, API tokens, cookies, or request bodies.
+    probes = {}
+    for key in ("PANEL_DOMAIN", "SUBSCRIPTION_DOMAIN"):
+        domain = domains.get(key)
+        if not domain or not shutil.which("curl"):
+            probes[key] = {"status": "NOT_READY", "detail": "domain absent or curl unavailable"}
+            continue
+        argv = [
+            "curl", "--silent", "--show-error", "--location", "--max-redirs", "3",
+            "--proto", "=https", "--proto-redir", "=https",
+            "--connect-timeout", "5", "--max-time", "12",
+            "--output", "/dev/null", "--write-out", "%{http_code}|%{remote_ip}|%{time_total}",
+            "https://" + domain + "/",
+        ]
+        probes[key] = _run(argv, runner)
+    evidence["https_probes"] = probes
+
+    evidence["privacy"] = {
+        "secret_values_collected": False,
+        "docker_environment_collected": False,
+        "compose_env_contents_collected": False,
+        "private_key_contents_collected": False,
+        "token_values_collected": False,
+        "note": "The private bundle may still contain hostnames, IP addresses, listener/process identities, profile UUIDs, routes and firewall policy. Redact before sharing.",
+    }
+    return evidence
+
+
+def write_bundle(evidence: dict[str, Any], output_dir: Path) -> Path:
+    output_dir = Path(output_dir)
+    if not output_dir.is_absolute():
+        raise ValueError("evidence output directory must be absolute")
+    parent = output_dir.parent
+    parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if output_dir.exists() or output_dir.is_symlink():
+        raise FileExistsError("refusing to overwrite an existing evidence directory")
+    output_dir.mkdir(mode=0o700)
+    os.chmod(output_dir, 0o700)
+    payload = json.dumps(evidence, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    json_path = output_dir / "evidence.json"
+    with json_path.open("x", encoding="utf-8") as stream:
+        stream.write(redact_text(payload))
+    os.chmod(json_path, 0o600)
+    readme = (
+        "Extended+ runtime evidence bundle\n"
+        "Mode: READ_ONLY_CAPTURE. No install, service lifecycle, Panel profile write, "
+        "Client Whitelist Apply, Xray Guard Apply, nftables Apply, Restore Apply, or reboot is run.\n"
+        "Evidence is an observation bundle, not acceptance PASS. Runtime assertions default to NOT_RUN.\n"
+        "The bundle can contain hostnames, IPs, listener owners, profile UUIDs and firewall policy. "
+        "Keep private and redact before sharing.\n"
+        "Secret values, Docker environment variables, Compose .env contents, API tokens and private keys are not collected.\n"
+    )
+    readme_path = output_dir / "README.txt"
+    with readme_path.open("x", encoding="utf-8") as stream:
+        stream.write(readme)
+    os.chmod(readme_path, 0o600)
+    sums = []
+    for path in sorted((json_path, readme_path), key=lambda item: item.name):
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        sums.append(f"{digest}  {path.name}")
+    sums_path = output_dir / "SHA256SUMS"
+    with sums_path.open("x", encoding="utf-8") as stream:
+        stream.write("\n".join(sums) + "\n")
+    os.chmod(sums_path, 0o600)
+    return output_dir
+
+
+def main(argv: list[str] | None = None, runner: Callable[..., Any] = subprocess.run) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--phase", choices=sorted(PHASES), required=True)
+    parser.add_argument("--project-dir", type=Path, default=Path("/opt/server-deployment"))
+    parser.add_argument("--output-dir", type=Path)
+    args = parser.parse_args(argv)
+    if os.geteuid() != 0:
+        print("ERROR: run read-only baseline collector as root for complete listener and firewall evidence.", file=sys.stderr)
+        return 2
+    if not args.project_dir.is_dir():
+        print(f"ERROR: project directory is unavailable: {args.project_dir}", file=sys.stderr)
+        return 2
+    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    output = args.output_dir or Path("/root/server-deployment-evidence") / f"{stamp}-extended-plus-{args.phase}"
+    try:
+        evidence = collect_snapshot(args.project_dir, args.phase, runner=runner)
+        write_bundle(evidence, output)
+    except (OSError, ValueError, FileExistsError) as exc:
+        print("ERROR: evidence capture failed: " + redact_text(str(exc)), file=sys.stderr)
+        return 1
+    print(f"Evidence captured: {output}")
+    print("READ_ONLY_CAPTURE complete; review and redact before sharing.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
