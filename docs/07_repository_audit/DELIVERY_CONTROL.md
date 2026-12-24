@@ -3,7 +3,7 @@
 **Verdict: MUP_NOT_READY**  
 **Canonical Integration SHA before PR #74:** 7d7437e125b1a4237ce8324de2dbc156eaa5c531  
 **Product code SHA under test:** 7d7437e125b1a4237ce8324de2dbc156eaa5c531  
-**PR #74 harness checkout SHA:** 70d5f55eb9490dafe16927deece6487dd0c802bc (includes evidence collector and DO provisioner)  
+**PR #74 harness checkout SHA:** c196b6119fec66c3295feeba8dcdd7b561e0d660 (includes evidence collector and DO provisioner)  
 **PR #74:** OPEN / Draft; based on Canonical 7d7437e125b1a4237ce8324de2dbc156eaa5c531  
 **Main SHA:** 1d32629310802c770547aa352c16e7908cff7378 (unchanged)  
 **PR #73:** merged; merge commit 8c9319acabff7b618c28b774bd93c25a170fbcd8 is an ancestor of Canonical HEAD.  
