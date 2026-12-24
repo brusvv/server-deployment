@@ -68,7 +68,22 @@ class FakeRunner:
                 "extended_plus_journal": {"status": "NOT_RECORDED"},
             })
         elif "extended_plus_journal.py" in joined:
-            stdout = json.dumps({"runs": []})
+            stdout = json.dumps({
+                "schema_version": 1,
+                "runs": [{
+                    "run_id": "safe-journal-id",
+                    "profile": "local-node",
+                    "status": "RECOVERY_REQUIRED",
+                    "recovery_reason": "RAW-JOURNAL-RECOVERY-SECRET",
+                    "components": {
+                        "Client Whitelist": {
+                            "status": "APPLIED",
+                            "backup_path": "/secret/backup/path",
+                            "error": "RAW-JOURNAL-ERROR-SECRET",
+                        }
+                    },
+                }],
+            })
         elif "validate_panel_token" in joined:
             stdout = json.dumps({
                 "status": "AVAILABLE",
@@ -229,6 +244,13 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
             self.assertIn("remnawave", evidence["checks"]["container_image_repo_digests"])
             self.assertEqual(evidence["protection_summary"]["client_whitelist"]["generation_source"], "local")
             self.assertEqual(evidence["protection_summary"]["ru_zone"]["status"], "PASS")
+            serialized = json.dumps(evidence)
+            self.assertNotIn("RAW-JOURNAL-RECOVERY-SECRET", serialized)
+            self.assertNotIn("RAW-JOURNAL-ERROR-SECRET", serialized)
+            self.assertNotIn("/secret/backup/path", serialized)
+            self.assertEqual(evidence["journal_summary"]["status"], "RECOVERY_REQUIRED")
+            self.assertNotIn("stdout", evidence["checks"]["extended_plus_journal"])
+            self.assertNotIn("stdout", evidence["checks"]["protection_status"])
             node_api = evidence["node_api_status"]
             self.assertEqual(node_api["status"], "AVAILABLE")
             self.assertTrue(node_api["items"][0]["isConnected"])
