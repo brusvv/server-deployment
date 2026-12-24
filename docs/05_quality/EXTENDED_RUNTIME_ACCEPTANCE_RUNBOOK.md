@@ -78,17 +78,24 @@ Every stage requires its own timestamp, command/UI scenario, exit code, expected
 1. Record VM/image/architecture/snapshot IDs and verify provider restore.
 2. Run the baseline evidence collector. Verify the VM is clean: no prior Panel/Node directories, relevant Docker containers/volumes, matching units or unrelated listeners other than known base services and SSH.
 3. Prepare five distinct operator-owned test names via the supported domain wizard: Panel, subscription page, Node Selfsteal, Selfmask and WEB. Point each required test A record to this Droplet's public IPv4 and verify it resolves to that exact address. Do not hand-edit domains.env to bypass the wizard.
-4. Launch the interactive installer: sudo bash installer/main.sh. Choose the Extended profile; do not select Extended+ or Cascade.
-5. Confirm the displayed profile/stage list and complete the domain wizard. Acknowledge the combined Panel + Node limitation when eGamesAPI asks.
-6. Use only disposable test credentials. Do not wrap the eGamesAPI interactive output in tee or shell tracing: the upstream completion screen can display admin credentials, and the installer deliberately keeps that output on the controlling TTY.
-7. Record safe stage milestones/exit codes, without copying credentials. Run post-install evidence collection.
-8. Verify SSH and provider-console access, public 443 ownership, firewall state and absence of unexpected public listeners.
+4. Choose the eGamesAPI certificate method deliberately. Prefer DNS-01 using a narrowly scoped test-zone API token (Cloudflare/Gcore/Bunny) and never reuse a production token. If HTTP-01 is selected, first verify snapshot, provider console and SSH, then temporarily allow Cloud Firewall TCP/80 from 0.0.0.0/0 for issuance only; remove the rule immediately when the eGamesAPI certificate step completes. The provisioner never opens port 80.
+5. Launch the interactive installer: sudo bash installer/main.sh. Choose the Extended profile; do not select Extended+ or Cascade.
+6. Confirm the displayed profile/stage list and complete the domain wizard. Acknowledge the combined Panel + Node limitation when eGamesAPI asks.
+7. Use only disposable test credentials. Do not wrap the eGamesAPI interactive output in tee or shell tracing: the upstream completion screen can display admin credentials, and the installer deliberately keeps that output on the controlling TTY.
+8. Record safe stage milestones/exit codes, without copying credentials. Run post-install evidence collection.
+9. Verify SSH and provider-console access, public 443 ownership, firewall state and absence of unexpected public listeners. The pinned eGamesAPI installer enables host UFW, adds the detected SSH port and local TCP/443, then enables UFW; verify those rules/read-back. The outer Cloud Firewall remains SSH-only and blocks public :443 until a separate operator-only rule is added. Do not disable UFW blindly or bypass the provider firewall.
 
 A PASS requires the exact pinned SHA, a genuinely clean Ubuntu 24.04 host, the expected install flow without manual file edits, evidence for installed components and dependency read-back, and verified recovery. A “mandatory stages complete” banner does not make an outstanding manual handoff PASS.
 
 ### B — Network Adapter hand-off
 
-The adapter deliberately does not mutate Config Profile, Node, Host or subscription objects. It prints a manual hand-off and returns MANUAL_REQUIRED when required. Validate the following in the test Panel:
+The adapter deliberately does not mutate Config Profile, Node, Host or subscription objects. It prints a manual hand-off and returns MANUAL_REQUIRED when required. The Panel UI for the combined topology is served through the existing Xray/Nginx path on TCP/443. After Stage A, re-verify provider console and SSH, then grant the operator browser access only from the operator IPv4 /32:
+
+    export OPERATOR_CIDR="YOUR_PUBLIC_IPV4/32"
+    doctl compute firewall add-rules "$FIREWALL_ID" --inbound-rules "protocol:tcp,ports:443,address:$OPERATOR_CIDR"
+    doctl compute firewall get "$FIREWALL_ID"
+
+This is an operator-only temporary exception; it does not transfer or reload the :443 listener. Validate the following in the test Panel:
 
 - Add a dedicated VLESS/TCP/REALITY inbound bound to 127.0.0.1:1443.
 - Set acceptProxyProtocol=true only on that inbound; keep the existing public 443 inbound unchanged and without PROXY acceptance.
@@ -96,6 +103,11 @@ The adapter deliberately does not mutate Config Profile, Node, Host or subscript
 - Do not expose 1443 in a public Host or subscription.
 - Keep XRAY_SEND_PROXY=0 and XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED=0 until the SNI lifecycle manager performs its typed READY transaction.
 - Confirm the manual hand-off is not represented as a runtime PASS. MTProxyL may proceed independently while SNI remains OFF.
+
+After Panel/Node UI changes and independent read-back in Stage D, close the operator-only :443 rule:
+
+    doctl compute firewall remove-rules "$FIREWALL_ID" --inbound-rules "protocol:tcp,ports:443,address:$OPERATOR_CIDR"
+    doctl compute firewall get "$FIREWALL_ID"
 
 If read-only Panel inspection is unavailable, perform the UI check and retain redacted evidence. A live process/listener read-back is still mandatory.
 
