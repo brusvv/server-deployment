@@ -80,6 +80,6 @@ for marker, expected in (
     for option in expected:
         assert option in shlex.split(line), f"Preview invocation missing {option}: {line}"
 
-assert "raise SystemExit(main())" in CLI, "CLI process must propagate main() exit status"
+assert "raise SystemExit(main())" in CLI.read_text(encoding="utf-8"), "CLI process must propagate main() exit status"
 
 print("Extended+ shell-to-Python CLI action/argument/order contract passed.")
