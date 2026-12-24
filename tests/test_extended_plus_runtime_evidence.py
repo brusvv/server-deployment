@@ -104,7 +104,7 @@ class FakeRunner:
             stdout = "/remnawave|running|healthy|0|sha256:" + "c" * 64 + "|remnawave/backend:tag|{}"
         elif "docker image inspect" in joined:
             stdout = "sha256:" + "c" * 64 + "|[\"remnawave/backend@sha256:" + "d" * 64 + "\"]"
-        elif "profile-acceptance.sh" in joined:
+        elif "profile_acceptance.py" in joined:
             stdout = json.dumps({"overall": "NOT_READY", "profile": "remnawave-extended-plus"})
         elif "curl" in joined:
             stdout = "200|203.0.113.8|0.012"
@@ -320,6 +320,10 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
             self.assertTrue(inspect_calls)
             self.assertFalse(any(".Config.Env" in " ".join(call) for call in inspect_calls))
             self.assertFalse(any("config/domains.env" in " ".join(call) for call in runner.calls))
+            profile_calls = [call for call in runner.calls if "profile_acceptance.py" in call]
+            self.assertEqual(len(profile_calls), 1)
+            self.assertEqual(profile_calls[0][0], sys.executable)
+            self.assertFalse(any("profile-acceptance.sh" in " ".join(call) for call in runner.calls))
 
     def test_collect_snapshot_missing_journal_does_not_create_storage_or_lock(self):
         with tempfile.TemporaryDirectory() as temp:

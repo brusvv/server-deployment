@@ -217,10 +217,17 @@ def parse_domains_env(path: Path) -> dict[str, str]:
     return found
 
 
-def _run(argv: list[str], runner: Callable[..., Any]) -> dict[str, Any]:
+def _run(
+    argv: list[str],
+    runner: Callable[..., Any],
+    *,
+    extra_env: dict[str, str] | None = None,
+) -> dict[str, Any]:
     try:
         child_env = os.environ.copy()
         child_env["PYTHONDONTWRITEBYTECODE"] = "1"
+        if extra_env:
+            child_env.update(extra_env)
         result = runner(
             argv, capture_output=True, text=True, timeout=30, check=False, env=child_env
         )
@@ -353,6 +360,9 @@ def collect_snapshot(project_dir: Path, phase: str,
                      journal_path: str | Path | None = None) -> dict[str, Any]:
     environ = os.environ if environ is None else environ
     root = project_dir.resolve()
+    # Parse public domain settings as data before launching acceptance checks;
+    # never source config/*.env in a shell process.
+    domains = parse_domains_env(root / "config" / "domains.env")
     journal_file = Path(journal_path) if journal_path is not None else (
         Path(environ.get("STATE_DIR", str(DEFAULT_JOURNAL_PATH.parent.parent)))
         / "routing" / "extended-plus-journal.json"
@@ -387,7 +397,7 @@ def collect_snapshot(project_dir: Path, phase: str,
         "systemd_unit_files": ["systemctl", "list-unit-files", "--type=service", "--no-legend", "--no-pager"],
         "ssh_service": ["systemctl", "show", "ssh.service", "-p", "LoadState", "-p", "ActiveState", "-p", "SubState", "-p", "MainPID"],
         "ssh_sessions": ["who", "-u"],
-        "profile_acceptance": ["bash", str(root / "checks" / "profile-acceptance.sh"),
+        "profile_acceptance": [sys.executable, str(root / "checks" / "profile_acceptance.py"),
                                "--profile", "remnawave-extended-plus"],
         "protection_status": [sys.executable, str(root / "lib" / "routing" / "protection_manager.py"),
                               "status", "--ru-zone", "/etc/nftables.d/ru.zone"],
@@ -395,7 +405,10 @@ def collect_snapshot(project_dir: Path, phase: str,
                                   "--journal", str(journal_file), "status"],
     }
     for name, argv in commands.items():
-        checks[name] = _run(argv, runner)
+        checks[name] = _run(
+            argv, runner,
+            extra_env=domains if name == "profile_acceptance" else None,
+        )
 
     docker_network_details: dict[str, Any] = {}
     network_list = checks.get("docker_networks", {})
@@ -488,7 +501,6 @@ def collect_snapshot(project_dir: Path, phase: str,
     }
 
     domains_path = root / "config" / "domains.env"
-    domains = parse_domains_env(domains_path)
     evidence["configured_domains"] = domains
     evidence["domain_file"] = _file_metadata(domains_path)
     evidence["ru_zone_file"] = _file_metadata(Path("/etc/nftables.d/ru.zone"))
