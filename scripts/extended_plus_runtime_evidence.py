@@ -341,15 +341,21 @@ def collect_snapshot(project_dir: Path, phase: str,
 
     commands = {
         "kernel": ["uname", "-srmo"],
-        "cpu_memory": ["bash", "-c", "nproc; free -b; df -B1 -T /; swapon --show --noheadings --bytes"],
+        "cpu_memory": ["bash", "-c", "nproc; free -b; swapon --show --noheadings --bytes"],
+        "disk_usage": ["df", "-B1", "-T", "/"],
         "network_addresses": ["ip", "-brief", "address"],
-        "network_routes": ["ip", "route", "show", "table", "all"],
+        "network_routes_ipv4": ["ip", "-4", "route", "show", "table", "all"],
+        "network_routes_ipv6": ["ip", "-6", "route", "show", "table", "all"],
+        "network_rules_ipv4": ["ip", "-4", "rule", "show"],
+        "network_rules_ipv6": ["ip", "-6", "rule", "show"],
         "listeners_tcp_udp": ["ss", "-H", "-lntup"],
         "listeners_unix": ["ss", "-H", "-lxnp"],
         "docker_service": ["systemctl", "show", "docker.service", "-p", "LoadState", "-p", "ActiveState", "-p", "SubState", "-p", "MainPID"],
         "docker_version": ["docker", "version", "--format", "{{.Client.Version}}|{{.Server.Version}}"],
         "docker_compose_version": ["docker", "compose", "version", "--short"],
         "docker_info": ["docker", "info", "--format", "{{.ServerVersion}}|{{.DockerRootDir}}|{{.Driver}}"],
+        "docker_networks": ["docker", "network", "ls", "--no-trunc", "--format",
+                            "{{.ID}}|{{.Name}}|{{.Driver}}|{{.Scope}}"],
         "containers": ["docker", "ps", "-a", "--no-trunc", "--format",
                        "{{.Names}}|{{.Image}}|{{.ID}}|{{.Status}}|{{.Ports}}"],
         "image_digests": ["docker", "image", "ls", "--digests", "--no-trunc"],
@@ -370,6 +376,24 @@ def collect_snapshot(project_dir: Path, phase: str,
     }
     for name, argv in commands.items():
         checks[name] = _run(argv, runner)
+
+    docker_network_details: dict[str, Any] = {}
+    network_list = checks.get("docker_networks", {})
+    if network_list.get("exit_code") == 0:
+        network_inspect_format = (
+            "{{.Name}}|{{.Driver}}|{{.Scope}}|"
+            "{{range .IPAM.Config}}{{.Subnet}}|{{.Gateway}};{{end}}|"
+            "{{json .Containers}}"
+        )
+        for row in network_list.get("stdout", "").splitlines():
+            fields = row.split("|", 3)
+            if len(fields) >= 2 and fields[0] and fields[1]:
+                network_id, network_name = fields[0], fields[1]
+                docker_network_details[network_id] = _run(
+                    ["docker", "network", "inspect", "--format",
+                     network_inspect_format, network_name], runner
+                )
+    checks["docker_network_details"] = docker_network_details
 
     inspect_format = (
         "{{.Name}}|{{.State.Status}}|"
