@@ -308,18 +308,11 @@ def collect_panel_identity(project_root: Path, api_module=None) -> dict[str, Any
         for item in raw_nodes:
             if not isinstance(item, dict) or not isinstance(item.get("uuid"), str):
                 continue
-            config_profile = item.get("configProfile")
-            profile_uuid = (
-                config_profile.get("activeConfigProfileUuid")
-                if isinstance(config_profile, dict) else None
-            )
             nodes.append({
                 "uuid": item["uuid"].lower(),
                 "name": item.get("name") if isinstance(item.get("name"), str) else None,
                 "isConnected": bool(item.get("isConnected")),
                 "isDisabled": bool(item.get("isDisabled")),
-                "activeConfigProfileUuid": profile_uuid.lower()
-                    if isinstance(profile_uuid, str) else None,
             })
         node_result = {"status": "AVAILABLE", "items": nodes}
     except Exception as exc:
