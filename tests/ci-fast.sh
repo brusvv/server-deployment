@@ -220,4 +220,7 @@ python3 tests/routing-protection-manager.py
 python3 tests/extended-plus-cli-contract.py
 python3 tests/dlc-update-pin.py
 
+python3 -m py_compile scripts/extended_plus_runtime_evidence.py tests/test_extended_plus_runtime_evidence.py
+python3 -m unittest discover -s tests -p 'test_extended_plus_runtime_evidence.py' -v
+
 echo "Fast/static suite passed."
