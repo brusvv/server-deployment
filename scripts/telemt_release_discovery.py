@@ -356,7 +356,12 @@ def resolve_release(version: str | None = None, asset: str | None = None,
             except DiscoveryError as fallback:
                 raise DiscoveryError("; ".join(diagnostics + ["fallback: " + str(fallback)])) from fallback
         else:
-            tag, commit, source = _find_tag_from_fallback(fetch, run_git)
+            try:
+                tag, commit, source = _find_tag_from_fallback(fetch, run_git)
+            except DiscoveryError as fallback:
+                raise DiscoveryError(
+                    "; ".join(diagnostics + ["fallback: " + str(fallback)])
+                ) from fallback
     if release is not None:
         try:
             commit = _resolve_tag_api(tag, fetch)
