@@ -185,9 +185,12 @@ def parse_domains_env(path: Path) -> dict[str, str]:
     wanted = {"PANEL_DOMAIN", "SUBSCRIPTION_DOMAIN", "SELFSTEAL_DOMAIN"}
     found: dict[str, str] = {}
     try:
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                 | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0))
         fd = os.open(path, flags)
         with os.fdopen(fd, "r", encoding="utf-8") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                return found
             content = stream.read(1024 * 1024 + 1)
         if len(content) > 1024 * 1024:
             return found
@@ -239,7 +242,8 @@ def _json_stdout(record: dict[str, Any]) -> Any:
 
 def _file_metadata(path: Path) -> dict[str, Any]:
     try:
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                 | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0))
         fd = os.open(path, flags)
     except FileNotFoundError as exc:
         return {"status": "NOT_FOUND", "detail": redact_text(str(exc))}
