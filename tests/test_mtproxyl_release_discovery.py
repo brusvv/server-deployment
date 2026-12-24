@@ -481,7 +481,7 @@ class ReleaseDiscoveryTests(unittest.TestCase):
             "https://github.com/Liafanx/MTProxyL/releases/download/"
             + tag + "/" + asset_name + ".sha256"
         )
-        values = {FEED_URL: feed, sidecar_url: "a" * 64 + "  different-asset.tar.gz\n"}
+        values = {release_discovery.FEED_URL: feed, sidecar_url: "a" * 64 + "  different-asset.tar.gz\n"}
         with patch.object(release_discovery, "_git_tag_commits", return_value={tag: commit}), \
              patch.object(release_discovery, "_git_blob_sha", return_value=release_discovery.BOOTSTRAP_INSTALLER_BLOB):
             result = release_discovery._discover_from_feed(lambda url: values[url].encode())[0]
