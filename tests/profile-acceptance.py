@@ -55,6 +55,21 @@ def proxy_fixture(root: Path) -> tuple[Path, Path, Path]:
     return services, config, proxy_dir
 
 
+
+def absent_proxy_runner(args):
+    if args[0] == "systemctl":
+        return SimpleNamespace(
+            returncode=0,
+            stdout="LoadState=not-found\nActiveState=inactive\nUnitFileState=\n",
+            stderr="",
+        )
+    if args[0] == "pgrep":
+        return SimpleNamespace(returncode=1, stdout="", stderr="")
+    if args[0] == "ss":
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+    raise AssertionError(f"unexpected absence probe: {args!r}")
+
+
 class ProfileAcceptanceTests(unittest.TestCase):
     def test_standard_profile_does_not_require_adapter_or_protection(self):
         with patch.object(MODULE, "check_docker", return_value={"remnawave": {"status": "PASS"}}), \
@@ -72,12 +87,104 @@ class ProfileAcceptanceTests(unittest.TestCase):
                 'MTProxyL_DIR="/missing/mtproxyl"\n', encoding="utf-8"
             )
             with patch.object(MODULE, "ROOT", root), \
+                 patch.object(MODULE, "run", side_effect=absent_proxy_runner), \
                  patch.object(MODULE, "check_docker", return_value={"remnawave": {"status": "PASS"}}), \
                  patch.object(MODULE, "check_domains", return_value={"PANEL_DOMAIN": {"status": "PASS"}}):
                 report = MODULE.evaluate("remnawave-extended", {})
         self.assertEqual(report["overall"], "PASS")
         self.assertEqual(report["checks"]["network_adapter"]["status"], "SKIPPED")
 
+
+
+    def test_absent_proxy_with_active_systemd_unit_is_not_skipped(self):
+        with tempfile.TemporaryDirectory(prefix="profile-acceptance-active-unit-") as directory:
+            root = Path(directory)
+            (root / "config").mkdir()
+            (root / "config" / "services.env").write_text(
+                'MTProxyL_DIR="/missing/mtproxyl"\n'
+                'XRAY_SEND_PROXY="0"\n'
+                'XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED="0"\n',
+                encoding="utf-8",
+            )
+            def active_unit_runner(args):
+                if args[0] == "systemctl":
+                    return SimpleNamespace(
+                        returncode=0,
+                        stdout="LoadState=loaded\nActiveState=active\nUnitFileState=disabled\n",
+                        stderr="",
+                    )
+                raise AssertionError(f"unit check should stop before {args!r}")
+            check = MODULE.check_network_adapter(root, active_unit_runner)
+        self.assertEqual(check["status"], "NOT_READY")
+        self.assertIn("systemd unit is active", check["detail"])
+
+    def test_absent_proxy_with_installed_disabled_unit_is_not_skipped(self):
+        with tempfile.TemporaryDirectory(prefix="profile-acceptance-installed-unit-") as directory:
+            root = Path(directory)
+            (root / "config").mkdir()
+            (root / "config" / "services.env").write_text(
+                'MTProxyL_DIR="/missing/mtproxyl"\n', encoding="utf-8"
+            )
+            def installed_unit_runner(args):
+                if args[0] == "systemctl":
+                    return SimpleNamespace(
+                        returncode=0,
+                        stdout="LoadState=loaded\nActiveState=inactive\nUnitFileState=disabled\n",
+                        stderr="",
+                    )
+                raise AssertionError(f"unit check should stop before {args!r}")
+            check = MODULE.check_network_adapter(root, installed_unit_runner)
+        self.assertEqual(check["status"], "NOT_READY")
+        self.assertIn("unit still exists", check["detail"])
+
+    def test_absent_proxy_with_running_haproxy_process_is_not_skipped(self):
+        with tempfile.TemporaryDirectory(prefix="profile-acceptance-active-process-") as directory:
+            root = Path(directory)
+            (root / "config").mkdir()
+            (root / "config" / "services.env").write_text(
+                'MTProxyL_DIR="/missing/mtproxyl"\n', encoding="utf-8"
+            )
+            def process_runner(args):
+                if args[0] == "systemctl":
+                    return SimpleNamespace(returncode=0, stdout="LoadState=not-found\nActiveState=inactive\nUnitFileState=\n", stderr="")
+                if args[:2] == ["pgrep", "-x"] and args[2] == "haproxy":
+                    return SimpleNamespace(returncode=0, stdout="1234\n", stderr="")
+                raise AssertionError(f"unexpected command after active process: {args!r}")
+            check = MODULE.check_network_adapter(root, process_runner)
+        self.assertEqual(check["status"], "NOT_READY")
+        self.assertIn("proxy process haproxy is present", check["detail"])
+
+    def test_absent_proxy_with_open_listener_is_not_skipped(self):
+        with tempfile.TemporaryDirectory(prefix="profile-acceptance-active-listener-") as directory:
+            root = Path(directory)
+            (root / "config").mkdir()
+            (root / "config" / "services.env").write_text(
+                'MTProxyL_DIR="/missing/mtproxyl"\n', encoding="utf-8"
+            )
+            def listener_runner(args):
+                if args[0] == "systemctl":
+                    return SimpleNamespace(returncode=0, stdout="LoadState=not-found\nActiveState=inactive\nUnitFileState=\n", stderr="")
+                if args[0] == "pgrep":
+                    return SimpleNamespace(returncode=1, stdout="", stderr="")
+                if args[0] == "ss" and ":24443" in args[-1]:
+                    return SimpleNamespace(returncode=0, stdout="LISTEN 0 128 0.0.0.0:24443 0.0.0.0:*\n", stderr="")
+                raise AssertionError(f"unexpected command: {args!r}")
+            check = MODULE.check_network_adapter(root, listener_runner)
+        self.assertEqual(check["status"], "NOT_READY")
+        self.assertIn("listener is present on port 24443", check["detail"])
+
+    def test_absent_proxy_probe_errors_fail_closed(self):
+        with tempfile.TemporaryDirectory(prefix="profile-acceptance-unknown-absence-") as directory:
+            root = Path(directory)
+            (root / "config").mkdir()
+            (root / "config" / "services.env").write_text(
+                'MTProxyL_DIR="/missing/mtproxyl"\n', encoding="utf-8"
+            )
+            def unavailable_runner(args):
+                return SimpleNamespace(returncode=127, stdout="", stderr="command unavailable")
+            check = MODULE.check_network_adapter(root, unavailable_runner)
+        self.assertEqual(check["status"], "NOT_READY")
+        self.assertIn("systemd unit state could not be verified", check["detail"])
 
     def test_absent_proxy_with_orphaned_proxy_flags_is_not_skipped(self):
         with tempfile.TemporaryDirectory(prefix="profile-acceptance-orphan-proxy-flags-") as directory:

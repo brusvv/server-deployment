@@ -172,6 +172,89 @@ def _parse_services_env(path: Path) -> dict[str, str]:
     return values
 
 
+def _check_absent_optional_proxy_stack(
+    values: dict[str, str],
+    service: str,
+    runner,
+) -> dict[str, str]:
+    """Return SKIPPED only after proving the optional unit, processes and ports are absent."""
+    try:
+        unit = runner([
+            "systemctl", "show", service, "--no-page",
+            "-p", "LoadState", "-p", "ActiveState", "-p", "UnitFileState",
+        ])
+    except (OSError, subprocess.SubprocessError) as exc:
+        return result("NOT_READY", f"could not inspect optional HAProxy systemd unit: {type(exc).__name__}")
+    if unit.returncode != 0:
+        return result("NOT_READY", "optional HAProxy systemd unit state could not be verified")
+    properties: dict[str, str] = {}
+    for line in (unit.stdout or "").splitlines():
+        key, separator, value = line.partition("=")
+        if separator and key in {"LoadState", "ActiveState", "UnitFileState"}:
+            properties[key] = value.strip()
+    load_state = properties.get("LoadState")
+    active_state = properties.get("ActiveState")
+    unit_file_state = properties.get("UnitFileState", "")
+    if not load_state or not active_state:
+        return result("NOT_READY", "optional HAProxy systemd unit returned incomplete state")
+    if active_state == "active":
+        return result("NOT_READY", "optional HAProxy systemd unit is active while its file footprint and PROXY flags are absent")
+    unit_absent = load_state == "not-found" and active_state in {"inactive", "failed"}
+    unit_masked = load_state == "masked" and active_state == "inactive" and unit_file_state == "masked"
+    if not (unit_absent or unit_masked):
+        return result("NOT_READY", "optional HAProxy systemd unit still exists or has an unverified state")
+
+    process_names = ["haproxy"]
+    for key, default in (
+        ("MTPROXYL_LISTENER_PROCESS_HINT", "logwatchd"),
+        ("MTPROTO_LISTENER_PROCESS_HINT", "mtproxyl-telemt"),
+    ):
+        name = values.get(key, default).strip()
+        if not name:
+            continue
+        if re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", name) is None:
+            return result("NOT_READY", f"{key} is not a safe process-name hint")
+        if name not in process_names:
+            process_names.append(name)
+    for name in process_names:
+        try:
+            process = runner(["pgrep", "-x", name])
+        except (OSError, subprocess.SubprocessError) as exc:
+            return result("NOT_READY", f"could not inspect optional proxy process {name}: {type(exc).__name__}")
+        if process.returncode == 0:
+            return result("NOT_READY", f"optional proxy process {name} is present while its file footprint and PROXY flags are absent")
+        if process.returncode != 1:
+            return result("NOT_READY", f"optional proxy process {name} state could not be verified")
+
+    ports: list[int] = []
+    for key, default in (
+        ("MTPROXYL_BOOTSTRAP_PORT", "24443"),
+        ("HAPROXY_SNI_BOOTSTRAP_PORT", "24444"),
+    ):
+        raw = values.get(key, default)
+        if re.fullmatch(r"[0-9]{1,5}", raw) is None:
+            return result("NOT_READY", f"{key} is not a valid TCP/UDP port")
+        port = int(raw, 10)
+        if not 1 <= port <= 65535:
+            return result("NOT_READY", f"{key} is outside the valid port range")
+        if port not in ports:
+            ports.append(port)
+    for port in ports:
+        try:
+            listener = runner(["ss", "-H", "-lntup", f"( sport = :{port} )"])
+        except (OSError, subprocess.SubprocessError) as exc:
+            return result("NOT_READY", f"could not inspect optional proxy listener on port {port}: {type(exc).__name__}")
+        if listener.returncode != 0:
+            return result("NOT_READY", f"optional proxy listener state on port {port} could not be verified")
+        if (listener.stdout or "").strip():
+            return result("NOT_READY", f"optional proxy listener is present on port {port} while its file footprint and PROXY flags are absent")
+
+    return result(
+        "SKIPPED",
+        "optional MTProxyL/HAProxy files, systemd unit, processes and configured listeners are absent; Xray PROXY flags are OFF",
+    )
+
+
 def check_network_adapter(
     root: Path = ROOT,
     runner=run,
@@ -191,8 +274,8 @@ def check_network_adapter(
         service = values.get("HAPROXY_SERVICE", "mtproxyl-haproxy.service")
         if any(not path.is_absolute() for path in (settings, haproxy_config, haproxy_bin)):
             raise ValueError("MTProxyL settings, HAProxy config and binary paths must be absolute")
-        if not service:
-            raise ValueError("HAPROXY_SERVICE is empty")
+        if re.fullmatch(r"[A-Za-z0-9_.@:-]+\.service", service) is None:
+            raise ValueError("HAPROXY_SERVICE is not a valid systemd service unit name")
     except (OSError, UnicodeError, ValueError) as exc:
         return result("NOT_READY", f"could not safely read proxy configuration: {exc}")
 
@@ -203,7 +286,7 @@ def check_network_adapter(
         accept_confirmed = values.get("XRAY_ACCEPT_PROXY_PROTOCOL_CONFIRMED", "0")
         if send_proxy != "0" or accept_confirmed != "0":
             return result("NOT_READY", "proxy stack is absent but Xray PROXY guard flags are not both OFF")
-        return result("SKIPPED", "optional MTProxyL/HAProxy proxy stack is not installed and Xray PROXY guard flags are OFF")
+        return _check_absent_optional_proxy_stack(values, service, runner)
     if not all(present):
         return result("NOT_READY", "partial MTProxyL/HAProxy footprint; inspect and resume recovery before acceptance")
 
