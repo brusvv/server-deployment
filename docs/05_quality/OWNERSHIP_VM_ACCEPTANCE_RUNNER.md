@@ -107,14 +107,14 @@ OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM
 
 Use two separate clean checkouts.
 
-**Current source under test (2026-12-23):** detached at
+**Current source under test (2026-12-24):** detached at
 `015c876726a37765d3cb93811f36e37cb9045838`, tree
 `9c8ff3847cd9800d1037451948e5fd4f8e475702`, parent
 `311d4a46b0de6efe3484aea307f0b4a41e33ce8a`. This is the exact current
 PR #70 candidate source baseline at the time of this document revision.
 The canonical Integration branch at the 2026-12-24 audit snapshot was
 `a183cab6590d9784585d5e9adbbbd1b26b5ac1f5`. PR #70 remains Draft and its initial audit comparison
-was 589 commits ahead / 187 behind; refresh this comparison before any merge
+was 593 commits ahead / 187 behind at the pin/documentation update snapshot (PR HEAD `c463fd8731c51a746ccf3708e95d4b3c0a4c519e`); refresh this comparison before any merge
 decision. Do not substitute canonical or a moving branch name for the
 immutable source pin.
 
