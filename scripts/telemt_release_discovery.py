@@ -105,7 +105,7 @@ def _json(url: str, fetch: Callable[[str], bytes]) -> Any:
     return value
 
 
-def _stable_release(payload: Any, requested_tag: str | None = None) -> dict[str, Any]:
+def _stable_release(payload: Any, requested_version: str | None = None) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise DiscoveryError("GitHub release response is not a JSON object")
     tag = payload.get("tag_name")
@@ -113,8 +113,8 @@ def _stable_release(payload: Any, requested_tag: str | None = None) -> dict[str,
         raise DiscoveryError("release tag is missing or is not stable X.Y.Z SemVer")
     if payload.get("draft") is True or payload.get("prerelease") is True:
         raise DiscoveryError("upstream release is draft or prerelease")
-    if requested_tag is not None and tag != requested_tag:
-        raise DiscoveryError("GitHub release tag does not match the requested version")
+    if requested_version is not None and normalize_version(tag) != requested_version:
+        raise DiscoveryError("GitHub release tag does not match the requested stable version")
     expected_url = "https://github.com/" + REPOSITORY + "/releases/tag/" + tag
     html_url = payload.get("html_url")
     if html_url is not None and html_url != expected_url:
@@ -124,8 +124,19 @@ def _stable_release(payload: Any, requested_tag: str | None = None) -> dict[str,
 
 def _api_release(tag: str | None, fetch: Callable[[str], bytes]) -> dict[str, Any]:
     if tag is not None:
-        quoted = urllib.parse.quote(tag, safe="")
-        return _stable_release(_json(API_ROOT + "/releases/tags/" + quoted, fetch), tag)
+        candidates = [tag]
+        if not tag.startswith("v"):
+            candidates.append("v" + tag)
+        errors = []
+        for candidate in candidates:
+            try:
+                quoted = urllib.parse.quote(candidate, safe="")
+                payload = _json(API_ROOT + "/releases/tags/" + quoted, fetch)
+                return _stable_release(payload, tag)
+            except DiscoveryError as exc:
+                errors.append(candidate + ": " + str(exc))
+        raise DiscoveryError("could not resolve requested stable release through GitHub Releases API: "
+                             + "; ".join(errors))
     try:
         return _stable_release(_json(LATEST_URL, fetch))
     except DiscoveryError as primary:
