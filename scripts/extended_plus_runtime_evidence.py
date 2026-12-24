@@ -483,11 +483,11 @@ def collect_snapshot(project_dir: Path, phase: str,
     evidence["https_probes"] = probes
 
     evidence["privacy"] = {
-        "secret_values_collected": False,
-        "docker_environment_collected": False,
-        "compose_env_contents_collected": False,
-        "private_key_contents_collected": False,
-        "token_values_collected": False,
+        "secret_values_serialized": False,
+        "docker_environment_serialized": False,
+        "compose_env_contents_serialized": False,
+        "private_key_contents_serialized": False,
+        "token_values_serialized": False,
         "note": "The private bundle may still contain hostnames, IP addresses, listener/process identities, profile UUIDs, routes and firewall policy. Redact before sharing.",
     }
     return evidence
@@ -526,9 +526,9 @@ def validate_evidence_document(data: Any) -> list[str]:
         errors.append("privacy must be an object")
     else:
         for key in (
-            "secret_values_collected", "docker_environment_collected",
-            "compose_env_contents_collected", "private_key_contents_collected",
-            "token_values_collected",
+            "secret_values_serialized", "docker_environment_serialized",
+            "compose_env_contents_serialized", "private_key_contents_serialized",
+            "token_values_serialized",
         ):
             if privacy.get(key) is not False:
                 errors.append("privacy control must be false: " + key)
@@ -571,7 +571,7 @@ def write_bundle(evidence: dict[str, Any], output_dir: Path) -> Path:
         "Evidence is an observation bundle, not acceptance PASS. Runtime assertions default to NOT_RUN.\n"
         "The bundle can contain hostnames, IPs, listener owners, profile UUIDs and firewall policy. "
         "Keep private and redact before sharing.\n"
-        "Secret values, Docker environment variables, Compose .env contents, API tokens and private keys are not collected.\n"
+        "Secret values are not serialized. The existing Panel API token is read in memory only for scoped GET requests; Docker environment variables, Compose .env contents and private key contents are not read.\n"
     )
     readme_path = output_dir / "README.txt"
     with readme_path.open("x", encoding="utf-8") as stream:
