@@ -196,7 +196,6 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
         result = collector.probe_subscription_route("sync.example.com", route, runner)
         self.assertEqual(result["status"], "PASS")
         self.assertEqual(result["http_status"], 200)
-        self.assertEqual(result["body_bytes"], 320)
         self.assertEqual(result["elapsed_seconds"], 0.205)
         self.assertEqual(result["route_category"], "short_uuid")
         argv, kwargs = runner.calls[0]
@@ -207,6 +206,8 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
         self.assertNotIn(route, serialized)
         self.assertNotIn("https://sync.example.com", serialized)
         self.assertNotIn("203.0.113.", serialized)
+        self.assertNotIn("body_bytes", serialized)
+        self.assertNotIn("curl_exit_code", serialized)
 
     def test_subscription_probe_does_not_run_without_canary_or_with_invalid_route(self):
         runner = FixedProbeRunner(stdout="200|320|0.1")

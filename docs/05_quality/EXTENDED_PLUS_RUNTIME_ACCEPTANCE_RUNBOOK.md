@@ -122,7 +122,7 @@ The collector records:
   path (`/<shortUuid>`, `/<shortUuid>/<clientType>`, or the equivalent path
   with the configured `CUSTOM_SUB_PREFIX`). Supply it via a hidden
   prompt or a private one-line route file; only an opaque route category,
-  HTTP status, response byte count and elapsed time are recorded. The route,
+  HTTP status, response-presence result and elapsed time are recorded. The route,
   short UUID and full URL are never written to evidence.
 
 The collector does not install packages, edit configuration, execute

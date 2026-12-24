@@ -330,7 +330,6 @@ def probe_subscription_route(
         return {
             "status": "UNAVAILABLE",
             "route_category": category,
-            "curl_exit_code": int(result.returncode),
             "failure_category": "TLS" if tls_failure else "TRANSPORT",
             "reason": "TLS validation or handshake failed" if tls_failure
                       else "subscription HTTPS transport failed",
@@ -342,7 +341,6 @@ def probe_subscription_route(
         return {
             "status": "UNAVAILABLE",
             "route_category": category,
-            "curl_exit_code": 0,
             "failure_category": "INVALID_RESPONSE",
             "reason": "subscription probe returned invalid status metadata",
         }
@@ -354,7 +352,6 @@ def probe_subscription_route(
         "status": "PASS" if passed else "FAIL",
         "route_category": category,
         "http_status": http_status,
-        "body_bytes": body_bytes,
         "elapsed_seconds": elapsed_seconds,
         "curl_exit_code": 0,
         "reason": "HTTP 200 with non-empty subscription response" if passed
