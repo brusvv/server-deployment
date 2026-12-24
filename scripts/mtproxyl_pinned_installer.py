@@ -47,7 +47,7 @@ fi
 _bot_files=$(sed -n"""
 
 LATEST_FUNCTION_RE = re.compile(
-    r"^binengine_latest_version\\(\\) \\{.*?^\\}",
+    r"^binengine_latest_version\(\) \{.*?^\}",
     re.MULTILINE | re.DOTALL,
 )
 DEFAULT_TELEMT_RESOLVER = "/opt/server-deployment/scripts/telemt_release_discovery.py"
@@ -100,9 +100,9 @@ FETCH_FUNCTION_TEMPLATE = """_binengine_fetch_into() {
         *) log_error "Telemt release resolver returned an unknown discovery source"; return 1 ;;
     esac
 
-    _base="https://github.com/telemt/telemt/releases/download/$${_tag}"
+    _base="https://github.com/telemt/telemt/releases/download/${_tag}"
     _url="${_base}/${_asset}"
-    log_info "Pinned Telemt $${_tag}; commit $${_commit}; discovery source $${_source}"
+    log_info "Pinned Telemt ${_tag}; commit ${_commit}; discovery source ${_source}"
 
     # The checksum sidecar is mandatory. The API/fallback pin and sidecar
     # must agree before the archive is even downloaded.
@@ -177,7 +177,7 @@ FETCH_FUNCTION_TEMPLATE = """_binengine_fetch_into() {
         return 1
     }
     _detected=$(grep -Eo '[0-9]+\\.[0-9]+\\.[0-9]+' <<< "$_out" | head -1)
-    [[ -n "$_detected" && "$_detected" == "$${_tag#v}" ]] || {
+    [[ -n "$_detected" && "$_detected" == "${_tag#v}" ]] || {
         log_error "Telemt binary version does not match the pinned release tag"
         return 1
     }
@@ -204,7 +204,7 @@ def patch_binengine(source: str, resolver_path: str = DEFAULT_TELEMT_RESOLVER,
         + source[matches[0].end():]
     )
     download_pattern = re.compile(
-        r"^_binengine_fetch_into\\(\\) \\{.*?^\\}", re.MULTILINE | re.DOTALL
+        r"^_binengine_fetch_into\(\) \{.*?^\}", re.MULTILINE | re.DOTALL
     )
     download_matches = list(download_pattern.finditer(patched))
     if require_download_contract and len(download_matches) != 1:
