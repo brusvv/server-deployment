@@ -3,8 +3,8 @@
 **Verdict: MUP_NOT_READY**  
 **Canonical Integration SHA before PR #74:** 7d7437e125b1a4237ce8324de2dbc156eaa5c531  
 **Product code SHA under test:** 7d7437e125b1a4237ce8324de2dbc156eaa5c531  
-**PR #74 acceptance harness checkout:** 70d5f55eb9490dafe16927deece6487dd0c802bc (includes the collector and DigitalOcean provisioner)  
-**PR #74:** OPEN / Draft; base Canonical 7d7437e125b1a4237ce8324de2dbc156eaa5c531.  
+**PR #74 harness checkout SHA:** 70d5f55eb9490dafe16927deece6487dd0c802bc (includes evidence collector and DO provisioner)  
+**PR #74:** OPEN / Draft; based on Canonical 7d7437e125b1a4237ce8324de2dbc156eaa5c531  
 **Main SHA:** 1d32629310802c770547aa352c16e7908cff7378 (unchanged)  
 **PR #73:** merged; merge commit 8c9319acabff7b618c28b774bd93c25a170fbcd8 is an ancestor of Canonical HEAD.  
 **PR #70:** remains OPEN / Draft / mergeable=false. No integration was attempted.
@@ -19,17 +19,9 @@ Read-only provider state on 2026-12-24:
 - account balance: USD 0.00;
 - connected account SSH keys and Cloud Firewalls: none listed.
 
-The provider's account-level warning conflicts with the empty Droplet list; treat the warning as authoritative and do not bypass it. The PR #74 provisioner checks doctl account status and quota before creating any provider resources. No Droplet, firewall, tag, snapshot or charge was created in this task. Owner action required: resolve the provider account warning/limit in the DigitalOcean control panel, then rerun the documented preflight.
+The provider warning conflicts with the empty Droplet list; treat the warning as authoritative and do not assume the quota is free. The PR #74 provisioner checks account status and quota before creating provider resources. No Droplet, firewall, tag, snapshot or charge was created. Owner action required: resolve the provider account warning/limit in the DigitalOcean control panel, then rerun the documented preflight.
 
-The recommended test plan is one 4 vCPU / 8 GB / 160 GB Ubuntu 24.04 amd64 host. Minimum 2 vCPU / 4 GB / 40 GB is a floor for early install checks only, not the recommended combined Panel + Node + proxy acceptance size. Cloud Firewall starts SSH-only; 80/443/24443/24444 remain closed.
-
-# Current release gate — Extended runtime acceptance (2026-12-24)
-
-**Verdict: MUP_NOT_READY**  
-**Canonical Integration SHA:** 7d7437e125b1a4237ce8324de2dbc156eaa5c531  
-**Main SHA:** 1d32629310802c770547aa352c16e7908cff7378 (unchanged)  
-**PR #73:** merged; merge commit 8c9319acabff7b618c28b774bd93c25a170fbcd8 is an ancestor of the current Canonical HEAD.  
-**PR #70:** remains OPEN / Draft / mergeable=false. No integration was attempted.
+The recommended full combined-mode test VM is 4 vCPU / 8 GB RAM / 160 GB SSD. The 2 vCPU / 4 GB RAM / 40 GB profile is a minimum floor for early install checks only, not the recommended full Panel + Node + proxy acceptance. Cloud Firewall starts SSH-only; ports 80/443/24443/24444 remain closed.
 
 ## Live snapshot and CI
 
