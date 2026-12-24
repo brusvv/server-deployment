@@ -81,7 +81,8 @@ Run from the installed repository on the VPS only when the owner authorizes
 read-only evidence collection:
 
 ~~~bash
-sudo python3 /opt/server-deployment/scripts/extended_plus_runtime_evidence.py \
+sudo env SSH_CONNECTION="${SSH_CONNECTION:-}" \
+  python3 /opt/server-deployment/scripts/extended_plus_runtime_evidence.py \
   --phase baseline
 ~~~
 
@@ -255,9 +256,30 @@ Do not publish the candidate just because it has been generated.
 
 ### 6.3 Preview and Apply
 
-Run Client Whitelist Preview and review all five intended Subscription
-Templates, current/target fingerprints, selectors, ownership and
-backup/read-back plan. Preview must not PATCH Panel.
+Run the local Client Whitelist plan Preview and review its input,
+artifact, selector, backup and rollback details:
+
+~~~bash
+sudo python3 lib/routing/client_protection.py install-preview \
+  --expanded-list /var/lib/server-deployment/routing/generated/client-whitelist.txt
+~~~
+
+Then preview the Panel template targets and the two server-side guards:
+
+~~~bash
+sudo python3 lib/routing/protection_manager.py client-templates-preview \
+  --output /var/lib/server-deployment/routing/generated/client-whitelist.txt
+sudo python3 lib/routing/server_guard.py preview \
+  --profile-name "<LOCAL_NODE_CONFIG_PROFILE_NAME>" \
+  --ru-zone /etc/nftables.d/ru.zone
+sudo python3 lib/routing/nft_guard.py preview \
+  --ru-zone /etc/nftables.d/ru.zone
+~~~
+
+Review all five intended Subscription Templates, current/target fingerprints,
+selectors, ownership, the whole Config Profile diff, host-wide nftables hooks
+and the backup/read-back plan. These are Preview commands; they must not PATCH
+Panel or apply firewall rules.
 
 Client Whitelist Apply is a separate operation that modifies Panel
 Subscription Templates. It is not part of this runbook's automatic execution.
