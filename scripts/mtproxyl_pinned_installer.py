@@ -146,28 +146,49 @@ FETCH_FUNCTION_TEMPLATE = """_binengine_fetch_into() {
     }
     log_success "Telemt archive SHA-256 verified"
 
-    if ! tar -tzf "${_dir}/a.tar.gz" | awk 'BEGIN { bad=0 } /^\\// || /(^|\\/)\\.\\.(\\/|$)/ { bad=1 } END { exit bad }'; then
-        log_error "Telemt archive contains an unsafe path"
-        return 1
-    fi
-    tar xzf "${_dir}/a.tar.gz" -C "$_dir" 2>/dev/null || {
-        log_error "Could not extract verified Telemt archive"
+    python3 - "$_dir/a.tar.gz" "$_dir/telemt" <<'PY'
+import os
+import pathlib
+import shutil
+import sys
+import tarfile
+
+archive_path, destination = sys.argv[1], sys.argv[2]
+try:
+    with tarfile.open(archive_path, "r:gz") as archive:
+        candidates = []
+        for member in archive.getmembers():
+            path = pathlib.PurePosixPath(member.name)
+            if path.is_absolute() or ".." in path.parts:
+                raise ValueError("archive contains an absolute or parent-relative path")
+            if member.issym() or member.islnk() or member.isdev() or member.isfifo():
+                raise ValueError("archive contains a link or special file")
+            if member.isdir():
+                continue
+            if not member.isfile():
+                raise ValueError("archive contains an unsupported member type")
+            if path.name == "telemt":
+                if member.size <= 0 or member.size > 200 * 1024 * 1024:
+                    raise ValueError("Telemt binary size is outside the accepted bounds")
+                candidates.append(member)
+        if len(candidates) != 1:
+            raise ValueError("archive must contain exactly one regular telemt binary")
+        source = archive.extractfile(candidates[0])
+        if source is None:
+            raise ValueError("could not read Telemt binary from verified archive")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(destination, flags, 0o700)
+        with os.fdopen(fd, "wb") as output:
+            shutil.copyfileobj(source, output)
+except (OSError, tarfile.TarError, ValueError) as exc:
+    print("Telemt archive extraction rejected: " + str(exc), file=sys.stderr)
+    raise SystemExit(1)
+PY
+    [[ -f "$_dir/telemt" && ! -L "$_dir/telemt" ]] || {
+        log_error "Verified Telemt archive did not produce a regular binary"
         return 1
     }
-    _found=""
-    if [[ -f "${_dir}/telemt" && ! -L "${_dir}/telemt" ]]; then
-        _found="${_dir}/telemt"
-    else
-        _found=$(find "$_dir" -type f -name telemt -not -path "${_dir}/a.tar.gz" -not -path "${_dir}/a.sha256" -print -quit)
-    fi
-    [[ -n "$_found" && -f "$_found" && ! -L "$_found" ]] || {
-        log_error "Verified Telemt archive does not contain a regular telemt binary"
-        return 1
-    }
-    if [[ "$_found" != "${_dir}/telemt" ]]; then
-        mv -f -- "$_found" "${_dir}/telemt" || return 1
-    fi
-    chmod 0755 "${_dir}/telemt"
+    chmod 0755 "$_dir/telemt"
     _binengine_elf_arch_ok "${_dir}/telemt" || {
         log_error "Telemt binary architecture does not match this host"
         return 1
