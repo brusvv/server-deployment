@@ -3,7 +3,7 @@
 **Current status: NOT_RUN.** No genuine disposable Ubuntu 24.04 VM, SSH connection or provider control plane was available. This runbook is an execution contract, not evidence that installation has occurred.
 
 **Repository:** brusvv/server-deployment  
-**Acceptance SHA:** 7d7437e125b1a4237ce8324de2dbc156eaa5c531  
+**Acceptance SHA:** c55db204b99e22ef0d5abd0a0dd44b591c39d8d1  
 **PR #73:** merged at 8c9319acabff7b618c28b774bd93c25a170fbcd8; this merge commit is an ancestor of the acceptance SHA.  
 **Scope:** first install of remnawave-extended and temporary MTProxyL/HAProxy SNI bootstrap. Final public TCP/443 cutover and shared-WEB release are out of scope.
 
@@ -43,15 +43,15 @@ Do not start if image, isolation, snapshot restore, console, SSH recovery or sep
 
 Do not install from floating main or a convenience command that follows main. Fetch and detach at exactly:
 
-    7d7437e125b1a4237ce8324de2dbc156eaa5c531
+    c55db204b99e22ef0d5abd0a0dd44b591c39d8d1
 
 Example:
 
     sudo install -d -m 0755 /opt
     sudo git clone --filter=blob:none https://github.com/brusvv/server-deployment.git /opt/server-deployment
-    sudo git -C /opt/server-deployment fetch origin 7d7437e125b1a4237ce8324de2dbc156eaa5c531
-    sudo git -C /opt/server-deployment checkout --detach 7d7437e125b1a4237ce8324de2dbc156eaa5c531
-    test "$(sudo git -C /opt/server-deployment rev-parse HEAD)" = "7d7437e125b1a4237ce8324de2dbc156eaa5c531"
+    sudo git -C /opt/server-deployment fetch origin c55db204b99e22ef0d5abd0a0dd44b591c39d8d1
+    sudo git -C /opt/server-deployment checkout --detach c55db204b99e22ef0d5abd0a0dd44b591c39d8d1
+    test "$(sudo git -C /opt/server-deployment rev-parse HEAD)" = "c55db204b99e22ef0d5abd0a0dd44b591c39d8d1"
     test -z "$(sudo git -C /opt/server-deployment status --porcelain)"
 
 Record the exact commit and checkout path. Do not pull or switch branches during a run. A code fix requires a new SHA and a new clean-snapshot run.
@@ -217,7 +217,7 @@ For each A–J stage, retain this record privately:
 
     Stage: A–J
     Status: PASS | FAIL | BLOCKED | NOT_RUN | DEFERRED
-    Repository SHA: 7d7437e125b1a4237ce8324de2dbc156eaa5c531
+    Repository SHA: c55db204b99e22ef0d5abd0a0dd44b591c39d8d1
     VM image / instance ID:
     Architecture:
     Snapshot ID:
@@ -256,3 +256,54 @@ The evidence collector passed bash syntax check, help output and invalid-phase r
 **MUP_NOT_READY.** No clean Ubuntu 24.04 install or real client traffic has been demonstrated. Restart/reboot, repeat-install behavior, controlled failure and recovery remain untested. The only implemented Extended path selects combined Panel + local Node from an upstream that explicitly warns it is not for production. The eGamesAPI guard is fresh-install-only and automatic resume is not implemented.
 
 **Single next action:** provision one genuinely disposable Ubuntu Server 24.04 VM with provider console, verified snapshot restore, test-only domains and isolated test credentials; execute Stage A on the exact SHA above and preserve baseline/post-install evidence.
+
+## 10. Resource profile and provisioning
+
+The exact code checkout used for this acceptance is c55db204b99e22ef0d5abd0a0dd44b591c39d8d1. It contains the read-only evidence collector and provisioning script.
+
+- Provisioning procedure: docs/05_quality/DIGITALOCEAN_RUNTIME_VM_PROVISIONING.md
+- DigitalOcean provisioner: scripts/provision-runtime-acceptance-do.sh
+- Plan-only check: bash scripts/provision-runtime-acceptance-do.sh --plan
+- Execution is a separate, explicit action: --execute, dedicated public/private ed25519 test key, operator IPv4 /32, provider console confirmation, and typed CREATE confirmation.
+
+Minimum test floor: 2 vCPU / 4 GB RAM / 40 GB SSD. Recommended combined-mode test host: 4 vCPU / 8 GB RAM / 160 GB SSD. The recommendation leaves headroom for Panel, Node/Xray, PostgreSQL, Valkey, subscription page, Docker, MTProxyL/Telemt and HAProxy. A 4 GB machine is not a robust full-stack test profile.
+
+The provisioner creates a Cloud Firewall before the Droplet and attaches it by tag. Only TCP/22 from one operator /32 is inbound. It does not open 80, 443, 24443 or 24444, does not install project packages, and does not apply UFW/nftables rules. It creates a baseline snapshot before the Server Deployment installer runs.
+
+## 11. Stage execution reference — exact project commands
+
+All commands below are run from the pinned project checkout as root (usually via sudo). Capture evidence before and after each meaningful step with scripts/extended-runtime-evidence.sh. Record the command's real exit code. The exit code is not a PASS unless the stated runtime evidence is also present.
+
+| Stage | Prerequisites and exact command / action | Expected result and exit | Evidence and rollback |
+|---|---|---|---|
+| A — Clean Install | Fresh snapshot restored to a clean Ubuntu 24.04 amd64 host. Run sudo bash scripts/extended-runtime-evidence.sh --phase baseline --project-dir /opt/server-deployment; then sudo bash installer/main.sh, choose Extended, complete the domain wizard and confirm the combined eGamesAPI setup. | TUI completes mandatory stages; optional Proxy Stack can return MANUAL_REQUIRED while SNI remains OFF. A 0 from the TUI alone is not acceptance PASS. | Save baseline/post-install evidence, child-stage results, install log without TTY secrets, SSH/console, container health, RepoDigest read-back and all listeners. Roll back to the baseline snapshot if install fails or SSH/console is lost. |
+| B — Network Adapter | Run sudo bash ./install.sh --run --stage adapter. This module may open read-only Config Profile inspection if its API token is configured; it never mutates the profile or Node. | Before the dedicated inbound is created, exit 12 is the intended MANUAL_REQUIRED hand-off. Do not convert it to PASS. | Save the hand-off text and redacted Panel evidence. Add only the dedicated 127.0.0.1:1443 inbound, enable it for the intended Node/squad, apply via Panel, then verify the real listener and process. Never publish 1443. |
+| C — MTProxyL bootstrap | On the disposable VM only, run sudo bash ./install.sh --run --stage proxy-stack. This invokes the manual adapter hand-off first, then the reviewed local MTProxyL wrapper. Confirm the installer and select an admitted stable release. Keep WEB disabled. | Exit 12 can be the expected result when MTProxyL bootstrap is installed but Xray loopback is not yet live; SNI must stay OFF. Exit 0 means the managed state completed its own gates; 10 is optional skip; 11 is failure/not-ready. | Record selected version/tag, immutable upstream commit, installer blob identity, archive SHA-256, MTProxyL CLI/settings, HAProxy binary/config/unit, Telemt process and TCP/24443 owner. Restore snapshot if partial installation or unknown listener ownership remains. |
+| D — Xray / Node | There is no project command that edits the Config Profile. Use the test Panel UI to add the dedicated loopback inbound with acceptProxyProtocol=true on that inbound only, enable it for the test Node, apply/redeploy the Node. Verify with sudo ss -H -lntp '( sport = :1443 )' and sudo docker exec remnanode xray version. | No shell exit code for the Panel operation. Panel must show Node Online; 127.0.0.1:1443 must be owned by the expected Xray process (rw-core). | Save redacted before/after profile evidence, Node status, process/PID, listener output and Xray version. Keep public :443 on the original Xray inbound. Use Panel rollback or restore snapshot if listener ownership/config is wrong. |
+| E — HAProxy preflight | After C created the MTProxyL files, run sudo /opt/mtproxyl-haproxy/sbin/haproxy -c -f /opt/mtproxyl/haproxy-custom.cfg; inspect sudo systemctl show mtproxyl-haproxy.service -p LoadState -p ActiveState -p SubState -p MainPID and sudo ss -H -lntp '( sport = :24444 )'. | Syntax check exit 0 means the active file parses; it is not an end-to-end pass. A non-zero exit is FAIL for the syntax check and SNI must remain OFF. | Save exact binary version, config SHA-256/diff, unit state, bind/listener ownership. Do not call standalone --stage haproxy-bootstrap to bypass the manager. Do not reload or change public :443 here. |
+| F — SNI READY / activation | Confirm the live 127.0.0.1:1443 owner and the exact Panel inbound read-back. Then run sudo bash ./install.sh --run --stage proxy-stack and answer READY only after reviewing the attestation. Read state with sudo python3 lib/haproxy_bootstrap_manager.py --services-env config/services.env --config /opt/mtproxyl/haproxy-custom.cfg --service mtproxyl-haproxy.service status --json. | Exit 0 plus manager state ACTIVE and all status booleans/read-backs is required for activation PASS. Exit 12 means missing/wrong Xray listener or manual hand-off; exit 11 means failed preflight/apply/read-back. | Save before/after services.env hashes, backup path, manager JSON, HAProxy config/read-back, service identity and listener owner. Use manager disable/rollback or restore the known-good snapshot. Never set flags/markers manually. |
+| G — Real client traffic | Use a separate test client and test user. First add a time-bounded Cloud Firewall TCP/24443 rule from the test client IP for direct MTProto; then TCP/24444 from the test client IP for the SNI path. These rules are manual and out of scope of the initial provisioner. Test VLESS/REALITY with Remnawave SNI through :24444, direct MTProto through :24443 and non-matching SNI fallback through :24444. | No generic project shell command exists for application traffic. PASS requires an actual successful client session, application-layer request/response, and matching server-side receiver evidence. TCP connect or PROXY preamble alone is not PASS. | Record client result/time window, server-side logs/counters and destination response with client IDs/UUIDs/keys/subscription URLs redacted. Remove the temporary ingress rules afterward. Restore snapshot if paths or SSH become unreliable. |
+| H — Restart / reboot | HAProxy: sudo systemctl restart mtproxyl-haproxy.service, then sudo systemctl is-active mtproxyl-haproxy.service. Node/Xray: restart/redeploy through the test Panel UI. Reboot: sudo systemctl reboot; reconnect using SSH and re-run the evidence collector. | HAProxy restart command should exit 0 and service should be active. Reboot disconnect is expected; success is determined after SSH returns and services/listeners/traffic are rechecked. | Verify Telemt, HAProxy, Xray process and exact listener owners; manager state; real client traffic before and after reboot. The project manager invokes MTProxyL mtproxyl.sh start; it does not define a universal restart subcommand. Do not invent one—verify the installed MTProxyL release's own supported stop/start action before testing it. |
+| I — Repeat install / recovery | On a separate clone restored from the completed snapshot, run sudo bash ./install.sh --run --stage remnawave; for the full interactive TUI rerun use sudo bash installer/main.sh only on another restored clone. | Existing Panel/Node paths/containers/volumes should make the Remnawave stage return exit 20 RECOVERY_REQUIRED without replaying eGamesAPI. This is safe refusal, not supported automatic repeat install. | Compare pre/post hashes, containers, volumes, listeners, system services and SSH. Earlier TUI preflight/backup/system stages run before the eGamesAPI guard and must be observed. Restore the original snapshot; do not select destructive upstream Reinstall. |
+| J — Controlled failure / recovery | Use a fresh clone per fault. For missing Xray listener, disable only the test inbound in Panel/redeploy Node, then run sudo bash ./install.sh --run --stage proxy-stack and inspect manager status. Candidate syntax failures can be tested against a separate candidate file with the exact HAProxy binary. | Missing/wrong Xray loopback should remain MANUAL_REQUIRED/NOT_READY (normally exit 12) and must not resume stale ACTIVE. HAProxy apply-failure, orphan-flag and interruption-window injections are DEFERRED unless a supported deterministic injector exists. | For each fault save expected/actual status, exit, service/listener owners, SSH, rollback and retest. Never hand-edit markers or PROXY flags to manufacture a fault. Restore the clone's snapshot after each case. |
+
+## 12. Topology decision and limits
+
+The current Extended profile invokes the pinned eGamesAPI combined Panel + Node flow. That flow is not production-supported by the upstream project: its README labels itself educational/not for production and warns against relying on it in production. Remnawave documents Panel and Node as separate components; its Node installation page says Panel does not include Xray-core and the Node is installed on a separate server. The minimum split deployment sequence is:
+
+1. Panel host: select the upstream Panel-only installation mode; do not install a local Node there.
+2. Node host: select Node-only installation mode, provide the Node secret exported from Panel, and verify Panel↔Node connection/heartbeat.
+3. In the Panel UI, assign the intended Config Profile and enable the dedicated loopback inbound on the separate Node.
+4. Run the Server Deployment proxy bootstrap/lifecycle on the Node host, not on the Panel host, and verify real traffic end-to-end.
+
+The current remnawave-extended profile does not orchestrate this two-host flow. Do not call a successful combined-mode runtime rehearsal production MUP. A split topology acceptance requires a separately scoped two-host run and role-aware installer orchestration; this is a concrete release gate, not a reason for broad unrelated refactoring.
+
+## 13. Runtime and topology sources
+
+- Remnawave hardware requirements: https://docs.rw/install/requirements/
+- Remnawave Node install (separate Node host): https://docs.rw/install/remnawave-node/
+- eGamesAPI source and deployment modes: https://github.com/eGamesAPI/remnawave-reverse-proxy
+- DigitalOcean Droplet pricing: https://www.digitalocean.com/pricing/droplets
+- DigitalOcean Ubuntu 24.04 image and Droplet create: https://docs.digitalocean.com/reference/doctl/reference/compute/droplet/create/
+- DigitalOcean Cloud Firewall: https://docs.digitalocean.com/products/networking/firewalls/getting-started/quickstart/
+- DigitalOcean snapshot guidance: https://docs.digitalocean.com/products/snapshots/how-to/snapshot-droplets/
