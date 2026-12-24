@@ -17,6 +17,6 @@ PROFILE_STAGES=(
   validate
 )
 
-# API authentication is optional and can be configured later from Manage server.
+# Backup and API authentication are optional; API setup can be configured later from Manage server.
 # shellcheck disable=SC2034
-PROFILE_OPTIONAL_STAGES=(api)
+PROFILE_OPTIONAL_STAGES=(backup api)

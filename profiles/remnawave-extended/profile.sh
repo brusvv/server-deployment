@@ -19,6 +19,6 @@ PROFILE_STAGES=(
   warp-masque
 )
 
-# These components are optional; the core eGamesAPI Panel + Node stage is mandatory.
+# Backup and these integrations are optional; the core eGamesAPI Panel + Node stage is mandatory.
 # shellcheck disable=SC2034
-PROFILE_OPTIONAL_STAGES=(api proxy-stack warp-masque)
+PROFILE_OPTIONAL_STAGES=(backup api proxy-stack warp-masque)

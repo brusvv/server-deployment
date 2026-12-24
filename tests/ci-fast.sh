@@ -157,6 +157,7 @@ bash tests/domain-validation.sh
 bash tests/entry-preflight.sh
 bash tests/cascade-config.sh
 bash tests/installer-profiles.sh
+python3 tests/installer-fresh-install-guard.py
 echo "[ci-fast] management-cli begin"
 if bash -x tests/management-cli.sh >"${TMPDIR:-/tmp}/management-cli.log" 2>&1; then
   cat "${TMPDIR:-/tmp}/management-cli.log"
