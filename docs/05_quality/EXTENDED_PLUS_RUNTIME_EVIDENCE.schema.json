@@ -51,6 +51,102 @@
     },
     "checks": {
       "type": "object",
+      "description": "Read-only command observations. capture_status/exit_code are evidence collection state, not acceptance status.",
+      "properties": {
+        "os_release": {
+          "type": "object"
+        },
+        "kernel": {
+          "type": "object"
+        },
+        "cpu_memory": {
+          "type": "object"
+        },
+        "disk_usage": {
+          "type": "object"
+        },
+        "docker_service": {
+          "type": "object"
+        },
+        "docker_version": {
+          "type": "object"
+        },
+        "docker_compose_version": {
+          "type": "object"
+        },
+        "docker_info": {
+          "type": "object"
+        },
+        "containers": {
+          "type": "object"
+        },
+        "container_inspect": {
+          "type": "object"
+        },
+        "container_image_repo_digests": {
+          "type": "object"
+        },
+        "docker_networks": {
+          "type": "object"
+        },
+        "docker_network_details": {
+          "type": "object"
+        },
+        "nginx_syntax": {
+          "type": "object"
+        },
+        "xray_version": {
+          "type": "object"
+        },
+        "network_addresses": {
+          "type": "object"
+        },
+        "network_routes_ipv4": {
+          "type": "object"
+        },
+        "network_routes_ipv6": {
+          "type": "object"
+        },
+        "network_rules_ipv4": {
+          "type": "object"
+        },
+        "network_rules_ipv6": {
+          "type": "object"
+        },
+        "listeners_tcp_udp": {
+          "type": "object"
+        },
+        "listeners_unix": {
+          "type": "object"
+        },
+        "ssh_service": {
+          "type": "object"
+        },
+        "ssh_sessions": {
+          "type": "object"
+        },
+        "ufw_status": {
+          "type": "object"
+        },
+        "nftables_ruleset": {
+          "type": "object"
+        },
+        "systemd_services": {
+          "type": "object"
+        },
+        "systemd_unit_files": {
+          "type": "object"
+        },
+        "profile_acceptance": {
+          "type": "object"
+        },
+        "protection_status": {
+          "type": "object"
+        },
+        "extended_plus_journal": {
+          "type": "object"
+        }
+      },
       "additionalProperties": true
     },
     "runtime_assertions": {
@@ -143,8 +239,7 @@
       }
     },
     "node_api_status": {
-      "type": "object",
-      "description": "Read-only Panel Node connection observations; may be unavailable when the existing API token lacks the route-inspector consumer scope."
+      "type": "object"
     }
   },
   "additionalProperties": true
