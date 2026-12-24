@@ -1258,3 +1258,15 @@ both exact-head CI workflows pass. Keep Draft until then.
 
 PR #70 remains Draft with VM-01…VM-08 and joint disposable-host acceptance
 outstanding. Integrated readiness remains 54%; no candidate work is counted.
+
+
+## PR #70 reconciliation handoff — 2026-12-24
+
+- Current Canonical Integration at reconciliation start: `d87d0604994d71f1f21bcc5ab03ce5015a40a248`.
+- Preserved source PR #70 HEAD: `6e3228cce58895b26492aac6255eb3a950564f23`; its common base is `fd20e82d9c4c3113288413d65ba59bbdc16f8645`, compare 599 ahead / 190 behind / 64 paths.
+- A separate clean reconciliation branch is based directly on the Canonical SHA. It transfers 56 PR #70-only paths and semantically reconciles eight overlapping files; no force-push/rebase/reset or merge of #70 is used.
+- #35 and #36 remain closed without merge and their source refs are preserved.
+- The reconciliation keeps current Canonical versions of the roadmap, installer profile checks, DLC action flow, Subscription evidence, AUD-06, Optional Proxy acceptance and Xray Guard CAS fix. In particular, do not overwrite newer #75 profile guards or #80–#82 test coverage with older #70 snapshots.
+- Newer Canonical runners and manifest coverage are the base. Ownership, updater recovery, immutable Client Whitelist candidate/artifact-pair tests and Routing Sources menu PTY test are added explicitly; exact reconciliation CI is required before review.
+- PR #70 remains OPEN / Draft until every unique source change is either integrated via the new PR or explicitly dispositioned. Do not delete source branches #35/#36/#70 or the reconciliation branch.
+- Disposable Ubuntu 24.04 Ownership VM-01…VM-08, live systemd, live Panel/Node, joint Client Whitelist acceptance and production acceptance remain separate gates. No production changes were made.

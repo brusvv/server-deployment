@@ -7,6 +7,7 @@ echo "== Extended+ shell-to-Python CLI contract =="
 python3 tests/extended-plus-cli-contract.py
 
 echo "== Installer orchestration =="
+python3 tests/routing-source-updates-menu.py
 python3 tests/uninstall-pty.py
 python3 tests/installer-orchestration.py
 python3 tests/install-check-only.py

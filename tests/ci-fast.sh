@@ -32,6 +32,7 @@ python3 -m py_compile \
   lib/ownership/__init__.py \
   lib/ownership/schema.py \
   lib/ownership/store.py \
+  lib/ownership/systemd_lifecycle.py \
   tests/configuration-contract.py \
   lib/backup_archive.py \
   lib/haproxy_config.py \
@@ -118,6 +119,11 @@ python3 -m py_compile \
   tests/domain-route-inspector.py \
   tests/routing-inspector-catalog.py \
   tests/source-provider.py \
+  tests/source-update-recovery-lock.py \
+  tests/client-whitelist-candidate.py \
+  tests/client-whitelist-transaction.py \
+  tests/updater-admission-lock.py \
+  tests/updater-config-admission-race.py \
   tests/geoip-provider.py \
   tests/routing-core.py \
   tests/routing-source-data.py \
@@ -153,6 +159,15 @@ python3 tests/backup-archive-validation.py
 python3 tests/configuration-contract.py
 python3 tests/ownership-schema.py
 python3 tests/ownership-store.py
+
+# Ownership VM runner/source pinning tests use fixtures only; live run --case stays disabled.
+python3 -m py_compile \
+  tests/ownership_vm_acceptance_support.py \
+  tests/ownership-vm-preflight.py \
+  tests/ownership-vm-acceptance.py \
+  tests/ownership-vm-launcher.py \
+  tests/ownership-vm-runner-tests.py
+python3 tests/ownership-vm-runner-tests.py
 bash tests/port-discovery.sh
 bash tests/ports-validation.sh
 bash tests/services-acceptance.sh
@@ -199,10 +214,28 @@ bash tests/network-adapter-manual.sh
 python3 tests/haproxy-xray-inbound.py
 python3 tests/domain-route-inspector.py
 python3 tests/routing-inspector-catalog.py
-python3 tests/source-provider.py
+# Root-owned Ownership fixture stays isolated to this one test.
+if [[ -n "${OWNERSHIP_TEST_ROOT:-}" && "$(id -u)" -ne 0 ]]; then
+  sudo env "OWNERSHIP_TEST_ROOT=$OWNERSHIP_TEST_ROOT" "$(command -v python3)" tests/source-provider.py
+else
+  python3 tests/source-provider.py
+fi
+# Recovery subprocess suite exercises real flock locks only under temp state.
+if [[ "$(id -u)" -eq 0 ]]; then
+  python3 tests/source-update-recovery-lock.py
+else
+  sudo -n "$(command -v python3)" tests/source-update-recovery-lock.py
+fi
+python3 tests/updater-config-admission-race.py
 python3 tests/source-intelligence.py
 python3 tests/geoip-provider.py
 python3 tests/source-auto-update-i18n.py
+# Public updater entrypoints require root but use private temporary state and fake collaborators.
+if [[ -n "${OWNERSHIP_TEST_ROOT:-}" && "$(id -u)" -ne 0 ]]; then
+  sudo env "OWNERSHIP_TEST_ROOT=$OWNERSHIP_TEST_ROOT" "$(command -v python3)" tests/updater-admission-lock.py
+else
+  python3 tests/updater-admission-lock.py
+fi
 python3 tests/routing-core.py
 # Run domain-source regressions before the known legacy ordering assertion in
 # routing-source-data.py so failures in that older test cannot mask this suite.
@@ -211,6 +244,8 @@ python3 tests/domain-sources.py
 python3 tests/client-protection.py
 python3 tests/whitelist-renderers.py
 python3 tests/whitelist-api.py
+python3 tests/client-whitelist-candidate.py
+python3 tests/client-whitelist-transaction.py
 python3 tests/subscription-settings.py
 python3 tests/routing-source-data.py
 python3 tests/server-guard.py
