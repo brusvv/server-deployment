@@ -161,7 +161,8 @@ runcmd:
 EOF
 chmod 0600 "$USER_DATA"
 
-printf 'Provider console access must already be verified in the DigitalOcean control panel.\n'
+read -r -p "Confirm the provider console opens and snapshot restore access is available (type CONSOLE_VERIFIED): " console_confirmation
+[[ "$console_confirmation" == "CONSOLE_VERIFIED" ]] || die "Provider console/recovery access was not confirmed."
 read -r -p "Type CREATE $DROPLET_NAME to create billable resources: " confirmation
 [[ "$confirmation" == "CREATE $DROPLET_NAME" ]] || die "Creation was not confirmed."
 
@@ -184,8 +185,15 @@ droplet_json="$("$DOCTL_BIN" compute droplet create "$DROPLET_NAME" \
   --tag-names "$TAG" --enable-monitoring --wait --wait-timeout 15m --output json)"
 DROPLET_ID="$(printf '%s' "$droplet_json" | jq -r 'if type=="array" then (.[0].droplet.id // .[0].id) else (.droplet.id // .id) end // empty')"
 DROPLET_IP="$(printf '%s' "$droplet_json" | jq -r 'if type=="array" then (.[0].droplet.networks.v4[]? | select(.type=="public") | .ip_address) else (.droplet.networks.v4[]? | select(.type=="public") | .ip_address) end' | head -n 1)"
+DROPLET_IMAGE_ID="$(printf '%s' "$droplet_json" | jq -r 'if type=="array" then (.[0].droplet.image.id // empty) else (.droplet.image.id // empty) end')"
+if [[ -z "$DROPLET_IP" || "$DROPLET_IP" == null ]]; then
+  droplet_get="$("$DOCTL_BIN" compute droplet get "$DROPLET_ID" --output json)"
+  DROPLET_IP="$(printf '%s' "$droplet_get" | jq -r '(.droplet // .) | .networks.v4[]? | select(.type=="public") | .ip_address' | head -n 1)"
+  [[ -n "$DROPLET_IMAGE_ID" ]] || DROPLET_IMAGE_ID="$(printf '%s' "$droplet_get" | jq -r '(.droplet // .) | .image.id // empty')"
+fi
 [[ "$DROPLET_ID" =~ ^[0-9]+$ ]] || die "Droplet was created but its ID could not be parsed; inspect provider console."
 [[ "$DROPLET_IP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || die "Droplet IPv4 not found; inspect provider console."
+[[ "$DROPLET_IMAGE_ID" =~ ^[0-9]+$ ]] || die "Provider image ID could not be read; inspect provider console."
 
 cat >"$RUN_DIR/metadata.txt" <<EOF
 droplet_name=$DROPLET_NAME
