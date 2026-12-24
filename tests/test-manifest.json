@@ -4,10 +4,10 @@
   "baseline": "feature/warp-masque-api-token-ui",
   "candidate_branch": "reconcile/ownership-whitelist-lifecycle-2026-12-22",
   "run_status": {
-    "result": "MERGED_HEAD_CI_PASS_REVIEW_FINDINGS_RECORDED",
-    "scope": "Exact reconciled candidate HEAD 71a5b11e0afe0c7eaac08fd626f53e40c4a6b95d passed push shell checks run 51190911145 (Fast/static and Integration/filesystem), PR shell checks run 51190918892 (Fast/static and Integration/filesystem), and Client Whitelist immutable candidate filesystem regressions run 51190918823. Codex read-only review of this exact SHA completed and reported two documentation/manifest findings (P2: stale Extended+ acceptance guard; P3: this CI status record); no runtime code finding was reported. The follow-up is restricted to docs/extended-plus-vps-acceptance-checklist.md and this pinned status record. No disposable-VM, VPS, live systemd, Panel, firewall, Docker or production acceptance is claimed.",
-    "last_verified_sha": "71a5b11e0afe0c7eaac08fd626f53e40c4a6b95d",
-    "workflow_run_id": 51190918892
+    "result": "PUSH_CI_PASS_VM_ACCEPTANCE_NOT_RUN",
+    "scope": "Exact PR #70 candidate HEAD f5bed8c4768919b4376a67df780957ad84a8918d passed GitHub Push workflow run 51592714586: Fast and static regressions SUCCESS; Integration and filesystem regressions SUCCESS. This validates repository CI only. No PR-event run, independent current-head Code/Security approval, disposable-VM Ownership VM-01..VM-08, live systemd, live Panel/Client Whitelist, VPS, Docker, firewall or production acceptance is claimed. VM acceptance support and its runbook/runner/evidence pins were refreshed to source 015c876726a37765d3cb93811f36e37cb9045838 / tree 9c8ff3847cd9800d1037451948e5fd4f8e475702 and separate harness e2e6be273dded15046f5dee283ec108a3ff7d73b / tree 5ccae09af72bc6c8b6248b963eb86c8aadd4fb02. PR #70 remains Draft and requires reconciliation against the current Canonical Integration; CI does not establish MUP or runtime acceptance.",
+    "last_verified_sha": "f5bed8c4768919b4376a67df780957ad84a8918d",
+    "workflow_run_id": 51592714586
   },
   "tests": [
     {
