@@ -105,7 +105,7 @@ The owner must manually verify the Droplet's provider web console and test a res
 
 ## 6. Open test ingress only at the relevant stage
 
-Initial policy is SSH-only. During Stage C, if the pinned Selfmask Let's Encrypt path uses HTTP-01, only TCP/80 may be opened temporarily after the pre-install snapshot, provider-console access and SSH are verified. The rule must be removed immediately after certificate issuance. TCP/443 remains closed. For Stage G, only TCP/24443 and TCP/24444 may be opened temporarily to the single test-client IPv4 /32, then removed immediately after the traffic checks. These are manual operator actions; the provisioner itself never creates them.
+Initial policy is SSH-only. During Stage A, prefer DNS-01 with a dedicated test-zone token; if eGamesAPI HTTP-01 is selected, only TCP/80 may be opened temporarily after the pre-install snapshot, provider-console access and SSH are verified. Remove the rule immediately after certificate issuance. The pinned eGamesAPI setup enables host UFW and adds local SSH and TCP/443 ALLOW rules; Cloud Firewall remains SSH-only until the separately documented operator-only TCP/443 /32 exception is used for Panel administration. Do not open TCP/443 to Anywhere. During Stage C, the Selfmask Let's Encrypt path may require its own temporary TCP/80 validation window; again remove the rule immediately after issuance. For Stage G, only TCP/24443 and TCP/24444 may be opened temporarily to the single test-client IPv4 /32, then removed immediately after the traffic checks. These are manual operator actions; the provisioner itself never creates them.
 
 For later tests, add only a narrow, temporary firewall rule after:
 - provider console access is verified;
