@@ -140,6 +140,16 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
             })
             self.assertFalse(marker.exists())
 
+    def test_domains_env_symlink_is_not_followed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            target = root / "outside.env"
+            link = root / "domains.env"
+            target.write_text("PANEL_DOMAIN=outside.example.com\\n", encoding="utf-8")
+            link.symlink_to(target)
+            self.assertEqual(collector.parse_domains_env(link), {})
+            self.assertEqual(collector._file_metadata(link)["status"], "BLOCKED")
+
     def test_protection_projection_excludes_credentials_and_raw_payloads(self):
         raw = {
             "ru_zone": {"status": "PASS", "sha256": "a" * 64},
