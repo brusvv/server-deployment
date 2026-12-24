@@ -1,0 +1,246 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/brusvv/server-deployment/blob/main/docs/05_quality/EXTENDED_PLUS_RUNTIME_EVIDENCE.schema.json",
+  "title": "Server Deployment Extended+ Runtime Evidence",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "collector",
+    "mode",
+    "phase",
+    "captured_at_utc",
+    "project",
+    "checks",
+    "runtime_assertions",
+    "privacy"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "collector": {
+      "type": "string"
+    },
+    "mode": {
+      "const": "READ_ONLY_CAPTURE"
+    },
+    "phase": {
+      "enum": [
+        "baseline",
+        "post-source-preparation",
+        "post-client-preview",
+        "post-client-apply",
+        "post-server-guard-preview",
+        "post-server-guard-apply",
+        "post-nftables-preview",
+        "post-nftables-apply",
+        "post-traffic",
+        "post-reboot",
+        "rollback"
+      ]
+    },
+    "captured_at_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "project_dir": {
+      "type": "string"
+    },
+    "project": {
+      "type": "object"
+    },
+    "checks": {
+      "type": "object",
+      "description": "Read-only command observations. capture_status/exit_code are evidence collection state, not acceptance status.",
+      "properties": {
+        "os_release": {
+          "type": "object"
+        },
+        "kernel": {
+          "type": "object"
+        },
+        "cpu_memory": {
+          "type": "object"
+        },
+        "disk_usage": {
+          "type": "object"
+        },
+        "docker_service": {
+          "type": "object"
+        },
+        "docker_version": {
+          "type": "object"
+        },
+        "docker_compose_version": {
+          "type": "object"
+        },
+        "docker_info": {
+          "type": "object"
+        },
+        "containers": {
+          "type": "object"
+        },
+        "container_inspect": {
+          "type": "object"
+        },
+        "container_image_repo_digests": {
+          "type": "object"
+        },
+        "docker_networks": {
+          "type": "object"
+        },
+        "docker_network_details": {
+          "type": "object"
+        },
+        "nginx_syntax": {
+          "type": "object"
+        },
+        "xray_version": {
+          "type": "object"
+        },
+        "network_addresses": {
+          "type": "object"
+        },
+        "network_routes_ipv4": {
+          "type": "object"
+        },
+        "network_routes_ipv6": {
+          "type": "object"
+        },
+        "network_rules_ipv4": {
+          "type": "object"
+        },
+        "network_rules_ipv6": {
+          "type": "object"
+        },
+        "listeners_tcp_udp": {
+          "type": "object"
+        },
+        "listeners_unix": {
+          "type": "object"
+        },
+        "ssh_service": {
+          "type": "object"
+        },
+        "ssh_sessions": {
+          "type": "object"
+        },
+        "ufw_status": {
+          "type": "object"
+        },
+        "nftables_ruleset": {
+          "type": "object"
+        },
+        "systemd_services": {
+          "type": "object"
+        },
+        "systemd_unit_files": {
+          "type": "object"
+        },
+        "profile_acceptance": {
+          "type": "object"
+        },
+        "protection_status": {
+          "type": "object"
+        },
+        "extended_plus_journal": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": true
+    },
+    "runtime_assertions": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "enum": [
+              "PASS",
+              "FAIL",
+              "BLOCKED",
+              "NOT_READY",
+              "SKIPPED",
+              "NOT_RUN"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "evidence_ref": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "acceptance_statuses": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "PASS",
+          "FAIL",
+          "BLOCKED",
+          "NOT_READY",
+          "SKIPPED",
+          "NOT_RUN"
+        ]
+      },
+      "uniqueItems": true
+    },
+    "configured_domains": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "domain_file": {
+      "type": "object"
+    },
+    "ru_zone_file": {
+      "type": "object"
+    },
+    "config_profiles": {
+      "type": "object"
+    },
+    "protection_summary": {
+      "type": "object"
+    },
+    "journal_summary": {
+      "type": "object"
+    },
+    "https_probes": {
+      "type": "object"
+    },
+    "ssh_session": {
+      "type": "object"
+    },
+    "privacy": {
+      "type": "object",
+      "properties": {
+        "secret_values_serialized": {
+          "const": false
+        },
+        "docker_environment_serialized": {
+          "const": false
+        },
+        "compose_env_contents_serialized": {
+          "const": false
+        },
+        "private_key_contents_serialized": {
+          "const": false
+        },
+        "token_values_serialized": {
+          "const": false
+        }
+      }
+    },
+    "node_api_status": {
+      "type": "object"
+    }
+  },
+  "additionalProperties": true
+}

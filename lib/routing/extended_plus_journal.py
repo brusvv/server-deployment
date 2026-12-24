@@ -551,8 +551,19 @@ def update(
 
 
 def status(path: Path) -> dict:
+    """Return a consistent journal snapshot without creating any filesystem object.
+
+    Writers retain the exclusive manager-owned lock and publish journal files
+    atomically with descriptor-relative replacement. A reader can therefore
+    safely read the old or new complete inode without creating/opening a lock
+    file. A missing parent or journal is an empty journal, not a reason to
+    initialize storage during observation.
+    """
     target = _normalized_path(path)
-    with _locked(target, shared=True) as directory_fd:
+    directory_fd = _open_parent_directory(target, create=False)
+    if directory_fd is None:
+        return {"schema_version": 1, "runs": []}
+    try:
         _assert_parent_still_named(target, directory_fd)
         data, _revision = _read_at(directory_fd, target.name)
         data = copy.deepcopy(data)
@@ -562,6 +573,8 @@ def status(path: Path) -> dict:
                 run["status"] = effective
                 run.setdefault("recovery_reason", "orchestrator process ended or host rebooted before completion")
         return data
+    finally:
+        os.close(directory_fd)
 
 
 def main(argv=None) -> int:
