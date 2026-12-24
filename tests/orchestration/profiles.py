@@ -19,6 +19,15 @@ def run_profile(inputs: str, fail_stage: str = "", optional_stages: str = "", op
         (fixture / "installer").mkdir()
         (fixture / "installer" / "lang").mkdir()
         (fixture / "config").mkdir()
+        # The real interactive runner now performs the same read-only
+        # fresh-install admission check as production. This profile-orchestration
+        # fixture exercises menu/stage policy, so provide an isolated no-op guard
+        # rather than querying the CI host's Docker daemon or component paths.
+        (fixture / "lib").mkdir()
+        (fixture / "lib" / "egamesapi-install-state.sh").write_text(
+            "#!/usr/bin/env bash\negamesapi_install_state_check() { return 0; }\n",
+            encoding="utf-8",
+        )
         (fixture / "profiles" / "remnawave-standard").mkdir(parents=True)
         (fixture / "profiles" / "remnawave-extended").mkdir(parents=True)
         (fixture / "profiles" / "remnawave-extended-plus").mkdir(parents=True)
