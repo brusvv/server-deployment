@@ -27,7 +27,7 @@ The JSON report includes `mode=READ_ONLY_PROFILE_ACCEPTANCE`, the selected profi
 | Profile | Automated requirements |
 |---|---|
 | Standard | All six eGamesAPI containers running; DB, Redis and Panel health checks healthy; Panel, subscription and Node domains resolve. API stage remains optional. |
-| Extended | Standard Remnawave checks plus optional proxy-stack evidence. If MTProxyL/HAProxy is absent, the optional adapter is `SKIPPED`; if installed, SNI must be `ACTIVE`, both PROXY flags confirmed, the HAProxy listener owned by its systemd unit, and the live `127.0.0.1` Xray listener verified. |
+| Extended | Standard Remnawave checks plus optional proxy-stack evidence. If MTProxyL/HAProxy is absent, the optional adapter is `SKIPPED` only after the HAProxy systemd unit, configured proxy processes and bootstrap listeners are independently verified absent; any installed unit, active process or occupied port is `NOT_READY`. If installed, SNI must be `ACTIVE`, both PROXY flags confirmed, the HAProxy listener owned by its systemd unit, and the live `127.0.0.1` Xray listener verified. |
 | Extended+ | Extended requirements plus RU-zone, pinned DLC checkout, generated Client Whitelist artifact, dedicated Subscription Template API token, Config Profile API token, owned nftables table and an applied Extended+ journal. The proxy stack remains optional and follows the same SNI evidence gate. |
 | Cascade Entry | Host preparation tools (`ss`, `nft`, `curl`, `git`, `python3`) available; this role intentionally has no Panel/Node runtime. |
 | Cascade Exit / Panel | Same Remnawave runtime/domain checks as Extended. Proxy extras remain optional and, when installed, require the same SNI + live Xray evidence as Extended. |
@@ -38,6 +38,6 @@ The JSON report includes `mode=READ_ONLY_PROFILE_ACCEPTANCE`, the selected profi
 2. Extended+ protection status verifies local prerequisites and the durable journal state. It does not prove that every current client subscription contains the intended routing rules, that the remote Panel is reachable, or that client traffic follows the expected route.
 3. No profile receives a live-traffic or reboot-persistence PASS from this command. Those require the disposable-VM acceptance plan and packet-level tests.
 4. Optional components are not treated as failures when the profile declares them optional.
-5. `SKIPPED` is accepted only when the optional MTProxyL/HAProxy footprint is genuinely absent. A partial footprint is `NOT_READY`. A successful result is scoped to the checks listed in the JSON; it must not be represented as a complete production certification.
+5. `SKIPPED` is accepted only when the optional MTProxyL/HAProxy files are absent, the configured systemd unit is not found (or is safely masked and inactive), known proxy processes are absent, configured bootstrap TCP/UDP listeners are absent, and both Xray PROXY flags are OFF. A present unit, process, listener or partial file footprint is `NOT_READY`. A successful result is scoped to the checks listed in the JSON; it must not be represented as a complete production certification.
 
 This command is intentionally conservative: missing evidence produces `NOT_READY`, not a warning that can be mistaken for success.
