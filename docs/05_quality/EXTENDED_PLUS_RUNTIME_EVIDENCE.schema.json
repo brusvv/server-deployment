@@ -141,6 +141,10 @@
           "const": false
         }
       }
+    },
+    "node_api_status": {
+      "type": "object",
+      "description": "Read-only Panel Node connection observations; may be unavailable when the existing API token lacks the route-inspector consumer scope."
     }
   },
   "additionalProperties": true
