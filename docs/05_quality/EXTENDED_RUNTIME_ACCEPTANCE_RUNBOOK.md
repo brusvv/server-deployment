@@ -189,11 +189,20 @@ Use a dedicated disposable test user/client and test-only Host/Config Profile. D
 
 ### H — Restart and reboot
 
+Before this stage, Stage G has removed its client ingress rules and Stage D has removed the operator-only Panel rule. Re-open only the rules needed for this stage after verifying provider console access, snapshot availability and SSH:
+
+    doctl compute firewall add-rules "$FIREWALL_ID" --inbound-rules "protocol:tcp,ports:443,address:$OPERATOR_CIDR protocol:tcp,ports:24443,address:$TEST_CLIENT_CIDR protocol:tcp,ports:24444,address:$TEST_CLIENT_CIDR"
+    doctl compute firewall get "$FIREWALL_ID"
+
 - Restart MTProxyL only through its supported CLI/lifecycle action; verify process, unit, 24443 and actual test traffic.
 - Restart HAProxy through mtproxyl-haproxy.service; verify config, PID ownership, 24444 and real traffic.
 - Restart/redeploy Node/Xray through the supported Remnawave workflow. Verify 1443, public 443, process identity, manager status and client traffic.
-- Reboot the VM. Verify SSH/console, containers, Node Online, Xray, Telemt, HAProxy, listener ownership, SNI state and both client traffic paths.
+- Reboot the VM. Verify SSH/console, containers, Node Online, Xray, Telemt, HAProxy, listener ownership, SNI state and VLESS/REALITY, direct MTProto and SNI fallback client traffic.
 - Restore an ACTIVE checkpoint while making the Xray listener unavailable through a supported test-Panel/Node stop path. Verify resume refuses to trust stale ACTIVE and does not restart MTProxyL against a missing/wrong listener. Recover through the Panel/Node workflow, not a marker edit.
+- After all post-reboot client and Panel checks, remove all temporary ingress and confirm SSH is the only inbound rule:
+
+      doctl compute firewall remove-rules "$FIREWALL_ID" --inbound-rules "protocol:tcp,ports:443,address:$OPERATOR_CIDR protocol:tcp,ports:24443,address:$TEST_CLIENT_CIDR protocol:tcp,ports:24444,address:$TEST_CLIENT_CIDR"
+      doctl compute firewall get "$FIREWALL_ID"
 
 ### I — Repeat install / recovery
 
