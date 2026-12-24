@@ -72,6 +72,7 @@ def api_fixture(*, tag="3.5.17", annotated=False, release_payload=None):
     ref_url = td.API_ROOT + "/git/ref/tags/" + tag
     values = {
         td.LATEST_URL: release_payload if release_payload is not None else release(tag),
+        td.API_ROOT + "/releases/tags/" + tag: release_payload if release_payload is not None else release(tag),
     }
     if annotated:
         values[ref_url] = {"ref": "refs/tags/" + tag,
