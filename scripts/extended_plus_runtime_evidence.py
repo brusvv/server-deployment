@@ -185,8 +185,14 @@ def parse_domains_env(path: Path) -> dict[str, str]:
     wanted = {"PANEL_DOMAIN", "SUBSCRIPTION_DOMAIN", "SELFSTEAL_DOMAIN"}
     found: dict[str, str] = {}
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        fd = os.open(path, flags)
+        with os.fdopen(fd, "r", encoding="utf-8") as stream:
+            content = stream.read(1024 * 1024 + 1)
+        if len(content) > 1024 * 1024:
+            return found
+        lines = content.splitlines()
+    except (OSError, UnicodeError):
         return found
     for line in lines:
         stripped = line.strip()
@@ -233,16 +239,16 @@ def _json_stdout(record: dict[str, Any]) -> Any:
 
 def _file_metadata(path: Path) -> dict[str, Any]:
     try:
-        info = path.lstat()
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        fd = os.open(path, flags)
     except OSError as exc:
         return {"status": "NOT_FOUND", "detail": redact_text(str(exc))}
-    if stat.S_ISLNK(info.st_mode):
-        return {"status": "BLOCKED", "detail": "symbolic link not followed"}
-    if not stat.S_ISREG(info.st_mode):
-        return {"status": "BLOCKED", "detail": "not a regular file"}
     digest = hashlib.sha256()
     line_count = 0
-    with path.open("rb") as stream:
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            return {"status": "BLOCKED", "detail": "not a regular non-symlink file"}
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
             line_count += chunk.count(b"\n")
