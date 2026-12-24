@@ -57,6 +57,24 @@ def _status(value: Any) -> str:
         return "MISSING"
     return "UNKNOWN"
 
+def _credential_status(value: Any) -> str:
+    """Return only credential presence/state; never echo a credential-valued string."""
+    known_states = {
+        "PRESENT", "NOT_CONFIGURED", "MISSING", "ABSENT",
+        "INVALID", "BLOCKED", "UNAVAILABLE", "UNKNOWN",
+    }
+    if isinstance(value, dict):
+        state = value.get("status")
+        if isinstance(state, str) and state.upper() in known_states:
+            return state.upper()
+        return "PRESENT"
+    if isinstance(value, str):
+        normalized = value.strip().upper()
+        return normalized if normalized in known_states else "PRESENT"
+    return "PRESENT" if value is True else "MISSING"
+
+
+
 
 def summarize_protection(data: Any) -> dict[str, Any]:
     """Project the manager status to non-secret acceptance fields only."""
@@ -93,7 +111,7 @@ def summarize_protection(data: Any) -> dict[str, Any]:
             "manifest": _status(client.get("manifest")),
             "dlc_checkout": _status(client.get("dlc_checkout")),
             "artifact": {"status": artifact_status, "detail": redact_text(str(artifact_detail))[:500]},
-            "api_credentials": _status(client.get("api_credentials")),
+            "api_credentials": _credential_status(client.get("api_credentials")),
             "domain_source_counts": {
                 "dlc_tags": sources.get("dlc_tags"),
                 "extra_domains": sources.get("extra_domains"),
@@ -102,7 +120,7 @@ def summarize_protection(data: Any) -> dict[str, Any]:
         },
         "server_xray_guard": {
             "source": _status(server.get("source")),
-            "api_credentials": _status(server.get("panel_api_token")),
+            "api_credentials": _credential_status(server.get("panel_api_token")),
         },
         "nftables_guard": {
             "status": _status(nft.get("status")),
