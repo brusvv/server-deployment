@@ -240,9 +240,80 @@ def _file_metadata(path: Path) -> dict[str, Any]:
     }
 
 
+
+def collect_panel_identity(project_root: Path, api_module=None) -> dict[str, Any]:
+    """Read Panel profile and Node identities without credential migration or writes."""
+    try:
+        if api_module is None:
+            library = str(project_root / "lib")
+            if library not in sys.path:
+                sys.path.insert(0, library)
+            import remnawave_api as api_module  # type: ignore[no-redef]
+        state = api_module.read_config()
+    except Exception as exc:
+        reason = type(exc).__name__
+        return {
+            "config_profiles": {"status": "UNAVAILABLE", "reason": reason, "items": []},
+            "nodes": {"status": "UNAVAILABLE", "reason": reason, "items": []},
+        }
+
+    if not isinstance(state, dict) or state.get("tokenSource") != "server-deployment":
+        unavailable = {"status": "TOKEN_STATE_UNAVAILABLE", "items": []}
+        return {"config_profiles": unavailable, "nodes": dict(unavailable)}
+
+    profile_result: dict[str, Any]
+    node_result: dict[str, Any]
+    try:
+        api_module._assert_token_consumers(state, ("config-profiles",))
+        payload = api_module.validate_panel_token(state, consumers=("config-profiles",))
+        raw_profiles = payload.get("configProfiles") if isinstance(payload, dict) else None
+        if not isinstance(raw_profiles, list):
+            raise ValueError("config profile response is incompatible")
+        profiles = [
+            {"name": item.get("name"), "uuid": item.get("uuid").lower()}
+            for item in raw_profiles
+            if isinstance(item, dict)
+            and isinstance(item.get("name"), str)
+            and isinstance(item.get("uuid"), str)
+        ]
+        profile_result = {"status": "AVAILABLE", "items": profiles}
+    except Exception as exc:
+        profile_result = {"status": "UNAVAILABLE", "reason": type(exc).__name__, "items": []}
+
+    try:
+        api_module._assert_token_consumers(state, ("route-inspector",))
+        payload = api_module.validate_panel_token(state, consumers=("route-inspector",))
+        raw_nodes = payload.get("nodes") if isinstance(payload, dict) else None
+        if not isinstance(raw_nodes, list):
+            raise ValueError("Node response is incompatible")
+        nodes = []
+        for item in raw_nodes:
+            if not isinstance(item, dict) or not isinstance(item.get("uuid"), str):
+                continue
+            config_profile = item.get("configProfile")
+            profile_uuid = (
+                config_profile.get("activeConfigProfileUuid")
+                if isinstance(config_profile, dict) else None
+            )
+            nodes.append({
+                "uuid": item["uuid"].lower(),
+                "name": item.get("name") if isinstance(item.get("name"), str) else None,
+                "isConnected": bool(item.get("isConnected")),
+                "isDisabled": bool(item.get("isDisabled")),
+                "activeConfigProfileUuid": profile_uuid.lower()
+                    if isinstance(profile_uuid, str) else None,
+            })
+        node_result = {"status": "AVAILABLE", "items": nodes}
+    except Exception as exc:
+        node_result = {"status": "UNAVAILABLE", "reason": type(exc).__name__, "items": []}
+
+    return {"config_profiles": profile_result, "nodes": node_result}
+
+
 def collect_snapshot(project_dir: Path, phase: str,
                      runner: Callable[..., Any] = subprocess.run,
-                     environ: dict[str, str] | None = None) -> dict[str, Any]:
+                     environ: dict[str, str] | None = None,
+                     panel_api=None) -> dict[str, Any]:
     environ = os.environ if environ is None else environ
     root = project_dir.resolve()
     checks: dict[str, Any] = {}
@@ -357,37 +428,12 @@ def collect_snapshot(project_dir: Path, phase: str,
     evidence["domain_file"] = _file_metadata(domains_path)
     evidence["ru_zone_file"] = _file_metadata(Path("/etc/nftables.d/ru.zone"))
 
-    # Safe Config Profile identity projection. list_config_profiles is a GET-only API read;
-    # neither token nor profile body/inbounds are serialized.
-    profile_code = (
-        "import json,sys; from pathlib import Path; "
-        "sys.path.insert(0,str(Path(sys.argv[1])/'lib')); "
-        "import remnawave_api; "
-        "items=remnawave_api.list_config_profiles(); "
-        "print(json.dumps([{'name':x.get('name'),'uuid':x.get('uuid')} for x in items]))"
-    )
-    evidence["config_profiles"] = _run([sys.executable, "-c", profile_code, str(root)], runner)
-
-    node_code = (
-        "import json,sys; from pathlib import Path; "
-        "sys.path.insert(0,str(Path(sys.argv[1])/'lib')); "
-        "import remnawave_api;\n"
-        "try:\n"
-        " panel=remnawave_api.get_managed_config(consumers=('route-inspector',));\n"
-        " if not panel: print(json.dumps({'status':'TOKEN_SCOPE_UNAVAILABLE','nodes':[]})); sys.exit(0);\n"
-        " result=remnawave_api.validate_panel_token(panel, consumers=('route-inspector',));\n"
-        " nodes=result.get('nodes') if isinstance(result,dict) else None;\n"
-        " if not isinstance(nodes,list): print(json.dumps({'status':'RESPONSE_INCOMPATIBLE','nodes':[]})); sys.exit(0);\n"
-        " safe=[{'uuid':n.get('uuid'),'name':n.get('name'),"
-        "'isConnected':bool(n.get('isConnected')),'isDisabled':bool(n.get('isDisabled')),"
-        "'activeConfigProfileUuid':(n.get('configProfile') or {}).get('activeConfigProfileUuid') "
-        "if isinstance(n.get('configProfile'),dict) else None}"
-        " for n in nodes if isinstance(n,dict) and isinstance(n.get('uuid'),str)];\n"
-        " print(json.dumps({'status':'AVAILABLE','nodes':safe}));\n"
-        "except Exception as exc:\n"
-        " print(json.dumps({'status':'UNAVAILABLE','reason':type(exc).__name__,'nodes':[]}))"
-    )
-    evidence["node_api_status"] = _run([sys.executable, "-c", node_code, str(root)], runner)
+    # This helper reads the API state file directly and uses only GET operations.
+    # It deliberately does not call get_managed_config/list_config_profiles,
+    # because those helpers may migrate and delete legacy state files.
+    panel_identity = collect_panel_identity(root, api_module=panel_api)
+    evidence["config_profiles"] = panel_identity["config_profiles"]
+    evidence["node_api_status"] = panel_identity["nodes"]
 
     protection_data = _json_stdout(checks["protection_status"])
     evidence["protection_summary"] = summarize_protection(protection_data)
