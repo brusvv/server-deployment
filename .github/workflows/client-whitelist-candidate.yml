@@ -59,5 +59,14 @@ jobs:
 
       - name: Check branch diff formatting
         run: |
-          git fetch --no-tags --depth=1 origin 7e55e49f06ba66af46ebbed71ef15cd4091fd4eb
-          git diff --check 7e55e49f06ba66af46ebbed71ef15cd4091fd4eb HEAD
+          # Compare only the proposed branch delta, not the historical files in the old
+          # hard-coded baseline (which is no longer the Canonical Integration base).
+          base_sha='${{ github.event.pull_request.base.sha }}'
+          if [[ -z "$base_sha" ]]; then
+            git fetch --no-tags --depth=1 origin feature/mtproxyl-haproxy-nginx-inspector
+            base_sha="$(git rev-parse FETCH_HEAD)"
+          else
+            git fetch --no-tags --depth=1 origin "$base_sha"
+          fi
+          [[ "$base_sha" =~ ^[0-9a-f]{40}$ ]]
+          git diff --check "$base_sha" HEAD
