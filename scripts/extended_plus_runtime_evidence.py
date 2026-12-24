@@ -353,7 +353,6 @@ def probe_subscription_route(
         "route_category": category,
         "http_status": http_status,
         "elapsed_seconds": elapsed_seconds,
-        "curl_exit_code": 0,
         "reason": "HTTP 200 with non-empty subscription response" if passed
                   else ("subscription response body is empty" if http_status == 200
                         else "subscription route returned an unexpected HTTP status"),
