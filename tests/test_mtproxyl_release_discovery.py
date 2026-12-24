@@ -481,10 +481,19 @@ class ReleaseDiscoveryTests(unittest.TestCase):
             "https://github.com/Liafanx/MTProxyL/releases/download/"
             + tag + "/" + asset_name + ".sha256"
         )
-        values = {release_discovery.FEED_URL: feed, sidecar_url: "a" * 64 + "  different-asset.tar.gz\n"}
+        values = {
+            release_discovery.FEED_URL: feed,
+            sidecar_url: "a" * 64 + "  different-asset.tar.gz\n",
+            f"{release_discovery.RAW_URL}/{commit}/install.sh": "reviewed installer",
+        }
+        def fetch(url):
+            value = values.get(url)
+            if value is None:
+                raise OSError("unexpected fallback URL: " + url)
+            return value.encode()
         with patch.object(release_discovery, "_git_tag_commits", return_value={tag: commit}), \
              patch.object(release_discovery, "_git_blob_sha", return_value=release_discovery.BOOTSTRAP_INSTALLER_BLOB):
-            result = release_discovery._discover_from_feed(lambda url: values[url].encode())[0]
+            result = release_discovery._discover_from_feed(fetch)[0]
         self.assertEqual(result["release_status"], "BLOCKED")
         self.assertFalse(result["install_allowed"])
 
