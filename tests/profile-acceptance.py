@@ -201,6 +201,123 @@ class ProfileAcceptanceTests(unittest.TestCase):
         self.assertIn("routing_protection", report["checks"])
         self.assertEqual(report["checks"]["network_adapter"]["status"], "SKIPPED")
 
+    def test_status_normalizer_handles_sentinel_and_object_contracts(self):
+        cases = {
+            "NOT_CONFIGURED": ("NOT_CONFIGURED", False),
+            "PRESENT": ("PRESENT", True),
+            "BLOCKED": ("BLOCKED", False),
+            "FAILED": ("FAILED", False),
+            {"status": "PRESENT"}.__class__.__name__: ("PRESENT", True),
+        }
+        for raw, expected in (
+            ("NOT_CONFIGURED", ("NOT_CONFIGURED", False)),
+            ({"status": "PRESENT"}, ("PRESENT", True)),
+            ({"status": "BLOCKED"}, ("BLOCKED", False)),
+            ({"status": "FAILED"}, ("FAILED", False)),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(MODULE._status_value(raw), expected[0])
+                self.assertEqual(MODULE._is_status(raw, "PRESENT"), expected[1])
+
+    def test_check_protection_accepts_real_status_report_shapes(self):
+        payload = {
+            "ru_zone": {"status": "PASS"},
+            "client_whitelist": {
+                "manifest": "PASS",
+                "dlc_checkout": "PASS",
+                "generated_artifact": {"status": "PASS", "suffix_domains": 10},
+                "api_credentials": {"status": "PRESENT", "token_value": "not displayed"},
+            },
+            "server_xray_guard": {
+                "source": "PASS",
+                "panel_api_token": {"status": "PRESENT", "token_value": "not displayed"},
+            },
+            "nftables_guard": {
+                "status": "PASS",
+                "table_owned": True,
+                "table_exists": True,
+            },
+            "extended_plus_journal": {"status": "APPLIED"},
+        }
+        runner = lambda _args: SimpleNamespace(
+            returncode=0, stdout=json.dumps(payload), stderr=""
+        )
+        with patch.object(MODULE, "ROOT", Path("/fixture")), \\
+             patch.object(MODULE, "run", side_effect=runner):
+            checks = MODULE.check_protection()
+        self.assertTrue(all(item["status"] == "PASS" for item in checks.values()), checks)
+
+    def test_check_protection_handles_string_sentinels_without_traceback(self):
+        payload = {
+            "ru_zone": {"status": "PASS"},
+            "client_whitelist": {
+                "manifest": "PASS",
+                "dlc_checkout": "PASS",
+                "generated_artifact": "NOT_BUILT",
+                "api_credentials": "NOT_CONFIGURED",
+            },
+            "server_xray_guard": {
+                "source": "PASS",
+                "panel_api_token": "NOT_CONFIGURED",
+            },
+            "nftables_guard": {
+                "status": "PASS",
+                "table_owned": True,
+                "table_exists": True,
+            },
+            "extended_plus_journal": {"status": "NOT_RECORDED"},
+        }
+        runner = lambda _args: SimpleNamespace(
+            returncode=0, stdout=json.dumps(payload), stderr=""
+        )
+        with patch.object(MODULE, "ROOT", Path("/fixture")), \\
+             patch.object(MODULE, "run", side_effect=runner):
+            checks = MODULE.check_protection()
+        self.assertEqual(checks["client_artifact"]["detail"], "NOT_BUILT")
+        self.assertEqual(checks["client_api_token"]["detail"], "NOT_CONFIGURED")
+        self.assertEqual(checks["server_guard_api_token"]["detail"], "NOT_CONFIGURED")
+        self.assertTrue(all(item["status"] == "PASS" for key, item in checks.items()
+                            if key in {"ru_zone", "client_manifest", "client_dlc_checkout",
+                                       "server_guard_source", "nftables_guard"}))
+
+    def test_check_protection_handles_object_sentinels_blocked_and_failed(self):
+        payload = {
+            "ru_zone": {"status": "PASS"},
+            "client_whitelist": {
+                "manifest": "PASS",
+                "dlc_checkout": "PASS",
+                "generated_artifact": {"status": "FAILED"},
+                "api_credentials": {"status": "BLOCKED"},
+            },
+            "server_xray_guard": {
+                "source": "PASS",
+                "panel_api_token": {"status": "FAILED"},
+            },
+            "nftables_guard": {"status": "PASS", "table_owned": True, "table_exists": True},
+            "extended_plus_journal": {"status": "NOT_RECORDED"},
+        }
+        runner = lambda _args: SimpleNamespace(
+            returncode=0, stdout=json.dumps(payload), stderr=""
+        )
+        with patch.object(MODULE, "ROOT", Path("/fixture")), \\
+             patch.object(MODULE, "run", side_effect=runner):
+            checks = MODULE.check_protection()
+        self.assertEqual(checks["client_artifact"]["detail"], "FAILED")
+        self.assertEqual(checks["client_api_token"]["detail"], "BLOCKED")
+        self.assertEqual(checks["server_guard_api_token"]["detail"], "FAILED")
+        for key in ("client_artifact", "client_api_token", "server_guard_api_token"):
+            self.assertEqual(checks[key]["status"], "NOT_READY")
+
+    def test_check_protection_rejects_non_object_root(self):
+        runner = lambda _args: SimpleNamespace(
+            returncode=0, stdout=json.dumps(["not", "an", "object"]), stderr=""
+        )
+        with patch.object(MODULE, "ROOT", Path("/fixture")), \\
+             patch.object(MODULE, "run", side_effect=runner):
+            check = MODULE.check_protection()
+        self.assertEqual(check["status"], "NOT_READY")
+        self.assertIn("root is not an object", check["detail"])
+
     def test_entry_profile_checks_host_tools_only(self):
         with patch.object(MODULE.shutil, "which", return_value="/usr/bin/fake"):
             report = MODULE.evaluate("remnawave-cascade-entry", {})
