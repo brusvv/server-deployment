@@ -3,7 +3,7 @@
 **Purpose:** create an isolated, disposable Ubuntu Server 24.04 amd64 host for the Extended runtime acceptance.  
 **Current execution status:** BLOCKED — the connected DigitalOcean account currently reports warning status and a max-Droplet status message. No Droplet was created in this task.  
 **Provisioner:** scripts/provision-runtime-acceptance-do.sh  
-**Product code SHA (Canonical base):** 7d7437e125b1a4237ce8324de2dbc156eaa5c531  \
+**Product code SHA (Canonical base):** 7d7437e125b1a4237ce8324de2dbc156eaa5c531  
 **Provisioner checkout SHA:** 70d5f55eb9490dafe16927deece6487dd0c802bc
 
 ## 1. Resource decision
@@ -78,11 +78,11 @@ After the owner has met all prerequisites, execute explicitly:
     export SSH_PUBLIC_KEY_FILE="$HOME/.ssh/sd-runtime-acceptance.pub"
     export SSH_PRIVATE_KEY_FILE="$HOME/.ssh/sd-runtime-acceptance"
     export OPERATOR_CIDR="YOUR_PUBLIC_IPV4/32"
-    bash scripts/provision-runtime-acceptance-do.sh \
-      --execute \
-      --name "sd-runtime-acceptance-YYYYMMDD" \
-      --region fra1 \
-      --size s-4vcpu-8gb \
+    bash scripts/provision-runtime-acceptance-do.sh  
+      --execute  
+      --name "sd-runtime-acceptance-YYYYMMDD"  
+      --region fra1  
+      --size s-4vcpu-8gb  
       --image ubuntu-24-04-x64
 
 The script prompts for the exact text CREATE <name> before provider resources are created. A plan-only run never contacts the provider for writes. The current account warning will stop --execute during preflight before key import/tag/firewall/Droplet creation.
