@@ -201,7 +201,7 @@ class ProfileAcceptanceTests(unittest.TestCase):
             "server_guard_source": {"status": "PASS"},
             "server_guard_api_token": {"status": "PASS", "detail": "PRESENT"},
             "nftables_guard": {"status": "PASS"},
-            "extended_plus_journal": {"status": "APPLIED"},
+            "extended_plus_journal": {"status": "PASS", "detail": "APPLIED"},
         }
         with patch.object(MODULE, "check_docker", return_value={"remnawave": {"status": "PASS"}}), \
              patch.object(MODULE, "check_domains", return_value={"PANEL_DOMAIN": {"status": "PASS"}, "SUBSCRIPTION_DOMAIN": {"status": "PASS"}, "SELFSTEAL_DOMAIN": {"status": "PASS"}}), \
@@ -222,7 +222,7 @@ class ProfileAcceptanceTests(unittest.TestCase):
             "server_guard_source": {"status": "PASS"},
             "server_guard_api_token": {"status": "PASS", "detail": "PRESENT"},
             "nftables_guard": {"status": "PASS"},
-            "extended_plus_journal": {"status": "APPLIED"},
+            "extended_plus_journal": {"status": "PASS", "detail": "APPLIED"},
         }
         for failed_key in required_protection:
             with self.subTest(failed_key=failed_key):
@@ -266,7 +266,7 @@ class ProfileAcceptanceTests(unittest.TestCase):
                 "table_owned": True,
                 "table_exists": True,
             },
-            "extended_plus_journal": {"status": "APPLIED"},
+            "extended_plus_journal": {"status": "PASS", "detail": "APPLIED"},
         }
         runner = lambda _args: SimpleNamespace(
             returncode=0, stdout=json.dumps(payload), stderr=""
