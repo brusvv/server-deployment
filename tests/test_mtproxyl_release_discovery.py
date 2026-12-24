@@ -528,7 +528,8 @@ if __name__ == "__main__":
 
 
 class TelemtLatestResolverPatchTests(unittest.TestCase):
-    def test_latest_resolver_uses_atom_then_git_tags_without_rest_api(self):
+    def test_latest_resolver_uses_official_api_helper_not_silent_atom_pipeline(self):
+        import subprocess
         from scripts.mtproxyl_pinned_installer import patch_binengine
         source = """binengine_latest_version() {
     local _tag
@@ -537,12 +538,33 @@ class TelemtLatestResolverPatchTests(unittest.TestCase):
     curl -fsS --max-time 15 "https://api.github.com/repos/${TELEMT_GITHUB}/releases?per_page=1"
 }
 
+_binengine_fetch_into() {
+    local _dir="$1" _ver="$2" _asset="$3"
+    curl -fsSL "https://github.com/telemt/telemt/releases/download/${_ver}/${_asset}" -o "$_dir/a.tar.gz"
+    tar xzf "$_dir/a.tar.gz" -C "$_dir"
+}
 binengine_installed() { :; }
 """
-        patched = patch_binengine(source)
-        self.assertIn("releases.atom", patched)
-        self.assertRegex(patched, r"git(?: -c versionsort\.suffix=-)? ls-remote --tags")
-        self.assertNotIn("api.github.com/repos/${TELEMT_GITHUB}/releases/latest", patched)
+        resolver = "/opt/test path/server-deployment/scripts/telemt_release_discovery.py"
+        patched = patch_binengine(source, resolver, require_download_contract=True)
+        self.assertIn("telemt_release_discovery.py", patched)
+        self.assertIn("--latest --format tag", patched)
+        self.assertIn('--resolve-version "$_ver" --asset "$_asset" --format pin', patched)
+        self.assertIn("Telemt archive SHA-256 mismatch", patched)
+        self.assertIn("SHA-256 sidecar is unavailable", patched)
+        self.assertIn("TELEMT_GITHUB", patched)
+        self.assertNotIn("releases.atom", patched)
+        self.assertNotIn("ls-remote --tags", patched)
+        with tempfile.TemporaryDirectory() as temp:
+            path = pathlib.Path(temp) / "patched-binengine.sh"
+            path.write_text(patched, encoding="utf-8")
+            checked = subprocess.run(["bash", "-n", str(path)], capture_output=True, text=True)
+            self.assertEqual(checked.returncode, 0, checked.stderr)
+
+    def test_binary_download_patch_requires_exact_function(self):
+        from scripts.mtproxyl_pinned_installer import InstallerPatchError, patch_binengine
+        with self.assertRaises(InstallerPatchError):
+            patch_binengine("binengine_latest_version() { :; }", require_download_contract=True)
 
     def test_latest_resolver_patch_rejects_missing_or_ambiguous_function(self):
         from scripts.mtproxyl_pinned_installer import InstallerPatchError, patch_binengine
