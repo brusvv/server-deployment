@@ -3,7 +3,7 @@
 **Purpose:** create an isolated, disposable Ubuntu Server 24.04 amd64 host for the Extended runtime acceptance.  
 **Current execution status:** BLOCKED — the connected DigitalOcean account currently reports warning status and a max-Droplet status message. No Droplet was created in this task.  
 **Provisioner:** scripts/provision-runtime-acceptance-do.sh  
-**Application code under test:** c55db204b99e22ef0d5abd0a0dd44b591c39d8d1
+**Product code SHA (Canonical base):** 7d7437e125b1a4237ce8324de2dbc156eaa5c531  \n**Provisioner checkout SHA:** 70d5f55eb9490dafe16927deece6487dd0c802bc
 
 ## 1. Resource decision
 
