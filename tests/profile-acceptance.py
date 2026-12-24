@@ -359,7 +359,7 @@ class ProfileAcceptanceTests(unittest.TestCase):
 
     def test_check_protection_rejects_malformed_nested_sections(self):
         payload = {
-            "ru_zone": "NOT_READY",
+            "ru_zone": {"status": "NOT_READY"},
             "client_whitelist": "NOT_CONFIGURED",
             "server_xray_guard": ["invalid"],
             "nftables_guard": None,
