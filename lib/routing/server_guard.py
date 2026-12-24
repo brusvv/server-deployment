@@ -1991,6 +1991,12 @@ def _rollback_profile(
     except Exception as exc:  # noqa: BLE001 - attempt restore even after a read failure
         current = None
         read_error = exc
+    if read_error is not None:
+        errors.append(
+            "Config Profile could not be read after the ambiguous Guard PATCH; "
+            "refusing a rollback PATCH without a verified current state"
+        )
+        return errors
     if current is not None and current["config"] == plan.before_config:
         return errors
     if current is not None and current["config"] != plan.after_config:
