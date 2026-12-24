@@ -233,12 +233,15 @@ class FakePanel:
         self.fail_after_commit = False
         self.fail_after_commit_used = False
         self.fail_rollback = False
+        self.fail_profile_read_after_patch = False
 
     def __call__(self, panel, method, path, body=None):
         self.calls.append((method, path, copy.deepcopy(body)))
         if method == "GET" and path == "/api/config-profiles":
             return {"configProfiles": copy.deepcopy(self.profiles)}
         if method == "GET" and path == PROFILE_LIST_PATH + "/" + self.profile_uuid:
+            if self.fail_profile_read_after_patch and any(call[0] == "PATCH" for call in self.calls):
+                raise remnawave_api.RemnawaveAPIError("simulated Config Profile read failure after PATCH")
             self.profile_get_count += 1
             if self.concurrent_change_on_second_get and self.profile_get_count == 2:
                 self.config["routing"]["rules"].append({
@@ -1139,6 +1142,40 @@ with tempfile.TemporaryDirectory() as temp:
         raise AssertionError("ambiguous Config Profile PATCH timeout was swallowed")
     assert fake.config == original_config
     assert len([call for call in fake.calls if call[0] == "PATCH"]) == 2
+
+
+# If the ambiguous PATCH commits but the rollback GET is unavailable, do not
+# overwrite state without a current read-back/CAS predicate. Preserve the
+# recovery backup and surface an incomplete/unknown transaction.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone_path = root / "ru.zone"
+    write_zone(zone_path)
+    state = setup_state(root)
+    fake = FakePanel()
+    original_config = copy.deepcopy(fake.config)
+    fake.fail_after_commit = True
+    fake.fail_profile_read_after_patch = True
+    try:
+        apply_server_ru_guard(
+            fake.profile_name,
+            zone_path,
+            confirmed=True,
+            state_file=state,
+            backup_dir=root / "backups",
+            resolver=fake_resolver,
+            api_call_fn=fake,
+        )
+    except ServerGuardAPIError as exc:
+        assert "rollback was incomplete" in str(exc)
+        assert "refusing a rollback PATCH without a verified current state" in str(exc)
+        assert "Recovery backup:" in str(exc)
+    else:
+        raise AssertionError("ambiguous update with unavailable read-back was reported as restored")
+    assert fake.config != original_config
+    assert len([call for call in fake.calls if call[0] == "PATCH"]) == 1
+    assert list((root / "backups").glob("server-ru-guard-*.json"))
+
 
 # If compensation itself fails, report incomplete rollback and point to recovery backup.
 with tempfile.TemporaryDirectory() as temp:
