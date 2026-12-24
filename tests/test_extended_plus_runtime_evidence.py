@@ -97,6 +97,8 @@ class FakeRunner:
             })
         elif "list_config_profiles" in joined:
             stdout = json.dumps([{"name": "local-node", "uuid": "11111111-2222-4333-8444-555555555555"}])
+        elif "docker network ls" in joined:
+            stdout = "network-id|bridge|bridge|local"
         elif "docker inspect" in joined and "image inspect" not in joined:
             stdout = "/remnawave|running|healthy|0|sha256:" + "c" * 64 + "|remnawave/backend:tag|{}"
         elif "docker image inspect" in joined:
@@ -252,6 +254,9 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
             self.assertEqual(evidence["configured_domains"]["PANEL_DOMAIN"], "panel.example.com")
             self.assertIn("remnawave", evidence["checks"]["container_inspect"])
             self.assertIn("remnawave", evidence["checks"]["container_image_repo_digests"])
+            self.assertIn("network_routes_ipv6", evidence["checks"])
+            self.assertIn("network_rules_ipv6", evidence["checks"])
+            self.assertIn("network-id", evidence["checks"]["docker_network_details"])
             self.assertEqual(evidence["protection_summary"]["client_whitelist"]["generation_source"], "local")
             self.assertEqual(evidence["protection_summary"]["ru_zone"]["status"], "PASS")
             serialized = json.dumps(evidence)
