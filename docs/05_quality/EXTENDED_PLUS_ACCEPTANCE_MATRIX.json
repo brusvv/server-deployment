@@ -81,7 +81,8 @@
           "evidence": [
             "config_profiles",
             "protection_summary",
-            "journal_summary"
+            "journal_summary",
+            "node_api_status"
           ]
         },
         {
@@ -104,7 +105,8 @@
           "required": true,
           "evidence": [
             "container_inspect",
-            "https_probes"
+            "https_probes",
+            "node_api_status"
           ]
         },
         {
@@ -351,7 +353,8 @@
           "required": true,
           "evidence": [
             "panel-node-online",
-            "xray-core-health"
+            "xray-core-health",
+            "node_api_status"
           ]
         },
         {
