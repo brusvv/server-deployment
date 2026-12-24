@@ -197,9 +197,9 @@ class ProfileAcceptanceTests(unittest.TestCase):
             "client_manifest": {"status": "PASS"},
             "client_dlc_checkout": {"status": "PASS"},
             "client_artifact": {"status": "PASS"},
-            "client_api_token": {"status": "PRESENT"},
+            "client_api_token": {"status": "PASS", "detail": "PRESENT"},
             "server_guard_source": {"status": "PASS"},
-            "server_guard_api_token": {"status": "PRESENT"},
+            "server_guard_api_token": {"status": "PASS", "detail": "PRESENT"},
             "nftables_guard": {"status": "PASS"},
             "extended_plus_journal": {"status": "APPLIED"},
         }
@@ -218,9 +218,9 @@ class ProfileAcceptanceTests(unittest.TestCase):
             "client_manifest": {"status": "PASS"},
             "client_dlc_checkout": {"status": "PASS"},
             "client_artifact": {"status": "PASS"},
-            "client_api_token": {"status": "PRESENT"},
+            "client_api_token": {"status": "PASS", "detail": "PRESENT"},
             "server_guard_source": {"status": "PASS"},
-            "server_guard_api_token": {"status": "PRESENT"},
+            "server_guard_api_token": {"status": "PASS", "detail": "PRESENT"},
             "nftables_guard": {"status": "PASS"},
             "extended_plus_journal": {"status": "APPLIED"},
         }
