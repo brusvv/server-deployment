@@ -1,0 +1,437 @@
+{
+  "schema_version": "1.0",
+  "profile": "remnawave-extended-plus",
+  "topology": "single foreign VPS with Remnawave Panel and local RemnaNode",
+  "overall_pass_rule": "Every required acceptance domain is PASS; optional disabled components are SKIPPED; no required assertion remains NOT_RUN, BLOCKED, NOT_READY or FAIL.",
+  "statuses": [
+    "PASS",
+    "FAIL",
+    "BLOCKED",
+    "NOT_READY",
+    "SKIPPED",
+    "NOT_RUN"
+  ],
+  "phases": [
+    {
+      "id": "phase-0-baseline",
+      "name": "Read-only baseline",
+      "mutation": false,
+      "requires_owner_approval": false,
+      "assertions": [
+        {
+          "id": "os-kernel-resources",
+          "required": true,
+          "evidence": [
+            "os_release",
+            "kernel",
+            "cpu_memory"
+          ]
+        },
+        {
+          "id": "docker-daemon-containers",
+          "required": true,
+          "evidence": [
+            "docker_service",
+            "docker_version",
+            "docker_info",
+            "containers",
+            "container_inspect",
+            "container_image_repo_digests"
+          ]
+        },
+        {
+          "id": "nginx-xray",
+          "required": true,
+          "evidence": [
+            "nginx_syntax",
+            "xray_version"
+          ]
+        },
+        {
+          "id": "network-listeners-ssh",
+          "required": true,
+          "evidence": [
+            "listeners_tcp_udp",
+            "listeners_unix",
+            "ssh_service",
+            "ssh_sessions",
+            "ssh_session"
+          ]
+        },
+        {
+          "id": "firewall-baseline",
+          "required": true,
+          "evidence": [
+            "ufw_status",
+            "nftables_ruleset"
+          ]
+        },
+        {
+          "id": "domains-ru-zone",
+          "required": true,
+          "evidence": [
+            "configured_domains",
+            "domain_file",
+            "ru_zone_file"
+          ]
+        },
+        {
+          "id": "profiles-protection-journal",
+          "required": true,
+          "evidence": [
+            "config_profiles",
+            "protection_summary",
+            "journal_summary",
+            "node_api_status"
+          ]
+        },
+        {
+          "id": "external-https-observations",
+          "required": true,
+          "evidence": [
+            "https_probes"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "phase-1-prerequisites",
+      "name": "Component prerequisite matrix",
+      "mutation": false,
+      "requires_owner_approval": false,
+      "assertions": [
+        {
+          "id": "panel-node-ready",
+          "required": true,
+          "evidence": [
+            "container_inspect",
+            "https_probes",
+            "node_api_status"
+          ]
+        },
+        {
+          "id": "optional-mtproxyl-haproxy",
+          "required": false,
+          "evidence": [
+            "feature-flags",
+            "release-pin",
+            "binary-sha256",
+            "sni-preview"
+          ],
+          "when": "flags-off => SKIPPED"
+        },
+        {
+          "id": "client-whitelist-prerequisites",
+          "required": true,
+          "evidence": [
+            "generation-source",
+            "source-provider",
+            "manifest",
+            "dlc-commit",
+            "api-scope"
+          ]
+        },
+        {
+          "id": "server-guard-prerequisites",
+          "required": true,
+          "evidence": [
+            "profile-uuid",
+            "local-node-association",
+            "api-scope",
+            "source-preview"
+          ]
+        },
+        {
+          "id": "nftables-prerequisites",
+          "required": true,
+          "evidence": [
+            "full-ruleset",
+            "docker-chains",
+            "ssh-console-recovery",
+            "ipv4-ipv6-scope",
+            "preview"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "phase-2-client-whitelist",
+      "name": "Client Whitelist lifecycle",
+      "mutation": true,
+      "requires_owner_approval": true,
+      "assertions": [
+        {
+          "id": "source-selection",
+          "required": true,
+          "evidence": [
+            "generation_source=local",
+            "source_provider=v2fly",
+            "manifest-pinned-commit"
+          ]
+        },
+        {
+          "id": "dlc-checkout",
+          "required": true,
+          "evidence": [
+            "checkout-commit",
+            "checkout-integrity"
+          ]
+        },
+        {
+          "id": "artifact-determinism",
+          "required": true,
+          "evidence": [
+            "artifact-sha256",
+            "sidecar-sha256",
+            "domain-cidr-counts",
+            "repeat-generation-match"
+          ]
+        },
+        {
+          "id": "template-preview",
+          "required": true,
+          "evidence": [
+            "five-template-plan",
+            "backup-plan",
+            "readback-plan"
+          ]
+        },
+        {
+          "id": "template-apply",
+          "required": true,
+          "evidence": [
+            "owner-approval",
+            "action-journal",
+            "panel-readback"
+          ]
+        },
+        {
+          "id": "client-traffic",
+          "required": true,
+          "evidence": [
+            "fresh-subscription",
+            "positive-negative-controls",
+            "client-route-proof"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "phase-3-xray-server-guard",
+      "name": "Xray Server Guard",
+      "mutation": true,
+      "requires_owner_approval": true,
+      "assertions": [
+        {
+          "id": "profile-identity",
+          "required": true,
+          "evidence": [
+            "profile-name",
+            "profile-uuid",
+            "local-node-association"
+          ]
+        },
+        {
+          "id": "profile-preview",
+          "required": true,
+          "evidence": [
+            "source-validation",
+            "inbound-inventory",
+            "preview-diff",
+            "backup-plan"
+          ]
+        },
+        {
+          "id": "profile-apply",
+          "required": true,
+          "evidence": [
+            "owner-approval",
+            "backup",
+            "panel-readback",
+            "journal"
+          ]
+        },
+        {
+          "id": "preserve-public-443",
+          "required": true,
+          "evidence": [
+            "before-after-listener-owner",
+            "inbound-inventory"
+          ]
+        },
+        {
+          "id": "client-runtime",
+          "required": true,
+          "evidence": [
+            "xray-health",
+            "client-session",
+            "client-traffic"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "phase-4-nftables-guard",
+      "name": "nftables Guard",
+      "mutation": true,
+      "requires_owner_approval": true,
+      "assertions": [
+        {
+          "id": "full-firewall-analysis",
+          "required": true,
+          "evidence": [
+            "nft-baseline",
+            "input-output-forward-policies",
+            "docker-chains",
+            "hooks-priorities",
+            "ipv4-ipv6"
+          ]
+        },
+        {
+          "id": "oob-recovery",
+          "required": true,
+          "evidence": [
+            "provider-console-confirmed",
+            "rollback-backup-verified"
+          ]
+        },
+        {
+          "id": "nftables-preview",
+          "required": true,
+          "evidence": [
+            "preview-plan",
+            "owned-table-target",
+            "persistent-hook-target"
+          ]
+        },
+        {
+          "id": "nftables-apply",
+          "required": true,
+          "evidence": [
+            "owner-approval",
+            "backup",
+            "active-rules-readback",
+            "persistent-file-readback"
+          ]
+        },
+        {
+          "id": "ssh-docker-panel-preserved",
+          "required": true,
+          "evidence": [
+            "ssh-session",
+            "docker-connectivity",
+            "panel-health",
+            "dns"
+          ]
+        },
+        {
+          "id": "ipv4-ipv6-tests",
+          "required": true,
+          "evidence": [
+            "explicit-ipv4-results",
+            "explicit-ipv6-results"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "phase-5-runtime-traffic",
+      "name": "Runtime and traffic acceptance",
+      "mutation": false,
+      "requires_owner_approval": false,
+      "assertions": [
+        {
+          "id": "panel-subscription",
+          "required": true,
+          "evidence": [
+            "external-https",
+            "application-response"
+          ]
+        },
+        {
+          "id": "node-xray",
+          "required": true,
+          "evidence": [
+            "panel-node-online",
+            "xray-core-health",
+            "node_api_status"
+          ]
+        },
+        {
+          "id": "client-connection-traffic",
+          "required": true,
+          "evidence": [
+            "controlled-client-session",
+            "controlled-traffic"
+          ]
+        },
+        {
+          "id": "routing-policy",
+          "required": true,
+          "evidence": [
+            "whitelist-positive-negative-controls",
+            "ru-zone-controls",
+            "actual-egress"
+          ]
+        },
+        {
+          "id": "stability-logs",
+          "required": true,
+          "evidence": [
+            "restart-count-delta",
+            "critical-log-window"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "phase-6-reboot-recovery",
+      "name": "Reboot and recovery",
+      "mutation": true,
+      "requires_owner_approval": true,
+      "assertions": [
+        {
+          "id": "pre-reboot-gates",
+          "required": true,
+          "evidence": [
+            "terminal-journals",
+            "backup-verification",
+            "oob-recovery"
+          ]
+        },
+        {
+          "id": "persistence",
+          "required": true,
+          "evidence": [
+            "docker-restart-policy",
+            "systemd-units",
+            "nft-persistence"
+          ]
+        },
+        {
+          "id": "post-reboot-runtime",
+          "required": true,
+          "evidence": [
+            "panel-node-ssh",
+            "firewall",
+            "client-traffic",
+            "ipv4-ipv6"
+          ]
+        }
+      ]
+    }
+  ],
+  "forbidden_automatic_actions": [
+    "install",
+    "container-recreate",
+    "Panel-PATCH",
+    "Client-Whitelist-Apply",
+    "Xray-Server-Guard-Apply",
+    "nftables-Guard-Apply",
+    "Restore-Apply",
+    "UFW-change",
+    "SSH-change",
+    "firewall-flush",
+    "reboot"
+  ]
+}
