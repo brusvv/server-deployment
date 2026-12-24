@@ -82,6 +82,11 @@ def _asset_for(release: dict[str, Any], version: str) -> dict[str, Any] | None:
 
 
 def _default_fetch(url: str) -> bytes:
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme != "https" or parsed.hostname not in {
+        "api.github.com", "github.com", "raw.githubusercontent.com"
+    }:
+        raise DiscoveryError("refusing non-HTTPS or non-official MTProxyL URL")
     request = urllib.request.Request(
         url,
         headers={
@@ -91,9 +96,22 @@ def _default_fetch(url: str) -> bytes:
         },
     )
     with urllib.request.urlopen(request, timeout=12) as response:
+        final = urllib.parse.urlsplit(response.geturl())
+        if final.scheme != "https":
+            raise DiscoveryError("MTProxyL upstream redirect did not remain HTTPS")
+        allowed_redirects = {
+            "api.github.com": {"api.github.com"},
+            "raw.githubusercontent.com": {"raw.githubusercontent.com"},
+            "github.com": {"github.com", "release-assets.githubusercontent.com"},
+        }
+        if final.hostname not in allowed_redirects[parsed.hostname]:
+            raise DiscoveryError("MTProxyL upstream redirect left the official GitHub hosts")
         if response.status != 200:
-            raise DiscoveryError(f"GitHub API returned HTTP {response.status}")
-        return response.read()
+            raise DiscoveryError(f"GitHub returned HTTP {response.status}")
+        body = response.read(20 * 1024 * 1024 + 1)
+        if len(body) > 20 * 1024 * 1024:
+            raise DiscoveryError("MTProxyL metadata response exceeds 20 MiB")
+        return body
 
 
 def _pinned_tag_commit(tag_name: str, fetch) -> str | None:
@@ -178,10 +196,17 @@ def _discover_from_feed(fetch) -> list[dict[str, Any]]:
     for entry in root.findall("{http://www.w3.org/2005/Atom}entry"):
         link = entry.find("{http://www.w3.org/2005/Atom}link")
         href = link.get("href", "") if link is not None else ""
-        marker = "/releases/tag/"
-        if marker not in href:
+        parsed_href = urllib.parse.urlsplit(href)
+        marker = "/Liafanx/MTProxyL/releases/tag/"
+        if (
+            parsed_href.scheme != "https"
+            or parsed_href.hostname != "github.com"
+            or not parsed_href.path.startswith(marker)
+            or parsed_href.query
+            or parsed_href.fragment
+        ):
             continue
-        tag = urllib.parse.unquote(href.split(marker, 1)[1].split("?", 1)[0].strip("/"))
+        tag = urllib.parse.unquote(parsed_href.path[len(marker):].strip("/"))
         if _version(tag) is not None and tag not in tags:
             tags.append(tag)
     if not tags:
@@ -201,8 +226,11 @@ def _discover_from_feed(fetch) -> list[dict[str, Any]]:
         if commit:
             try:
                 checksum = fetch(asset_url + ".sha256").decode("utf-8", errors="strict")
-                match = re.fullmatch(r"\s*([0-9a-f]{64})(?:\s+\*?[^\r\n]+)?\s*", checksum)
-                if match:
+                match = re.fullmatch(
+                    r"\s*([0-9a-f]{64})(?:\s+\*?([A-Za-z0-9_.-]+))?\s*",
+                    checksum,
+                )
+                if match and (match.group(2) is None or match.group(2) == asset_name):
                     digest = "sha256:" + match.group(1)
                 installer = fetch(f"{RAW_URL}/{commit}/install.sh")
                 installer_blob = _git_blob_sha(installer)
