@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -114,6 +115,40 @@ class FakeRunner:
         else:
             stdout = "fixture observation"
         return subprocess.CompletedProcess(argv, 0, stdout, "")
+
+
+class JournalExecutingRunner(FakeRunner):
+    """Use the real journal CLI while retaining fixtures for unrelated commands."""
+
+    def __call__(self, argv, **kwargs):
+        joined = " ".join(str(item) for item in argv)
+        if "extended_plus_journal.py" in joined:
+            self.calls.append(list(argv))
+            return subprocess.run(
+                argv,
+                capture_output=kwargs.get("capture_output", True),
+                text=kwargs.get("text", True),
+                timeout=kwargs.get("timeout", 30),
+                check=kwargs.get("check", False),
+                env=kwargs.get("env"),
+            )
+        return super().__call__(argv, **kwargs)
+
+
+def make_journal_test_project(root: Path) -> Path:
+    (root / "config").mkdir(parents=True)
+    (root / "config" / "domains.env").write_text(
+        "PANEL_DOMAIN=panel.example.com\\nSUBSCRIPTION_DOMAIN=sub.example.com\\n",
+        encoding="utf-8",
+    )
+    journal_script = (
+        Path(collector.__file__).resolve().parents[1]
+        / "lib" / "routing" / "extended_plus_journal.py"
+    )
+    destination = root / "lib" / "routing" / "extended_plus_journal.py"
+    destination.parent.mkdir(parents=True)
+    destination.write_bytes(journal_script.read_bytes())
+    return root
 
 
 class ExtendedPlusEvidenceTests(unittest.TestCase):
@@ -285,6 +320,117 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
             self.assertTrue(inspect_calls)
             self.assertFalse(any(".Config.Env" in " ".join(call) for call in inspect_calls))
             self.assertFalse(any("config/domains.env" in " ".join(call) for call in runner.calls))
+
+    def test_collect_snapshot_missing_journal_does_not_create_storage_or_lock(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = make_journal_test_project(Path(temp))
+            journal_path = root / "var" / "lib" / "state" / "routing" / "journal.json"
+            runner = JournalExecutingRunner()
+            evidence = collector.collect_snapshot(
+                root, "baseline", runner=runner,
+                environ={"SSH_CONNECTION": ""},
+                panel_api=FakePanelAPI(),
+                journal_path=journal_path,
+            )
+            self.assertEqual(evidence["journal_summary"]["status"], "EMPTY")
+            self.assertEqual(evidence["checks"]["extended_plus_journal"]["exit_code"], 0)
+            self.assertFalse(journal_path.parent.exists())
+            self.assertFalse(journal_path.exists())
+            self.assertFalse(Path(str(journal_path) + ".lock").exists())
+            self.assertFalse((root / "lib" / "__pycache__").exists())
+            journal_calls = [call for call in runner.calls if "extended_plus_journal.py" in call]
+            self.assertEqual(len(journal_calls), 1)
+            self.assertEqual(journal_calls[0][-1], "status")
+            self.assertFalse(any(
+                any(token in call for token in (
+                    "begin", "component-start", "component-success",
+                    "component-fail", "finish", "resolve-recovery",
+                    "prepare-dlc-action", "client-update",
+                ))
+                for call in runner.calls
+            ))
+
+    def test_collect_snapshot_existing_journal_is_read_without_changes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = make_journal_test_project(Path(temp))
+            journal_parent = root / "state" / "routing"
+            journal_parent.mkdir(parents=True, mode=0o700)
+            journal_path = journal_parent / "journal.json"
+            payload = json.dumps({"schema_version": 1, "runs": []}) + "\\n"
+            journal_path.write_text(payload, encoding="utf-8")
+            os.chmod(journal_path, 0o600)
+            before_file = journal_path.stat()
+            before_parent = journal_parent.stat()
+            runner = JournalExecutingRunner()
+            evidence = collector.collect_snapshot(
+                root, "baseline", runner=runner,
+                environ={"SSH_CONNECTION": ""},
+                panel_api=FakePanelAPI(),
+                journal_path=journal_path,
+            )
+            after_file = journal_path.stat()
+            after_parent = journal_parent.stat()
+            self.assertEqual(evidence["journal_summary"]["status"], "EMPTY")
+            self.assertEqual(journal_path.read_text(encoding="utf-8"), payload)
+            self.assertEqual(
+                (after_file.st_dev, after_file.st_ino, after_file.st_size,
+                 after_file.st_mtime_ns, after_file.st_ctime_ns),
+                (before_file.st_dev, before_file.st_ino, before_file.st_size,
+                 before_file.st_mtime_ns, before_file.st_ctime_ns),
+            )
+            self.assertEqual(after_parent.st_mtime_ns, before_parent.st_mtime_ns)
+            self.assertFalse(Path(str(journal_path) + ".lock").exists())
+            self.assertFalse((root / "lib" / "__pycache__").exists())
+
+    def test_collect_snapshot_journal_read_error_is_recorded_without_raw_error_text(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = make_journal_test_project(Path(temp))
+            journal_parent = root / "state" / "routing"
+            journal_parent.mkdir(parents=True, mode=0o700)
+            journal_path = journal_parent / "journal.json"
+            journal_path.write_text(
+                json.dumps({"schema_version": 1, "runs": []}), encoding="utf-8"
+            )
+            os.chmod(journal_path, 0o644)
+            runner = JournalExecutingRunner()
+            evidence = collector.collect_snapshot(
+                root, "baseline", runner=runner,
+                environ={"SSH_CONNECTION": ""},
+                panel_api=FakePanelAPI(),
+                journal_path=journal_path,
+            )
+            observation = evidence["checks"]["extended_plus_journal"]
+            self.assertEqual(observation["capture_status"], "UNAVAILABLE")
+            self.assertEqual(observation["exit_code"], 2)
+            self.assertEqual(evidence["journal_summary"]["status"], "ERROR")
+            self.assertNotIn("stderr", observation)
+            self.assertFalse(Path(str(journal_path) + ".lock").exists())
+
+    def test_panel_identity_import_does_not_create_project_bytecode_cache(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            library = root / "lib"
+            library.mkdir()
+            (library / "remnawave_api.py").write_text(
+                "def read_config():\\n    return {}\\n", encoding="utf-8"
+            )
+            previous = collector.sys.dont_write_bytecode
+            cached = sys.modules.pop("remnawave_api", None)
+            collector.sys.dont_write_bytecode = False
+            try:
+                result = collector.collect_panel_identity(root)
+                self.assertEqual(
+                    result["config_profiles"]["status"], "TOKEN_STATE_UNAVAILABLE"
+                )
+                self.assertFalse((library / "__pycache__").exists())
+            finally:
+                collector.sys.dont_write_bytecode = previous
+                sys.modules.pop("remnawave_api", None)
+                if cached is not None:
+                    sys.modules["remnawave_api"] = cached
+                library_entry = str(library)
+                if library_entry in sys.path:
+                    sys.path.remove(library_entry)
 
     def test_write_bundle_permissions_checksums_and_no_overwrite(self):
         with tempfile.TemporaryDirectory() as temp:

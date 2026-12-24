@@ -21,7 +21,15 @@ import sys
 import tempfile
 from typing import Any, Callable
 
+# The collector imports the project's API module and launches Python status
+# helpers. Neither operation may leave __pycache__ artifacts in the project.
+sys.dont_write_bytecode = True
+
 SCHEMA_VERSION = "1.0"
+DEFAULT_JOURNAL_PATH = (
+    Path(os.environ.get("STATE_DIR", "/var/lib/server-deployment"))
+    / "routing" / "extended-plus-journal.json"
+)
 EXPECTED_CONTAINERS = (
     "remnawave-db", "remnawave-redis", "remnawave",
     "remnawave-nginx", "remnawave-subscription-page", "remnanode",
@@ -211,7 +219,11 @@ def parse_domains_env(path: Path) -> dict[str, str]:
 
 def _run(argv: list[str], runner: Callable[..., Any]) -> dict[str, Any]:
     try:
-        result = runner(argv, capture_output=True, text=True, timeout=30, check=False)
+        child_env = os.environ.copy()
+        child_env["PYTHONDONTWRITEBYTECODE"] = "1"
+        result = runner(
+            argv, capture_output=True, text=True, timeout=30, check=False, env=child_env
+        )
         stdout = redact_text(str(result.stdout or ""))[:100_000]
         stderr = redact_text(str(result.stderr or ""))[:20_000]
         return {
@@ -272,6 +284,9 @@ def _file_metadata(path: Path) -> dict[str, Any]:
 def collect_panel_identity(project_root: Path, api_module=None) -> dict[str, Any]:
     """Read Panel profile and Node identities without credential migration or writes."""
     try:
+        # Be explicit here as callers may import this collector as a module;
+        # Python's interpreter-wide flag must be set before the dynamic import.
+        sys.dont_write_bytecode = True
         if api_module is None:
             library = str(project_root / "lib")
             if library not in sys.path:
@@ -334,9 +349,14 @@ def collect_panel_identity(project_root: Path, api_module=None) -> dict[str, Any
 def collect_snapshot(project_dir: Path, phase: str,
                      runner: Callable[..., Any] = subprocess.run,
                      environ: dict[str, str] | None = None,
-                     panel_api=None) -> dict[str, Any]:
+                     panel_api=None,
+                     journal_path: str | Path | None = None) -> dict[str, Any]:
     environ = os.environ if environ is None else environ
     root = project_dir.resolve()
+    journal_file = Path(journal_path) if journal_path is not None else (
+        Path(environ.get("STATE_DIR", str(DEFAULT_JOURNAL_PATH.parent.parent)))
+        / "routing" / "extended-plus-journal.json"
+    )
     checks: dict[str, Any] = {}
 
     commands = {
@@ -372,7 +392,7 @@ def collect_snapshot(project_dir: Path, phase: str,
         "protection_status": [sys.executable, str(root / "lib" / "routing" / "protection_manager.py"),
                               "status", "--ru-zone", "/etc/nftables.d/ru.zone"],
         "extended_plus_journal": [sys.executable, str(root / "lib" / "routing" / "extended_plus_journal.py"),
-                                  "--journal", "/var/lib/server-deployment/routing/extended-plus-journal.json", "status"],
+                                  "--journal", str(journal_file), "status"],
     }
     for name, argv in commands.items():
         checks[name] = _run(argv, runner)
@@ -491,7 +511,17 @@ def collect_snapshot(project_dir: Path, phase: str,
 
     journal_record = checks["extended_plus_journal"]
     journal_data = _json_stdout(journal_record)
-    evidence["journal_summary"] = summarize_journal(journal_data)
+    if journal_record.get("exit_code") != 0:
+        journal_summary = {
+            "status": "ERROR",
+            "capture_status": journal_record.get("capture_status", "UNAVAILABLE"),
+            "exit_code": journal_record.get("exit_code"),
+        }
+    elif journal_data is None:
+        journal_summary = {"status": "INVALID", "capture_status": "INVALID"}
+    else:
+        journal_summary = summarize_journal(journal_data)
+    evidence["journal_summary"] = journal_summary
     checks["extended_plus_journal"] = {
         "capture_status": journal_record.get("capture_status"),
         "exit_code": journal_record.get("exit_code"),

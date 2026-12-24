@@ -371,4 +371,37 @@ with tempfile.TemporaryDirectory() as temp:
     assert not (other / "journal.json").exists()
     assert (moved / "journal.json").is_file()
 
+# Read-only status on an absent journal must not initialize its storage tree.
+with tempfile.TemporaryDirectory() as temp:
+    parent = Path(temp) / "missing" / "routing"
+    path = parent / "extended-plus-journal.json"
+    result = journal.status(path)
+    assert result == {"schema_version": 1, "runs": []}
+    assert not parent.exists()
+    assert not path.exists()
+    assert not Path(str(path) + ".lock").exists()
+
+# Reading an existing journal must not create a lock or alter the journal or
+# its containing directory. Mutating operations still use _locked().
+with tempfile.TemporaryDirectory() as temp:
+    parent = Path(temp) / "routing"
+    parent.mkdir(mode=0o700)
+    path = parent / "extended-plus-journal.json"
+    payload = json.dumps({"schema_version": 1, "runs": []}) + "\\n"
+    path.write_text(payload, encoding="utf-8")
+    os.chmod(path, 0o600)
+    file_before = path.stat()
+    parent_before = parent.stat()
+    assert journal.status(path) == {"schema_version": 1, "runs": []}
+    file_after = path.stat()
+    parent_after = parent.stat()
+    assert path.read_text(encoding="utf-8") == payload
+    assert (file_after.st_dev, file_after.st_ino, file_after.st_size,
+            file_after.st_mtime_ns, file_after.st_ctime_ns) == (
+                file_before.st_dev, file_before.st_ino, file_before.st_size,
+                file_before.st_mtime_ns, file_before.st_ctime_ns,
+            )
+    assert parent_after.st_mtime_ns == parent_before.st_mtime_ns
+    assert not Path(str(path) + ".lock").exists()
+
 print("Extended+ execution journal tests passed.")
