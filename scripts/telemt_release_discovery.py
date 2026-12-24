@@ -36,6 +36,10 @@ class DiscoveryError(RuntimeError):
     """Stable-release discovery failed closed."""
 
 
+class TagIntegrityError(DiscoveryError):
+    """An explicit mismatch in official release/tag identity; fallback is forbidden."""
+
+
 def parse_version(tag: str) -> tuple[int, int, int] | None:
     match = SEMVER.fullmatch(tag) if isinstance(tag, str) else None
     return tuple(map(int, match.groups())) if match else None
@@ -114,11 +118,11 @@ def _stable_release(payload: Any, requested_version: str | None = None) -> dict[
     if payload.get("draft") is True or payload.get("prerelease") is True:
         raise DiscoveryError("upstream release is draft or prerelease")
     if requested_version is not None and normalize_version(tag) != requested_version:
-        raise DiscoveryError("GitHub release tag does not match the requested stable version")
+        raise TagIntegrityError("GitHub release tag does not match the requested stable version")
     expected_url = "https://github.com/" + REPOSITORY + "/releases/tag/" + tag
     html_url = payload.get("html_url")
     if html_url is not None and html_url != expected_url:
-        raise DiscoveryError("release metadata contains an unexpected official release URL")
+        raise TagIntegrityError("release metadata contains an unexpected official release URL")
     return payload
 
 
@@ -133,12 +137,16 @@ def _api_release(tag: str | None, fetch: Callable[[str], bytes]) -> dict[str, An
                 quoted = urllib.parse.quote(candidate, safe="")
                 payload = _json(API_ROOT + "/releases/tags/" + quoted, fetch)
                 return _stable_release(payload, tag)
+            except TagIntegrityError:
+                raise
             except DiscoveryError as exc:
                 errors.append(candidate + ": " + str(exc))
         raise DiscoveryError("could not resolve requested stable release through GitHub Releases API: "
                              + "; ".join(errors))
     try:
         return _stable_release(_json(LATEST_URL, fetch))
+    except TagIntegrityError:
+        raise
     except DiscoveryError as primary:
         # A repository can have no "latest" release while still having older
         # stable releases. Query the official releases collection before using
@@ -165,26 +173,26 @@ def _resolve_tag_api(tag: str, fetch: Callable[[str], bytes]) -> str:
     quoted = urllib.parse.quote(tag, safe="")
     ref = _json(API_ROOT + "/git/ref/tags/" + quoted, fetch)
     if not isinstance(ref, dict) or ref.get("ref") != "refs/tags/" + tag:
-        raise DiscoveryError("GitHub tag ref does not exactly match the requested tag")
+        raise TagIntegrityError("GitHub tag ref does not exactly match the requested tag")
     obj = ref.get("object")
     if not isinstance(obj, dict):
-        raise DiscoveryError("GitHub tag ref has no object")
+        raise TagIntegrityError("GitHub tag ref has no object")
     if obj.get("type") == "commit":
         sha = obj.get("sha")
         if isinstance(sha, str) and SHA1.fullmatch(sha):
             return sha
-        raise DiscoveryError("lightweight tag does not contain a valid commit SHA")
+        raise TagIntegrityError("lightweight tag does not contain a valid commit SHA")
     if obj.get("type") != "tag" or not isinstance(obj.get("sha"), str) or not SHA1.fullmatch(obj["sha"]):
-        raise DiscoveryError("GitHub tag ref is neither a commit nor a valid annotated tag")
+        raise TagIntegrityError("GitHub tag ref is neither a commit nor a valid annotated tag")
     tag_object = _json(API_ROOT + "/git/tags/" + obj["sha"], fetch)
     if not isinstance(tag_object, dict) or tag_object.get("tag") != tag:
-        raise DiscoveryError("annotated Git tag name does not match the release tag")
+        raise TagIntegrityError("annotated Git tag name does not match the release tag")
     target = tag_object.get("object")
     if not isinstance(target, dict) or target.get("type") != "commit":
-        raise DiscoveryError("annotated Git tag does not point directly to a commit")
+        raise TagIntegrityError("annotated Git tag does not point directly to a commit")
     sha = target.get("sha")
     if not isinstance(sha, str) or not SHA1.fullmatch(sha):
-        raise DiscoveryError("annotated Git tag target is not a valid immutable commit")
+        raise TagIntegrityError("annotated Git tag target is not a valid immutable commit")
     return sha
 
 
@@ -298,6 +306,8 @@ def _find_tag_from_fallback(fetch: Callable[[str], bytes],
             try:
                 commit = _resolve_tag_api(tag, fetch)
                 return tag, commit, "github_atom+github_api_tag"
+            except TagIntegrityError:
+                raise
             except DiscoveryError as exc:
                 try:
                     commit = _git_tags(run_git).get(tag)
@@ -350,6 +360,8 @@ def resolve_release(version: str | None = None, asset: str | None = None,
     if release is not None:
         try:
             commit = _resolve_tag_api(tag, fetch)
+        except TagIntegrityError:
+            raise
         except DiscoveryError as api_tag_error:
             try:
                 git_commit = _git_tags(run_git).get(tag)
