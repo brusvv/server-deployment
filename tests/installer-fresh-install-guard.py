@@ -41,7 +41,7 @@ _menu_load_language() { SD_LANGUAGE=en; export SD_LANGUAGE; return 0; }
 _menu_t() { printf '%s' "$1"; }
 _menu_style() { :; }
 _menu_reset() { :; }
-_menu_warn() { printf 'WARN: %s\\n' "$*" >&2; }
+_menu_warn() { printf 'WARN: %s\n' "$*" >&2; }
 installer_menu_main() { return 0; }
 installer_menu_select_profile() { INSTALL_PROFILE_FILE="$PROFILE_FILE"; return 0; }
 installer_menu_confirm_profile() { return 0; }
@@ -50,8 +50,8 @@ installer_menu_confirm_profile() { return 0; }
 
         wizard = r'''#!/usr/bin/env bash
 installer_domain_wizard() {
-  printf 'wizard\\n' >> "$EVENTS"
-  printf 'wizard-mutated\\n' >> "$1"
+  printf 'wizard\n' >> "$EVENTS"
+  printf 'wizard-mutated\n' >> "$1"
   return 0
 }
 '''
@@ -59,7 +59,7 @@ installer_domain_wizard() {
 
         guard = r'''#!/usr/bin/env bash
 egamesapi_install_state_check() {
-  printf 'guard\\n' >> "$EVENTS"
+  printf 'guard\n' >> "$EVENTS"
   return "${FAKE_GUARD_STATUS:-0}"
 }
 '''
@@ -68,7 +68,7 @@ egamesapi_install_state_check() {
         fake_install = r'''#!/usr/bin/env bash
 set -Eeuo pipefail
 stage="${3:-missing}"
-printf 'stage:%s\\n' "$stage" >> "$EVENTS"
+printf 'stage:%s\n' "$stage" >> "$EVENTS"
 if [[ "$stage" == backup && "${FAKE_BACKUP_STATUS:-0}" != 0 ]]; then
   exit "$FAKE_BACKUP_STATUS"
 fi
@@ -130,7 +130,7 @@ def main() -> None:
     )
     assert code == 20, (code, output)
     assert events == ["guard"], events
-    assert domain_content == 'PANEL_DOMAIN="preserve-me.example.com"\\n', domain_content
+    assert domain_content == 'PANEL_DOMAIN="preserve-me.example.com"\n', domain_content
     assert "RECOVERY_REQUIRED" not in output or "guard" in events
 
     # Backup's clean-host exit 10 is rendered as SKIPPED for both Standard and
