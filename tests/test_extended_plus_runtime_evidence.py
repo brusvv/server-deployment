@@ -138,7 +138,7 @@ class JournalExecutingRunner(FakeRunner):
 def make_journal_test_project(root: Path) -> Path:
     (root / "config").mkdir(parents=True)
     (root / "config" / "domains.env").write_text(
-        "PANEL_DOMAIN=panel.example.com\\nSUBSCRIPTION_DOMAIN=sub.example.com\\n",
+        "PANEL_DOMAIN=panel.example.com\nSUBSCRIPTION_DOMAIN=sub.example.com\n",
         encoding="utf-8",
     )
     journal_script = (
@@ -356,7 +356,7 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
             journal_parent = root / "state" / "routing"
             journal_parent.mkdir(parents=True, mode=0o700)
             journal_path = journal_parent / "journal.json"
-            payload = json.dumps({"schema_version": 1, "runs": []}) + "\\n"
+            payload = json.dumps({"schema_version": 1, "runs": []}) + "\n"
             journal_path.write_text(payload, encoding="utf-8")
             os.chmod(journal_path, 0o600)
             before_file = journal_path.stat()
@@ -401,7 +401,7 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
             )
             observation = evidence["checks"]["extended_plus_journal"]
             self.assertEqual(observation["capture_status"], "UNAVAILABLE")
-            self.assertEqual(observation["exit_code"], 2)
+            self.assertEqual(observation["exit_code"], 1)
             self.assertEqual(evidence["journal_summary"]["status"], "ERROR")
             self.assertNotIn("stderr", observation)
             self.assertFalse(Path(str(journal_path) + ".lock").exists())
@@ -412,7 +412,7 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
             library = root / "lib"
             library.mkdir()
             (library / "remnawave_api.py").write_text(
-                "def read_config():\\n    return {}\\n", encoding="utf-8"
+                "def read_config():\n    return {}\n", encoding="utf-8"
             )
             previous = collector.sys.dont_write_bytecode
             cached = sys.modules.pop("remnawave_api", None)

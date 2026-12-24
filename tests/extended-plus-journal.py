@@ -387,7 +387,7 @@ with tempfile.TemporaryDirectory() as temp:
     parent = Path(temp) / "routing"
     parent.mkdir(mode=0o700)
     path = parent / "extended-plus-journal.json"
-    payload = json.dumps({"schema_version": 1, "runs": []}) + "\\n"
+    payload = json.dumps({"schema_version": 1, "runs": []}) + "\n"
     path.write_text(payload, encoding="utf-8")
     os.chmod(path, 0o600)
     file_before = path.stat()
