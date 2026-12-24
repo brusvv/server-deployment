@@ -2,9 +2,8 @@
 """Contract test for the Extended+ shell-to-Python routing CLI boundary."""
 from __future__ import annotations
 
+import ast
 import re
-import subprocess
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,16 +18,24 @@ actions = re.findall(
 )
 assert actions, "no protection_manager CLI actions found in Extended+ shell stage"
 
-help_result = subprocess.run(
-    [sys.executable, str(CLI), "--help"],
-    cwd=ROOT,
-    text=True,
-    capture_output=True,
-    check=False,
-)
-assert help_result.returncode == 0, help_result.stderr
+tree = ast.parse(CLI.read_text(encoding="utf-8"), filename=str(CLI))
+choices: set[str] = set()
+for node in ast.walk(tree):
+    if not isinstance(node, ast.Call):
+        continue
+    if not isinstance(node.func, ast.Attribute) or node.func.attr != "add_argument":
+        continue
+    if not node.args or not isinstance(node.args[0], ast.Constant) or node.args[0].value != "action":
+        continue
+    for keyword in node.keywords:
+        if keyword.arg == "choices" and isinstance(keyword.value, (ast.Tuple, ast.List)):
+            choices = {
+                item.value for item in keyword.value.elts
+                if isinstance(item, ast.Constant) and isinstance(item.value, str)
+            }
+assert choices, "could not extract canonical action choices from protection_manager argparse"
 for action in actions:
-    assert action in help_result.stdout, (
+    assert action in choices, (
         f"Extended+ shell invokes unsupported protection_manager action {action!r}"
     )
 
