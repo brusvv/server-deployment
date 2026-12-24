@@ -241,8 +241,10 @@ def _file_metadata(path: Path) -> dict[str, Any]:
     try:
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
         fd = os.open(path, flags)
-    except OSError as exc:
+    except FileNotFoundError as exc:
         return {"status": "NOT_FOUND", "detail": redact_text(str(exc))}
+    except OSError as exc:
+        return {"status": "BLOCKED", "detail": redact_text(str(exc))}
     digest = hashlib.sha256()
     line_count = 0
     with os.fdopen(fd, "rb") as stream:
