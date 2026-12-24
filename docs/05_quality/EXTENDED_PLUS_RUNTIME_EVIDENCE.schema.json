@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/brusvv/server-deployment/blob/main/docs/05_quality/EXTENDED_PLUS_RUNTIME_EVIDENCE.schema.json",
+  "title": "Server Deployment Extended+ Runtime Evidence",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "collector",
+    "mode",
+    "phase",
+    "captured_at_utc",
+    "project",
+    "checks",
+    "runtime_assertions",
+    "privacy"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "collector": {
+      "type": "string"
+    },
+    "mode": {
+      "const": "READ_ONLY_CAPTURE"
+    },
+    "phase": {
+      "enum": [
+        "baseline",
+        "post-source-preparation",
+        "post-client-preview",
+        "post-client-apply",
+        "post-server-guard-preview",
+        "post-server-guard-apply",
+        "post-nftables-preview",
+        "post-nftables-apply",
+        "post-traffic",
+        "post-reboot",
+        "rollback"
+      ]
+    },
+    "captured_at_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "project_dir": {
+      "type": "string"
+    },
+    "project": {
+      "type": "object"
+    },
+    "checks": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "runtime_assertions": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "enum": [
+              "PASS",
+              "FAIL",
+              "BLOCKED",
+              "NOT_READY",
+              "SKIPPED",
+              "NOT_RUN"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "evidence_ref": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "acceptance_statuses": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "PASS",
+          "FAIL",
+          "BLOCKED",
+          "NOT_READY",
+          "SKIPPED",
+          "NOT_RUN"
+        ]
+      },
+      "uniqueItems": true
+    },
+    "configured_domains": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "domain_file": {
+      "type": "object"
+    },
+    "ru_zone_file": {
+      "type": "object"
+    },
+    "config_profiles": {
+      "type": "object"
+    },
+    "protection_summary": {
+      "type": "object"
+    },
+    "journal_summary": {
+      "type": "object"
+    },
+    "https_probes": {
+      "type": "object"
+    },
+    "ssh_session": {
+      "type": "object"
+    },
+    "privacy": {
+      "type": "object",
+      "properties": {
+        "secret_values_collected": {
+          "const": false
+        },
+        "docker_environment_collected": {
+          "const": false
+        },
+        "compose_env_contents_collected": {
+          "const": false
+        },
+        "private_key_contents_collected": {
+          "const": false
+        },
+        "token_values_collected": {
+          "const": false
+        }
+      }
+    }
+  },
+  "additionalProperties": true
+}
