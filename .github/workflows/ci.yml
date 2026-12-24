@@ -21,10 +21,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0, Node 24
         with:
           python-version: "3.x"
 
@@ -49,8 +49,19 @@ jobs:
           sudo apt-get install --yes shellcheck
           python3 -m pip install --disable-pip-version-check PyYAML
 
+      - name: Prepare trusted ownership fixture root
+        run: |
+          ownership_root="/var/lib/server-deployment-ci-ownership-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          sudo install -d -o root -g root -m 0700 "$ownership_root"
+          echo "OWNERSHIP_TEST_ROOT=$ownership_root" >> "$GITHUB_ENV"
+
       - name: Run fast/static suite
-        run: bash tests/ci-fast.sh
+        run: |
+          cleanup() {
+            sudo rm -rf -- "$OWNERSHIP_TEST_ROOT"
+          }
+          trap cleanup EXIT
+          bash tests/ci-fast.sh
 
   integration-regression:
     name: Integration and filesystem regressions
@@ -58,10 +69,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0, Node 24
         with:
           python-version: "3.x"
 

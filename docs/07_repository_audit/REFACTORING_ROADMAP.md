@@ -2493,3 +2493,70 @@ The Compose override P1 is therefore **addressed in code and regression coverage
 ### Readiness accounting
 
 Integrated 12-direction weighted readiness remains **53.88% (uncertainty 51–57%)**; PR #71 is not merged and contributes no integrated readiness. Potential readiness is not raised on the basis of CI alone while exact-head independent Code/Security review and runtime gates remain incomplete. Runtime acceptance remains **15%** in the existing weighted model. No acceptance gate is waived by this documentation checkpoint.
+
+
+## 57. PR #70 ownership and Client Whitelist reconciliation — 2026-12-24
+
+### Exact Git baseline and strategy
+
+- Canonical Integration: `feature/mtproxyl-haproxy-nginx-inspector` at `d87d0604994d71f1f21bcc5ab03ce5015a40a248`.
+- Preserved PR #70 source: `reconcile/ownership-whitelist-lifecycle-2026-12-22` at `6e3228cce58895b26492aac6255eb3a950564f23`.
+- The common merge-base is `fd20e82d9c4c3113288413d65ba59bbdc16f8645`; GitHub compare reports #70 599 commits ahead / 190 behind, 64 changed paths. These counts include ancestry and repeated integration history, not 599 independent features.
+- Strategy: create a clean branch from Canonical and transfer the 56 paths changed only by #70. The eight paths changed on both sides were semantically reconciled; stale #70 copies were not allowed to replace newer Canonical implementations.
+- PR #35 and #36 remain closed without merge; their heads remain ancestors of #70 and their original refs are preserved.
+
+### Shared-path decisions
+
+- `README.md`: retain current Canonical context, update the status line to reflect merged #71/#75/#80–#82 and the separate Ownership/Client Whitelist reconciliation.
+- `modules/12-routing-protection.sh`: retain Canonical `prepare-dlc-action` and current CLI wiring; carry only the explicit safe `configure --disable` behavior when the initial auto-update prompt is declined or invalid.
+- `tests/ci-fast.sh`: start from the current Canonical runner, retain #71/#75/#80–#82 and Extended+ runtime-evidence checks, and add Ownership runner/admission, updater recovery, immutable Client Whitelist candidate and artifact-pair transaction regressions.
+- `tests/ci-integration.sh`: retain the Canonical Extended+ CLI contract and add the Routing Sources menu PTY test.
+- `tests/installer-profiles.sh`: retain the Canonical version, including the newer #75 profile/installer guard assertions. The older #70 snapshot was stale and removed some of those assertions.
+- `tests/test-manifest.json`: retain Canonical records/coverage and merge the seven #70 lifecycle records, plus records for the immutable candidate, the scheduled updater config race and the routing menu PTY suite. CI status is explicitly pending for the reconciliation SHA.
+- `docs/07_repository_audit/REFACTORING_ROADMAP.md` and `BRANCH_CONSOLIDATION_AND_EXECUTION_PLAN_2026-12-21.md`: preserve the full newer Canonical history and append this reconciliation checkpoint rather than replacing it with #70's older snapshot.
+
+### Functional content carried from #70
+
+- Ownership systemd lifecycle/ledger/schema and the source updater admission lease, including identity validation, fail-closed state, explicit recovery, lock ordering and root-owned fixture handling.
+- Immutable Client Whitelist candidate/action/lifecycle contracts, fingerprints, ordered lock lease, artifact + provenance sidecar transaction, exact plan revalidation, read-back and drift-safe compensation.
+- Source updater provider/override before-image binding, lifecycle recovery and real subprocess flock regressions.
+- Ownership disposable-VM acceptance runner, preflight, pinned harness/source support and runbook. These are tools and contracts; they are not evidence that the VM acceptance has been run.
+
+### Integration preservation
+
+- #71 AUD-06, #75 installer profile guard, #80 Subscription HTTPS probe, #81 optional MTProxyL/HAProxy acceptance and #82 Xray Server Guard fail-closed rollback remain in Canonical and are explicitly retained in the merged runners/manifest.
+- The current Subscription evidence collector, Extended+ journal, Xray Guard rollback correction and updated manifest entries remain in the base tree.
+- No production VPS, live Panel, live Node, systemd service, Xray, Nginx, Docker, firewall or nftables operation was performed.
+
+### Validation boundary
+
+- Exact reconciliation-head CI: pending at checkpoint creation; record only exact SHA/run evidence after the new Push and PR workflows finish.
+- Independent Code Review and separate Security Review of the exact reconciliation head: pending.
+- Ownership VM-01…VM-08, live systemd/Panel and joint Client Whitelist acceptance: NOT_RUN.
+- Runtime acceptance and MUP are not established by this reconciliation or by repository CI.
+
+
+## 58. PR #83 exact-head CI confirmation — 2026-12-24
+
+The product/source/test reconciliation candidate at `4c65c4b873aab5ebedc85904bd1efcff9f21fdbf` completed all required repository CI workflows:
+
+- Push shell workflow [#8811](https://github.com/brusvv/server-deployment/actions/runs/51609714922): Fast/static SUCCESS; Integration/filesystem SUCCESS.
+- Pull Request shell workflow [#8812](https://github.com/brusvv/server-deployment/actions/runs/51609721069): Fast/static SUCCESS; Integration/filesystem SUCCESS.
+- Client Whitelist candidate workflow [#387](https://github.com/brusvv/server-deployment/actions/runs/51609721021): all candidate filesystem, manager, provider, updater-admission and diff-format checks SUCCESS.
+
+This confirms the source/test candidate at the exact SHA above, not a later documentation-only child. The PR remains Draft. The configured independent Code Review service rejected a fresh request because its usage limit was reached; a separate Security Review has not completed. No Code/Security approval is inferred from this self-audit or from CI.
+
+Ownership VM-01…VM-08, live systemd, live Panel/Client Whitelist and joint disposable Ubuntu host acceptance remain NOT_RUN. No production operation was performed. Runtime acceptance and MUP remain NOT achieved.
+
+
+## 59. Reconciled PR #83 current-head CI — 2026-12-24
+
+The current PR #83 docs/manifest status HEAD `2c374e214a598476143616b85dbadd020c431e8a` passed all exact-head workflows:
+
+- Push [#8813](https://github.com/brusvv/server-deployment/actions/runs/51610590693): Fast/static SUCCESS and Integration/filesystem SUCCESS.
+- Pull Request [#8814](https://github.com/brusvv/server-deployment/actions/runs/51610601044): Fast/static SUCCESS and Integration/filesystem SUCCESS.
+- Client Whitelist candidate [#388](https://github.com/brusvv/server-deployment/actions/runs/51610600999): SUCCESS.
+
+The product/source/test implementation itself remains at `4c65c4b873aab5ebedc85904bd1efcff9f21fdbf`, which also passed exact Push #8811, PR #8812 and candidate #387. The next commit after this checkpoint refreshes CI status metadata only and requires its own CI.
+
+PR #83 remains Draft. Independent Code Review could not complete because the configured service reported its usage limit reached. Separate Security Review is outstanding. Ownership VM-01…VM-08, live systemd, live Panel/Client Whitelist, joint disposable-host and production acceptance remain NOT_RUN. Runtime acceptance and MUP are not achieved.

@@ -6,13 +6,18 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import time
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
+
+from ownership.systemd_lifecycle import SystemdLifecycleError  # noqa: E402
 
 from routing.source_provider import (  # noqa: E402
     ROSCOMVPN_PROXY_TAGS,
@@ -26,6 +31,72 @@ from routing.source_provider import (  # noqa: E402
     validate_provider_document,
     write_provider_config,
 )
+import routing.source_provider_transaction as provider_tx  # noqa: E402
+
+
+# Provider transaction locks must satisfy the exact shared private lock contract.
+with tempfile.TemporaryDirectory() as temp:
+    state_dir = Path(temp) / "sources"
+    state_dir.mkdir(mode=0o700)
+    os.chmod(state_dir, 0o700)
+    provider_path = state_dir / "domain-provider.yaml"
+    override_path = state_dir / "client-whitelist-overrides.yaml"
+
+    lock_fds = provider_tx._lock_files(provider_path, override_path)
+    try:
+        expected_locks = (
+            state_dir / ".client-whitelist-overrides.lock",
+            state_dir / ".domain-provider.yaml.lock",
+        )
+        for lock_path in expected_locks:
+            info = lock_path.stat()
+            assert stat.S_ISREG(info.st_mode)
+            assert info.st_uid == os.geteuid()
+            assert info.st_nlink == 1
+            assert stat.S_IMODE(info.st_mode) == 0o600
+    finally:
+        provider_tx._close_locks(lock_fds)
+
+    provider_lock = state_dir / ".domain-provider.yaml.lock"
+    os.link(provider_lock, state_dir / ".provider-lock-alias")
+    try:
+        provider_tx._lock_files(provider_path, override_path)
+    except provider_tx.ProviderTransactionError as exc:
+        assert "single-link" in str(exc)
+    else:
+        raise AssertionError("provider transaction accepted a hard-linked lock inode")
+
+    (state_dir / ".provider-lock-alias").unlink()
+    os.chmod(provider_lock, 0o640)
+    try:
+        provider_tx._lock_files(provider_path, override_path)
+    except provider_tx.ProviderTransactionError as exc:
+        assert "private" in str(exc)
+    else:
+        raise AssertionError("provider transaction accepted a non-private lock mode")
+
+# Direct provider writers must never mutate the active config path.
+active_provider_doc = {
+    "schema_version": 1,
+    "provider_id": "v2fly",
+    "repository": "https://github.com/v2fly/domain-list-community.git",
+    "ref": "refs/heads/master",
+    "commit": "a" * 40,
+    "tags": ["youtube"],
+}
+try:
+    write_provider_config(active_provider_doc)
+except SourceProviderError as exc:
+    assert "source_provider_transaction" in str(exc)
+else:
+    raise AssertionError("direct active provider write was not blocked")
+try:
+    clear_provider_config()
+except SourceProviderError as exc:
+    assert "source_provider_transaction" in str(exc)
+else:
+    raise AssertionError("direct active provider removal was not blocked")
+
 
 assert normalize_github_repository("https://github.com/brusvv/routing-sources") == (
     "https://github.com/brusvv/routing-sources.git"
@@ -187,20 +258,188 @@ class ChangedRules:
 assert auto.compare(ChangedRules())["review_required"] is True
 
 
-
-# Enabling the timer is fail-closed: a systemd failure leaves config disabled.
+# A clean Extended+ install may have neither provider config nor overrides.
+# The shared source-input lock directory must be created before observing the
+# explicit absent state, so the built-in reviewed v2fly manifest remains usable.
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
-    auto.CONFIG = root / "state" / "routing" / "auto-update.yaml"
+    old_provider_path = auto.DEFAULT_PROVIDER_FILE
+    old_override_path = auto.DEFAULT_OVERRIDE_FILE
+    source_dir = root / "state" / "routing" / "sources"
+    auto.DEFAULT_PROVIDER_FILE = source_dir / "domain-provider.yaml"
+    auto.DEFAULT_OVERRIDE_FILE = source_dir / "client-whitelist-overrides.yaml"
+    try:
+        assert not source_dir.exists()
+        baseline, snapshot = auto._capture_active_source_inputs()
+        assert source_dir.is_dir()
+        assert stat.S_IMODE(source_dir.stat().st_mode) == 0o700
+        assert baseline["provider_config"]["state"] == "absent"
+        assert baseline["provider_config"]["sha256"] is None
+        assert baseline["operator_overrides"]["state"] == "absent"
+        assert baseline["operator_overrides"]["sha256"] is None
+        assert snapshot == {"provider_config": None, "operator_overrides": None}
+        assert (source_dir / ".domain-provider.yaml.lock").is_file()
+        assert (source_dir / ".client-whitelist-overrides.lock").is_file()
+
+        provider, manifest = auto._load_active_source_snapshot(snapshot)
+        assert provider is None
+        assert manifest["dlc"]["repository"] == "https://github.com/v2fly/domain-list-community.git"
+        auto._assert_active_source_inputs_match(baseline)
+    finally:
+        auto.DEFAULT_PROVIDER_FILE = old_provider_path
+        auto.DEFAULT_OVERRIDE_FILE = old_override_path
+
+
+# Preparation must parse provider and override inputs from the exact captured
+# bytes, even if both active files are changed and restored during the run.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    old_provider_path = auto.DEFAULT_PROVIDER_FILE
+    old_override_path = auto.DEFAULT_OVERRIDE_FILE
+    source_dir = root / "state" / "routing" / "sources"
+    source_dir.mkdir(parents=True, mode=0o700)
+    auto.DEFAULT_PROVIDER_FILE = source_dir / "domain-provider.yaml"
+    auto.DEFAULT_OVERRIDE_FILE = source_dir / "client-whitelist-overrides.yaml"
+
+    original_provider = {
+        "schema_version": 1,
+        "provider_id": "v2fly",
+        "repository": "https://github.com/v2fly/domain-list-community.git",
+        "ref": "refs/heads/master",
+        "commit": "a" * 40,
+        "tags": ["youtube", "google"],
+    }
+    original_override = {
+        "schema_version": 1,
+        "dlc": {"tags": ["youtube"]},
+        "client_whitelist": {
+            "extra_domains": ["snapshot.example"],
+            "extra_cidrs": ["198.51.100.0/24"],
+        },
+    }
+    provider_bytes = yaml.safe_dump(original_provider, sort_keys=False).encode("utf-8")
+    override_bytes = yaml.safe_dump(original_override, sort_keys=False).encode("utf-8")
+    auto.DEFAULT_PROVIDER_FILE.write_bytes(provider_bytes)
+    auto.DEFAULT_PROVIDER_FILE.chmod(0o600)
+    auto.DEFAULT_OVERRIDE_FILE.write_bytes(override_bytes)
+    auto.DEFAULT_OVERRIDE_FILE.chmod(0o600)
+
+    try:
+        baseline, snapshot = auto._capture_active_source_inputs()
+        assert snapshot == {
+            "provider_config": provider_bytes,
+            "operator_overrides": override_bytes,
+        }
+        assert baseline["provider_config"]["sha256"] == hashlib.sha256(provider_bytes).hexdigest()
+        assert baseline["operator_overrides"]["sha256"] == hashlib.sha256(override_bytes).hexdigest()
+
+        transient_provider = dict(original_provider, commit="c" * 40, tags=["google"])
+        transient_override = {
+            "schema_version": 1,
+            "dlc": {"tags": ["google"]},
+            "client_whitelist": {
+                "extra_domains": ["transient.example"],
+                "extra_cidrs": ["203.0.113.0/24"],
+            },
+        }
+        auto.DEFAULT_PROVIDER_FILE.write_bytes(
+            yaml.safe_dump(transient_provider, sort_keys=False).encode("utf-8")
+        )
+        auto.DEFAULT_OVERRIDE_FILE.write_bytes(
+            yaml.safe_dump(transient_override, sort_keys=False).encode("utf-8")
+        )
+
+        parsed_provider, active_manifest = auto._load_active_source_snapshot(snapshot)
+        assert parsed_provider == original_provider
+        assert active_manifest["dlc"]["commit"] == original_provider["commit"]
+        assert active_manifest["dlc"]["tags"] == ["youtube"]
+        assert "snapshot.example" in active_manifest["client_whitelist"]["extra_domains"]
+        assert "transient.example" not in active_manifest["client_whitelist"]["extra_domains"]
+
+        candidate_dir = root / "candidate"
+        candidate_dir.mkdir(mode=0o700)
+        candidate_provider = dict(original_provider, commit="b" * 40)
+        candidate_provider_file = candidate_dir / "provider.yaml"
+        auto.write_provider_config(candidate_provider, path=candidate_provider_file)
+        candidate_manifest = auto._load_candidate_source_manifest(candidate_provider_file, snapshot)
+        assert candidate_manifest["dlc"]["commit"] == candidate_provider["commit"]
+        assert candidate_manifest["dlc"]["tags"] == ["youtube"]
+        assert "snapshot.example" in candidate_manifest["client_whitelist"]["extra_domains"]
+        assert "transient.example" not in candidate_manifest["client_whitelist"]["extra_domains"]
+
+        # Restoring the active files makes the final CAS pass, while both
+        # manifests above still prove they were built from the captured bytes.
+        auto.DEFAULT_PROVIDER_FILE.write_bytes(provider_bytes)
+        auto.DEFAULT_OVERRIDE_FILE.write_bytes(override_bytes)
+        auto._assert_active_source_inputs_match(baseline)
+    finally:
+        auto.DEFAULT_PROVIDER_FILE = old_provider_path
+        auto.DEFAULT_OVERRIDE_FILE = old_override_path
+
+
+# Enabling the timer is fail-closed: a systemd failure leaves config disabled.
+with tempfile.TemporaryDirectory(dir=os.environ.get("OWNERSHIP_TEST_ROOT", str(ROOT))) as temp:
+    root = Path(temp)
+    auto.STATE = root / "state"
+    auto.STATE.mkdir(mode=0o700)
+    os.chmod(auto.STATE, 0o700)
+    auto.LOCK = auto.STATE / "routing" / "auto-update.lock"
+    auto.CONFIG = auto.STATE / "routing" / "auto-update.yaml"
     auto.SYSTEMD = root / "systemd"
+    auto.SYSTEMD.mkdir(mode=0o755)
     real_geteuid = auto.os.geteuid
     real_systemctl = auto.systemctl
     calls = []
+    systemd_state = {"loaded": False, "active": False, "unit_file_state": "disabled"}
+    specs_by_name = {
+        spec["name"]: spec for spec in auto._systemd_unit_specs("weekly")
+    }
 
     def fail_enable(*args, check=True):
         calls.append(args)
-        if args and args[0] == "enable" and check:
-            raise auto.UpdateError("injected systemd enable failure")
+        command = args[0] if args else ""
+        if command == "daemon-reload":
+            systemd_state["loaded"] = True
+        elif command == "enable":
+            # Simulate an ambiguous enable result: systemd applied the change,
+            # but the caller received an error and must prove compensation.
+            systemd_state["active"] = True
+            systemd_state["unit_file_state"] = "enabled"
+            if check:
+                raise auto.UpdateError("injected uncertain systemd enable result")
+        elif command == "disable":
+            systemd_state["active"] = False
+            systemd_state["unit_file_state"] = "disabled"
+        elif command == "show":
+            unit_name = args[-1]
+            spec = specs_by_name[unit_name]
+            fragment = auto.SYSTEMD / unit_name
+            if not systemd_state["loaded"] or not fragment.is_file():
+                return subprocess.CompletedProcess(
+                    args, 0,
+                    f"Id={unit_name}\nLoadState=not-found\nFragmentPath=\n",
+                    "",
+                )
+            properties = [
+                f"Id={unit_name}",
+                "LoadState=loaded",
+                f"FragmentPath={fragment}",
+                "NeedDaemonReload=no",
+                "DropInPaths=",
+                f"ActiveState={'active' if systemd_state['active'] else 'inactive'}",
+                f"UnitFileState={systemd_state['unit_file_state'] if unit_name.endswith('.timer') else 'static'}",
+            ]
+            if unit_name.endswith(".service"):
+                executable = spec["directive_value"].split(maxsplit=1)[0]
+                properties.append(
+                    f"ExecStart={{ path={executable} ; argv[]={spec['directive_value']} ; ignore_errors=no ; }}"
+                )
+            else:
+                properties.extend([
+                    f"TimersCalendar={{ OnCalendar={spec['directive_value']} ; next_elapse=not-available }}",
+                    f"Unit={auto.SERVICE}",
+                ])
+            return subprocess.CompletedProcess(args, 0, "\n".join(properties) + "\n", "")
         return subprocess.CompletedProcess(args, 0, "", "")
 
     try:
@@ -208,10 +447,11 @@ with tempfile.TemporaryDirectory() as temp:
         auto.systemctl = fail_enable
         try:
             auto.configure(True, "weekly")
-        except auto.UpdateError as exc:
-            assert "remains disabled" in str(exc)
+        except SystemdLifecycleError as exc:
+            assert "injected uncertain systemd enable result" in str(exc)
+            assert "compensation confirmed" in str(exc)
         else:
-            raise AssertionError("systemd enable failure was not reported")
+            raise AssertionError("uncertain systemd enable result was not compensated")
         assert auto.read_config()["enabled"] is False
         assert ("disable", "--now", auto.TIMER) in calls
     finally:
@@ -224,6 +464,7 @@ def prepare_rollback_fixture(root: Path, *, previous_provider_present=True):
     routing = state / "routing"
     auto.STATE = state
     auto.DEFAULT_PROVIDER_FILE = routing / "domain-provider.yaml"
+    auto.DEFAULT_OVERRIDE_FILE = routing / "client-whitelist-overrides.yaml"
     auto.ZONE = root / "etc" / "nftables.d" / "ru.zone"
     auto.GENERATED = routing / "generated" / "client-whitelist.txt"
     auto.PENDING = routing / "pending" / "source-update"
@@ -651,7 +892,6 @@ with tempfile.TemporaryDirectory() as temp:
         expected_provider_raw=old_provider_raw,
         expected_override_raw=old_override_raw,
     )
-    import routing.source_provider_transaction as provider_tx
     real_replace = provider_tx.os.replace
     failed_once = {"value": False}
     def fail_second_publish(source, destination):
@@ -772,6 +1012,250 @@ with tempfile.TemporaryDirectory() as temp:
     assert provider_path.exists() is False
     assert override_path.read_bytes() == candidate_override_raw
     assert not journal.exists()
+
+
+# An interrupted APPLYING transaction must preserve a concurrent third-party edit.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state_dir = root / "state" / "routing" / "sources"
+    state_dir.mkdir(parents=True, mode=0o700)
+    os.chmod(state_dir, 0o700)
+    provider_path = state_dir / "domain-provider.yaml"
+    override_path = state_dir / "client-whitelist-overrides.yaml"
+    provider_path.write_bytes(old_provider_raw)
+    override_path.write_bytes(old_override_raw)
+    os.chmod(provider_path, 0o600)
+    os.chmod(override_path, 0o600)
+    plan = build_provider_selection_plan(
+        provider_path=provider_path,
+        override_path=override_path,
+        provider_candidate=None,
+        override_candidate=candidate_override_raw,
+        expected_provider_raw=old_provider_raw,
+        expected_override_raw=old_override_raw,
+    )
+    real_replace = provider_tx.os.replace
+    def interrupt_second_publish_with_drift_setup(source, destination):
+        if Path(destination) == override_path:
+            raise KeyboardInterrupt()
+        return real_replace(source, destination)
+    provider_tx.os.replace = interrupt_second_publish_with_drift_setup
+    try:
+        try:
+            apply_provider_selection_plan(
+                plan, provider_path=provider_path, override_path=override_path,
+                provider_candidate=None, override_candidate=candidate_override_raw,
+            )
+        except KeyboardInterrupt:
+            pass
+        else:
+            raise AssertionError("injected APPLYING interruption did not escape")
+    finally:
+        provider_tx.os.replace = real_replace
+
+    concurrent_override = {
+        "schema_version": 1,
+        "dlc": {"tags": list(candidate_override["dlc"]["tags"])},
+        "client_whitelist": {
+            "extra_domains": list(candidate_override["client_whitelist"]["extra_domains"]) + ["preserve-me.example"],
+            "extra_cidrs": list(candidate_override["client_whitelist"]["extra_cidrs"]),
+        },
+    }
+    concurrent_raw = yaml.safe_dump(
+        concurrent_override, allow_unicode=True, sort_keys=False, default_flow_style=False
+    ).encode()
+    override_path.write_bytes(concurrent_raw)
+    os.chmod(override_path, 0o600)
+
+    result = apply_provider_selection_plan(
+        plan, provider_path=provider_path, override_path=override_path,
+        provider_candidate=None, override_candidate=candidate_override_raw,
+    )
+    assert result.status.value == "recovery_required", result.to_dict()
+    # The first resource had already reached this transaction's after-image,
+    # so it may be safely compensated. The foreign second resource is untouched.
+    assert provider_path.read_bytes() == old_provider_raw
+    assert override_path.read_bytes() == concurrent_raw
+    journal = state_dir / ".domain-provider-selection.transaction.json"
+    assert json.loads(journal.read_text(encoding="utf-8"))["phase"] == "RECOVERY_REQUIRED"
+
+
+# A COMMITTED journal with live drift must never roll back over the edited file.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state_dir = root / "state" / "routing" / "sources"
+    state_dir.mkdir(parents=True, mode=0o700)
+    os.chmod(state_dir, 0o700)
+    provider_path = state_dir / "domain-provider.yaml"
+    override_path = state_dir / "client-whitelist-overrides.yaml"
+    provider_path.write_bytes(old_provider_raw)
+    override_path.write_bytes(old_override_raw)
+    os.chmod(provider_path, 0o600)
+    os.chmod(override_path, 0o600)
+    plan = build_provider_selection_plan(
+        provider_path=provider_path,
+        override_path=override_path,
+        provider_candidate=None,
+        override_candidate=candidate_override_raw,
+        expected_provider_raw=old_provider_raw,
+        expected_override_raw=old_override_raw,
+    )
+    real_cleanup = provider_tx._cleanup_journal
+    def leave_committed_journal(parent, journal_path, doc):
+        raise OSError("injected committed journal cleanup failure")
+    provider_tx._cleanup_journal = leave_committed_journal
+    try:
+        result = apply_provider_selection_plan(
+            plan, provider_path=provider_path, override_path=override_path,
+            provider_candidate=None, override_candidate=candidate_override_raw,
+        )
+    finally:
+        provider_tx._cleanup_journal = real_cleanup
+    assert result.status.value == "recovery_required", result.to_dict()
+    journal = state_dir / ".domain-provider-selection.transaction.json"
+    assert json.loads(journal.read_text(encoding="utf-8"))["phase"] == "COMMITTED"
+    assert provider_path.exists() is False
+    assert override_path.read_bytes() == candidate_override_raw
+
+    concurrent_override = {
+        "schema_version": 1,
+        "dlc": {"tags": list(candidate_override["dlc"]["tags"])},
+        "client_whitelist": {
+            "extra_domains": list(candidate_override["client_whitelist"]["extra_domains"]) + ["committed-drift.example"],
+            "extra_cidrs": list(candidate_override["client_whitelist"]["extra_cidrs"]),
+        },
+    }
+    concurrent_raw = yaml.safe_dump(
+        concurrent_override, allow_unicode=True, sort_keys=False, default_flow_style=False
+    ).encode()
+    override_path.write_bytes(concurrent_raw)
+    os.chmod(override_path, 0o600)
+
+    result = apply_provider_selection_plan(
+        plan, provider_path=provider_path, override_path=override_path,
+        provider_candidate=None, override_candidate=candidate_override_raw,
+    )
+    assert result.status.value == "recovery_required", result.to_dict()
+    assert provider_path.exists() is False
+    assert override_path.read_bytes() == concurrent_raw
+    assert json.loads(journal.read_text(encoding="utf-8"))["phase"] == "COMMITTED"
+
+
+# A PREPARED journal with unexpected live drift is a manual-recovery gate.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state_dir = root / "state" / "routing" / "sources"
+    state_dir.mkdir(parents=True, mode=0o700)
+    os.chmod(state_dir, 0o700)
+    provider_path = state_dir / "domain-provider.yaml"
+    override_path = state_dir / "client-whitelist-overrides.yaml"
+    provider_path.write_bytes(old_provider_raw)
+    override_path.write_bytes(old_override_raw)
+    os.chmod(provider_path, 0o600)
+    os.chmod(override_path, 0o600)
+    plan = build_provider_selection_plan(
+        provider_path=provider_path,
+        override_path=override_path,
+        provider_candidate=None,
+        override_candidate=candidate_override_raw,
+        expected_provider_raw=old_provider_raw,
+        expected_override_raw=old_override_raw,
+    )
+    real_write_journal = provider_tx._write_journal
+    writes = {"count": 0}
+    def interrupt_after_prepared(path, document):
+        writes["count"] += 1
+        if writes["count"] == 2:
+            raise KeyboardInterrupt()
+        return real_write_journal(path, document)
+    provider_tx._write_journal = interrupt_after_prepared
+    try:
+        try:
+            apply_provider_selection_plan(
+                plan, provider_path=provider_path, override_path=override_path,
+                provider_candidate=None, override_candidate=candidate_override_raw,
+            )
+        except KeyboardInterrupt:
+            pass
+        else:
+            raise AssertionError("injected PREPARED interruption did not escape")
+    finally:
+        provider_tx._write_journal = real_write_journal
+    journal = state_dir / ".domain-provider-selection.transaction.json"
+    assert json.loads(journal.read_text(encoding="utf-8"))["phase"] == "PREPARED"
+
+    concurrent_provider = old_provider_raw + b"\n# external prepared-state edit\n"
+    provider_path.write_bytes(concurrent_provider)
+    os.chmod(provider_path, 0o600)
+    result = apply_provider_selection_plan(
+        plan, provider_path=provider_path, override_path=override_path,
+        provider_candidate=None, override_candidate=candidate_override_raw,
+    )
+    assert result.status.value == "recovery_required", result.to_dict()
+    assert provider_path.read_bytes() == concurrent_provider
+    assert override_path.read_bytes() == old_override_raw
+    assert json.loads(journal.read_text(encoding="utf-8"))["phase"] == "RECOVERY_REQUIRED"
+
+
+# A ROLLED_BACK journal is terminal: later operator edits must never be replaced.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state_dir = root / "state" / "routing" / "sources"
+    state_dir.mkdir(parents=True, mode=0o700)
+    os.chmod(state_dir, 0o700)
+    provider_path = state_dir / "domain-provider.yaml"
+    override_path = state_dir / "client-whitelist-overrides.yaml"
+    provider_path.write_bytes(old_provider_raw)
+    override_path.write_bytes(old_override_raw)
+    os.chmod(provider_path, 0o600)
+    os.chmod(override_path, 0o600)
+    plan = build_provider_selection_plan(
+        provider_path=provider_path,
+        override_path=override_path,
+        provider_candidate=None,
+        override_candidate=candidate_override_raw,
+        expected_provider_raw=old_provider_raw,
+        expected_override_raw=old_override_raw,
+    )
+    real_replace = provider_tx.os.replace
+    real_cleanup = provider_tx._cleanup_journal
+    def fail_second_publish_for_rolled_back(source, destination):
+        if Path(destination) == override_path:
+            raise OSError("injected publication failure before rollback")
+        return real_replace(source, destination)
+    def interrupt_rolled_back_cleanup(parent, journal_path, doc):
+        raise KeyboardInterrupt()
+    provider_tx.os.replace = fail_second_publish_for_rolled_back
+    provider_tx._cleanup_journal = interrupt_rolled_back_cleanup
+    try:
+        try:
+            apply_provider_selection_plan(
+                plan, provider_path=provider_path, override_path=override_path,
+                provider_candidate=None, override_candidate=candidate_override_raw,
+            )
+        except KeyboardInterrupt:
+            pass
+        else:
+            raise AssertionError("injected post-rollback cleanup interruption did not escape")
+    finally:
+        provider_tx.os.replace = real_replace
+        provider_tx._cleanup_journal = real_cleanup
+    journal = state_dir / ".domain-provider-selection.transaction.json"
+    assert json.loads(journal.read_text(encoding="utf-8"))["phase"] == "ROLLED_BACK"
+    assert provider_path.read_bytes() == old_provider_raw
+    assert override_path.read_bytes() == old_override_raw
+
+    concurrent_provider = old_provider_raw + b"\n# external post-rollback edit\n"
+    provider_path.write_bytes(concurrent_provider)
+    os.chmod(provider_path, 0o600)
+    result = apply_provider_selection_plan(
+        plan, provider_path=provider_path, override_path=override_path,
+        provider_candidate=None, override_candidate=candidate_override_raw,
+    )
+    assert result.status.value == "recovery_required", result.to_dict()
+    assert provider_path.read_bytes() == concurrent_provider
+    assert override_path.read_bytes() == old_override_raw
+    assert json.loads(journal.read_text(encoding="utf-8"))["phase"] == "ROLLED_BACK"
 
 # A stale second resource invalidates the combined plan before either write.
 with tempfile.TemporaryDirectory() as temp:
@@ -919,3 +1403,719 @@ with tempfile.TemporaryDirectory() as temp:
     assert provider_path.stat().st_mode & 0o777 == 0o600
 
 print("Provider selection transaction, path/manifest binding, custom provider, rollback and interruption recovery tests passed.")
+
+
+# Scheduled source candidates are sealed as one exact bundle; any source,
+# generated artifact or provenance byte drift invalidates the whole snapshot.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    candidate = root / "pending" / "source-update"
+    checkout = candidate / "checkout"
+    checkout.mkdir(parents=True)
+    old_provider_path, old_override_path = auto.DEFAULT_PROVIDER_FILE, auto.DEFAULT_OVERRIDE_FILE
+    source_input_dir = root / "state" / "routing" / "sources"
+    source_input_dir.mkdir(parents=True, mode=0o700)
+    auto.DEFAULT_PROVIDER_FILE = source_input_dir / "domain-provider.yaml"
+    auto.DEFAULT_OVERRIDE_FILE = source_input_dir / "client-whitelist-overrides.yaml"
+    provider = {
+        "schema_version": 1,
+        "provider_id": "v2fly",
+        "repository": "https://github.com/v2fly/domain-list-community.git",
+        "ref": "refs/heads/master",
+        "commit": "a" * 40,
+        "tags": ["youtube", "google"],
+    }
+    (candidate / "provider.yaml").write_text(
+        yaml.safe_dump(provider, sort_keys=False), encoding="utf-8"
+    )
+    auto.DEFAULT_PROVIDER_FILE.write_text(
+        yaml.safe_dump(provider, sort_keys=False), encoding="utf-8"
+    )
+    for name, raw in (
+        ("ru.zone", b"ipv4-zone-snapshot"),
+        ("ru6.zone", b"ipv6-zone-snapshot"),
+        ("client-whitelist.txt", b"domain:example.org\n"),
+        ("client-whitelist.txt.manifest.json", b'{"artifact_sha256":"test"}\\n'),
+    ):
+        (candidate / name).write_bytes(raw)
+
+    def fake_bundle_git(args, cwd=None, timeout=300):
+        if args == ["remote", "get-url", "origin"]:
+            return provider["repository"]
+        if args == ["rev-parse", "--verify", "HEAD"]:
+            return provider["commit"]
+        if args == ["status", "--porcelain", "--untracked-files=all"]:
+            return ""
+        raise AssertionError(args)
+
+    with patch.object(auto, "git", side_effect=fake_bundle_git):
+        sealed = auto._seal_candidate_bundle(
+            candidate,
+            checked_at="2026-12-17T01:00:00+00:00",
+            provider_id=provider["provider_id"],
+            repository=provider["repository"],
+            ref=provider["ref"],
+            commit=provider["commit"],
+        )
+        verified, payload = auto._read_candidate_bundle(candidate)
+        assert verified["bundle_sha256"] == sealed["bundle_sha256"]
+        assert payload["ru.zone"] == b"ipv4-zone-snapshot"
+        assert payload["ru6.zone"] == b"ipv6-zone-snapshot"
+        assert (candidate / auto.BUNDLE_MANIFEST_NAME).read_bytes().endswith(b"\n")
+
+        (candidate / "ru6.zone").write_bytes(b"tampered-ipv6-zone")
+        try:
+            auto._read_candidate_bundle(candidate, expected_bundle_sha256=sealed["bundle_sha256"])
+        except auto.UpdateError as exc:
+            assert "changed after it was sealed" in str(exc)
+        else:
+            raise AssertionError("tampered source snapshot passed bundle verification")
+    auto.DEFAULT_PROVIDER_FILE = old_provider_path
+    auto.DEFAULT_OVERRIDE_FILE = old_override_path
+
+
+# Source auto-update captures the active Panel plan before promotion and
+# includes the plan, delivery and lifecycle-state fingerprints in the bundle.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    candidate = root / "candidate"
+    candidate.mkdir()
+    (candidate / "client-whitelist.txt").write_bytes(b"domain:panel-candidate")
+    (candidate / "client-whitelist.txt.manifest.json").write_bytes(b'{"candidate":"panel"}')
+    managed_sidecar = root / "managed" / "client-whitelist-sidecar.json"
+    managed_sidecar.parent.mkdir(mode=0o700)
+    managed_sidecar.write_bytes(b'{"managed":"singbox-state"}')
+    lifecycle_state = root / "lifecycle.json"
+    lifecycle_state.write_text('{"status":"ACTIVE"}', encoding="utf-8")
+    lifecycle_fingerprint = hashlib.sha256(lifecycle_state.read_bytes()).hexdigest()
+    from routing import client_whitelist_lifecycle as panel_lifecycle
+    from routing import client_protection as panel_protection
+    from routing.whitelist import api as whitelist_api
+    old_lifecycle_path = panel_lifecycle.DEFAULT_STATE_FILE
+    panel_lifecycle.DEFAULT_STATE_FILE = lifecycle_state
+    try:
+        with (
+            patch.object(
+                panel_lifecycle,
+                "status",
+                return_value={
+                    "status": "ACTIVE",
+                    "scope_mode": "RESPONSE_RULES",
+                    "formats": ["singbox", "xray"],
+                },
+            ),
+            patch.object(
+                panel_protection,
+                "preview_active_client_protection",
+                return_value={
+                    "status": "READY",
+                    "delivery_fingerprint": "1" * 64,
+                    "client_whitelist_preview": {
+                        "plan_sha256": "2" * 64,
+                        "total_templates": 2,
+                    },
+                },
+            ) as panel_preview,
+            patch.object(panel_protection, "DEFAULT_SIDECAR_FILE", managed_sidecar),
+        ):
+            binding = auto._preview_source_candidate_panel(candidate)
+            assert binding["lifecycle_status"] == "ACTIVE"
+            assert binding["lifecycle_state_sha256"] == lifecycle_fingerprint
+            assert binding["delivery_fingerprint"] == "1" * 64
+            assert binding["plan_sha256"] == "2" * 64
+            panel_preview.assert_called_once()
+            assert panel_preview.call_args.args[0] == candidate / "client-whitelist.txt"
+            assert panel_preview.call_args.kwargs["sidecar_file"] == managed_sidecar
+            assert (
+                panel_preview.call_args.kwargs["expected_candidate_sidecar_sha256"]
+                == hashlib.sha256((candidate / "client-whitelist.txt.manifest.json").read_bytes()).hexdigest()
+            )
+            assert (
+                panel_preview.call_args.kwargs["expected_candidate_artifact_sha256"]
+                == hashlib.sha256((candidate / "client-whitelist.txt").read_bytes()).hexdigest()
+            )
+
+            # The explicit all-five path must use the same managed sidecar
+            # while retaining the candidate manifest as a separate digest.
+            with (
+                patch.object(
+                    panel_lifecycle,
+                    "status",
+                    return_value={
+                        "status": "ACTIVE",
+                        "scope_mode": "EXPLICIT_ALL_FIVE_FORMATS",
+                        "formats": list(whitelist_api.FORMATS),
+                    },
+                ),
+                patch.object(
+                    whitelist_api,
+                    "preview_client_whitelist",
+                    return_value={"plan_sha256": "5" * 64, "total_templates": 5},
+                ) as explicit_preview,
+            ):
+                explicit_binding = auto._preview_source_candidate_panel(candidate)
+                explicit_preview.assert_called_once()
+                assert explicit_preview.call_args.kwargs["sidecar_file"] == managed_sidecar
+                assert (
+                    explicit_preview.call_args.kwargs["expected_candidate_sidecar_sha256"]
+                    == hashlib.sha256((candidate / "client-whitelist.txt.manifest.json").read_bytes()).hexdigest()
+                )
+                assert explicit_preview.call_args.kwargs["expected_candidate_artifact_sha256"] == hashlib.sha256(
+                    (candidate / "client-whitelist.txt").read_bytes()
+                ).hexdigest()
+                assert explicit_binding["plan_sha256"] == "5" * 64
+
+            bundle = {
+                "panel_binding": binding,
+            }
+            with patch.object(
+                panel_protection,
+                "preview_active_client_protection",
+                return_value={
+                    "status": "READY",
+                    "delivery_fingerprint": "3" * 64,
+                    "client_whitelist_preview": {
+                        "plan_sha256": "2" * 64,
+                        "total_templates": 2,
+                    },
+                },
+            ):
+                try:
+                    auto._verify_source_candidate_panel_binding(candidate, bundle)
+                except auto.UpdateError as exc:
+                    assert "Panel template plan changed" in str(exc)
+                else:
+                    raise AssertionError("changed Panel delivery fingerprint passed candidate revalidation")
+    finally:
+        panel_lifecycle.DEFAULT_STATE_FILE = old_lifecycle_path
+
+
+# Active Panel synchronization is bound to the exact promoted artifact+sidecar
+# fingerprints. A mismatch fails closed and cannot invoke the Panel writer.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    auto.GENERATED = root / "state" / "routing" / "generated" / "client-whitelist.txt"
+    auto.GENERATED.parent.mkdir(parents=True, mode=0o700)
+    auto.GENERATED.write_bytes(b"domain:example.org\\n")
+    sidecar_path = Path(str(auto.GENERATED) + ".manifest.json")
+    sidecar_path.write_bytes(b'{"source":"fixture"}\n')
+    artifact_sha = hashlib.sha256(auto.GENERATED.read_bytes()).hexdigest()
+    sidecar_sha = hashlib.sha256(sidecar_path.read_bytes()).hexdigest()
+
+    from routing import client_protection as client_protection_module
+    from routing import client_whitelist_lifecycle as client_lifecycle_module
+    with (
+        patch.object(
+            client_lifecycle_module,
+            "status",
+            return_value={"status": "ACTIVE"},
+        ),
+        patch.object(
+            client_protection_module,
+            "sync_active_client_whitelist",
+            return_value={"mode": "SYNCHRONIZED", "status": "ACTIVE", "panel_changed": True},
+        ) as panel_sync,
+    ):
+        panel_binding = {
+            "schema_version": 1,
+            "lifecycle_status": "ACTIVE",
+            "lifecycle_state_sha256": None,
+            "delivery_fingerprint": "1" * 64,
+            "plan_sha256": "2" * 64,
+            "formats": ["singbox"],
+        }
+        synced = auto.synchronize_active_client_templates(
+            expected_artifact_sha256=artifact_sha,
+            expected_sidecar_sha256=sidecar_sha,
+            panel_binding=panel_binding,
+        )
+        panel_sync.assert_called_once_with(
+            auto.GENERATED,
+            expected_plan_fingerprint="2" * 64,
+            expected_delivery_fingerprint="1" * 64,
+            expected_lifecycle_state_sha256=None,
+            expected_candidate_artifact_sha256=artifact_sha,
+            expected_candidate_sidecar_sha256=sidecar_sha,
+            enforce_current_sources=False,
+        )
+        assert synced["plan_sha256"] == "2" * 64
+        assert synced["delivery_fingerprint"] == "1" * 64
+        assert synced["candidate_artifact_sha256"] == artifact_sha
+        assert synced["candidate_sidecar_sha256"] == sidecar_sha
+
+    with (
+        patch.object(client_lifecycle_module, "status", return_value={"status": "ACTIVE"}),
+        patch.object(
+            client_protection_module,
+            "sync_active_client_whitelist",
+            side_effect=AssertionError("Panel writer must not run for a stale source pair"),
+        ),
+    ):
+        stale = auto.synchronize_active_client_templates(
+            expected_artifact_sha256="0" * 64,
+            expected_sidecar_sha256=sidecar_sha,
+        )
+        assert stale["mode"] == "FAILED"
+        assert stale["status"] == "ACTIVE"
+        assert stale["panel_changed"] is False
+        assert "matches" in stale["error"]
+
+
+
+# Injected failure between the generated artifact and sidecar replacements
+# exercises process-level promotion rollback from the durable journal.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    old_globals = {
+        "STATE": auto.STATE,
+        "DEFAULT_PROVIDER_FILE": auto.DEFAULT_PROVIDER_FILE,
+        "DEFAULT_OVERRIDE_FILE": auto.DEFAULT_OVERRIDE_FILE,
+        "ZONE": auto.ZONE,
+        "IPV6_ZONE": auto.IPV6_ZONE,
+        "GENERATED": auto.GENERATED,
+        "BACKUPS": auto.BACKUPS,
+    }
+    state = root / "state"
+    routing = state / "routing"
+    generated_dir = routing / "generated"
+    source_dir = routing / "sources"
+    backups = routing / "backups" / "source-auto-update"
+    for path in (routing, generated_dir, source_dir, backups):
+        path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    auto.STATE = state
+    auto.DEFAULT_PROVIDER_FILE = routing / "provider.yaml"
+    auto.DEFAULT_OVERRIDE_FILE = routing / "client-whitelist-overrides.yaml"
+    auto.ZONE = routing / "ru.zone"
+    auto.IPV6_ZONE = routing / "ru6.zone"
+    auto.GENERATED = generated_dir / "client-whitelist.txt"
+    auto.BACKUPS = backups
+
+    repo_url = "https://github.com/v2fly/domain-list-community.git"
+    old_commit, new_commit = "1" * 40, "2" * 40
+    old_provider = {
+        "schema_version": 1, "provider_id": "v2fly", "repository": repo_url,
+        "ref": "refs/heads/master", "commit": old_commit, "tags": ["youtube"],
+    }
+    new_provider = dict(old_provider, commit=new_commit)
+    old_manifest = {"dlc": {"repository": repo_url, "commit": old_commit, "tags": ["youtube"]}}
+    new_manifest = {"dlc": {"repository": repo_url, "commit": new_commit, "tags": ["youtube"]}}
+
+    auto.DEFAULT_PROVIDER_FILE.write_text(yaml.safe_dump(old_provider), encoding="utf-8")
+    original_override = b"schema_version: 1\ndomains: []\ncidrs: []\n"
+    auto.DEFAULT_OVERRIDE_FILE.write_bytes(original_override)
+    auto.ZONE.write_bytes(b"old-ipv4-zone")
+    auto.IPV6_ZONE.write_bytes(b"old-ipv6-zone")
+    auto.GENERATED.write_bytes(b"old-artifact")
+    Path(str(auto.GENERATED) + ".manifest.json").write_bytes(b"old-sidecar")
+
+    old_checkout = source_dir / f"v2fly-{old_commit[:12]}"
+    old_checkout.mkdir()
+    (old_checkout / ".git").mkdir()
+    candidate = routing / "pending" / "source-update"
+    candidate.mkdir(parents=True)
+    (candidate / "provider.yaml").write_text(yaml.safe_dump(new_provider), encoding="utf-8")
+    (candidate / "ru.zone").write_bytes(b"new-ipv4-zone")
+    (candidate / "ru6.zone").write_bytes(b"new-ipv6-zone")
+    (candidate / "client-whitelist.txt").write_bytes(b"new-artifact")
+    (candidate / "client-whitelist.txt.manifest.json").write_bytes(b"new-sidecar")
+    new_candidate_checkout = candidate / "checkout"
+    new_candidate_checkout.mkdir()
+    (new_candidate_checkout / ".git").mkdir()
+
+    def fake_checkout_path(provider_id, commit, *, state_dir):
+        return Path(state_dir) / "routing" / "sources" / f"{provider_id}-{commit[:12]}"
+
+    def fake_manifest(*, provider_config_path=None, provider_config_raw=None, **kwargs):
+        if provider_config_path is None:
+            try:
+                current = yaml.safe_load(auto.DEFAULT_PROVIDER_FILE.read_text(encoding="utf-8"))
+            except OSError:
+                current = None
+            return new_manifest if isinstance(current, dict) and current.get("commit") == new_commit else old_manifest
+        if Path(provider_config_path).name == "candidate-provider.yaml":
+            return new_manifest
+        return new_manifest if Path(provider_config_path) == candidate / "provider.yaml" else old_manifest
+
+    def fake_load_provider(path=None):
+        if path is None or Path(path) == auto.DEFAULT_PROVIDER_FILE:
+            try:
+                current = yaml.safe_load(auto.DEFAULT_PROVIDER_FILE.read_text(encoding="utf-8"))
+            except OSError:
+                current = None
+            return (new_provider if isinstance(current, dict) and current.get("commit") == new_commit else old_provider), None
+        if Path(path).name == "candidate-provider.yaml":
+            return new_provider, None
+        if Path(path).name == "provider.yaml":
+            return old_provider, None
+        return old_provider, None
+
+    def fake_auto_git(args, cwd=None, timeout=300):
+        if args == ["remote", "get-url", "origin"]:
+            return repo_url
+        if args == ["rev-parse", "--verify", "HEAD"]:
+            return new_commit
+        if args == ["status", "--porcelain", "--untracked-files=all"]:
+            return ""
+        raise AssertionError(args)
+
+    bundle = None
+    with (
+        patch.object(auto, "git", side_effect=fake_auto_git),
+        patch.object(auto, "checkout_path", side_effect=fake_checkout_path),
+        patch.object(auto, "load_source_manifest", side_effect=fake_manifest),
+        patch.object(auto, "load_provider_config", side_effect=fake_load_provider),
+        patch.object(auto, "verify_dlc_checkout"),
+        patch.object(auto, "load_ru_zone", return_value=object()),
+        patch.object(auto, "load_ru_ipv6_zone", return_value=object()),
+        patch.object(auto, "load_generated_expansion", return_value=object()),
+    ):
+        bundle = auto._seal_candidate_bundle(
+            candidate,
+            checked_at="2026-12-17T01:00:00+00:00",
+            provider_id="v2fly",
+            repository=repo_url,
+            ref="refs/heads/master",
+            commit=new_commit,
+        )
+
+        # A candidate must not overwrite provider or override changes made
+        # while it was waiting for manual approval. Both checks run through
+        # the same promotion lock set and must fail before backup/publication.
+        original_provider = auto.DEFAULT_PROVIDER_FILE.read_bytes()
+        original_override = auto.DEFAULT_OVERRIDE_FILE.read_bytes()
+        changed_provider = yaml.safe_dump(dict(old_provider, tags=["youtube", "google"])).encode("utf-8")
+        for changed_path, changed_bytes, label in (
+            (auto.DEFAULT_PROVIDER_FILE, changed_provider, "provider config"),
+            (auto.DEFAULT_OVERRIDE_FILE, b"schema_version: 1\ndomains: [stale.example]\ncidrs: []\n", "operator overrides"),
+        ):
+            changed_path.write_bytes(changed_bytes)
+            try:
+                auto.promote(candidate)
+            except auto.UpdateError as exc:
+                assert "active provider config or Client Whitelist source overrides changed" in str(exc), (label, str(exc))
+            else:
+                raise AssertionError(f"stale source candidate overwrote changed {label}")
+            assert not list(backups.iterdir()), f"stale {label} candidate created a promotion backup"
+            assert auto.ZONE.read_bytes() == b"old-ipv4-zone"
+            assert auto.IPV6_ZONE.read_bytes() == b"old-ipv6-zone"
+            assert auto.GENERATED.read_bytes() == b"old-artifact"
+            changed_path.write_bytes(
+                original_provider if changed_path == auto.DEFAULT_PROVIDER_FILE else original_override
+            )
+        assert auto.DEFAULT_PROVIDER_FILE.read_bytes() == original_provider
+        assert auto.DEFAULT_OVERRIDE_FILE.read_bytes() == original_override
+
+        real_atomic = auto.atomic
+        failed_once = {"value": False}
+        sidecar_target = Path(str(auto.GENERATED) + ".manifest.json")
+
+        def fail_between_artifact_and_sidecar(path, data, mode=0o600):
+            if Path(path) == sidecar_target and not failed_once["value"]:
+                failed_once["value"] = True
+                raise OSError("injected crash between artifact and sidecar publication")
+            return real_atomic(path, data, mode)
+
+        with patch.object(auto, "atomic", side_effect=fail_between_artifact_and_sidecar):
+            try:
+                auto.promote(candidate)
+            except auto.UpdateError as exc:
+                assert "previous local state was restored" in str(exc)
+            else:
+                raise AssertionError("fault-injected source promotion unexpectedly succeeded")
+
+    assert auto.DEFAULT_PROVIDER_FILE.read_text(encoding="utf-8") == yaml.safe_dump(old_provider)
+    assert auto.ZONE.read_bytes() == b"old-ipv4-zone"
+    assert auto.IPV6_ZONE.read_bytes() == b"old-ipv6-zone"
+    assert auto.GENERATED.read_bytes() == b"old-artifact"
+    assert Path(str(auto.GENERATED) + ".manifest.json").read_bytes() == b"old-sidecar"
+    assert old_checkout.is_dir()
+    assert new_candidate_checkout.is_dir()
+    journals = list(backups.glob("*/backup-index.json"))
+    assert len(journals) == 1
+    journal = json.loads(journals[0].read_text(encoding="utf-8"))
+    assert journal["schema_version"] == 5
+    assert journal["phase"] == "ROLLED_BACK"
+    for name, value in old_globals.items():
+        setattr(auto, name, value)
+
+# A source-update journal is not considered committed until the Panel result
+# is durably attached to the same backup/candidate fingerprints.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    old_backups, old_backup_dir = auto.BACKUPS, root / "backups"
+    auto.BACKUPS = old_backup_dir
+    backup = old_backup_dir / "20261217T010000.000001Z"
+    backup.mkdir(parents=True)
+    index = {
+        "schema_version": 5,
+        "phase": "LOCAL_COMMITTED_PANEL_PENDING",
+        "created_at": "2026-12-17T01:00:00+00:00",
+        "files_existed": {},
+        "previous_sha256": {},
+        "previous_modes": {},
+        "previous_checkout": "/tmp/previous",
+        "new_checkout": "/tmp/new",
+        "previous_checkout_existed": False,
+        "new_checkout_existed_before": False,
+        "previous_checkout_moved": False,
+        "new_checkout_installed": True,
+        "previous_provider_id": "v2fly",
+        "previous_commit": "1" * 40,
+        "new_provider_id": "v2fly",
+        "new_commit": "2" * 40,
+        "promoted_sha256": {},
+        "candidate_bundle_sha256": "a" * 64,
+        "candidate_artifact_sha256": "b" * 64,
+        "candidate_sidecar_sha256": "c" * 64,
+        "candidate_directory": "/tmp/candidate",
+        "published_targets": [],
+    }
+    (backup / "backup-index.json").write_text(json.dumps(index), encoding="utf-8")
+    promoted = {
+        "backup": str(backup),
+        "candidate_bundle_sha256": "a" * 64,
+        "candidate_artifact_sha256": "b" * 64,
+        "candidate_sidecar_sha256": "c" * 64,
+    }
+    auto._mark_promotion_panel_result(
+        promoted,
+        {"mode": "SYNCHRONIZED", "status": "ACTIVE", "panel_changed": True},
+    )
+    saved_index = json.loads((backup / "backup-index.json").read_text(encoding="utf-8"))
+    assert saved_index["phase"] == "COMMITTED"
+    assert saved_index["panel_result"]["status"] == "ACTIVE"
+    auto.BACKUPS = old_backups
+
+
+print("Source auto-update bundle sealing and Panel binding regressions passed.")
+
+# The updater state lock serializes concurrent scheduled/manual executions.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    old_lock = auto.LOCK
+    auto.LOCK = root / "state" / "routing" / "source-auto-update.lock"
+    barrier = threading.Barrier(2)
+    guard = threading.Lock()
+    active = {"count": 0, "max": 0}
+
+    def locked_update_probe():
+        barrier.wait()
+        with auto.state_lock():
+            with guard:
+                active["count"] += 1
+                active["max"] = max(active["max"], active["count"])
+            time.sleep(0.04)
+            with guard:
+                active["count"] -= 1
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(locked_update_probe) for _ in range(2)]
+        for future in futures:
+            future.result()
+    assert active["max"] == 1
+    auto.LOCK = old_lock
+
+
+# Restart recovery reconciles durable local/Panel phases against one exact
+# candidate bundle. An uncertain Panel response is retained as recovery
+# required, and a later retry can commit only that same sealed candidate.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    old_backups = auto.BACKUPS
+    auto.BACKUPS = root / "state" / "routing" / "backups" / "source-auto-update"
+    auto.BACKUPS.mkdir(parents=True, mode=0o700)
+    panel_binding = {
+        "schema_version": 1,
+        "lifecycle_status": "ACTIVE",
+        "lifecycle_state_sha256": "d" * 64,
+        "delivery_fingerprint": "e" * 64,
+        "plan_sha256": "f" * 64,
+        "formats": ["singbox", "xray"],
+    }
+    candidate_hashes = {
+        "candidate_bundle_sha256": "a" * 64,
+        "candidate_artifact_sha256": "b" * 64,
+        "candidate_sidecar_sha256": "c" * 64,
+    }
+
+    def write_panel_pending_journal(name: str, phase: str) -> Path:
+        backup = auto.BACKUPS / name
+        backup.mkdir(mode=0o700)
+        index = {
+            "schema_version": 5,
+            "phase": phase,
+            "created_at": "2026-12-17T03:00:00+00:00",
+            "files_existed": {},
+            "previous_sha256": {},
+            "previous_modes": {},
+            "previous_checkout": str(root / "old-checkout"),
+            "new_checkout": str(root / "new-checkout"),
+            "previous_checkout_existed": False,
+            "new_checkout_existed_before": False,
+            "previous_checkout_moved": False,
+            "new_checkout_installed": True,
+            "previous_provider_id": "v2fly",
+            "previous_commit": "1" * 40,
+            "new_provider_id": "v2fly",
+            "new_commit": "2" * 40,
+            "promoted_sha256": {},
+            **candidate_hashes,
+            "panel_binding": panel_binding,
+            "candidate_directory": str(root / "candidate"),
+            "published_targets": [],
+        }
+        (backup / "backup-index.json").write_text(
+            json.dumps(index), encoding="utf-8"
+        )
+        return backup
+
+    from contextlib import ExitStack, nullcontext
+    old_promotion_lock_paths = auto._promotion_lock_paths
+    old_resource_paths = auto._managed_resource_lock_paths
+    old_ordered_lease = auto.ordered_lock_lease
+    auto._promotion_lock_paths = lambda _index: (root / "old-lock", root / "new-lock")
+    auto._managed_resource_lock_paths = lambda *_paths: ()
+    auto.ordered_lock_lease = lambda _paths: nullcontext()
+
+    def legacy_recovery_verifiers():
+        """Keep this synthetic journal fixture focused on phase orchestration.
+
+        These hand-built schema-v5 journals intentionally predate the sealed
+        candidate-manifest fixture. The dedicated source-update-recovery-lock
+        subprocess suite exercises the real bundle, payload, baseline and
+        PRE_SYNC/POST_SYNC verifier paths.
+        """
+        stack = ExitStack()
+        stack.enter_context(
+            patch.object(auto, "_verify_panel_recovery_bundle", return_value={})
+        )
+        stack.enter_context(
+            patch.object(
+                auto,
+                "_verify_lifecycle_checkpoint_for_recovery_under_resource_locks",
+                return_value={
+                    "state_sha256": panel_binding["lifecycle_state_sha256"],
+                    "state_record_sha256": panel_binding["lifecycle_state_sha256"],
+                    "baseline_sha256": None,
+                    "checkpoint": "PRE_SYNC",
+                },
+            )
+        )
+        stack.enter_context(
+            patch.object(
+                auto,
+                "_verify_lifecycle_after_panel_sync_under_resource_locks",
+                return_value="UPDATED",
+            )
+        )
+        return stack
+
+    try:
+        # Process restart while locally committed but Panel sync is pending:
+        # a definitive same-candidate Panel result advances to COMMITTED.
+        committed_backup = write_panel_pending_journal(
+            "20261217T030001Z", "LOCAL_COMMITTED_PANEL_PENDING"
+        )
+        success_sync = {
+            "mode": "SYNCHRONIZED",
+            "status": "ACTIVE",
+            "panel_changed": True,
+            "plan_sha256": panel_binding["plan_sha256"],
+            "delivery_fingerprint": panel_binding["delivery_fingerprint"],
+            "lifecycle_state_sha256": panel_binding["lifecycle_state_sha256"],
+        }
+        with legacy_recovery_verifiers(), patch.object(
+            auto,
+            "synchronize_active_client_templates",
+            return_value=success_sync,
+        ) as sync:
+            recovered = auto.recover_incomplete_promotions()
+            sync.assert_called_once_with(
+                expected_artifact_sha256=candidate_hashes["candidate_artifact_sha256"],
+                expected_sidecar_sha256=candidate_hashes["candidate_sidecar_sha256"],
+                panel_binding=panel_binding,
+            )
+        committed_index = json.loads(
+            (committed_backup / "backup-index.json").read_text(encoding="utf-8")
+        )
+        assert committed_index["phase"] == "COMMITTED"
+        assert recovered["recovered"] == [
+            {"backup": str(committed_backup), "phase": "COMMITTED"}
+        ]
+
+        # A lost/ambiguous remote response survives restart as
+        # PANEL_RECOVERY_REQUIRED and is not reported as a successful commit.
+        uncertain_backup = write_panel_pending_journal(
+            "20261217T030002Z", "LOCAL_COMMITTED_PANEL_PENDING"
+        )
+        uncertain_sync = {
+            "mode": "FAILED",
+            "status": "UNKNOWN",
+            "panel_changed": None,
+            "error": "simulated lost HTTP response after remote commit",
+        }
+        with legacy_recovery_verifiers(), patch.object(
+            auto,
+            "synchronize_active_client_templates",
+            return_value=uncertain_sync,
+        ):
+            try:
+                auto.recover_incomplete_promotions()
+            except auto.UpdateRecoveryRequired as exc:
+                assert "Panel outcome is uncertain" in str(exc)
+            else:
+                raise AssertionError("uncertain remote response was reported as committed")
+        uncertain_index = json.loads(
+            (uncertain_backup / "backup-index.json").read_text(encoding="utf-8")
+        )
+        assert uncertain_index["phase"] == "PANEL_RECOVERY_REQUIRED"
+
+        # A subsequent process restart retries only the same sealed artifact,
+        # sidecar and Panel binding and can commit when the outcome is verified.
+        with legacy_recovery_verifiers(), patch.object(
+            auto,
+            "synchronize_active_client_templates",
+            return_value=success_sync,
+        ) as retry_sync:
+            retry = auto.recover_incomplete_promotions()
+            retry_sync.assert_called_once_with(
+                expected_artifact_sha256=candidate_hashes["candidate_artifact_sha256"],
+                expected_sidecar_sha256=candidate_hashes["candidate_sidecar_sha256"],
+                panel_binding=panel_binding,
+            )
+        retried_index = json.loads(
+            (uncertain_backup / "backup-index.json").read_text(encoding="utf-8")
+        )
+        assert retried_index["phase"] == "COMMITTED"
+        assert {"backup": str(uncertain_backup), "phase": "COMMITTED"} in retry["recovered"]
+
+        # An interrupted local APPLYING journal is handed to local CAS restore
+        # before any new source update can proceed.
+        local_backup = write_panel_pending_journal(
+            "20261217T030003Z", "APPLYING"
+        )
+
+        def fake_local_restore(backup: Path, index: dict) -> None:
+            auto._write_index_phase(
+                backup,
+                index,
+                "ROLLED_BACK",
+                recovered_at="2026-12-17T03:01:00+00:00",
+            )
+
+        with patch.object(auto, "_restore_promotion_snapshot_under_locks", side_effect=fake_local_restore) as restore:
+            local_result = auto.recover_incomplete_promotions()
+            restore.assert_called_once()
+        local_index = json.loads(
+            (local_backup / "backup-index.json").read_text(encoding="utf-8")
+        )
+        assert local_index["phase"] == "ROLLED_BACK"
+        assert {"backup": str(local_backup), "phase": "ROLLED_BACK"} in local_result["recovered"]
+    finally:
+        auto._promotion_lock_paths = old_promotion_lock_paths
+        auto._managed_resource_lock_paths = old_resource_paths
+        auto.ordered_lock_lease = old_ordered_lease
+        auto.BACKUPS = old_backups
+
+
+print("Source auto-update concurrent lock and restart recovery regressions passed.")

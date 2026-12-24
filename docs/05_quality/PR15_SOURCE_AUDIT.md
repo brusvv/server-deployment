@@ -1,11 +1,11 @@
 # PR #15 source audit and disposition
 
-**Repository:** `brusvv/server-deployment`  
-**Source PR:** [#15 — installer menu / routing / protection](https://github.com/brusvv/server-deployment/pull/15)  
-**Source branch:** `feature/installer-menu-routing-protection`  
-**Source HEAD at audit:** `1858d84cc7b6d745976bcaeebbe22d6b3721f15b`  
-**Source base:** `feature/domain-route-inspector-mvp` at `40c4adbdc385816fef59ff7c3ddedc6e02bd01a6`  
-**Observed source PR state:** open, Draft, `mergeable=false`, 300 commits, 53 changed paths.  
+**Repository:** `brusvv/server-deployment`<br>
+**Source PR:** [#15 — installer menu / routing / protection](https://github.com/brusvv/server-deployment/pull/15)<br>
+**Source branch:** `feature/installer-menu-routing-protection`<br>
+**Source HEAD at audit:** `1858d84cc7b6d745976bcaeebbe22d6b3721f15b`<br>
+**Source base:** `feature/domain-route-inspector-mvp` at `40c4adbdc385816fef59ff7c3ddedc6e02bd01a6`<br>
+**Observed source PR state:** open, Draft, `mergeable=false`, 300 commits, 53 changed paths.<br>
 **Integration candidate at initial review:** PR #69 branch `reconcile/profile-readiness-inspector-2026-12-22`, HEAD `e6837dfd235e6e7892f3c894e93dfd126ca79783`.
 
 ## 1. Decision

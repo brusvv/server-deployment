@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
   "repository": "brusvv/server-deployment",
-  "baseline": "feature/warp-masque-api-token-ui",
-  "candidate_branch": "feature/remnawave-api-auth-and-fresh-install",
+  "baseline": "feature/mtproxyl-haproxy-nginx-inspector",
+  "candidate_branch": "reconcile/pr70-into-current-canonical-20261224",
   "run_status": {
-    "result": "CI_PASS_PINNED_MTPROXYL_WRAPPER_PREFLIGHT_PENDING",
-    "scope": "GitHub Actions run 48281040681 passed Fast/static and Integration/filesystem regressions for branch HEAD commit 7628244bf457454d7dbf5642dadb7d6d8a96a. Coverage includes the pinned MTProxyL 1.8.21 wrapper preflight, exact vendored installer Git blob verification, domain/SNI collision checks, IPv4 DNS preflight, required/free listener checks, read-only --check behavior, existing MTProxyL installer handoff guards and TTY behavior. The wrapper test uses fixture DNS, ss and id commands; it does not execute the third-party MTProxyL installer or change firewall/services. Target-VPS wrapper --check and actual MTProxyL installation remain pending.",
-    "last_verified_sha": "7628244bf45711d7ae37b5ee7bc8e743cafdc199",
-    "workflow_run_id": 48281040681
+    "result": "RECONCILIATION_CI_PASS_VM_AND_INDEPENDENT_REVIEW_PENDING",
+    "scope": "The product/source/test tree at 4c65c4b873aab5ebedc85904bd1efcff9f21fdbf passed Push #8811 (51609714922), PR #8812 (51609721069) and candidate #387 (51609721021). The subsequent docs/manifest status HEAD 2c374e214a598476143616b85dbadd020c431e8a also passed Push #8813 (51610590693: Fast/static SUCCESS; Integration/filesystem SUCCESS), PR #8814 (51610601044: both SUCCESS) and candidate #388 (51610600999: SUCCESS). This next commit only refreshes the recorded CI/review status. Ownership VM-01..VM-08, live systemd, live Panel/Client Whitelist, disposable-host and production acceptance remain NOT_RUN. Independent Code Review is blocked by the configured review service usage limit; separate Security Review remains outstanding. CI does not establish runtime acceptance or MUP.",
+    "last_verified_sha": "2c374e214a598476143616b85dbadd020c431e8a",
+    "workflow_run_id": 51610590693
   },
   "tests": [
     {
@@ -1346,6 +1346,139 @@
         "python3"
       ],
       "notes": "Covers outbound/routing, safe opt-in/skip handling, local Panel API URL/header policy, secure credential storage and secret-safe read-only Config Profile inspection. Live Cloudflare registration and actual egress are not covered."
+    },
+    {
+      "id": "client-whitelist-artifact-pair-transaction",
+      "path": "tests/client-whitelist-transaction.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3",
+        "PyYAML",
+        "symlink_support"
+      ],
+      "notes": "Tests immutable Client Whitelist candidate preview/apply, source and lifecycle fingerprint drift, artifact/sidecar publication and retry, Panel partial/recovery outcomes, and journal recovery for APPLYING, COMMITTED and ROLLED_BACK phases. Injects operator drift into either artifact-pair member and proves recovery preserves both live files and the journal instead of overwriting foreign bytes. Uses private temporary directories and fake Panel collaborators; does not prove live Panel, VM or production acceptance."
+    },
+    {
+      "id": "ownership-vm-acceptance-runner",
+      "path": "tests/ownership-vm-acceptance.py",
+      "area": "lifecycle",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "static_and_source_contract",
+      "requires": [
+        "python3",
+        "systemd_only_for_live_run"
+      ],
+      "notes": "Separate VM-01..VM-08 runner calling real Ownership source entrypoints through a fixed allowlisted systemctl adapter. Fast CI invokes only list, static validate and plan; `run --case` remains disabled until separate user authorization on a disposable VM."
+    },
+    {
+      "id": "ownership-vm-acceptance-support",
+      "path": "tests/ownership_vm_acceptance_support.py",
+      "area": "lifecycle",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Shared no-follow filesystem, command allowlist, environment/VM checks, cgroup resource checks, evidence store and verifier primitives. Exercised by ownership-vm-runner-tests.py; contains no lifecycle implementation."
+    },
+    {
+      "id": "ownership-vm-preflight-collector",
+      "path": "tests/ownership-vm-preflight.py",
+      "area": "lifecycle",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_validation",
+      "requires": [
+        "python3",
+        "root_only_on_isolated_vm"
+      ],
+      "notes": "Read-only disposable-VM preflight and observation collector. CI compiles it through the runner source-contract validation but does not execute preflight or snapshot commands; those require a user-provisioned disposable Ubuntu Server VM."
+    },
+    {
+      "id": "ownership-vm-runner-adversarial",
+      "path": "tests/ownership-vm-runner-tests.py",
+      "area": "lifecycle",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3",
+        "symlink_support"
+      ],
+      "notes": "Adversarial tests for baseline identity, fake PID1/container/systemd gates, cgroup resource boundaries, symlink/evidence integrity, no-overwrite publication, digest interruption, secret sanitization, command failures/timeouts, verifier completeness, recovery barriers and explicit live-run opt-in. The separately installed root-owned launcher verifies the exact clean harness commit/tree, canonical origin, entrypoint and support bytes before compiling/executing the entrypoint. Tests reject dirty/copy substitutions and wrong pins. A timestamp-valid poisoned support-module __pycache__ fixture proves the normal import loader executes untrusted bytecode, while the pinned bootstrap replaces preloaded support and compiles verified bytes. A separate source-under-test fixture poisons timestamp-valid caches for source_auto_update.py and routing/ownership dependencies, preloads an ownership package, and proves the custom importer purges those modules and compiles only source bytes from the pinned Git commit. No real systemctl or VM acceptance operations."
+    },
+    {
+      "id": "source-update-recovery-lock",
+      "path": "tests/source-update-recovery-lock.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3",
+        "git",
+        "PyYAML",
+        "root_for_flock_acceptance"
+      ],
+      "notes": "Bounded subprocess fixture exercises sealed source-bundle recovery, rejects active payload and immutable lifecycle-baseline drift, recovers a crash after a durable post-sync ACTIVE checkpoint without repeating Panel mutation after read-only template verification, preserves PANEL_RECOVERY_REQUIRED when live template read-back conflicts, and proves approve/rollback recovery paths can reacquire the shared resource flock set without nested-flock deadlock. Panel and systemd collaborators are fixtures; no live Panel, systemd or network calls."
+    },
+    {
+      "id": "source-updater-admission-lock",
+      "path": "tests/updater-admission-lock.py",
+      "area": "lifecycle",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3",
+        "root_for_flock_acceptance"
+      ],
+      "notes": "Real cross-process flock tests for updater/Ownership admission, queued-disable serialization, stale scheduled invocations, crash release and public approval/rollback entrypoints. Includes a scheduled-run subprocess proving `verify_active()` must succeed before source-journal recovery; manual Ownership recovery remains a separate typed-TTY entrypoint. Uses temporary state and fake systemd/Panel collaborators only."
+    },
+    {
+      "id": "client-whitelist-immutable-candidate",
+      "path": "tests/client-whitelist-candidate.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Exercises immutable Client Whitelist candidate serialization, exact input fingerprints, ordered lock lease validation, stale observation rejection, digest-bound candidate content and symlink rejection using private temporary filesystem fixtures."
+    },
+    {
+      "id": "source-updater-config-admission-race",
+      "path": "tests/updater-config-admission-race.py",
+      "area": "lifecycle",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3",
+        "fcntl",
+        "root_for_updater_root_only_api"
+      ],
+      "notes": "Runs the root-only scheduled updater entrypoint under real root credentials. Holds the shared updater flock in one process while a scheduled worker is queued, disables auto-update under the lease, then proves the worker reads disabled config only after admission and never enters source recovery. Uses private temporary state and a child process; it does not invoke systemd."
+    },
+    {
+      "id": "routing-source-updates-menu-contract",
+      "path": "tests/routing-source-updates-menu.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "pseudo_terminal_and_fake_commands",
+      "requires": [
+        "python3",
+        "bash",
+        "pty"
+      ],
+      "notes": "PTY regressions verify Routing Sources menu action mapping for ACTIVE/OFF/UNKNOWN states and prohibit legacy schedule mutation from invalid or stale menu choices; command execution is captured in a fixture."
     }
   ],
   "required_coverage": [
