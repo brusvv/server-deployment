@@ -4,7 +4,7 @@
 **Current execution status:** BLOCKED — the connected DigitalOcean account currently reports warning status and a max-Droplet status message. No Droplet was created in this task.  
 **Provisioner:** scripts/provision-runtime-acceptance-do.sh  
 **Product code SHA (Canonical base):** 7d7437e125b1a4237ce8324de2dbc156eaa5c531  
-**Provisioner checkout SHA:** 70d5f55eb9490dafe16927deece6487dd0c802bc
+**Provisioner checkout SHA:** c196b6119fec66c3295feeba8dcdd7b561e0d660
 
 ## 1. Resource decision
 
