@@ -448,6 +448,60 @@ class ReleaseDiscoveryTests(unittest.TestCase):
             with self.subTest(value=injected), self.assertRaises(ValueError):
                 find_verified_version([record], injected)
 
+    def test_default_fetch_rejects_untrusted_redirect_host(self):
+        class Response:
+            status = 200
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def geturl(self):
+                return "https://evil.githubusercontent.com/redirect"
+            def read(self, _limit=-1):
+                return b"{}"
+        with patch.object(release_discovery.urllib.request, "urlopen", return_value=Response()):
+            with self.assertRaisesRegex(DiscoveryError, "left the official GitHub hosts"):
+                release_discovery._default_fetch(API_URL)
+
+    def test_default_fetch_rejects_non_https_or_unapproved_initial_host(self):
+        for url in ("http://api.github.com/repos/Liafanx/MTProxyL/releases", "https://evil.invalid/releases"):
+            with self.subTest(url=url), self.assertRaises(DiscoveryError):
+                release_discovery._default_fetch(url)
+
+    def test_fallback_checksum_sidecar_must_name_exact_release_asset(self):
+        tag = "v1.8.25"
+        commit = "a" * 40
+        feed = (
+            '<feed xmlns="http://www.w3.org/2005/Atom">'
+            '<entry><link href="https://github.com/Liafanx/MTProxyL/releases/tag/v1.8.25"/></entry>'
+            '</feed>'
+        )
+        asset_name = "mtproxyl-1.8.25.tar.gz"
+        sidecar_url = (
+            "https://github.com/Liafanx/MTProxyL/releases/download/"
+            + tag + "/" + asset_name + ".sha256"
+        )
+        values = {FEED_URL: feed, sidecar_url: "a" * 64 + "  different-asset.tar.gz\n"}
+        with patch.object(release_discovery, "_git_tag_commits", return_value={tag: commit}), \
+             patch.object(release_discovery, "_git_blob_sha", return_value=release_discovery.BOOTSTRAP_INSTALLER_BLOB):
+            result = release_discovery._discover_from_feed(lambda url: values[url].encode())[0]
+        self.assertEqual(result["release_status"], "BLOCKED")
+        self.assertFalse(result["install_allowed"])
+
+    def test_menu_displays_blocked_stable_releases_and_reason(self):
+        blocked = {
+            "version": "1.9.1",
+            "status": "blocked",
+            "release_status": "BLOCKED",
+            "reason": "archive SHA-256 metadata is invalid",
+        }
+        stream = io.StringIO()
+        with patch.object(release_discovery.sys, "stderr", stream):
+            release_discovery._render_version_menu([blocked])
+        rendered = stream.getvalue()
+        self.assertIn("BLOCKED — установка запрещена", rendered)
+        self.assertIn("archive SHA-256 metadata is invalid", rendered)
+
     def test_api_failure_is_not_an_empty_release_list(self):
         def fail(_url):
             raise OSError("offline")
