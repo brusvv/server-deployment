@@ -167,6 +167,25 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
         self.assertEqual(result["config_profiles"]["status"], "TOKEN_STATE_UNAVAILABLE")
         self.assertEqual(result["nodes"]["status"], "TOKEN_STATE_UNAVAILABLE")
 
+    def test_credential_projection_never_echoes_raw_string_tokens(self):
+        raw = {
+            "ru_zone": {"status": "PASS"},
+            "client_whitelist": {
+                "api_credentials": "RAW-WHITELIST-TOKEN",
+            },
+            "server_xray_guard": {
+                "panel_api_token": "RAW-PANEL-TOKEN",
+            },
+            "nftables_guard": {},
+            "extended_plus_journal": {},
+        }
+        summary = collector.summarize_protection(raw)
+        serialized = json.dumps(summary)
+        self.assertNotIn("RAW-WHITELIST-TOKEN", serialized)
+        self.assertNotIn("RAW-PANEL-TOKEN", serialized)
+        self.assertEqual(summary["client_whitelist"]["api_credentials"], "PRESENT")
+        self.assertEqual(summary["server_xray_guard"]["api_credentials"], "PRESENT")
+
     def test_journal_projection_drops_recovery_free_text_and_backup_paths(self):
         raw = {
             "runs": [{
