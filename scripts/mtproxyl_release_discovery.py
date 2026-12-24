@@ -165,17 +165,29 @@ def _discover_from_feed(fetch) -> list[dict[str, Any]]:
                 installer_blob = _git_blob_sha(installer)
             except (OSError, urllib.error.URLError, TimeoutError, UnicodeError):
                 pass
-        verified = bool(
+        metadata_pinned = bool(
             commit and SHA1_RE.fullmatch(commit)
-            and digest and installer_blob == BOOTSTRAP_INSTALLER_BLOB
+            and digest and SHA256_RE.fullmatch(digest)
+        )
+        verified = bool(metadata_pinned and installer_blob == BOOTSTRAP_INSTALLER_BLOB)
+        release_status = "VERIFIED" if verified else (
+            "AVAILABLE_UNVERIFIED" if metadata_pinned else "BLOCKED"
         )
         results.append({
             "version": version, "tag": tag, "asset": asset_name if digest else None,
             "asset_size": None, "digest": digest,
-            "status": "verified" if verified else "blocked",
-            "reason": None if verified else "release tag, checksum sidecar, or reviewed installer could not be verified",
-            "release_commit": commit if verified else None,
-            "installer_blob": installer_blob if verified else None,
+            "status": release_status.lower(),
+            "release_status": release_status,
+            "install_allowed": verified,
+            "compatibility_status": "UNREVIEWED",
+            "discovery_source": "github_atom_git_fallback",
+            "reason": None if verified else (
+                "official stable release, immutable tag and archive checksum are present; bootstrap installer is not reviewed"
+                if metadata_pinned else
+                "release tag, commit, archive checksum or official release asset could not be verified"
+            ),
+            "release_commit": commit if metadata_pinned else None,
+            "installer_blob": installer_blob if metadata_pinned else None,
         })
     results.sort(key=lambda item: tuple(map(int, item["version"].split("."))), reverse=True)
     return results
@@ -209,6 +221,8 @@ def discover(fetch=None) -> list[dict[str, Any]]:
             for previous in results:
                 if previous["version"] == version:
                     previous["status"] = "blocked"
+                    previous["release_status"] = "BLOCKED"
+                    previous["install_allowed"] = False
                     previous["reason"] = "multiple stable release tags resolve to the same semantic version"
                     previous["digest"] = None
                     break
@@ -220,13 +234,17 @@ def discover(fetch=None) -> list[dict[str, Any]]:
         tag_commit = _pinned_tag_commit(tag, fetch) if asset and digest_match else None
         installer_blob = _installer_blob_sha(tag_commit, fetch) if tag_commit else None
         asset_size = asset.get("size") if asset else None
-        is_verified = bool(
+        metadata_pinned = bool(
             isinstance(tag_commit, str) and SHA1_RE.fullmatch(tag_commit)
-            and installer_blob == BOOTSTRAP_INSTALLER_BLOB and asset and digest_match
+            and asset and digest_match
             and isinstance(asset_size, int) and not isinstance(asset_size, bool)
             and asset_size > 0
             and asset.get("browser_download_url")
                 == f"https://github.com/Liafanx/MTProxyL/releases/download/{tag}/{asset['name']}"
+        )
+        is_verified = bool(metadata_pinned and installer_blob == BOOTSTRAP_INSTALLER_BLOB)
+        release_status = "VERIFIED" if is_verified else (
+            "AVAILABLE_UNVERIFIED" if metadata_pinned else "BLOCKED"
         )
         results.append({
             "version": version,
@@ -234,12 +252,18 @@ def discover(fetch=None) -> list[dict[str, Any]]:
             "asset": asset.get("name") if asset else None,
             "asset_size": asset.get("size") if asset else None,
             "digest": digest if digest_match else None,
-            "status": "verified" if is_verified else "blocked",
+            "status": release_status.lower(),
+            "release_status": release_status,
+            "install_allowed": is_verified,
+            "compatibility_status": "UNREVIEWED",
+            "discovery_source": "github_releases_api",
             "reason": None if is_verified else (
-                "release tag, exact archive asset, SHA-256 digest, or asset URL could not be verified"
+                "official stable release, immutable tag, asset and SHA-256 are pinned; bootstrap installer is not reviewed"
+                if metadata_pinned else
+                "release tag, exact archive asset, immutable commit, SHA-256 digest, or asset URL could not be verified"
             ),
-            "release_commit": tag_commit if is_verified else None,
-            "installer_blob": installer_blob if is_verified else None,
+            "release_commit": tag_commit if metadata_pinned else None,
+            "installer_blob": installer_blob if metadata_pinned else None,
         })
     results.sort(key=lambda item: tuple(map(int, item["version"].split("."))), reverse=True)
     return results
@@ -281,13 +305,16 @@ def _paint(value: str, style: str, enabled: bool) -> str:
 def _render_version_menu(releases: list[dict[str, Any]]) -> None:
     color = sys.stderr.isatty() and not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb"
     print("", file=sys.stderr)
-    print(_paint("◆ MTProxyL — проверенные версии", "1;36", color), file=sys.stderr)
+    print(_paint("◆ MTProxyL — официальные стабильные релизы", "1;36", color), file=sys.stderr)
     print(_paint("────────────────────────────────────────────────────────", "2", color), file=sys.stderr)
     for index, item in enumerate(releases, 1):
         number = _paint(f"[{index}]", "1;36", color)
         version = _paint(item["version"], "1;33", color)
-        status = _paint("✓ VERIFIED", "1;32", color)
+        state = item.get("release_status", "BLOCKED")
+        status = _paint("✓ VERIFIED — установка разрешена", "1;32", color) if state == "VERIFIED" else _paint("⚠ AVAILABLE_UNVERIFIED — установка запрещена", "1;33", color)
         print(f"  {number}  MTProxyL {version}  {status}", file=sys.stderr)
+        if item.get("reason"):
+            print(f"       {item['reason']}", file=sys.stderr)
     manual = _paint(f"[{len(releases) + 1}]", "1;36", color)
     cancel = _paint("[0]", "1;36", color)
     print(f"  {manual}  Ввести версию вручную", file=sys.stderr)
@@ -346,9 +373,9 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
         except DiscoveryError as exc:
             print(f"ERROR: cannot discover MTProxyL stable releases: {exc}", file=sys.stderr)
             return 2
-        available = [item for item in releases if item.get("status") == "verified"]
+        available = [item for item in releases if item.get("release_status") in {"VERIFIED", "AVAILABLE_UNVERIFIED"}]
         if not available:
-            print("ERROR: no stable MTProxyL release passed immutable metadata verification", file=sys.stderr)
+            print("ERROR: no official stable MTProxyL releases were discovered", file=sys.stderr)
             return 2
         recent = available[:5]
         _render_version_menu(recent)
@@ -381,8 +408,9 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
         print(json.dumps(releases, indent=2))
     else:
         for item in releases:
-            suffix = "INSTALLABLE" if item["status"] == "verified" else "BLOCKED"
-            print(f'{item["version"]}: {suffix}' + (f' ({item["reason"]})' if item["reason"] else ""))
+            suffix = item.get("release_status", "BLOCKED")
+            decision = "install_allowed" if item.get("install_allowed") else "install_denied"
+            print(f'{item["version"]}: {suffix} ({decision})' + (f' — {item["reason"]}' if item["reason"] else ""))
     return 0
 
 if __name__ == "__main__":
