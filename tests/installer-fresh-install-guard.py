@@ -154,7 +154,7 @@ def main() -> None:
     )
     assert code == 42, (code, output)
     assert events[-1] == "stage:system" and "stage:remnawave" not in events, events
-    assert "Stage System exited with code 42; installation stopped." in output, output
+    assert "Stage System preparation exited with code 42; installation stopped." in output, output
 
     # Cascade Entry intentionally has no eGamesAPI stage or Domain Wizard, so
     # it does not run the full profile guard.
