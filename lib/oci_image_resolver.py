@@ -96,7 +96,11 @@ def _fail(message: str) -> None:
     raise OCIResolutionError(message)
 
 
-DOCKER_CDN_HOSTS = {"cdn.docker.io", "production.cloudflare.docker.com"}
+DOCKER_CDN_HOSTS = {
+    "cdn.docker.io",
+    "production.cloudflare.docker.com",  # legacy Docker Hub CDN
+    "production.cloudfront.docker.com",  # current Docker Hub CloudFront CDN
+}
 GHCR_CDN_HOSTS = {"pkg-containers.githubusercontent.com"}
 
 
