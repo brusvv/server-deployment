@@ -356,7 +356,8 @@ def choose_verified_version(releases: list[dict[str, Any]], choice: str) -> str 
         raise ValueError("selection is out of range")
     selected = releases[index]
     if selected.get("status") != "verified":
-        raise ValueError("this release failed immutable metadata or bootstrap-installer verification")
+        reason = selected.get("reason") or "release is not VERIFIED"
+        raise ValueError(f"{selected.get('release_status', 'BLOCKED')}: {reason}; installation is denied")
     return str(selected["version"])
 
 
@@ -367,8 +368,11 @@ def find_verified_version(releases: list[dict[str, Any]], version: str) -> str:
         raise ValueError("enter a stable version in X.Y.Z format")
     normalized = ".".join(map(str, parsed))
     matches = [item for item in releases if item["version"] == normalized]
-    if len(matches) != 1 or matches[0].get("status") != "verified":
-        raise ValueError("this version is not a verified stable release")
+    if len(matches) != 1:
+        raise ValueError("this version does not resolve to exactly one official stable release")
+    if matches[0].get("status") != "verified":
+        reason = matches[0].get("reason") or "release is not VERIFIED"
+        raise ValueError(f"{matches[0].get('release_status', 'BLOCKED')}: {reason}; installation is denied")
     return normalized
 
 
@@ -386,7 +390,12 @@ def _render_version_menu(releases: list[dict[str, Any]]) -> None:
         number = _paint(f"[{index}]", "1;36", color)
         version = _paint(item["version"], "1;33", color)
         state = item.get("release_status", str(item.get("status", "BLOCKED")).upper())
-        status = _paint("✓ VERIFIED — установка разрешена", "1;32", color) if state == "VERIFIED" else _paint("⚠ AVAILABLE_UNVERIFIED — установка запрещена", "1;33", color)
+        if state == "VERIFIED":
+            status = _paint("✓ VERIFIED — установка разрешена", "1;32", color)
+        elif state == "AVAILABLE_UNVERIFIED":
+            status = _paint("⚠ AVAILABLE_UNVERIFIED — установка запрещена", "1;33", color)
+        else:
+            status = _paint("✗ BLOCKED — установка запрещена", "1;31", color)
         print(f"  {number}  MTProxyL {version}  {status}", file=sys.stderr)
         if item.get("reason"):
             print(f"       {item['reason']}", file=sys.stderr)
@@ -448,15 +457,12 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
         except DiscoveryError as exc:
             print(f"ERROR: cannot discover MTProxyL stable releases: {exc}", file=sys.stderr)
             return 2
-        available = [
-            item for item in releases
-            if item.get("release_status", str(item.get("status", "")).upper())
-            in {"VERIFIED", "AVAILABLE_UNVERIFIED"}
-        ]
-        if not available:
+        if not releases:
             print("ERROR: no official stable MTProxyL releases were discovered", file=sys.stderr)
             return 2
-        recent = available[:5]
+        # Show blocked stable releases with their reason, but the selector still
+        # refuses them. Visibility is not installation permission.
+        recent = releases[:5]
         _render_version_menu(recent)
         manual_choice = len(recent) + 1
         while True:
