@@ -24,7 +24,8 @@
           "evidence": [
             "os_release",
             "kernel",
-            "cpu_memory"
+            "cpu_memory",
+            "disk_usage"
           ]
         },
         {
@@ -36,7 +37,9 @@
             "docker_info",
             "containers",
             "container_inspect",
-            "container_image_repo_digests"
+            "container_image_repo_digests",
+            "docker_networks",
+            "docker_network_details"
           ]
         },
         {
@@ -63,7 +66,11 @@
           "required": true,
           "evidence": [
             "ufw_status",
-            "nftables_ruleset"
+            "nftables_ruleset",
+            "network_routes_ipv4",
+            "network_routes_ipv6",
+            "network_rules_ipv4",
+            "network_rules_ipv6"
           ]
         },
         {
