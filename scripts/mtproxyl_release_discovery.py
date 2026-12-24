@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import pathlib
 import re
 import subprocess
 import sys
@@ -30,6 +31,32 @@ SEMVER_RE = re.compile(r"^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 SHA256_RE = re.compile(r"^sha256:([0-9a-f]{64})$")
 SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
 BOOTSTRAP_INSTALLER_BLOB = "c91373ffcebefdc5938233bd2fe7e0fb6ce926f1"
+
+COMPATIBILITY_PATH = pathlib.Path(__file__).resolve().parents[1] / "config" / "mtproxyl-compatibility.json"
+
+
+def _compatibility_status(version: str, commit: str | None, digest: str | None,
+                          installer_blob: str | None) -> str:
+    """Compatibility is a separate topology policy; it never upgrades release trust."""
+    try:
+        payload = json.loads(COMPATIBILITY_PATH.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return "REGISTRY_UNAVAILABLE"
+    if not isinstance(payload, dict) or payload.get("schema_version") != 1:
+        return "REGISTRY_INVALID"
+    entry = payload.get("versions", {}).get(version)
+    if not isinstance(entry, dict):
+        return "UNREVIEWED"
+    if entry.get("status") == "incompatible":
+        return "INCOMPATIBLE"
+    if (
+        entry.get("status") == "verified"
+        and entry.get("commit") == commit
+        and entry.get("archive_sha256") == (digest or "").removeprefix("sha256:")
+        and entry.get("installer_blob") == installer_blob
+    ):
+        return "REVIEWED_FOR_RECORDED_TOPOLOGY"
+    return "UNREVIEWED"
 
 class DiscoveryError(RuntimeError):
     pass
@@ -70,18 +97,34 @@ def _default_fetch(url: str) -> bytes:
 
 
 def _pinned_tag_commit(tag_name: str, fetch) -> str | None:
-    """Resolve lightweight or annotated Git tags to their immutable commit."""
+    """Resolve an exact lightweight or annotated release tag to an immutable commit."""
+    if _version(tag_name) is None:
+        return None
     try:
-        ref = json.loads(fetch(f"https://api.github.com/repos/Liafanx/MTProxyL/git/ref/tags/{tag_name}"))
-        obj = ref.get("object", {})
-        if obj.get("type") == "commit":
-            return obj.get("sha")
-        if obj.get("type") != "tag" or not obj.get("sha"):
+        ref = json.loads(fetch(
+            f"https://api.github.com/repos/Liafanx/MTProxyL/git/ref/tags/{urllib.parse.quote(tag_name, safe='')}"
+        ))
+        if not isinstance(ref, dict) or ref.get("ref") != f"refs/tags/{tag_name}":
             return None
-        tag = json.loads(fetch(f"https://api.github.com/repos/Liafanx/MTProxyL/git/tags/{obj['sha']}"))
+        obj = ref.get("object", {})
+        if not isinstance(obj, dict):
+            return None
+        if obj.get("type") == "commit":
+            sha = obj.get("sha")
+            return sha if isinstance(sha, str) and SHA1_RE.fullmatch(sha) else None
+        if obj.get("type") != "tag" or not isinstance(obj.get("sha"), str):
+            return None
+        tag = json.loads(fetch(
+            f"https://api.github.com/repos/Liafanx/MTProxyL/git/tags/{obj['sha']}"
+        ))
+        if not isinstance(tag, dict) or tag.get("tag") != tag_name:
+            return None
         target = tag.get("object", {})
-        return target.get("sha") if target.get("type") == "commit" else None
-    except (OSError, urllib.error.URLError, TimeoutError, json.JSONDecodeError, AttributeError):
+        if not isinstance(target, dict) or target.get("type") != "commit":
+            return None
+        sha = target.get("sha")
+        return sha if isinstance(sha, str) and SHA1_RE.fullmatch(sha) else None
+    except (OSError, urllib.error.URLError, TimeoutError, json.JSONDecodeError, AttributeError, TypeError):
         return None
 
 
@@ -179,7 +222,9 @@ def _discover_from_feed(fetch) -> list[dict[str, Any]]:
             "status": release_status.lower(),
             "release_status": release_status,
             "install_allowed": verified,
-            "compatibility_status": "UNREVIEWED",
+            "compatibility_status": _compatibility_status(
+                version, commit, digest, installer_blob
+            ),
             "discovery_source": "github_atom_git_fallback",
             "reason": None if verified else (
                 "official stable release, immutable tag and archive checksum are present; bootstrap installer is not reviewed"
@@ -255,7 +300,9 @@ def discover(fetch=None) -> list[dict[str, Any]]:
             "status": release_status.lower(),
             "release_status": release_status,
             "install_allowed": is_verified,
-            "compatibility_status": "UNREVIEWED",
+            "compatibility_status": _compatibility_status(
+                version, tag_commit, digest if digest_match else None, installer_blob
+            ),
             "discovery_source": "github_releases_api",
             "reason": None if is_verified else (
                 "official stable release, immutable tag, asset and SHA-256 are pinned; bootstrap installer is not reviewed"
