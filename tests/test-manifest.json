@@ -5,9 +5,9 @@
   "candidate_branch": "reconcile/ownership-whitelist-lifecycle-2026-12-22",
   "run_status": {
     "result": "PUSH_CI_PASS_VM_ACCEPTANCE_NOT_RUN",
-    "scope": "Exact PR #70 candidate HEAD f5bed8c4768919b4376a67df780957ad84a8918d passed GitHub Push workflow run 51592714586: Fast and static regressions SUCCESS; Integration and filesystem regressions SUCCESS. This validates repository CI only. No PR-event run, independent current-head Code/Security approval, disposable-VM Ownership VM-01..VM-08, live systemd, live Panel/Client Whitelist, VPS, Docker, firewall or production acceptance is claimed. VM acceptance support and its runbook/runner/evidence pins were refreshed to source 015c876726a37765d3cb93811f36e37cb9045838 / tree 9c8ff3847cd9800d1037451948e5fd4f8e475702 and separate harness e2e6be273dded15046f5dee283ec108a3ff7d73b / tree 5ccae09af72bc6c8b6248b963eb86c8aadd4fb02. PR #70 remains Draft and requires reconciliation against the current Canonical Integration; CI does not establish MUP or runtime acceptance.",
-    "last_verified_sha": "f5bed8c4768919b4376a67df780957ad84a8918d",
-    "workflow_run_id": 51592714586
+    "scope": "Exact PR #70 HEAD 7c7e6393dacc50535b384bd4810b92fbb3fb879b passed GitHub Push workflow run 51593513191: Fast and static regressions SUCCESS; Integration and filesystem regressions SUCCESS. This is exact-head repository CI, not a PR-event approval. The source/test candidate includes the final Ownership VM pin and the repinned Extended+ acceptance guard. No independent current-head Code/Security approval, disposable-VM Ownership VM-01..VM-08, live systemd, live Panel/Client Whitelist, VPS, Docker, firewall or production acceptance is claimed. Ownership VM source is pinned to 015c876726a37765d3cb93811f36e37cb9045838 / tree 9c8ff3847cd9800d1037451948e5fd4f8e475702; separate harness is e2e6be273dded15046f5dee283ec108a3ff7d73b / tree 5ccae09af72bc6c8b6248b963eb86c8aadd4fb02. PR #70 remains Draft, 187 commits behind Canonical Integration, and requires merge-based reconciliation. CI does not establish MUP or runtime acceptance.",
+    "last_verified_sha": "7c7e6393dacc50535b384bd4810b92fbb3fb879b",
+    "workflow_run_id": 51593513191
   },
   "tests": [
     {
