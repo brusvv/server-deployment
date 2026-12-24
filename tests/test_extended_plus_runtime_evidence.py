@@ -14,6 +14,32 @@ import unittest
 from scripts import extended_plus_runtime_evidence as collector
 
 
+class FakePanelAPI:
+    def read_config(self):
+        return {"tokenSource": "server-deployment"}
+
+    def _assert_token_consumers(self, state, consumers):
+        assert state["tokenSource"] == "server-deployment"
+        assert consumers in (("config-profiles",), ("route-inspector",))
+
+    def validate_panel_token(self, state, *, consumers):
+        if consumers == ("config-profiles",):
+            return {"configProfiles": [{
+                "name": "local-node",
+                "uuid": "11111111-2222-4333-8444-555555555555",
+            }]}
+        if consumers == ("route-inspector",):
+            return {"nodes": [{
+                "uuid": "22222222-3333-4444-8555-666666666666",
+                "name": "local-node",
+                "isConnected": True,
+                "isDisabled": False,
+                "configProfile": {
+                    "activeConfigProfileUuid": "11111111-2222-4333-8444-555555555555"
+                },
+            }]}
+        raise AssertionError("unexpected consumer")
+
 class FakeRunner:
     def __init__(self):
         self.calls = []
@@ -124,6 +150,23 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
         self.assertEqual(summary["client_whitelist"]["api_credentials"], "PRESENT")
         self.assertEqual(summary["server_xray_guard"]["api_credentials"], "PRESENT")
 
+    def test_panel_identity_uses_read_config_and_get_only_consumers(self):
+        result = collector.collect_panel_identity(Path("/tmp/fixture"), api_module=FakePanelAPI())
+        self.assertEqual(result["config_profiles"]["status"], "AVAILABLE")
+        self.assertEqual(result["config_profiles"]["items"][0]["uuid"],
+                         "11111111-2222-4333-8444-555555555555")
+        self.assertTrue(result["nodes"]["items"][0]["isConnected"])
+        self.assertEqual(result["nodes"]["items"][0]["activeConfigProfileUuid"],
+                         "11111111-2222-4333-8444-555555555555")
+
+    def test_panel_identity_never_migrates_or_deletes_legacy_state(self):
+        class ReadOnlyAPI:
+            def read_config(self):
+                return {"tokenSource": "manual"}
+        result = collector.collect_panel_identity(Path("/tmp/fixture"), api_module=ReadOnlyAPI())
+        self.assertEqual(result["config_profiles"]["status"], "TOKEN_STATE_UNAVAILABLE")
+        self.assertEqual(result["nodes"]["status"], "TOKEN_STATE_UNAVAILABLE")
+
     def test_journal_projection_drops_recovery_free_text_and_backup_paths(self):
         raw = {
             "runs": [{
@@ -160,6 +203,7 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
             evidence = collector.collect_snapshot(
                 root, "baseline", runner=runner,
                 environ={"SSH_CONNECTION": "198.51.100.10 54321 192.0.2.10 22"},
+                panel_api=FakePanelAPI(),
             )
             self.assertEqual(evidence["mode"], "READ_ONLY_CAPTURE")
             self.assertEqual(evidence["ssh_session"]["local_port"], "22")
@@ -168,9 +212,10 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
             self.assertIn("remnawave", evidence["checks"]["container_image_repo_digests"])
             self.assertEqual(evidence["protection_summary"]["client_whitelist"]["generation_source"], "local")
             self.assertEqual(evidence["protection_summary"]["ru_zone"]["status"], "PASS")
-            node_api = json.loads(evidence["node_api_status"]["stdout"])
-            self.assertTrue(node_api["nodes"][0]["isConnected"])
-            self.assertFalse(node_api["nodes"][0]["isDisabled"])
+            node_api = evidence["node_api_status"]
+            self.assertEqual(node_api["status"], "AVAILABLE")
+            self.assertTrue(node_api["items"][0]["isConnected"])
+            self.assertFalse(node_api["items"][0]["isDisabled"])
             self.assertTrue(all(
                 value["status"] == "NOT_RUN"
                 for value in evidence["runtime_assertions"].values()
