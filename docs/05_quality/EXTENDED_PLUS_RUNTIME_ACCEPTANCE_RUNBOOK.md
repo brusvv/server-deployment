@@ -92,14 +92,16 @@ directory. Expected permissions are directory 0700 and files 0600.
 
 The collector records:
 
-- Ubuntu release and kernel; CPU count; RAM, swap and root filesystem.
+- Ubuntu release and kernel; CPU count; RAM, swap and disk usage for root,
+  Docker storage and project/state paths.
 - Docker CLI/daemon/Compose versions and daemon state.
 - All six expected Remnawave containers, container state, health, restart
   counts, image IDs, configured image names and per-image RepoDigests.
 - Nginx syntax test and Xray binary version, when the relevant containers are
   available.
-- TCP/UDP and Unix listeners, IP addresses, routes, SSH service state and
-  current SSH_CONNECTION tuple when launched inside SSH.
+- TCP/UDP and Unix listeners, IP addresses, separate IPv4/IPv6 route tables
+  and policy-routing rules, Docker network IDs/subnets/gateways/attachments,
+  SSH service state and current SSH_CONNECTION tuple when launched inside SSH.
 - UFW status and the complete nftables ruleset.
 - Relevant systemd unit/service state.
 - Safe Config Profile name/UUID pairs and Node connection flags from read-only
@@ -366,7 +368,8 @@ IPv6. That distinction must remain explicit in the acceptance report.
 Capture and review:
 
 - complete nft list ruleset baseline, all tables/chains/hooks/priorities;
-- IPv4 and IPv6 addresses/routes and separate policy state;
+- IPv4 and IPv6 addresses, route tables and policy-routing rules, independently;
+- Docker network bridge IDs, driver/scope, subnets, gateways and attachments;
 - INPUT, OUTPUT and FORWARD chain policies;
 - Docker DOCKER, DOCKER-USER, bridge, NAT and forwarding chains;
 - DNS and resolver behavior;
