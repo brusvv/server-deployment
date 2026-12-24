@@ -95,9 +95,11 @@ class ReleaseDiscoveryTests(unittest.TestCase):
             if url == API_URL:
                 response = payload
             elif url.endswith("/git/ref/tags/v1.8.21") or url.endswith("/git/ref/tags/1.8.21"):
-                response = {"object": {"sha": "fe4365674bb23bb9555724dc278ea20d6985c98d", "type": "tag"}}
+                response = {"ref": "refs/tags/" + url.rsplit("/", 1)[1],
+                            "object": {"sha": "fe4365674bb23bb9555724dc278ea20d6985c98d", "type": "tag"}}
             elif url.endswith("/git/tags/fe4365674bb23bb9555724dc278ea20d6985c98d"):
-                response = {"object": {"sha": "10b789b29a079be295a3bf850660832716a8bb83", "type": "commit"}}
+                response = {"tag": url.rsplit("/", 1)[1].replace("fe4365674bb23bb9555724dc278ea20d6985c98d", "v1.8.21"),
+                            "object": {"sha": "10b789b29a079be295a3bf850660832716a8bb83", "type": "commit"}}
             elif url.endswith("/contents/install.sh?ref=10b789b29a079be295a3bf850660832716a8bb83"):
                 response = {"sha": "c91373ffcebefdc5938233bd2fe7e0fb6ce926f1"}
             else:
@@ -153,7 +155,7 @@ class ReleaseDiscoveryTests(unittest.TestCase):
             if url == API_URL:
                 response = payload
             elif url.endswith("/git/ref/tags/v1.8.24"):
-                response = {"object": {"sha": commit, "type": "commit"}}
+                response = {"ref": "refs/tags/v1.8.24", "object": {"sha": commit, "type": "commit"}}
             elif url.endswith("/contents/install.sh?ref=" + commit):
                 response = {"sha": "c91373ffcebefdc5938233bd2fe7e0fb6ce926f1"}
             else:
@@ -161,6 +163,9 @@ class ReleaseDiscoveryTests(unittest.TestCase):
             return json.dumps(response).encode()
         result = discover(fetch)
         self.assertEqual(result[0]["status"], "verified")
+        self.assertEqual(result[0]["release_status"], "VERIFIED")
+        self.assertTrue(result[0]["install_allowed"])
+        self.assertEqual(result[0]["compatibility_status"], "REVIEWED_FOR_RECORDED_TOPOLOGY")
         self.assertEqual(result[0]["release_commit"], commit)
         self.assertEqual(result[0]["digest"], digest)
 
@@ -179,8 +184,10 @@ class ReleaseDiscoveryTests(unittest.TestCase):
                 raise OSError("unexpected URL: " + url)
             return json.dumps(response).encode()
         result = discover(fetch)
-        self.assertEqual(result[0]["status"], "blocked")
-        self.assertIsNone(result[0]["release_commit"])
+        self.assertEqual(result[0]["status"], "available_unverified")
+        self.assertEqual(result[0]["release_status"], "AVAILABLE_UNVERIFIED")
+        self.assertFalse(result[0]["install_allowed"])
+        self.assertEqual(result[0]["release_commit"], commit)
 
     def test_unprefixed_release_tag_is_resolved_as_itself(self):
         digest = "sha256:9414971f513234702b6db204d90f997a0626951fa8be8e971b9c683e863407c3"
@@ -354,6 +361,85 @@ class ReleaseDiscoveryTests(unittest.TestCase):
             result = release_discovery.main(["--choose"])
         self.assertEqual(result, 0)
         self.assertEqual(stdout.getvalue().strip(), "1.8.25")
+
+
+
+    def test_v190_is_available_but_unreviewed_bootstrap_cannot_be_installed(self):
+        digest = "sha256:b63bfbdeac2d96dfd02da89dc688cd54dea477e6d93ed42071c0e1b026c41802"
+        commit = "e8bb2863f7799ea7cd33df4b2b2439ccbca4f858"
+        payload = [release("v1.9.0", [asset("mtproxyl-1.9.0.tar.gz", digest, tag="v1.9.0")])]
+        def fetch(url):
+            if url == API_URL:
+                response = payload
+            elif url.endswith("/git/ref/tags/v1.9.0"):
+                response = {"ref": "refs/tags/v1.9.0",
+                            "object": {"sha": "ecbd2d60594ddc5f95f022002719643352086516", "type": "tag"}}
+            elif url.endswith("/git/tags/ecbd2d60594ddc5f95f022002719643352086516"):
+                response = {"tag": "v1.9.0", "object": {"sha": commit, "type": "commit"}}
+            elif url.endswith("/contents/install.sh?ref=" + commit):
+                response = {"sha": "30bf2f9e1e2e40dfd6aa41ba17608192c56e33df"}
+            else:
+                raise OSError("unexpected URL: " + url)
+            return json.dumps(response).encode()
+        record = discover(fetch)[0]
+        self.assertEqual(record["release_status"], "AVAILABLE_UNVERIFIED")
+        self.assertEqual(record["status"], "available_unverified")
+        self.assertFalse(record["install_allowed"])
+        self.assertEqual(record["release_commit"], commit)
+        self.assertEqual(record["digest"], digest)
+        with self.assertRaises(ValueError):
+            find_verified_version([record], "1.9.0")
+        with self.assertRaises(ValueError):
+            choose_verified_version([record], "1")
+        stdout = io.StringIO()
+        with patch.object(release_discovery, "discover", return_value=[record]), redirect_stdout(stdout):
+            self.assertEqual(release_discovery.main(["--resolve-version", "1.9.0"]), 2)
+        self.assertEqual(stdout.getvalue(), "")
+
+    def test_malformed_digest_is_blocked(self):
+        fetch, _ = self.fetch_payload([release("v1.8.21", [
+            asset("mtproxyl-1.8.21.tar.gz", "sha256:not-a-valid-digest")
+        ])])
+        record = discover(fetch)[0]
+        self.assertEqual(record["release_status"], "BLOCKED")
+        self.assertFalse(record["install_allowed"])
+        self.assertIsNone(record["digest"])
+
+    def test_annotated_tag_name_mismatch_is_blocked(self):
+        digest = "sha256:" + "a" * 64
+        payload = [release("v1.8.21", [asset("mtproxyl-1.8.21.tar.gz", digest)])]
+        fetch, _ = self.fetch_payload(payload)
+        original = fetch
+        def wrong_annotated_tag(url):
+            if url.endswith("/git/tags/fe4365674bb23bb9555724dc278ea20d6985c98d"):
+                return json.dumps({
+                    "tag": "v1.8.22",
+                    "object": {"sha": "10b789b29a079be295a3bf850660832716a8bb83", "type": "commit"},
+                }).encode()
+            return original(url)
+        self.assertEqual(discover(wrong_annotated_tag)[0]["release_status"], "BLOCKED")
+
+    def test_install_resolution_rechecks_release_and_rejects_changed_commit(self):
+        verified = {
+            "version": "1.9.0", "status": "verified", "release_status": "VERIFIED",
+            "install_allowed": True, "release_commit": "a" * 40,
+            "digest": "sha256:" + "b" * 64,
+        }
+        changed = {
+            "version": "1.9.0", "status": "available_unverified",
+            "release_status": "AVAILABLE_UNVERIFIED", "install_allowed": False,
+            "release_commit": "c" * 40, "digest": "sha256:" + "d" * 64,
+        }
+        stdout = io.StringIO()
+        with patch.object(release_discovery, "discover", side_effect=[[verified], [changed]]), redirect_stdout(stdout):
+            self.assertEqual(release_discovery.main(["--resolve-version", "1.9.0"]), 2)
+        self.assertEqual(stdout.getvalue(), "")
+
+    def test_version_input_cannot_inject_shell_arguments(self):
+        record = {"version": "1.9.0", "status": "verified"}
+        for injected in ("1.9.0;touch /tmp/pwned", "1.9.0$(id)", "https://evil.invalid/x", "main", "a" * 40, "1.9.0 --force"):
+            with self.subTest(value=injected), self.assertRaises(ValueError):
+                find_verified_version([record], injected)
 
     def test_api_failure_is_not_an_empty_release_list(self):
         def fail(_url):
