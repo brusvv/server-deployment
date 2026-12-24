@@ -235,7 +235,7 @@ class ProfileAcceptanceTests(unittest.TestCase):
         runner = lambda _args: SimpleNamespace(
             returncode=0, stdout=json.dumps(payload), stderr=""
         )
-        with patch.object(MODULE, "ROOT", Path("/fixture")), \\
+        with patch.object(MODULE, "ROOT", Path("/fixture")), \
              patch.object(MODULE, "run", side_effect=runner):
             checks = MODULE.check_protection()
         self.assertTrue(all(item["status"] == "PASS" for item in checks.values()), checks)
@@ -263,7 +263,7 @@ class ProfileAcceptanceTests(unittest.TestCase):
         runner = lambda _args: SimpleNamespace(
             returncode=0, stdout=json.dumps(payload), stderr=""
         )
-        with patch.object(MODULE, "ROOT", Path("/fixture")), \\
+        with patch.object(MODULE, "ROOT", Path("/fixture")), \
              patch.object(MODULE, "run", side_effect=runner):
             checks = MODULE.check_protection()
         self.assertEqual(checks["client_artifact"]["detail"], "NOT_BUILT")
@@ -292,7 +292,7 @@ class ProfileAcceptanceTests(unittest.TestCase):
         runner = lambda _args: SimpleNamespace(
             returncode=0, stdout=json.dumps(payload), stderr=""
         )
-        with patch.object(MODULE, "ROOT", Path("/fixture")), \\
+        with patch.object(MODULE, "ROOT", Path("/fixture")), \
              patch.object(MODULE, "run", side_effect=runner):
             checks = MODULE.check_protection()
         self.assertEqual(checks["client_artifact"]["detail"], "FAILED")
@@ -305,7 +305,7 @@ class ProfileAcceptanceTests(unittest.TestCase):
         runner = lambda _args: SimpleNamespace(
             returncode=0, stdout=json.dumps(["not", "an", "object"]), stderr=""
         )
-        with patch.object(MODULE, "ROOT", Path("/fixture")), \\
+        with patch.object(MODULE, "ROOT", Path("/fixture")), \
              patch.object(MODULE, "run", side_effect=runner):
             check = MODULE.check_protection()
         self.assertEqual(check["status"], "NOT_READY")
