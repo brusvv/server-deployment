@@ -260,9 +260,6 @@ def collect_snapshot(project_dir: Path, phase: str,
         "docker_info": ["docker", "info", "--format", "{{.ServerVersion}}|{{.DockerRootDir}}|{{.Driver}}"],
         "containers": ["docker", "ps", "-a", "--no-trunc", "--format",
                        "{{.Names}}|{{.Image}}|{{.ID}}|{{.Status}}|{{.Ports}}"],
-        "container_inspect": ["docker", "inspect", "--format",
-            "{{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.RestartCount}}|{{.Image}}|{{.Config.Image}}|{{json .NetworkSettings.Ports}}",
-            *EXPECTED_CONTAINERS],
         "image_digests": ["docker", "image", "ls", "--digests", "--no-trunc"],
         "nginx_syntax": ["docker", "exec", "remnawave-nginx", "nginx", "-t"],
         "xray_version": ["docker", "exec", "remnanode", "xray", "version"],
@@ -281,6 +278,28 @@ def collect_snapshot(project_dir: Path, phase: str,
     }
     for name, argv in commands.items():
         checks[name] = _run(argv, runner)
+
+    inspect_format = (
+        "{{.Name}}|{{.State.Status}}|"
+        "{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|"
+        "{{.RestartCount}}|{{.Image}}|{{.Config.Image}}|{{json .NetworkSettings.Ports}}"
+    )
+    container_records: dict[str, Any] = {}
+    image_records: dict[str, Any] = {}
+    for container_name in EXPECTED_CONTAINERS:
+        inspected = _run(
+            ["docker", "inspect", "--format", inspect_format, container_name], runner
+        )
+        container_records[container_name] = inspected
+        if inspected.get("exit_code") == 0:
+            fields = inspected.get("stdout", "").strip().split("|", 6)
+            if len(fields) >= 6 and fields[4]:
+                image_records[container_name] = _run(
+                    ["docker", "image", "inspect", "--format",
+                     "{{.Id}}|{{json .RepoDigests}}", fields[4]], runner
+                )
+    checks["container_inspect"] = container_records
+    checks["container_image_repo_digests"] = image_records
 
     os_release: dict[str, str] = {}
     try:
