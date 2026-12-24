@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import getpass
 import hashlib
 import json
 import os
@@ -217,6 +218,147 @@ def parse_domains_env(path: Path) -> dict[str, str]:
     return found
 
 
+
+_SHORT_UUID_SEGMENT = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+_ROUTE_COMPONENT = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+
+
+def subscription_route_category(route: str | None) -> str | None:
+    """Return an opaque category for supported subscription paths, never the path."""
+    if not isinstance(route, str) or not route or route != route.strip():
+        return None
+    if (not route.startswith("/") or route.startswith("//") or route.endswith("/")
+            or any(char in route for char in ("?", "#", "%", "\\", "\x00"))):
+        return None
+    parts = route[1:].split("/")
+    if not 1 <= len(parts) <= 2:
+        return None
+    if _SHORT_UUID_SEGMENT.fullmatch(parts[0]) is None:
+        return None
+    if len(parts) == 1:
+        return "short_uuid"
+    if _ROUTE_COMPONENT.fullmatch(parts[1]) is None:
+        return None
+    return "short_uuid_client_type"
+
+
+def read_subscription_route_file(path: Path) -> str:
+    """Read one private, non-symlink canary path without exposing its contents."""
+    fd = -1
+    try:
+        flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                 | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0))
+        fd = os.open(path, flags)
+        info = os.fstat(fd)
+        mode = stat.S_IMODE(info.st_mode)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or mode & 0o077 or not mode & 0o400 or info.st_size > 512):
+            raise ValueError("unsafe route file")
+        with os.fdopen(fd, "rb") as stream:
+            fd = -1
+            raw = stream.read(513)
+        if len(raw) > 512:
+            raise ValueError("oversized route file")
+        lines = raw.decode("ascii").splitlines()
+        if len(lines) != 1 or subscription_route_category(lines[0]) is None:
+            raise ValueError("invalid route file")
+        return lines[0]
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise ValueError("subscription route file is unsafe, unreadable, or malformed") from exc
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+def probe_subscription_route(
+    domain: str,
+    route: str | None,
+    runner: Callable[..., Any] = subprocess.run,
+) -> dict[str, Any]:
+    """Probe a real canary route and emit aggregate evidence only."""
+    category = subscription_route_category(route)
+    if not domain:
+        return {"status": "NOT_READY", "reason": "subscription domain is not configured"}
+    if route is None or route == "":
+        return {"status": "NOT_RUN", "reason": "subscription canary route was not supplied"}
+    if category is None:
+        return {"status": "BLOCKED", "reason": "canary path is not a valid Remnawave subscription route"}
+
+    # Feed the request URL to curl over stdin, not argv/process listings.
+    request_config = (
+        f'url = "https://{domain}{route}"\n'
+        "location\n"
+        "max-redirs = 3\n"
+        'proto = "=https"\n'
+        'proto-redir = "=https"\n'
+        "connect-timeout = 5\n"
+        "max-time = 12\n"
+        'output = "/dev/null"\n'
+        'write-out = "%{http_code}|%{size_download}|%{time_total}"\n'
+        "silent\n"
+        "show-error\n"
+    )
+    try:
+        child_env = os.environ.copy()
+        child_env["PYTHONDONTWRITEBYTECODE"] = "1"
+        result = runner(
+            ["curl", "--config", "-"],
+            input=request_config,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+            env=child_env,
+        )
+    except (OSError, subprocess.SubprocessError, TimeoutError):
+        return {
+            "status": "UNAVAILABLE",
+            "route_category": category,
+            "failure_category": "TRANSPORT",
+            "reason": "subscription HTTPS request could not be completed",
+        }
+
+    if result.returncode != 0:
+        stderr = str(result.stderr or "")
+        tls_failure = result.returncode in {35, 51, 58, 59, 60, 64, 66, 77, 80, 82, 83, 90, 91} or bool(
+            re.search(r"(?i)\b(ssl|tls|certificate|issuer|handshake)\b", stderr)
+        )
+        return {
+            "status": "UNAVAILABLE",
+            "route_category": category,
+            "curl_exit_code": int(result.returncode),
+            "failure_category": "TLS" if tls_failure else "TRANSPORT",
+            "reason": "TLS validation or handshake failed" if tls_failure
+                      else "subscription HTTPS transport failed",
+        }
+
+    output = str(result.stdout or "").strip()
+    match = re.fullmatch(r"([0-9]{3})\|([0-9]+(?:\.[0-9]+)?)\|([0-9]+(?:\.[0-9]+)?)", output)
+    if not match:
+        return {
+            "status": "UNAVAILABLE",
+            "route_category": category,
+            "curl_exit_code": 0,
+            "failure_category": "INVALID_RESPONSE",
+            "reason": "subscription probe returned invalid status metadata",
+        }
+    http_status = int(match.group(1))
+    body_bytes = int(float(match.group(2)))
+    elapsed_seconds = round(float(match.group(3)), 3)
+    passed = http_status == 200 and body_bytes > 0
+    return {
+        "status": "PASS" if passed else "FAIL",
+        "route_category": category,
+        "http_status": http_status,
+        "body_bytes": body_bytes,
+        "elapsed_seconds": elapsed_seconds,
+        "curl_exit_code": 0,
+        "reason": "HTTP 200 with non-empty subscription response" if passed
+                  else ("subscription response body is empty" if http_status == 200
+                        else "subscription route returned an unexpected HTTP status"),
+    }
+
+
 def _run(
     argv: list[str],
     runner: Callable[..., Any],
@@ -357,7 +499,8 @@ def collect_snapshot(project_dir: Path, phase: str,
                      runner: Callable[..., Any] = subprocess.run,
                      environ: dict[str, str] | None = None,
                      panel_api=None,
-                     journal_path: str | Path | None = None) -> dict[str, Any]:
+                     journal_path: str | Path | None = None,
+                     subscription_route: str | None = None) -> dict[str, Any]:
     environ = os.environ if environ is None else environ
     root = project_dir.resolve()
     # Parse public domain settings as data before launching acceptance checks;
@@ -540,22 +683,33 @@ def collect_snapshot(project_dir: Path, phase: str,
         "summary": evidence["journal_summary"],
     }
 
-    # HTTPS probes are GET/HEAD-like read-only reachability observations. They do
-    # not submit credentials, API tokens, cookies, or request bodies.
+    # Panel root remains a hostname-level check. Subscription Page requires a
+    # real short-UUID canary route; its root and unknown paths may destroy the
+    # socket by design and are not valid end-to-end availability probes.
     probes = {}
-    for key in ("PANEL_DOMAIN", "SUBSCRIPTION_DOMAIN"):
-        domain = domains.get(key)
-        if not domain or not shutil.which("curl"):
-            probes[key] = {"status": "NOT_READY", "detail": "domain absent or curl unavailable"}
-            continue
-        argv = [
+    panel_domain = domains.get("PANEL_DOMAIN")
+    if not panel_domain or not shutil.which("curl"):
+        probes["PANEL_DOMAIN"] = {"status": "NOT_READY", "reason": "domain absent or curl unavailable"}
+    else:
+        panel_argv = [
             "curl", "--silent", "--show-error", "--location", "--max-redirs", "3",
             "--proto", "=https", "--proto-redir", "=https",
             "--connect-timeout", "5", "--max-time", "12",
             "--output", "/dev/null", "--write-out", "%{http_code}|%{remote_ip}|%{time_total}",
-            "https://" + domain + "/",
+            "https://" + panel_domain + "/",
         ]
-        probes[key] = _run(argv, runner)
+        probes["PANEL_DOMAIN"] = _run(panel_argv, runner)
+
+    subscription_domain = domains.get("SUBSCRIPTION_DOMAIN")
+    if not subscription_domain or not shutil.which("curl"):
+        probes["SUBSCRIPTION_DOMAIN"] = {
+            "status": "NOT_READY",
+            "reason": "subscription domain absent or curl unavailable",
+        }
+    else:
+        probes["SUBSCRIPTION_DOMAIN"] = probe_subscription_route(
+            subscription_domain, subscription_route, runner=runner
+        )
     evidence["https_probes"] = probes
 
     evidence["privacy"] = {
@@ -564,6 +718,8 @@ def collect_snapshot(project_dir: Path, phase: str,
         "compose_env_contents_serialized": False,
         "private_key_contents_serialized": False,
         "token_values_serialized": False,
+        "subscription_route_serialized": False,
+        "subscription_uuid_serialized": False,
         "note": "The private bundle may still contain hostnames, IP addresses, listener/process identities, profile UUIDs, routes and firewall policy. Redact before sharing.",
     }
     return evidence
@@ -604,7 +760,8 @@ def validate_evidence_document(data: Any) -> list[str]:
         for key in (
             "secret_values_serialized", "docker_environment_serialized",
             "compose_env_contents_serialized", "private_key_contents_serialized",
-            "token_values_serialized",
+            "token_values_serialized", "subscription_route_serialized",
+            "subscription_uuid_serialized",
         ):
             if privacy.get(key) is not False:
                 errors.append("privacy control must be false: " + key)
@@ -647,7 +804,7 @@ def write_bundle(evidence: dict[str, Any], output_dir: Path) -> Path:
         "Evidence is an observation bundle, not acceptance PASS. Runtime assertions default to NOT_RUN.\n"
         "The bundle can contain hostnames, IPs, listener owners, profile UUIDs and firewall policy. "
         "Keep private and redact before sharing.\n"
-        "Secret values are not serialized. The existing Panel API token is read in memory only for scoped GET requests; Docker environment variables, Compose .env contents and private key contents are not read.\n"
+        "Secret values are not serialized. The existing Panel API token is read in memory only for scoped GET requests; Docker environment variables, Compose .env contents, private key contents, and the subscription canary route/short UUID are not read into evidence.\n"
     )
     readme_path = output_dir / "README.txt"
     with readme_path.open("x", encoding="utf-8") as stream:
@@ -669,6 +826,15 @@ def main(argv: list[str] | None = None, runner: Callable[..., Any] = subprocess.
     parser.add_argument("--phase", choices=sorted(PHASES), required=True)
     parser.add_argument("--project-dir", type=Path, default=Path("/opt/server-deployment"))
     parser.add_argument("--output-dir", type=Path)
+    route_group = parser.add_mutually_exclusive_group()
+    route_group.add_argument(
+        "--subscription-route-file", type=Path,
+        help="read a one-line canary route from a private file owned by the current user (mode 0600)",
+    )
+    route_group.add_argument(
+        "--prompt-subscription-route", action="store_true",
+        help="read the canary route using hidden interactive input",
+    )
     args = parser.parse_args(argv)
     if os.geteuid() != 0:
         print("ERROR: run read-only baseline collector as root for complete listener and firewall evidence.", file=sys.stderr)
@@ -679,7 +845,19 @@ def main(argv: list[str] | None = None, runner: Callable[..., Any] = subprocess.
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     output = args.output_dir or Path("/root/server-deployment-evidence") / f"{stamp}-extended-plus-{args.phase}"
     try:
-        evidence = collect_snapshot(args.project_dir, args.phase, runner=runner)
+        subscription_route = None
+        if args.subscription_route_file is not None:
+            subscription_route = read_subscription_route_file(args.subscription_route_file)
+        elif args.prompt_subscription_route:
+            if not sys.stdin.isatty():
+                raise ValueError("hidden route input requires an interactive terminal")
+            subscription_route = getpass.getpass("Subscription canary path (input hidden): ")
+            if subscription_route_category(subscription_route) is None:
+                raise ValueError("input is not a valid Remnawave subscription path")
+        evidence = collect_snapshot(
+            args.project_dir, args.phase, runner=runner,
+            subscription_route=subscription_route,
+        )
         write_bundle(evidence, output)
     except (OSError, ValueError, FileExistsError) as exc:
         print("ERROR: evidence capture failed: " + redact_text(str(exc)), file=sys.stderr)

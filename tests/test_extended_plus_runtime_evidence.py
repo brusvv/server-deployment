@@ -107,7 +107,7 @@ class FakeRunner:
         elif "profile_acceptance.py" in joined:
             stdout = json.dumps({"overall": "NOT_READY", "profile": "remnawave-extended-plus"})
         elif "curl" in joined:
-            stdout = "200|203.0.113.8|0.012"
+            stdout = "200|320|0.012"
         elif "git" in argv and "rev-parse" in argv:
             stdout = "1" * 40
         elif "git" in argv and "branch" in argv:
@@ -151,7 +151,117 @@ def make_journal_test_project(root: Path) -> Path:
     return root
 
 
+
+class FixedProbeRunner:
+    def __init__(self, returncode=0, stdout="", stderr=""):
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
+        self.calls = []
+
+    def __call__(self, argv, **kwargs):
+        self.calls.append((list(argv), dict(kwargs)))
+        return subprocess.CompletedProcess(argv, self.returncode, self.stdout, self.stderr)
+
+
 class ExtendedPlusEvidenceTests(unittest.TestCase):
+
+    def test_subscription_route_classifier_requires_supported_short_uuid_shape(self):
+        short_uuid = "A" * 16
+        self.assertEqual(collector.subscription_route_category("/" + short_uuid), "short_uuid")
+        self.assertEqual(
+            collector.subscription_route_category("/" + short_uuid + "/mihomo"),
+            "short_uuid_client_type",
+        )
+        for invalid in (
+            None, "", "/", "/health", "/metrics", "//" + short_uuid,
+            "/" + short_uuid + "?token=x", "/" + short_uuid + "#fragment",
+            "https://sync.example.com/" + short_uuid, "/" + "A" * 15,
+            "/" + short_uuid + "/", "/" + short_uuid + "/bad/type",
+        ):
+            self.assertIsNone(collector.subscription_route_category(invalid))
+
+    def test_subscription_probe_uses_stdin_and_returns_aggregate_evidence_only(self):
+        short_uuid = "SENSITIVE-CANARY-ID"
+        route = "/" + short_uuid
+        runner = FixedProbeRunner(stdout="200|320|0.205")
+        result = collector.probe_subscription_route("sync.example.com", route, runner)
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(result["http_status"], 200)
+        self.assertEqual(result["body_bytes"], 320)
+        self.assertEqual(result["elapsed_seconds"], 0.205)
+        self.assertEqual(result["route_category"], "short_uuid")
+        argv, kwargs = runner.calls[0]
+        self.assertEqual(argv, ["curl", "--config", "-"])
+        self.assertIn("https://sync.example.com" + route, kwargs["input"])
+        serialized = json.dumps(result)
+        self.assertNotIn(short_uuid, serialized)
+        self.assertNotIn(route, serialized)
+        self.assertNotIn("https://sync.example.com", serialized)
+        self.assertNotIn("203.0.113.", serialized)
+
+    def test_subscription_probe_does_not_run_without_canary_or_with_invalid_route(self):
+        runner = FixedProbeRunner(stdout="200|320|0.1")
+        missing = collector.probe_subscription_route("sync.example.com", None, runner)
+        invalid = collector.probe_subscription_route("sync.example.com", "/health", runner)
+        self.assertEqual(missing["status"], "NOT_RUN")
+        self.assertEqual(invalid["status"], "BLOCKED")
+        self.assertEqual(runner.calls, [])
+
+    def test_subscription_probe_rejects_wrong_status_and_empty_body(self):
+        route = "/" + "A" * 16
+        for response, expected_status in (
+            ("404|0|0.010", 404),
+            ("503|42|0.010", 503),
+            ("200|0|0.010", 200),
+        ):
+            with self.subTest(response=response):
+                result = collector.probe_subscription_route(
+                    "sync.example.com", route, FixedProbeRunner(stdout=response)
+                )
+                self.assertEqual(result["status"], "FAIL")
+                self.assertEqual(result["http_status"], expected_status)
+
+    def test_subscription_probe_redacts_transport_and_tls_failures(self):
+        short_uuid = "SENSITIVE-CANARY-ID"
+        route = "/" + short_uuid
+        cases = (
+            (7, "Failed to connect https://sync.example.com" + route, "TRANSPORT"),
+            (60, "SSL certificate failure https://sync.example.com" + route, "TLS"),
+        )
+        for code, stderr, category in cases:
+            with self.subTest(code=code):
+                result = collector.probe_subscription_route(
+                    "sync.example.com", route,
+                    FixedProbeRunner(returncode=code, stderr=stderr),
+                )
+                self.assertEqual(result["status"], "UNAVAILABLE")
+                self.assertEqual(result["failure_category"], category)
+                serialized = json.dumps(result)
+                self.assertNotIn(short_uuid, serialized)
+                self.assertNotIn(route, serialized)
+                self.assertNotIn("sync.example.com", serialized)
+                self.assertNotIn(stderr, serialized)
+
+    def test_subscription_route_file_requires_private_regular_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            route = "/" + "A" * 16
+            route_file = root / "canary.route"
+            route_file.write_text(route + "\n", encoding="ascii")
+            os.chmod(route_file, 0o600)
+            self.assertEqual(collector.read_subscription_route_file(route_file), route)
+            os.chmod(route_file, 0o644)
+            with self.assertRaises(ValueError):
+                collector.read_subscription_route_file(route_file)
+            outside = root / "outside.route"
+            outside.write_text(route + "\n", encoding="ascii")
+            os.chmod(outside, 0o600)
+            link = root / "link.route"
+            link.symlink_to(outside)
+            with self.assertRaises(ValueError):
+                collector.read_subscription_route_file(link)
+
     def test_redacts_bearer_and_jwt_values(self):
         value = "Authorization: Bearer abc.def.ghi token=plain-secret"
         redacted = collector.redact_text(value)
@@ -279,10 +389,12 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
                 encoding="utf-8",
             )
             runner = FakeRunner()
+            canary_route = "/" + "A" * 16
             evidence = collector.collect_snapshot(
                 root, "baseline", runner=runner,
                 environ={"SSH_CONNECTION": "198.51.100.10 54321 192.0.2.10 22"},
                 panel_api=FakePanelAPI(),
+                subscription_route=canary_route,
             )
             self.assertEqual(evidence["mode"], "READ_ONLY_CAPTURE")
             self.assertEqual(evidence["ssh_session"]["local_port"], "22")
@@ -301,6 +413,11 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
             self.assertIn("network-id", evidence["checks"]["docker_network_details"])
             self.assertEqual(evidence["protection_summary"]["client_whitelist"]["generation_source"], "local")
             self.assertEqual(evidence["protection_summary"]["ru_zone"]["status"], "PASS")
+            self.assertEqual(evidence["https_probes"]["SUBSCRIPTION_DOMAIN"]["status"], "PASS")
+            self.assertEqual(evidence["https_probes"]["SUBSCRIPTION_DOMAIN"]["route_category"], "short_uuid")
+            self.assertNotIn(canary_route, json.dumps(evidence))
+            self.assertNotIn("A" * 16, json.dumps(evidence))
+            self.assertNotIn("https://sub.example.com" + canary_route, json.dumps(evidence))
             serialized = json.dumps(evidence)
             self.assertNotIn("RAW-JOURNAL-RECOVERY-SECRET", serialized)
             self.assertNotIn("RAW-JOURNAL-ERROR-SECRET", serialized)
@@ -341,6 +458,7 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
             )
             self.assertEqual(evidence["journal_summary"]["status"], "EMPTY")
             self.assertEqual(evidence["checks"]["extended_plus_journal"]["exit_code"], 0)
+            self.assertEqual(evidence["https_probes"]["SUBSCRIPTION_DOMAIN"]["status"], "NOT_RUN")
             self.assertFalse(journal_path.parent.exists())
             self.assertFalse(journal_path.exists())
             self.assertFalse(Path(str(journal_path) + ".lock").exists())
@@ -461,6 +579,8 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
                     "compose_env_contents_serialized": False,
                     "private_key_contents_serialized": False,
                     "token_values_serialized": False,
+                    "subscription_route_serialized": False,
+                    "subscription_uuid_serialized": False,
                 },
             }
             collector.write_bundle(evidence, output)
@@ -490,6 +610,8 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
                 "compose_env_contents_serialized": False,
                 "private_key_contents_serialized": False,
                 "token_values_serialized": False,
+                    "subscription_route_serialized": False,
+                    "subscription_uuid_serialized": False,
             },
         }
         self.assertEqual(collector.validate_evidence_document(valid), [])
@@ -518,6 +640,8 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
                     "compose_env_contents_serialized": False,
                     "private_key_contents_serialized": False,
                     "token_values_serialized": False,
+                    "subscription_route_serialized": False,
+                    "subscription_uuid_serialized": False,
                 },
             }
             path.write_text(json.dumps(payload), encoding="utf-8")

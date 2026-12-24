@@ -111,8 +111,18 @@ The collector records:
   unavailable and no token migration or scope expansion is attempted.
 - Extended+ protection status, journal summary, RU-zone metadata/hash and
   domain file metadata/hash. The domain file contents are never stored.
-- Profile acceptance output and unauthenticated HTTPS reachability probes for
-  configured Panel and Subscription hostnames.
+- Profile acceptance output and an HTTPS probe for the configured Panel host.
+- Subscription Page liveness and end-to-end availability are separate claims.
+  The upstream app has a loopback-only `/internal/health` route, but it proves
+  process liveness only; it is not a public readiness endpoint and does not
+  prove that the Panel can serve a particular subscription. There is no
+  pathless public health route in the current upstream controller. Therefore
+  the collector does not request `/` on the Subscription host.
+- End-to-end Subscription Page probing uses a real active canary subscription
+  path (`/<shortUuid>` or `/<shortUuid>/<clientType>`). Supply it via a hidden
+  prompt or a private one-line route file; only an opaque route category,
+  HTTP status, response byte count and elapsed time are recorded. The route,
+  short UUID and full URL are never written to evidence.
 
 The collector does not install packages, edit configuration, execute
 systemctl start/stop/restart, write to Panel, touch firewall rules, run
@@ -129,6 +139,28 @@ sha256sum -c SHA256SUMS
 Keep the original bundle private. It can contain public IPs, hostnames,
 listener owners, profile UUIDs, routes and firewall policy. Redact those values
 before sharing the evidence with another party.
+
+To perform the end-to-end Subscription Page probe, use one of the following
+safe input methods. The route must belong to an active canary user; do not use
+an arbitrary path such as `/`, `/health`, or `/metrics`:
+
+~~~bash
+# Hidden input: the terminal does not echo the short-UUID path.
+sudo python3 /opt/server-deployment/scripts/extended_plus_runtime_evidence.py \
+  --phase baseline --prompt-subscription-route
+
+# Or read one line from a root-owned 0600 file containing only /<shortUuid>.
+sudo install -m 0600 /dev/null /root/subscription-canary.route
+sudoedit /root/subscription-canary.route
+sudo python3 /opt/server-deployment/scripts/extended_plus_runtime_evidence.py \
+  --phase baseline --subscription-route-file /root/subscription-canary.route
+~~~
+
+Without a canary route the collector remains fully read-only and records
+`SUBSCRIPTION_DOMAIN` as `NOT_RUN`, not `UNAVAILABLE`. It never stores the
+route file contents, short UUID, request URL, response body, or curl stderr.
+The route file must be a regular non-symlink file owned by the invoking user
+with no group/other permissions.
 
 ### 4.2 Baseline preservation
 
