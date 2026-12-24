@@ -402,7 +402,63 @@ def collect_snapshot(project_dir: Path, phase: str,
     return evidence
 
 
+class EvidenceValidationError(ValueError):
+    """Raised when an evidence document violates the acceptance evidence contract."""
+
+
+def validate_evidence_document(data: Any) -> list[str]:
+    errors: list[str] = []
+    if not isinstance(data, dict):
+        return ["evidence root must be a JSON object"]
+    required = {
+        "schema_version", "collector", "mode", "phase", "captured_at_utc",
+        "project", "checks", "runtime_assertions", "privacy",
+    }
+    missing = sorted(required - set(data))
+    if missing:
+        errors.append("missing required fields: " + ", ".join(missing))
+    if data.get("schema_version") != SCHEMA_VERSION:
+        errors.append("unsupported evidence schema version")
+    if data.get("mode") != "READ_ONLY_CAPTURE":
+        errors.append("evidence mode must be READ_ONLY_CAPTURE")
+    if data.get("phase") not in PHASES:
+        errors.append("unknown evidence phase")
+    assertions = data.get("runtime_assertions")
+    if not isinstance(assertions, dict):
+        errors.append("runtime_assertions must be an object")
+    else:
+        for name, item in assertions.items():
+            if not isinstance(item, dict) or item.get("status") not in ACCEPTANCE_STATUSES:
+                errors.append("invalid acceptance status for " + str(name))
+    privacy = data.get("privacy")
+    if not isinstance(privacy, dict):
+        errors.append("privacy must be an object")
+    else:
+        for key in (
+            "secret_values_collected", "docker_environment_collected",
+            "compose_env_contents_collected", "private_key_contents_collected",
+            "token_values_collected",
+        ):
+            if privacy.get(key) is not False:
+                errors.append("privacy control must be false: " + key)
+    return errors
+
+
+def load_evidence_file(path: Path | str) -> dict[str, Any]:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise EvidenceValidationError("could not read evidence JSON: " + str(exc)) from exc
+    errors = validate_evidence_document(data)
+    if errors:
+        raise EvidenceValidationError("; ".join(errors))
+    return data
+
+
 def write_bundle(evidence: dict[str, Any], output_dir: Path) -> Path:
+    errors = validate_evidence_document(evidence)
+    if errors:
+        raise EvidenceValidationError("; ".join(errors))
     output_dir = Path(output_dir)
     if not output_dir.is_absolute():
         raise ValueError("evidence output directory must be absolute")
