@@ -357,7 +357,7 @@ def _render_version_menu(releases: list[dict[str, Any]]) -> None:
     for index, item in enumerate(releases, 1):
         number = _paint(f"[{index}]", "1;36", color)
         version = _paint(item["version"], "1;33", color)
-        state = item.get("release_status", "BLOCKED")
+        state = item.get("release_status", str(item.get("status", "BLOCKED")).upper())
         status = _paint("✓ VERIFIED — установка разрешена", "1;32", color) if state == "VERIFIED" else _paint("⚠ AVAILABLE_UNVERIFIED — установка запрещена", "1;33", color)
         print(f"  {number}  MTProxyL {version}  {status}", file=sys.stderr)
         if item.get("reason"):
@@ -420,7 +420,11 @@ def main(argv: list[str] | None = None, fetch=None) -> int:
         except DiscoveryError as exc:
             print(f"ERROR: cannot discover MTProxyL stable releases: {exc}", file=sys.stderr)
             return 2
-        available = [item for item in releases if item.get("release_status") in {"VERIFIED", "AVAILABLE_UNVERIFIED"}]
+        available = [
+            item for item in releases
+            if item.get("release_status", str(item.get("status", "")).upper())
+            in {"VERIFIED", "AVAILABLE_UNVERIFIED"}
+        ]
         if not available:
             print("ERROR: no official stable MTProxyL releases were discovered", file=sys.stderr)
             return 2
