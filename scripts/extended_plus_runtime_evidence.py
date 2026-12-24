@@ -368,6 +368,22 @@ def collect_snapshot(project_dir: Path, phase: str,
     )
     evidence["config_profiles"] = _run([sys.executable, "-c", profile_code, str(root)], runner)
 
+    node_code = (
+        "import json,sys; from pathlib import Path; "
+        "sys.path.insert(0,str(Path(sys.argv[1])/'lib')); "
+        "import remnawave_api; "
+        "panel=remnawave_api.get_managed_config(consumers=('route-inspector',)); "
+        "result=remnawave_api.validate_panel_token(panel, consumers=('route-inspector',)) if panel else None; "
+        "nodes=result.get('nodes',[]) if isinstance(result,dict) else None; "
+        "print(json.dumps({'status':'AVAILABLE','nodes':["
+        "{'uuid':n.get('uuid'),'name':n.get('name'),"
+        "'isConnected':bool(n.get('isConnected')),'isDisabled':bool(n.get('isDisabled')),"
+        "'activeConfigProfileUuid':(n.get('configProfile') or {}).get('activeConfigProfileUuid') "
+        "if isinstance(n.get('configProfile'),dict) else None}"
+        " for n in nodes if isinstance(n,dict) and isinstance(n.get('uuid'),str)]}))"
+    )
+    evidence["node_api_status"] = _run([sys.executable, "-c", node_code, str(root)], runner)
+
     protection_data = _json_stdout(checks["protection_status"])
     evidence["protection_summary"] = summarize_protection(protection_data)
     journal_data = _json_stdout(checks["extended_plus_journal"])
