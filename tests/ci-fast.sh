@@ -214,6 +214,7 @@ python3 tests/server-guard.py
 python3 tests/nft-guard.py
 python3 tests/extended-plus-journal.py
 python3 tests/routing-protection-manager.py
+python3 tests/extended-plus-cli-contract.py
 python3 tests/dlc-update-pin.py
 
 echo "Fast/static suite passed."
