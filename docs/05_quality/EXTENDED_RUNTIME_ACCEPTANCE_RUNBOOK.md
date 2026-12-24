@@ -77,7 +77,7 @@ Every stage requires its own timestamp, command/UI scenario, exit code, expected
 
 1. Record VM/image/architecture/snapshot IDs and verify provider restore.
 2. Run the baseline evidence collector. Verify the VM is clean: no prior Panel/Node directories, relevant Docker containers/volumes, matching units or unrelated listeners other than known base services and SSH.
-3. Prepare five distinct operator-owned test names via the supported domain wizard: Panel, subscription page, Node Selfsteal, Selfmask and WEB. Do not hand-edit domains.env to bypass the wizard.
+3. Prepare five distinct operator-owned test names via the supported domain wizard: Panel, subscription page, Node Selfsteal, Selfmask and WEB. Point each required test A record to this Droplet's public IPv4 and verify it resolves to that exact address. Do not hand-edit domains.env to bypass the wizard.
 4. Launch the interactive installer: sudo bash installer/main.sh. Choose the Extended profile; do not select Extended+ or Cascade.
 5. Confirm the displayed profile/stage list and complete the domain wizard. Acknowledge the combined Panel + Node limitation when eGamesAPI asks.
 6. Use only disposable test credentials. Do not wrap the eGamesAPI interactive output in tee or shell tracing: the upstream completion screen can display admin credentials, and the installer deliberately keeps that output on the controlling TTY.
@@ -103,11 +103,20 @@ If read-only Panel inspection is unavailable, perform the UI check and retain re
 
 1. Accept only the reviewed repository wrapper scripts/mtproxyl-bootstrap-wrapper.sh. Verify Bash syntax.
 2. During release selection, record the chosen version/tag, immutable upstream commit, installer blob identity and archive SHA-256. Stop if release/checksum/source admission fails; do not execute an unreviewed upstream script.
-3. Confirm public TCP/80 and the selected MTProto bootstrap port (default 24443) are free. Do not stop a process that already owns them.
-4. Keep WEB disabled and run the reviewed interactive installation.
-5. Verify the MTProxyL CLI/settings, bundled HAProxy binary/config, exact systemd unit, process and listener owner. Verify Telemt owns the direct 24443 listener (expected process hint is logwatchd; record the actual process identity).
-6. Verify mtproxyl-haproxy.service uses the configured binary and active config.
-7. Compare pre/post SSH reachability, all listeners, UFW and nftables. No global firewall change or public 443 cutover is authorized.
+3. Confirm the local TCP/80 and selected MTProto bootstrap port (default 24443) are free. Do not stop a process that already owns them. Verify the SELFMask A record resolves to this VM's exact public IPv4.
+4. The reviewed wrapper installs Selfmask with a Let's Encrypt certificate path. If the selected release uses HTTP-01, first verify the baseline snapshot, provider console and SSH from the operator /32. Then add only a temporary Cloud Firewall TCP/80 rule for the certificate validation window:
+   
+       doctl compute firewall add-rules "$FIREWALL_ID" --inbound-rules "protocol:tcp,ports:80,address:0.0.0.0/0"
+   
+   Do not add TCP/443, 24443 or 24444 at this stage. If certificate validation uses another challenge mode, follow the exact pinned release output and do not open port 80 speculatively.
+5. Keep WEB disabled and run the reviewed interactive installation. Record UFW/nftables before and after. The wrapper warns that the upstream Selfmask Let's Encrypt path may add local UFW ALLOW rules for TCP/80 and TCP/443 when UFW is active; the wrapper itself states it does not change UFW. The provider Cloud Firewall remains the external gate and must continue to deny :443. If UFW becomes active unexpectedly, SSH is no longer allowed, or unreviewed rules appear, stop and use the provider console/snapshot recovery.
+6. Remove the temporary provider TCP/80 rule immediately after certificate issuance, and verify it is absent:
+
+       doctl compute firewall remove-rules "$FIREWALL_ID" --inbound-rules "protocol:tcp,ports:80,address:0.0.0.0/0"
+       doctl compute firewall get "$FIREWALL_ID"
+   
+7. Verify the MTProxyL CLI/settings, bundled HAProxy binary/config, exact systemd unit, process and listener owner. Verify Telemt owns the direct 24443 listener (expected process hint is logwatchd; record the actual process identity).
+8. Verify mtproxyl-haproxy.service uses the configured binary and active config. Public :443, :24443 and :24444 must still be denied by the Cloud Firewall.
 
 A Telemt listener on 24443 is not proof that the SNI frontend on 24444 is active.
 
@@ -149,13 +158,22 @@ READY is an operator attestation, not automatic Panel API verification. Do not e
 
 ### G — Real client traffic
 
-Use a dedicated disposable test user/client and test-only Host/Config Profile. Do not place client secrets in evidence.
+Use a dedicated disposable test user/client and test-only Host/Config Profile. Do not place client secrets in evidence. Set TEST_CLIENT_CIDR to the test client's single IPv4 address with /32. After provider console, snapshot restore and SSH have been re-verified, open only the two test client ports:
+
+    export TEST_CLIENT_CIDR="TEST_CLIENT_IPV4/32"
+    doctl compute firewall add-rules "$FIREWALL_ID" --inbound-rules "protocol:tcp,ports:24443,address:$TEST_CLIENT_CIDR protocol:tcp,ports:24444,address:$TEST_CLIENT_CIDR"
+    doctl compute firewall get "$FIREWALL_ID"
 
 1. VLESS/REALITY through SNI/HAProxy: connect to test VM TCP/24444 with a configured Remnawave SNI name; make an actual application-layer request to a controlled destination. Correlate client success with receiver-side logs/counters and destination response. TCP connect, TLS hello or PROXY preamble alone is not PASS.
 2. Direct MTProto: connect to Telemt TCP/24443 and complete a real test-client session.
 3. MTProto fallback through SNI: use a non-Remnawave SNI on TCP/24444; verify HAProxy forwards to 127.0.0.1:24443 and complete a real test-client session.
 4. Confirm no client bypass to 1443, no internal port exposure and public 443 remains Xray.
-5. Preserve client-side success and server-side correlation (time window, receiver evidence and destination response), with UUIDs, passwords, keys, tokens and subscription URLs redacted.
+5. Immediately close the temporary rules and verify read-back:
+
+       doctl compute firewall remove-rules "$FIREWALL_ID" --inbound-rules "protocol:tcp,ports:24443,address:$TEST_CLIENT_CIDR protocol:tcp,ports:24444,address:$TEST_CLIENT_CIDR"
+       doctl compute firewall get "$FIREWALL_ID"
+
+6. Preserve client-side success and server-side correlation (time window, receiver evidence and destination response), with UUIDs, passwords, keys, tokens and subscription URLs redacted.
 
 ### H — Restart and reboot
 
