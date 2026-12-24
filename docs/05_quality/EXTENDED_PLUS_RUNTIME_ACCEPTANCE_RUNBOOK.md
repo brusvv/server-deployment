@@ -261,14 +261,14 @@ artifact, selector, backup and rollback details:
 
 ~~~bash
 sudo python3 lib/routing/client_protection.py install-preview \
-  --expanded-list /var/lib/server-deployment/routing/generated/client-whitelist.txt
+  --expanded-list /var/lib/server-deployment/routing/generated/client-whitelist.candidate.txt
 ~~~
 
 Then preview the Panel template targets and the two server-side guards:
 
 ~~~bash
 sudo python3 lib/routing/protection_manager.py client-templates-preview \
-  --output /var/lib/server-deployment/routing/generated/client-whitelist.txt
+  --output /var/lib/server-deployment/routing/generated/client-whitelist.candidate.txt
 sudo python3 lib/routing/server_guard.py preview \
   --profile-name "<LOCAL_NODE_CONFIG_PROFILE_NAME>" \
   --ru-zone /etc/nftables.d/ru.zone
