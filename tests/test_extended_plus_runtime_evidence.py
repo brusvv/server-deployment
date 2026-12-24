@@ -172,8 +172,20 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
             output = base / "evidence"
             evidence = {
                 "schema_version": "1.0",
+                "collector": "test fixture",
                 "mode": "READ_ONLY_CAPTURE",
+                "phase": "baseline",
+                "captured_at_utc": "2026-12-24T00:00:00+00:00",
+                "project": {},
+                "checks": {},
                 "runtime_assertions": {"client_traffic": {"status": "NOT_RUN"}},
+                "privacy": {
+                    "secret_values_collected": False,
+                    "docker_environment_collected": False,
+                    "compose_env_contents_collected": False,
+                    "private_key_contents_collected": False,
+                    "token_values_collected": False,
+                },
             }
             collector.write_bundle(evidence, output)
             self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o700)
@@ -184,6 +196,59 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
             self.assertIn(expected + "  evidence.json", sums)
             with self.assertRaises(FileExistsError):
                 collector.write_bundle(evidence, output)
+
+
+    def test_evidence_parser_rejects_invalid_status_and_privacy_claim(self):
+        valid = {
+            "schema_version": "1.0",
+            "collector": "test",
+            "mode": "READ_ONLY_CAPTURE",
+            "phase": "baseline",
+            "captured_at_utc": "2026-12-24T00:00:00+00:00",
+            "project": {},
+            "checks": {},
+            "runtime_assertions": {"client_traffic": {"status": "NOT_RUN"}},
+            "privacy": {
+                "secret_values_collected": False,
+                "docker_environment_collected": False,
+                "compose_env_contents_collected": False,
+                "private_key_contents_collected": False,
+                "token_values_collected": False,
+            },
+        }
+        self.assertEqual(collector.validate_evidence_document(valid), [])
+        bad = json.loads(json.dumps(valid))
+        bad["runtime_assertions"]["client_traffic"]["status"] = "PASS_BY_ASSUMPTION"
+        bad["privacy"]["token_values_collected"] = True
+        errors = collector.validate_evidence_document(bad)
+        self.assertTrue(any("invalid acceptance status" in item for item in errors))
+        self.assertTrue(any("token_values_collected" in item for item in errors))
+
+    def test_evidence_file_parser_loads_valid_json_and_rejects_invalid_json(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "evidence.json"
+            payload = {
+                "schema_version": "1.0",
+                "collector": "test",
+                "mode": "READ_ONLY_CAPTURE",
+                "phase": "baseline",
+                "captured_at_utc": "2026-12-24T00:00:00+00:00",
+                "project": {},
+                "checks": {},
+                "runtime_assertions": {"client_traffic": {"status": "NOT_RUN"}},
+                "privacy": {
+                    "secret_values_collected": False,
+                    "docker_environment_collected": False,
+                    "compose_env_contents_collected": False,
+                    "private_key_contents_collected": False,
+                    "token_values_collected": False,
+                },
+            }
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            self.assertEqual(collector.load_evidence_file(path)["mode"], "READ_ONLY_CAPTURE")
+            path.write_text('{"schema_version":1}', encoding="utf-8")
+            with self.assertRaises(collector.EvidenceValidationError):
+                collector.load_evidence_file(path)
 
     def test_phase_vocabulary_is_explicit(self):
         self.assertIn("baseline", collector.PHASES)
