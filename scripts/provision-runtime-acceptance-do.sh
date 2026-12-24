@@ -93,6 +93,7 @@ command -v python3 >/dev/null 2>&1 || die "python3 is required."
 command -v git >/dev/null 2>&1 || die "git is required to record the exact checkout."
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 CHECKOUT_SHA="$(git -C "$REPO_ROOT" rev-parse HEAD)"
+[[ -z "$(git -C "$REPO_ROOT" status --porcelain)" ]] || die "Provisioning checkout has modified or untracked files; commit/stash them before provisioning."
 [[ -f "$SSH_PUBLIC_KEY_FILE" && ! -L "$SSH_PUBLIC_KEY_FILE" ]] || die "Set SSH_PUBLIC_KEY_FILE to a regular public key file."
 [[ -f "$SSH_PRIVATE_KEY_FILE" && ! -L "$SSH_PRIVATE_KEY_FILE" ]] || die "Set SSH_PRIVATE_KEY_FILE to the matching regular private key."
 [[ -n "$OPERATOR_CIDR" ]] || die "Set OPERATOR_CIDR to a single IPv4 /32."
@@ -110,6 +111,19 @@ PY
 pub_line="$(awk 'NF { print; count++ } END { if (count != 1) exit 1 }' "$SSH_PUBLIC_KEY_FILE")" || die "Public key file must contain one non-empty line."
 [[ "$pub_line" == ssh-ed25519\ * ]] || die "Use a dedicated ed25519 test key."
 ssh-keygen -lf "$SSH_PUBLIC_KEY_FILE" >/dev/null 2>&1 || die "Invalid SSH public key."
+
+# Verify the private key matches the public key before importing anything or
+# creating billable resources. An encrypted private key may be unlocked in
+# ssh-agent; otherwise this check supports an unencrypted private key.
+public_key_id="$(awk '{ print $1 " " $2 }' "$SSH_PUBLIC_KEY_FILE")"
+private_key_id=""
+if command -v ssh-add >/dev/null 2>&1; then
+  private_key_id="$(ssh-add -L 2>/dev/null | awk -v wanted="$public_key_id" '$1 " " $2 == wanted { print $1 " " $2; exit }')"
+fi
+if [[ -z "$private_key_id" ]]; then
+  private_key_id="$(ssh-keygen -y -P '' -f "$SSH_PRIVATE_KEY_FILE" 2>/dev/null | awk 'NF { print $1 " " $2; exit }' || true)"
+fi
+[[ -n "$private_key_id" && "$private_key_id" == "$public_key_id" ]] || die "SSH private/public key mismatch. Unlock the matching private key in ssh-agent or provide the correct keypair."
 
 # Provider-side fail-closed checks happen before the first account mutation.
 account_status="$("$DOCTL_BIN" account get --format Status --no-header | tr -d '\r' | tail -n 1 | xargs)"
