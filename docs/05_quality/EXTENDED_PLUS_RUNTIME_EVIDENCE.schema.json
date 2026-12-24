@@ -125,19 +125,19 @@
     "privacy": {
       "type": "object",
       "properties": {
-        "secret_values_collected": {
+        "secret_values_serialized": {
           "const": false
         },
-        "docker_environment_collected": {
+        "docker_environment_serialized": {
           "const": false
         },
-        "compose_env_contents_collected": {
+        "compose_env_contents_serialized": {
           "const": false
         },
-        "private_key_contents_collected": {
+        "private_key_contents_serialized": {
           "const": false
         },
-        "token_values_collected": {
+        "token_values_serialized": {
           "const": false
         }
       }
