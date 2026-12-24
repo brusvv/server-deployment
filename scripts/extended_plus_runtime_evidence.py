@@ -446,10 +446,23 @@ def collect_snapshot(project_dir: Path, phase: str,
     evidence["config_profiles"] = panel_identity["config_profiles"]
     evidence["node_api_status"] = panel_identity["nodes"]
 
-    protection_data = _json_stdout(checks["protection_status"])
+    protection_record = checks["protection_status"]
+    protection_data = _json_stdout(protection_record)
     evidence["protection_summary"] = summarize_protection(protection_data)
-    journal_data = _json_stdout(checks["extended_plus_journal"])
+    checks["protection_status"] = {
+        "capture_status": protection_record.get("capture_status"),
+        "exit_code": protection_record.get("exit_code"),
+        "summary": evidence["protection_summary"],
+    }
+
+    journal_record = checks["extended_plus_journal"]
+    journal_data = _json_stdout(journal_record)
     evidence["journal_summary"] = summarize_journal(journal_data)
+    checks["extended_plus_journal"] = {
+        "capture_status": journal_record.get("capture_status"),
+        "exit_code": journal_record.get("exit_code"),
+        "summary": evidence["journal_summary"],
+    }
 
     # HTTPS probes are GET/HEAD-like read-only reachability observations. They do
     # not submit credentials, API tokens, cookies, or request bodies.
