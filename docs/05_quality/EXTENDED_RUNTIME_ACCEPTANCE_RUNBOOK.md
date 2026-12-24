@@ -3,7 +3,7 @@
 **Current status: NOT_RUN.** No genuine disposable Ubuntu 24.04 VM, SSH connection or provider control plane was available. This runbook is an execution contract, not evidence that installation has occurred.
 
 **Repository:** brusvv/server-deployment  
-**Acceptance SHA:** 70d5f55eb9490dafe16927deece6487dd0c802bc  
+**Acceptance SHA:** c196b6119fec66c3295feeba8dcdd7b561e0d660  
 **Product code SHA (Canonical base):** 7d7437e125b1a4237ce8324de2dbc156eaa5c531  
 **PR #73:** merged at 8c9319acabff7b618c28b774bd93c25a170fbcd8; this merge commit is an ancestor of the acceptance SHA.  
 **Scope:** first install of remnawave-extended and temporary MTProxyL/HAProxy SNI bootstrap. Final public TCP/443 cutover and shared-WEB release are out of scope.
@@ -44,15 +44,15 @@ Do not start if image, isolation, snapshot restore, console, SSH recovery or sep
 
 Do not install from floating main or a convenience command that follows main. Fetch and detach at exactly:
 
-    70d5f55eb9490dafe16927deece6487dd0c802bc
+    c196b6119fec66c3295feeba8dcdd7b561e0d660
 
 Example:
 
     sudo install -d -m 0755 /opt
     sudo git clone --filter=blob:none https://github.com/brusvv/server-deployment.git /opt/server-deployment
-    sudo git -C /opt/server-deployment fetch origin 70d5f55eb9490dafe16927deece6487dd0c802bc
-    sudo git -C /opt/server-deployment checkout --detach 70d5f55eb9490dafe16927deece6487dd0c802bc
-    test "$(sudo git -C /opt/server-deployment rev-parse HEAD)" = "70d5f55eb9490dafe16927deece6487dd0c802bc"
+    sudo git -C /opt/server-deployment fetch origin c196b6119fec66c3295feeba8dcdd7b561e0d660
+    sudo git -C /opt/server-deployment checkout --detach c196b6119fec66c3295feeba8dcdd7b561e0d660
+    test "$(sudo git -C /opt/server-deployment rev-parse HEAD)" = "c196b6119fec66c3295feeba8dcdd7b561e0d660"
     test -z "$(sudo git -C /opt/server-deployment status --porcelain)"
 
 Record the exact commit and checkout path. Do not pull or switch branches during a run. A code fix requires a new SHA and a new clean-snapshot run.
@@ -248,7 +248,7 @@ For each A–J stage, retain this record privately:
 
     Stage: A–J
     Status: PASS | FAIL | BLOCKED | NOT_RUN | DEFERRED
-    Repository SHA: 70d5f55eb9490dafe16927deece6487dd0c802bc
+    Repository SHA: c196b6119fec66c3295feeba8dcdd7b561e0d660
     VM image / instance ID:
     Architecture:
     Snapshot ID:
@@ -290,7 +290,7 @@ The evidence collector passed bash syntax check, help output and invalid-phase r
 
 ## 10. Resource profile and provisioning
 
-The exact code checkout used for this acceptance is 70d5f55eb9490dafe16927deece6487dd0c802bc. It contains the read-only evidence collector and provisioning script.
+The exact code checkout used for this acceptance is c196b6119fec66c3295feeba8dcdd7b561e0d660. It contains the read-only evidence collector and provisioning script.
 
 - Provisioning procedure: docs/05_quality/DIGITALOCEAN_RUNTIME_VM_PROVISIONING.md
 - DigitalOcean provisioner: scripts/provision-runtime-acceptance-do.sh
