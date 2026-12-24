@@ -249,24 +249,63 @@ class ProfileAcceptanceTests(unittest.TestCase):
                 self.assertEqual(MODULE._is_status(raw, "PRESENT"), expected[1])
 
     def test_check_protection_accepts_real_status_report_shapes(self):
+        # This fixture mirrors protection_manager.status_report(): scalar
+        # sentinel fields coexist with object-valued artifact/token fields.
         payload = {
-            "ru_zone": {"status": "PASS"},
+            "mode": "READ_ONLY_STATUS",
+            "ru_zone": {"path": "/fixture/ru.zone", "status": "PASS", "records": 123},
             "client_whitelist": {
+                "generation_source": {"status": "ACTIVE"},
                 "manifest": "PASS",
                 "dlc_checkout": "PASS",
-                "generated_artifact": {"status": "PASS", "suffix_domains": 10},
-                "api_credentials": {"status": "PRESENT", "token_value": "not displayed"},
+                "generated_artifact": {
+                    "status": "PASS",
+                    "suffix_domains": 10,
+                    "exact_domains": 2,
+                    "ipv4_cidrs": 3,
+                },
+                "api_credentials": {
+                    "status": "PRESENT",
+                    "scopes": [
+                        "subscription-template:list",
+                        "subscription-template:get",
+                        "subscription-template:update",
+                    ],
+                    "token_value": "not displayed",
+                },
             },
             "server_xray_guard": {
                 "source": "PASS",
-                "panel_api_token": {"status": "PRESENT", "token_value": "not displayed"},
+                "panel_api_token": {
+                    "status": "PRESENT",
+                    "consumers": ["config-profiles"],
+                    "scopes": ["config-profiles:list", "config-profiles:get", "config-profiles:update"],
+                    "token_value": "not displayed",
+                },
             },
             "nftables_guard": {
+                "nft_binary": "/usr/sbin/nft",
                 "status": "PASS",
-                "table_owned": True,
                 "table_exists": True,
+                "table_owned": True,
+                "rules_file_exists": True,
+                "hook_file_exists": True,
+                "ipv6_policy": "not managed",
             },
-            "extended_plus_journal": {"status": "PASS", "detail": "APPLIED"},
+            "extended_plus_journal": {
+                "status": "APPLIED",
+                "path": "/fixture/extended-plus-journal.json",
+                "unresolved_runs": [],
+                "latest_run": {
+                    "profile": "Production",
+                    "components": {
+                        "Client Whitelist": {"status": "APPLIED"},
+                        "Xray Server Guard": {"status": "APPLIED"},
+                        "nftables Guard": {"status": "APPLIED"},
+                    },
+                },
+                "retained_runs": 1,
+            },
         }
         runner = lambda _args: SimpleNamespace(
             returncode=0, stdout=json.dumps(payload), stderr=""
@@ -274,7 +313,17 @@ class ProfileAcceptanceTests(unittest.TestCase):
         with patch.object(MODULE, "ROOT", Path("/fixture")), \
              patch.object(MODULE, "run", side_effect=runner):
             checks = MODULE.check_protection()
-        self.assertTrue(all(item["status"] == "PASS" for item in checks.values()), checks)
+        self.assertEqual({key: value["status"] for key, value in checks.items()}, {
+            "ru_zone": "PASS",
+            "client_manifest": "PASS",
+            "client_dlc_checkout": "PASS",
+            "client_artifact": "PASS",
+            "client_api_token": "PASS",
+            "server_guard_source": "PASS",
+            "server_guard_api_token": "PASS",
+            "nftables_guard": "PASS",
+            "extended_plus_journal": "PASS",
+        })
 
     def test_check_protection_handles_string_sentinels_without_traceback(self):
         payload = {
