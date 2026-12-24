@@ -90,6 +90,9 @@ command -v jq >/dev/null 2>&1 || die "jq is required."
 command -v ssh >/dev/null 2>&1 || die "ssh is required."
 command -v ssh-keygen >/dev/null 2>&1 || die "ssh-keygen is required."
 command -v python3 >/dev/null 2>&1 || die "python3 is required."
+command -v git >/dev/null 2>&1 || die "git is required to record the exact checkout."
+REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+CHECKOUT_SHA="$(git -C "$REPO_ROOT" rev-parse HEAD)"
 [[ -f "$SSH_PUBLIC_KEY_FILE" && ! -L "$SSH_PUBLIC_KEY_FILE" ]] || die "Set SSH_PUBLIC_KEY_FILE to a regular public key file."
 [[ -f "$SSH_PRIVATE_KEY_FILE" && ! -L "$SSH_PRIVATE_KEY_FILE" ]] || die "Set SSH_PRIVATE_KEY_FILE to the matching regular private key."
 [[ -n "$OPERATOR_CIDR" ]] || die "Set OPERATOR_CIDR to a single IPv4 /32."
@@ -206,7 +209,8 @@ image=$DO_IMAGE
 region=$DO_REGION
 size=$DO_SIZE
 operator_cidr=$OPERATOR_CIDR
-acceptance_sha=30e0ee49833afcb6eaaf0eae6f1ca1806698046f
+droplet_image_id=$DROPLET_IMAGE_ID
+server_deployment_checkout_sha=$CHECKOUT_SHA
 created_at_utc=$(date -u +%FT%TZ)
 EOF
 chmod 0600 "$RUN_DIR/metadata.txt"
