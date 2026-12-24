@@ -320,7 +320,10 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
             self.assertTrue(inspect_calls)
             self.assertFalse(any(".Config.Env" in " ".join(call) for call in inspect_calls))
             self.assertFalse(any("config/domains.env" in " ".join(call) for call in runner.calls))
-            profile_calls = [call for call in runner.calls if "profile_acceptance.py" in call]
+            profile_calls = [
+                call for call in runner.calls
+                if any("profile_acceptance.py" in str(arg) for arg in call)
+            ]
             self.assertEqual(len(profile_calls), 1)
             self.assertEqual(profile_calls[0][0], sys.executable)
             self.assertFalse(any("profile-acceptance.sh" in " ".join(call) for call in runner.calls))
@@ -342,7 +345,10 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
             self.assertFalse(journal_path.exists())
             self.assertFalse(Path(str(journal_path) + ".lock").exists())
             self.assertFalse((root / "lib" / "__pycache__").exists())
-            journal_calls = [call for call in runner.calls if "extended_plus_journal.py" in call]
+            journal_calls = [
+                call for call in runner.calls
+                if any("extended_plus_journal.py" in str(arg) for arg in call)
+            ]
             self.assertEqual(len(journal_calls), 1)
             self.assertEqual(journal_calls[0][-1], "status")
             self.assertFalse(any(
