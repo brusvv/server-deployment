@@ -95,6 +95,8 @@ class ReleaseDiscoveryTests(unittest.TestCase):
             seen.append(url)
             if url == API_URL:
                 response = payload
+            elif url.endswith("/git/ref/tags/v1.8.24"):
+                raise OSError("fixture: release tag is deliberately unresolvable")
             elif "/git/ref/tags/" in url:
                 tag_name[0] = url.rsplit("/", 1)[1]
                 response = {"ref": "refs/tags/" + tag_name[0],
