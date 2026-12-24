@@ -274,10 +274,16 @@ def _release_asset_digest(release: dict[str, Any], tag: str, asset_name: str,
 
 
 def _find_tag_from_fallback(fetch: Callable[[str], bytes],
-                            run_git: Callable[..., Any]) -> tuple[str, str, str]:
+                            run_git: Callable[..., Any],
+                            requested_version: str | None = None) -> tuple[str, str, str]:
     errors: list[str] = []
     try:
-        for tag in _atom_tags(fetch):
+        atom_tags = _atom_tags(fetch)
+        if requested_version is not None:
+            atom_tags = [tag for tag in atom_tags if normalize_version(tag) == requested_version]
+            if not atom_tags:
+                errors.append("Atom feed does not contain the requested stable release tag")
+        for tag in atom_tags:
             try:
                 commit = _resolve_tag_api(tag, fetch)
                 return tag, commit, "github_atom+github_api_tag"
@@ -294,6 +300,9 @@ def _find_tag_from_fallback(fetch: Callable[[str], bytes],
         errors.append("Atom feed: " + str(exc))
     try:
         tags = _git_tags(run_git)
+        if requested_version is not None:
+            tags = {tag: commit for tag, commit in tags.items()
+                    if normalize_version(tag) == requested_version}
         if tags:
             tag = sorted(tags, key=parse_version, reverse=True)[0]
             return tag, tags[tag], "git_smart_http"
@@ -322,9 +331,7 @@ def resolve_release(version: str | None = None, asset: str | None = None,
             # Fallback must prove the exact stable tag appears in the official
             # feed or official repository tags; it may not substitute another version.
             try:
-                tag, commit, source = _find_tag_from_fallback(fetch, run_git)
-                if normalize_version(tag) != requested:
-                    raise DiscoveryError("fallback latest tag differs from the requested Telemt version")
+                tag, commit, source = _find_tag_from_fallback(fetch, run_git, requested_version=requested)
             except DiscoveryError as fallback:
                 raise DiscoveryError("; ".join(diagnostics + ["fallback: " + str(fallback)])) from fallback
         else:
