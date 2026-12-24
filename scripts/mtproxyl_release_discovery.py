@@ -244,7 +244,7 @@ def discover(fetch=None) -> list[dict[str, Any]]:
     try:
         payload = json.loads(fetch(API_URL))
     except urllib.error.HTTPError as exc:
-        if exc.code != 403:
+        if exc.code not in {403, 429, 500, 502, 503, 504}:
             raise DiscoveryError(f"cannot retrieve GitHub Releases: {exc}") from exc
         return _discover_from_feed(fetch)
     except (OSError, urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
