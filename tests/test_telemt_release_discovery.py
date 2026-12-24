@@ -109,16 +109,20 @@ class TelemtReleaseDiscoveryTests(unittest.TestCase):
             "tag": "3.5.18", "object": {"sha": COMMIT, "type": "commit"}
         }
         fetch = FakeFetch(values)
-        with self.assertRaisesRegex(td.DiscoveryError, "tag name does not match"):
-            td.resolve_release(asset=ASSET, fetch=fetch)
+        git = FakeGit(stdout=COMMIT + " refs/tags/3.5.17\n")
+        with self.assertRaisesRegex(td.TagIntegrityError, "tag name does not match"):
+            td.resolve_release(asset=ASSET, fetch=fetch, run_git=git)
+        self.assertEqual(git.calls, [])
 
     def test_lightweight_tag_ref_must_match_exact_name(self):
         values = api_fixture()
         values[td.API_ROOT + "/git/ref/tags/3.5.17"] = {
             "ref": "refs/tags/3.5.18", "object": {"sha": COMMIT, "type": "commit"}
         }
-        with self.assertRaisesRegex(td.DiscoveryError, "does not exactly match"):
-            td.resolve_release(asset=ASSET, fetch=FakeFetch(values))
+        git = FakeGit(stdout=COMMIT + " refs/tags/3.5.17\n")
+        with self.assertRaisesRegex(td.TagIntegrityError, "does not exactly match"):
+            td.resolve_release(asset=ASSET, fetch=FakeFetch(values), run_git=git)
+        self.assertEqual(git.calls, [])
 
     def test_prerelease_and_draft_are_excluded(self):
         for candidate in (release(prerelease=True), release(draft=True),
