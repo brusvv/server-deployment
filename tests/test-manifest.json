@@ -1461,9 +1461,10 @@
       "evidence_level": "local_fixture_and_subprocess",
       "requires": [
         "python3",
-        "fcntl"
+        "fcntl",
+        "root_for_updater_root_only_api"
       ],
-      "notes": "Holds the shared updater flock in one process while a scheduled worker is queued, disables auto-update under the lease, then proves the worker reads the disabled config only after admission and never enters source recovery. Uses temporary state and a child process only."
+      "notes": "Runs the root-only scheduled updater entrypoint under real root credentials. Holds the shared updater flock in one process while a scheduled worker is queued, disables auto-update under the lease, then proves the worker reads disabled config only after admission and never enters source recovery. Uses private temporary state and a child process; it does not invoke systemd."
     },
     {
       "id": "routing-source-updates-menu-contract",

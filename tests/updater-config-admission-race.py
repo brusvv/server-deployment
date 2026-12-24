@@ -30,10 +30,8 @@ updater.CONFIG = state / "routing" / "auto-update.yaml"
 updater.LOCK = lock_path
 updater.PENDING = state / "routing" / "pending" / "source-update"
 updater.BACKUPS = state / "routing" / "backups" / "source-auto-update"
-# run_update's privilege boundary is exercised without requiring root or
-# invoking systemd. The worker's filesystem is entirely under this fixture.
-updater.os.geteuid = lambda: 0
-
+# run_update is root-only. The parent suite runs with real root privileges;
+# all state remains inside this private temporary fixture and no systemd call is made.
 original_read_config = updater.read_config
 
 def tracked_read_config():
@@ -101,10 +99,12 @@ class ScheduledAdmissionRaceTests(unittest.TestCase):
                             break
                         time.sleep(0.02)
 
-                    self.assertIsNone(
-                        process.poll(),
-                        "scheduled worker should be waiting for the held admission flock",
-                    )
+                    if process.poll() is not None:
+                        stdout, stderr = process.communicate()
+                        self.fail(
+                            "scheduled worker exited before acquiring the held admission flock; "
+                            f"returncode={process.returncode}; stdout={stdout!r}; stderr={stderr!r}"
+                        )
                     self.assertFalse(
                         read_marker.exists(),
                         "scheduled worker read enabled=true before acquiring the admission flock",
@@ -141,4 +141,6 @@ class ScheduledAdmissionRaceTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    if os.geteuid() != 0:
+        raise SystemExit("run tests/updater-config-admission-race.py as root")
     unittest.main(verbosity=2)

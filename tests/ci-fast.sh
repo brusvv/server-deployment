@@ -226,7 +226,11 @@ if [[ "$(id -u)" -eq 0 ]]; then
 else
   sudo -n "$(command -v python3)" tests/source-update-recovery-lock.py
 fi
-python3 tests/updater-config-admission-race.py
+if [[ "$(id -u)" -eq 0 ]]; then
+  python3 tests/updater-config-admission-race.py
+else
+  sudo -n "$(command -v python3)" tests/updater-config-admission-race.py
+fi
 python3 tests/source-intelligence.py
 python3 tests/geoip-provider.py
 python3 tests/source-auto-update-i18n.py
