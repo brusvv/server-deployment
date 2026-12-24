@@ -371,7 +371,7 @@ def collect_snapshot(project_dir: Path, phase: str,
     node_code = (
         "import json,sys; from pathlib import Path; "
         "sys.path.insert(0,str(Path(sys.argv[1])/'lib')); "
-        "import remnawave_api;\\n"
+        "import remnawave_api;\n"
         "try:\n"
         " panel=remnawave_api.get_managed_config(consumers=('route-inspector',));\n"
         " if not panel: print(json.dumps({'status':'TOKEN_SCOPE_UNAVAILABLE','nodes':[]})); sys.exit(0);\n"
