@@ -173,6 +173,14 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
             collector.subscription_route_category("/" + short_uuid + "/mihomo"),
             "short_uuid_client_type",
         )
+        self.assertEqual(
+            collector.subscription_route_category("/sub/" + short_uuid),
+            "prefixed_short_uuid",
+        )
+        self.assertEqual(
+            collector.subscription_route_category("/sub/" + short_uuid + "/mihomo"),
+            "prefixed_short_uuid_client_type",
+        )
         for invalid in (
             None, "", "/", "/health", "/metrics", "//" + short_uuid,
             "/" + short_uuid + "?token=x", "/" + short_uuid + "#fragment",
@@ -228,6 +236,7 @@ class ExtendedPlusEvidenceTests(unittest.TestCase):
         cases = (
             (7, "Failed to connect https://sync.example.com" + route, "TRANSPORT"),
             (60, "SSL certificate failure https://sync.example.com" + route, "TLS"),
+            (52, "Empty reply from server for https://sync.example.com" + route, "TRANSPORT"),
         )
         for code, stderr, category in cases:
             with self.subTest(code=code):

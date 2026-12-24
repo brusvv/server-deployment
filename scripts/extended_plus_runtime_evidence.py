@@ -231,15 +231,19 @@ def subscription_route_category(route: str | None) -> str | None:
             or any(char in route for char in ("?", "#", "%", "\\", "\x00"))):
         return None
     parts = route[1:].split("/")
-    if not 1 <= len(parts) <= 2:
-        return None
-    if _SHORT_UUID_SEGMENT.fullmatch(parts[0]) is None:
-        return None
     if len(parts) == 1:
-        return "short_uuid"
-    if _ROUTE_COMPONENT.fullmatch(parts[1]) is None:
+        return "short_uuid" if _SHORT_UUID_SEGMENT.fullmatch(parts[0]) else None
+    if len(parts) == 2:
+        if _SHORT_UUID_SEGMENT.fullmatch(parts[0]):
+            return "short_uuid_client_type" if _ROUTE_COMPONENT.fullmatch(parts[1]) else None
+        if _ROUTE_COMPONENT.fullmatch(parts[0]) and _SHORT_UUID_SEGMENT.fullmatch(parts[1]):
+            return "prefixed_short_uuid"
         return None
-    return "short_uuid_client_type"
+    if (len(parts) == 3 and _ROUTE_COMPONENT.fullmatch(parts[0])
+            and _SHORT_UUID_SEGMENT.fullmatch(parts[1])
+            and _ROUTE_COMPONENT.fullmatch(parts[2])):
+        return "prefixed_short_uuid_client_type"
+    return None
 
 
 def read_subscription_route_file(path: Path) -> str:

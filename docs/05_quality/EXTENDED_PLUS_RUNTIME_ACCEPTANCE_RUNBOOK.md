@@ -119,7 +119,8 @@ The collector records:
   pathless public health route in the current upstream controller. Therefore
   the collector does not request `/` on the Subscription host.
 - End-to-end Subscription Page probing uses a real active canary subscription
-  path (`/<shortUuid>` or `/<shortUuid>/<clientType>`). Supply it via a hidden
+  path (`/<shortUuid>`, `/<shortUuid>/<clientType>`, or the equivalent path
+  with the configured `CUSTOM_SUB_PREFIX`). Supply it via a hidden
   prompt or a private one-line route file; only an opaque route category,
   HTTP status, response byte count and elapsed time are recorded. The route,
   short UUID and full URL are never written to evidence.
