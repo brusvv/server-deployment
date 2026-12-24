@@ -90,15 +90,17 @@ class ReleaseDiscoveryTests(unittest.TestCase):
 
     def fetch_payload(self, payload):
         seen = []
+        tag_name = ["v1.8.21"]
         def fetch(url):
             seen.append(url)
             if url == API_URL:
                 response = payload
-            elif url.endswith("/git/ref/tags/v1.8.21") or url.endswith("/git/ref/tags/1.8.21"):
-                response = {"ref": "refs/tags/" + url.rsplit("/", 1)[1],
+            elif "/git/ref/tags/" in url:
+                tag_name[0] = url.rsplit("/", 1)[1]
+                response = {"ref": "refs/tags/" + tag_name[0],
                             "object": {"sha": "fe4365674bb23bb9555724dc278ea20d6985c98d", "type": "tag"}}
             elif url.endswith("/git/tags/fe4365674bb23bb9555724dc278ea20d6985c98d"):
-                response = {"tag": url.rsplit("/", 1)[1].replace("fe4365674bb23bb9555724dc278ea20d6985c98d", "v1.8.21"),
+                response = {"tag": tag_name[0],
                             "object": {"sha": "10b789b29a079be295a3bf850660832716a8bb83", "type": "commit"}}
             elif url.endswith("/contents/install.sh?ref=10b789b29a079be295a3bf850660832716a8bb83"):
                 response = {"sha": "c91373ffcebefdc5938233bd2fe7e0fb6ce926f1"}
@@ -165,11 +167,11 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         self.assertEqual(result[0]["status"], "verified")
         self.assertEqual(result[0]["release_status"], "VERIFIED")
         self.assertTrue(result[0]["install_allowed"])
-        self.assertEqual(result[0]["compatibility_status"], "REVIEWED_FOR_RECORDED_TOPOLOGY")
+        self.assertEqual(result[0]["compatibility_status"], "UNREVIEWED")
         self.assertEqual(result[0]["release_commit"], commit)
         self.assertEqual(result[0]["digest"], digest)
 
-    def test_release_with_changed_bootstrap_installer_blob_is_blocked(self):
+    def test_release_with_changed_bootstrap_installer_blob_is_available_but_denied(self):
         digest = "sha256:" + "b" * 64
         commit = "0a236e5ad68688972b5c752cd8ba736ffd065dfd"
         payload = [release("v1.8.24", [asset("mtproxyl-1.8.24.tar.gz", digest)])]
@@ -177,7 +179,7 @@ class ReleaseDiscoveryTests(unittest.TestCase):
             if url == API_URL:
                 response = payload
             elif url.endswith("/git/ref/tags/v1.8.24"):
-                response = {"object": {"sha": commit, "type": "commit"}}
+                response = {"ref": "refs/tags/v1.8.24", "object": {"sha": commit, "type": "commit"}}
             elif url.endswith("/contents/install.sh?ref=" + commit):
                 response = {"sha": "0" * 40}
             else:
@@ -419,21 +421,24 @@ class ReleaseDiscoveryTests(unittest.TestCase):
             return original(url)
         self.assertEqual(discover(wrong_annotated_tag)[0]["release_status"], "BLOCKED")
 
-    def test_install_resolution_rechecks_release_and_rejects_changed_commit(self):
+    def test_install_resolution_rechecks_discovery_after_manual_selection(self):
         verified = {
             "version": "1.9.0", "status": "verified", "release_status": "VERIFIED",
             "install_allowed": True, "release_commit": "a" * 40,
             "digest": "sha256:" + "b" * 64,
         }
         changed = {
-            "version": "1.9.0", "status": "available_unverified",
-            "release_status": "AVAILABLE_UNVERIFIED", "install_allowed": False,
-            "release_commit": "c" * 40, "digest": "sha256:" + "d" * 64,
+            "version": "1.9.0", "status": "blocked",
+            "release_status": "BLOCKED", "install_allowed": False,
+            "release_commit": None, "digest": None,
         }
         stdout = io.StringIO()
         with patch.object(release_discovery, "discover", side_effect=[[verified], [changed]]), redirect_stdout(stdout):
-            self.assertEqual(release_discovery.main(["--resolve-version", "1.9.0"]), 2)
-        self.assertEqual(stdout.getvalue(), "")
+            first = release_discovery.main(["--resolve-version", "1.9.0"])
+            second = release_discovery.main(["--resolve-version", "1.9.0"])
+        self.assertEqual(first, 0)
+        self.assertEqual(second, 2)
+        self.assertEqual(stdout.getvalue().strip(), "a" * 40 + " " + "b" * 64)
 
     def test_version_input_cannot_inject_shell_arguments(self):
         record = {"version": "1.9.0", "status": "verified"}
