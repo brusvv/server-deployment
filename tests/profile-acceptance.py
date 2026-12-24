@@ -204,7 +204,7 @@ class ProfileAcceptanceTests(unittest.TestCase):
             "extended_plus_journal": {"status": "APPLIED"},
         }
         with patch.object(MODULE, "check_docker", return_value={"remnawave": {"status": "PASS"}}), \
-             patch.object(MODULE, "check_domains", return_value={"PANEL_DOMAIN": {"status": "PASS"}}), \
+             patch.object(MODULE, "check_domains", return_value={"PANEL_DOMAIN": {"status": "PASS"}, "SUBSCRIPTION_DOMAIN": {"status": "PASS"}, "SELFSTEAL_DOMAIN": {"status": "PASS"}}), \
              patch.object(MODULE, "check_network_adapter", return_value={"status": "SKIPPED", "detail": "not installed"}), \
              patch.object(MODULE, "check_protection", return_value=required_protection):
             report = MODULE.evaluate("remnawave-extended-plus", {})
@@ -229,7 +229,7 @@ class ProfileAcceptanceTests(unittest.TestCase):
                 protection = dict(required_protection)
                 protection[failed_key] = {"status": "NOT_READY", "detail": "fixture"}
                 with patch.object(MODULE, "check_docker", return_value={"remnawave": {"status": "PASS"}}), \
-                     patch.object(MODULE, "check_domains", return_value={"PANEL_DOMAIN": {"status": "PASS"}}), \
+                     patch.object(MODULE, "check_domains", return_value={"PANEL_DOMAIN": {"status": "PASS"}, "SUBSCRIPTION_DOMAIN": {"status": "PASS"}, "SELFSTEAL_DOMAIN": {"status": "PASS"}}), \
                      patch.object(MODULE, "check_network_adapter", return_value={"status": "SKIPPED", "detail": "not installed"}), \
                      patch.object(MODULE, "check_protection", return_value=protection):
                     report = MODULE.evaluate("remnawave-extended-plus", {})
