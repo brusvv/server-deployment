@@ -79,7 +79,7 @@ class FakeRegistry:
         manifest_status: int = 200,
         wrong_manifest_header: bool = False,
         blob_redirect: bool = False,
-        redirect_host: str = "production.cloudflare.docker.com",
+        redirect_host: str = "production.cloudfront.docker.com",
     ):
         self.index = index
         self.single_manifest = single_manifest
@@ -104,7 +104,7 @@ class FakeRegistry:
             assert scope.startswith("repository:") and scope.endswith(":pull")
             return 200, {"Content-Type": "application/json"}, b'{"token":"fixture-token"}'
 
-        if parsed.netloc in {"production.cloudflare.docker.com", "cdn.docker.io"} or parsed.netloc == self.redirect_host:
+        if parsed.netloc in {"production.cloudflare.docker.com", "production.cloudfront.docker.com", "cdn.docker.io"} or parsed.netloc == self.redirect_host:
             assert "Authorization" not in headers, "registry bearer token must not be forwarded to the CDN"
             requested = parsed.path.split("/")
             blob_digest = next((part for part in requested if part.startswith("sha256:")), "")
@@ -265,27 +265,34 @@ class OCIImageResolverTests(unittest.TestCase):
             resolve_oci_image("remnawave/backend:3", "remnawave/backend", "latest", "amd64", fetcher=fake)
 
     def test_config_blob_follows_approved_docker_cdn_redirect_without_bearer_token(self) -> None:
-        config = config_body()
-        child = image_manifest(config)
-        fake = FakeRegistry(
-            single_manifest=child,
-            configs={digest(config): config},
-            blob_redirect=True,
-        )
-        entry = resolve_oci_image(
-            "remnawave/backend:3",
-            "remnawave/backend",
-            "latest",
-            "amd64",
-            fetcher=fake,
-        )
-        validate_entry(entry)
-        cdn_calls = [
-            headers for url, headers in fake.calls
-            if urlsplit(url).netloc == "production.cloudflare.docker.com"
-        ]
-        self.assertEqual(len(cdn_calls), 1)
-        self.assertNotIn("Authorization", cdn_calls[0])
+        for redirect_host in (
+            "production.cloudfront.docker.com",
+            "production.cloudflare.docker.com",
+            "cdn.docker.io",
+        ):
+            with self.subTest(redirect_host=redirect_host):
+                config = config_body()
+                child = image_manifest(config)
+                fake = FakeRegistry(
+                    single_manifest=child,
+                    configs={digest(config): config},
+                    blob_redirect=True,
+                    redirect_host=redirect_host,
+                )
+                entry = resolve_oci_image(
+                    "remnawave/backend:3",
+                    "remnawave/backend",
+                    "latest",
+                    "amd64",
+                    fetcher=fake,
+                )
+                validate_entry(entry)
+                cdn_calls = [
+                    headers for url, headers in fake.calls
+                    if urlsplit(url).netloc == redirect_host
+                ]
+                self.assertEqual(len(cdn_calls), 1)
+                self.assertNotIn("Authorization", cdn_calls[0])
 
     def test_config_blob_rejects_untrusted_cdn_redirect_host(self) -> None:
         config = config_body()
