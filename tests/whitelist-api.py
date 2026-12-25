@@ -604,6 +604,164 @@ with tempfile.TemporaryDirectory() as temp:
     assert sidecar.read_bytes() == before_replace
 
 
+# Exact raw-byte sidecar provenance: whitespace, key order, final newline and
+# UTF-8 encoding all participate in the transaction identity and restoration.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    sidecar = root / "state" / "routing" / "sidecar.json"
+    sidecar.parent.mkdir(parents=True, mode=0o700)
+    sidecar.parent.chmod(0o700)
+    template_uuid = "550e8400-e29b-41d4-a716-446655440099"
+    payload = {
+        "schema_version": 1,
+        "templates": {
+            template_uuid: [{"tag": "proxy", "remark": "café λ"}],
+        },
+    }
+    raw_before = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    raw_key_order = (
+        '{"templates":{"' + template_uuid
+        + '":[{"remark":"café λ","tag":"proxy"}]},"schema_version":1}'
+    ).encode("utf-8")
+    raw_whitespace = (
+        json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + " \n"
+    ).encode("utf-8")
+    raw_no_newline = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    assert json.loads(raw_before) == json.loads(raw_key_order) == json.loads(raw_whitespace) == json.loads(raw_no_newline) == payload
+    raw_variants = {raw_before, raw_key_order, raw_whitespace, raw_no_newline}
+    assert len(raw_variants) == 4
+    raw_digests = {whitelist_api._raw_sha256(value) for value in raw_variants}
+    assert len(raw_digests) == 4
+
+    # Absent -> PRESENT publishes the exact byte string, not a JSON re-encoding.
+    published_sha = whitelist_api._atomic_private_bytes(
+        sidecar, raw_before,
+        expected_current_exists=False,
+        expected_current_sha256=None,
+    )
+    assert published_sha == whitelist_api._raw_sha256(raw_before)
+    exists, observed = whitelist_api._read_sidecar_raw(sidecar)
+    assert exists and observed == raw_before
+    assert whitelist_api.load_singbox_sidecar(sidecar) == payload
+
+    # Replacement is conditional on the exact previous raw SHA and preserves
+    # every byte of the new after-image, including its non-ASCII UTF-8 bytes.
+    after_sha = whitelist_api._atomic_private_bytes(
+        sidecar, raw_key_order,
+        expected_current_exists=True,
+        expected_current_sha256=whitelist_api._raw_sha256(raw_before),
+    )
+    assert after_sha == whitelist_api._raw_sha256(raw_key_order)
+    assert sidecar.read_bytes() == raw_key_order
+
+    # The backup/journal before-image is restored byte-for-byte, not by dumping
+    # the parsed JSON object (which would alter whitespace and key order).
+    whitelist_api._restore_sidecar_bytes(
+        sidecar,
+        raw_before,
+        existed_before=True,
+        expected_current_exists=True,
+        expected_current_sha256=whitelist_api._raw_sha256(raw_key_order),
+    )
+    assert sidecar.read_bytes() == raw_before
+
+    # A corrupt raw backup is rejected before the existing sidecar is changed.
+    raises(
+        WhitelistAPIError,
+        whitelist_api._restore_sidecar_bytes,
+        sidecar,
+        b'{"schema_version":1,"templates":',
+        existed_before=True,
+        expected_current_exists=True,
+        expected_current_sha256=whitelist_api._raw_sha256(raw_before),
+    )
+    assert sidecar.read_bytes() == raw_before
+
+    # PRESENT -> ABSENT is a compare/exchange removal; ABSENT -> PRESENT uses
+    # no-replace semantics and restores the exact original bytes.
+    whitelist_api._restore_sidecar_bytes(
+        sidecar,
+        None,
+        existed_before=False,
+        expected_current_exists=True,
+        expected_current_sha256=whitelist_api._raw_sha256(raw_before),
+    )
+    assert not sidecar.exists()
+    whitelist_api._restore_sidecar_bytes(
+        sidecar,
+        raw_before,
+        existed_before=True,
+        expected_current_exists=False,
+        expected_current_sha256=None,
+    )
+    assert sidecar.read_bytes() == raw_before
+
+    # An external replacement between optimistic read and atomic exchange is
+    # captured, classified THIRD, then returned to the live path byte-exactly.
+    third_payload = {
+        "schema_version": 1,
+        "templates": {
+            template_uuid: [{"tag": "operator", "remark": "external writer"}],
+        },
+    }
+    third_raw = (json.dumps(third_payload, ensure_ascii=False) + "\n").encode("utf-8")
+    third_stage = sidecar.with_name("third-party-stage.json")
+    third_stage.write_bytes(third_raw)
+    third_stage.chmod(0o600)
+    real_renameat2 = whitelist_api._renameat2
+    injected = {"done": False}
+
+    def replace_before_exchange(source, destination, flags):
+        if flags == 2 and not injected["done"]:
+            injected["done"] = True
+            os.replace(third_stage, sidecar)
+        return real_renameat2(source, destination, flags)
+
+    whitelist_api._renameat2 = replace_before_exchange
+    try:
+        raises(
+            WhitelistAPIError,
+            whitelist_api._atomic_private_bytes,
+            sidecar,
+            raw_key_order,
+            expected_current_exists=True,
+            expected_current_sha256=whitelist_api._raw_sha256(raw_before),
+        )
+    finally:
+        whitelist_api._renameat2 = real_renameat2
+    assert injected["done"]
+    assert sidecar.read_bytes() == third_raw
+    assert whitelist_api.load_singbox_sidecar(sidecar) == third_payload
+
+    # A concurrent creator wins RENAME_NOREPLACE and is never overwritten.
+    sidecar.unlink()
+    third_create_stage = sidecar.with_name("third-create-stage.json")
+    third_create_stage.write_bytes(third_raw)
+    third_create_stage.chmod(0o600)
+    injected = {"done": False}
+
+    def create_before_noreplace(source, destination, flags):
+        if flags == 1 and not injected["done"]:
+            injected["done"] = True
+            os.replace(third_create_stage, sidecar)
+        return real_renameat2(source, destination, flags)
+
+    whitelist_api._renameat2 = create_before_noreplace
+    try:
+        raises(
+            FileExistsError,
+            whitelist_api._atomic_private_bytes,
+            sidecar,
+            raw_before,
+            expected_current_exists=False,
+            expected_current_sha256=None,
+        )
+    finally:
+        whitelist_api._renameat2 = real_renameat2
+    assert injected["done"]
+    assert sidecar.read_bytes() == third_raw
+
+
 # Read-only discovery: one template of every type is selected without UUID config.
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
