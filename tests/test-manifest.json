@@ -1496,7 +1496,7 @@
         "subprocess",
         "signal"
       ],
-      "notes": "Exercises APPLYING/DISABLING journal classification (including BOTH when exact before/after images are identical), third-party Panel/sidecar drift preservation, Panel outage, corrupt-journal evidence retention and evidence-write failure, repeat recovery, COMMIT_INTENT finalization for APPLY and DISABLE, and terminal journal archive retention. Uses independent subprocess SIGKILL after the public APPLY entrypoint commits a disk-backed Panel PATCH but before read-back, after the public DISABLE entrypoint commits a disk-backed Panel PATCH, and after a recovery compensation PATCH. Recovery restarts from persisted files. This is not exhaustive coverage of every PATCH/sidecar/terminal-state crash boundary; no live Panel or host service is mutated."
+      "notes": "Exercises APPLYING/DISABLING journal classification (including BOTH when exact before/after images are identical), third-party Panel/sidecar drift preservation, Panel outage, corrupt-journal evidence retention and evidence-write failure, repeat recovery, COMMIT_INTENT finalization for APPLY and DISABLE, final complete DISABLE participant read-back, late operator-edit preservation and terminal journal archive retention. Uses independent subprocess SIGKILL after the public APPLY entrypoint commits a disk-backed Panel PATCH but before read-back, after the public DISABLE entrypoint commits a disk-backed Panel PATCH, and after a recovery compensation PATCH. Recovery restarts from persisted files. This is not exhaustive coverage of every PATCH/sidecar/terminal-state crash boundary; no live Panel or host service is mutated."
     }
   ],
   "required_coverage": [
