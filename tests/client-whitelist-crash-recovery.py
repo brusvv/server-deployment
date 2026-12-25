@@ -115,7 +115,7 @@ def recovery_artifact_fixture(root: Path):
         f"100.64.{index // 256}.{index % 256}/32"
         for index in range(1, 1101)
     ]
-    ru_zone.write_text("\\n".join(rows) + "\\n", encoding="utf-8")
+    ru_zone.write_text("\n".join(rows) + "\n", encoding="utf-8")
     ru_meta = validate_ru_zone_overlap(
         [
             NetworkRule(ipaddress.ip_network(token))
