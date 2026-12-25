@@ -193,6 +193,7 @@ def write_interrupted_state(state_path, panel, status="APPLYING", operation="APP
     after = {field: {"routing": {"rules": [{"owner": "client-whitelist"}]}}}
     record = lifecycle_record(first, field, before, after)
     previous = None
+    backup = None
     if operation == "DISABLE":
         previous = {
             "schema_version": lifecycle.STATE_SCHEMA,
@@ -204,17 +205,47 @@ def write_interrupted_state(state_path, panel, status="APPLYING", operation="APP
             "templates": [record],
             "baseline_sidecar": copy.deepcopy(empty_sidecar),
             "baseline_sidecar_existed": False,
+            "baseline_sidecar_raw_sha256": None,
+            "baseline_sidecar_raw_bytes_b64": None,
             "managed_sidecar": copy.deepcopy(empty_sidecar),
             "managed_sidecar_existed": False,
+            "managed_sidecar_raw_sha256": None,
+            "managed_sidecar_raw_bytes_b64": None,
         }
         previous["state_sha256"] = whitelist_api._sha256(previous)
         status = "DISABLING"
         before, after = after, before
+        backup = state_path.parent / "backups" / "client-whitelist-disable-fixture.json"
+        whitelist_api._atomic_private_json(
+            backup,
+            {
+                "schema_version": 2,
+                "kind": "server-deployment-client-whitelist-disable",
+                "created_at": lifecycle._now(),
+                "templates": [{
+                    "format": record["format"],
+                    "template_type": record["template_type"],
+                    "name": record["name"],
+                    "uuid": record["uuid"],
+                    "current_managed_payload": before,
+                    "restore_payload": after,
+                }],
+                "managed_sidecar": empty_sidecar,
+                "managed_sidecar_existed": False,
+                "managed_sidecar_raw_sha256": None,
+                "managed_sidecar_raw_bytes_b64": None,
+                "baseline_sidecar": empty_sidecar,
+                "baseline_sidecar_existed": False,
+                "baseline_sidecar_raw_sha256": None,
+                "baseline_sidecar_raw_bytes_b64": None,
+            },
+        )
     resource = lifecycle._journal_resource(record, before, after)
     sidecar_before = lifecycle._journal_sidecar(empty_sidecar, False)
     sidecar_after = lifecycle._journal_sidecar(empty_sidecar, False)
     journal = lifecycle._build_transaction_journal(
         operation, previous, [resource], sidecar_before, empty_sidecar, False,
+        backup=backup,
     )
     state = {
         "schema_version": lifecycle.STATE_SCHEMA,
@@ -226,10 +257,14 @@ def write_interrupted_state(state_path, panel, status="APPLYING", operation="APP
         "templates": [record],
         "baseline_sidecar": copy.deepcopy(empty_sidecar),
         "baseline_sidecar_existed": False,
+        "baseline_sidecar_raw_sha256": None,
+        "baseline_sidecar_raw_bytes_b64": None,
         "managed_sidecar": copy.deepcopy(
             sidecar_after["payload"] if operation == "APPLY" else sidecar_before["payload"]
         ),
         "managed_sidecar_existed": False,
+        "managed_sidecar_raw_sha256": None,
+        "managed_sidecar_raw_bytes_b64": None,
         "transaction_journal": journal,
     }
     lifecycle._write_state(state_path, state)
