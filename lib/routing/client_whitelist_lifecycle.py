@@ -290,6 +290,21 @@ def _recovery_inventory(state, panel, sidecar_file, api_call_fn):
     elif journal["operation"] != "APPLY":
         raise ClientWhitelistLifecycleError("DISABLE transaction has no prior ACTIVE checkpoint")
 
+
+    state_sidecar_expected = (
+        journal["sidecar_after"]["payload"] if journal["operation"] == "APPLY"
+        else journal["sidecar_before"]["payload"]
+    )
+    state_sidecar_existed = (
+        journal["sidecar_after"]["existed"] if journal["operation"] == "APPLY"
+        else journal["sidecar_before"]["existed"]
+    )
+    if (
+        state.get("managed_sidecar") != state_sidecar_expected
+        or state.get("managed_sidecar_existed") != state_sidecar_existed
+    ):
+        raise ClientWhitelistLifecycleError("journal sidecar image does not match the lifecycle checkpoint")
+
     state_records = state.get("templates")
     if not isinstance(state_records, list) or not state_records:
         raise ClientWhitelistLifecycleError("interrupted lifecycle has no managed template records")
@@ -404,8 +419,28 @@ def recover_interrupted_lifecycle(
         raise ClientWhitelistLifecycleError("no interrupted Client Whitelist transaction requires recovery")
     if expected_state_sha256 != state.get("state_sha256"):
         raise ClientWhitelistLifecycleError("Client Whitelist lifecycle state changed after recovery preview")
-    panel = whitelist_api._load_panel_credentials(client_whitelist_state_file, api_call_fn=template_api_call_fn)
-    journal, observations = _recovery_inventory(state, panel, sidecar_file, template_api_call_fn)
+    try:
+        panel = whitelist_api._load_panel_credentials(client_whitelist_state_file, api_call_fn=template_api_call_fn)
+        journal, observations = _recovery_inventory(state, panel, sidecar_file, template_api_call_fn)
+    except Exception as exc:
+        state["status"] = "RECOVERY_REQUIRED"
+        evidence = state.get("transaction_journal")
+        if isinstance(evidence, dict) and isinstance(evidence.get("recovery_evidence"), list):
+            evidence["recovery_evidence"].append({
+                "at": _now(), "phase": "PREFLIGHT_UNKNOWN",
+                "error_type": type(exc).__name__,
+            })
+        state["recovery_details"] = [{"classification": "UNKNOWN", "error": type(exc).__name__}]
+        state["updated_at"] = _now()
+        _write_state(state_file, state)
+        return {
+            "mode": "CLIENT_WHITELIST_RECOVERY",
+            "status": "RECOVERY_REQUIRED",
+            "transaction_id": expected_transaction_id,
+            "conflicts": state["recovery_details"],
+            "state_file": str(state_file),
+            "panel_changed": False,
+        }
     if expected_transaction_id != journal["transaction_id"]:
         raise ClientWhitelistLifecycleError("Client Whitelist transaction identity changed after recovery preview")
     conflicts = [item for item in observations if item["classification"] not in {"BEFORE", "AFTER"}]
@@ -435,6 +470,16 @@ def recover_interrupted_lifecycle(
         if observation["classification"] == "BEFORE":
             continue
         record = {key: resource[key] for key in ("format", "template_type", "name", "uuid", "field")}
+        journal["phase"] = "COMPENSATING"
+        journal["recovery_evidence"].append({
+            "at": _now(), "phase": "TEMPLATE_COMPENSATION_INTENT",
+            "resource": resource["format"] + "/" + resource["uuid"],
+            "expected_after_sha256": resource["after_sha256"],
+            "target_before_sha256": resource["before_sha256"],
+        })
+        state["transaction_journal"] = journal
+        state["updated_at"] = _now()
+        _write_state(state_file, state)
         current = _read_payload(panel, record, api_call_fn=template_api_call_fn)
         if _classify_resource(current, {"payload":resource["before_payload"],"sha256":resource["before_sha256"]}, {"payload":resource["after_payload"],"sha256":resource["after_sha256"]}) != "AFTER":
             raise ClientWhitelistLifecycleError("Panel template changed after recovery preview; refusing compensation")
