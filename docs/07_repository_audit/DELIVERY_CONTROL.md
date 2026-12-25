@@ -149,3 +149,46 @@ GitHub connector не предоставляет branch-delete action; ветк�
 
 **Owner action:** разрешить DigitalOcean account warning/Droplet quota и выполнить `bash scripts/provision-runtime-acceptance-do.sh --execute` с отдельным test SSH keypair, operator IPv4 `/32` и подтверждённым provider console. После создания baseline snapshot начинать Stage A на продуктовой базе `7d7437e...`.
 
+---
+
+## Client Whitelist F-02 raw-byte recovery and branch consolidation — 2026-12-25
+
+**Authoritative isolated branch:** `work/client-whitelist-recovery-audit-20261225`  
+**Code/test checkpoint:** `f7d306d1dbf6140cc0bc0d5e4fe3b7b28b040475`  
+**Manifest checkpoint:** `51d283d210a95e0a9b21589aebe79c8639508d62`
+
+### F-02 delivery evidence
+
+Push #8957 (`51784944058`) passed on exact source/test SHA `f7d306d1dbf6140cc0bc0d5e4fe3b7b28b040475`:
+- Fast/static `160092826790`: SUCCESS.
+- Integration/filesystem `160092826406`: SUCCESS.
+- Fast logs include Client Whitelist API lifecycle tests and crash-recovery contract tests passed; the suite ran 23 unittest tests (OK).
+- Integration logs include `Integration/local regression suite passed.`
+
+The F-02 implementation now uses schema-v2 raw-byte sidecar identity and backups, binds APPLY and DISABLE backup path/hash before transaction mutations, verifies backup/template/sidecar images before recovery, performs raw-byte compare/exchange through Linux renameat2 with file/directory fsync and exact read-back, and rejects THIRD/UNKNOWN without automatic writes.
+
+Subprocess/fault evidence includes:
+- five independently SIGKILLed APPLY template PATCH ordinals;
+- five independently SIGKILLed DISABLE template PATCH ordinals;
+- UPDATE from an existing ACTIVE checkpoint;
+- APPLY after PATCH before read-back and after read-back before PATCH_VERIFIED;
+- APPLY sidecar publication crash and pre-ACTIVE checkpoint crash;
+- DISABLE backup-before-journal, journal-before-first-PATCH, after sidecar restore, before COMMIT_INTENT and before OFF checkpoint;
+- recovery compensation after a raw sidecar exchange in a separate process;
+- raw same-JSON/different-byte THIRD classification, corrupt APPLY/DISABLE backup, repeat recovery, fsync/renameat2 failures and concurrent replacement.
+
+**F-02 status: IMPLEMENTATION AND CI VERIFIED; INDEPENDENT REVIEW PENDING.** This does not claim independent Code Review or Security Review. Runtime Acceptance is separate and remains NOT_RUN.
+
+### Separate release gates
+
+- F-05 remains OPEN: the reviewed Remnawave backend PATCH path exposes no demonstrated server-side ETag/If-Match/revision predicate or transaction lock.
+- Disposable Ubuntu Server 24.04 Runtime Acceptance: NOT_RUN.
+- Live Panel acceptance: NOT_RUN and not authorized.
+- Canonical Integration, PR #83, PR #70 and main were not changed. No branch was deleted, archived, force-pushed, reset or rebased.
+- Integration completion for this recovery workstream: 0% (no merge authorized/performed).
+- MUP: NOT READY.
+
+### Branch consolidation disposition
+
+Thirteen refs were re-enumerated against Canonical `feature/mtproxyl-haproxy-nginx-inspector` at `d87d0604994d71f1f21bcc5ab03ce5015a40a248`. The authoritative Working branch is 139 ahead / 0 behind at manifest checkpoint `51d283d...`. Agent 2 and Long recovery are ARCHIVE CANDIDATE only; their requirements/implementation are represented in Working. All active, protected, default, candidate-PR and unrelated workstream/harness branches remain KEEP. No deletion candidates were approved or executed. Full refs, merge-base, ahead/behind, PR mapping, unique commit analysis and evidence are in `BRANCH_CONSOLIDATION_CHECKPOINT_2026-12-25.md`.
+
