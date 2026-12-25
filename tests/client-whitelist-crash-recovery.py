@@ -2423,6 +2423,116 @@ with tempfile.TemporaryDirectory() as temp:
     assert json.loads(evidence.read_text(encoding="utf-8"))["classification"] == "UNKNOWN"
 
 
+# Same parsed JSON with different whitespace/key order/newline is THIRD.
+# Recovery must preserve these exact third-party bytes, leave Panel untouched,
+# and refuse automatic compensation even though canonical JSON equality holds.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api_path = api_state(root)
+    panel = FakePanel()
+    sidecar_path = root / "routing" / "sidecar.json"
+    state_path = root / "routing" / "lifecycle.json"
+    target = next(item for item in panel.templates.values()
+                  if item["templateType"] == "XRAY_JSON")
+    field = "templateJson"
+    before_payload = {field: copy.deepcopy(target[field])}
+    after_payload = {
+        field: {"routing": {"rules": [{"owner": "client-whitelist-raw-test"}]}}
+    }
+    target[field] = copy.deepcopy(after_payload[field])
+    sidecar_payload = {
+        "schema_version": 1,
+        "templates": {
+            target["uuid"]: [{"tag": "proxy", "remark": "same semantic image"}],
+        },
+    }
+    raw_before = (
+        json.dumps(sidecar_payload, ensure_ascii=False, indent=2) + "\n"
+    ).encode("utf-8")
+    raw_after = json.dumps(
+        sidecar_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    raw_third = (
+        json.dumps(sidecar_payload, ensure_ascii=False, indent=4) + "\n\n"
+    ).encode("utf-8")
+    assert json.loads(raw_before) == json.loads(raw_after) == json.loads(raw_third)
+    assert len({
+        whitelist_api._raw_sha256(raw_before),
+        whitelist_api._raw_sha256(raw_after),
+        whitelist_api._raw_sha256(raw_third),
+    }) == 3
+    sidecar_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    sidecar_path.parent.chmod(0o700)
+    sidecar_path.write_bytes(raw_third)
+    sidecar_path.chmod(0o600)
+
+    record = lifecycle_record(target, field, before_payload, after_payload)
+    resource = lifecycle._journal_resource(record, before_payload, after_payload)
+    backup = write_apply_recovery_backup(
+        root, record, sidecar_payload,
+        sidecar_existed=True,
+        sidecar_raw_bytes=raw_before,
+    )
+    journal = lifecycle._build_transaction_journal(
+        "APPLY",
+        None,
+        [resource],
+        lifecycle._journal_sidecar(sidecar_payload, True, raw_before),
+        sidecar_payload,
+        True,
+        backup=backup,
+        sidecar_after_raw_bytes=raw_after,
+    )
+    state = {
+        "schema_version": lifecycle.STATE_SCHEMA,
+        "kind": lifecycle.STATE_KIND,
+        "status": "APPLYING",
+        "created_at": lifecycle._now(),
+        "updated_at": lifecycle._now(),
+        "formats": ["xray"],
+        "templates": [record],
+        "baseline_sidecar": sidecar_payload,
+        "baseline_sidecar_existed": True,
+        "baseline_sidecar_raw_sha256": whitelist_api._raw_sha256(raw_before),
+        "baseline_sidecar_raw_bytes_b64": base64.b64encode(raw_before).decode("ascii"),
+        "managed_sidecar": sidecar_payload,
+        "managed_sidecar_existed": True,
+        "managed_sidecar_raw_sha256": whitelist_api._raw_sha256(raw_after),
+        "managed_sidecar_raw_bytes_b64": base64.b64encode(raw_after).decode("ascii"),
+        "transaction_journal": journal,
+    }
+    lifecycle._write_state(state_path, state)
+    original_panel = copy.deepcopy(panel.templates)
+    original_third_bytes = sidecar_path.read_bytes()
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api_path,
+        sidecar_file=sidecar_path,
+        state_file=state_path,
+        template_api_call_fn=panel,
+    )
+    assert preview["status"] == "RECOVERY_REQUIRED" and not preview["can_recover"], preview
+    sidecar_observation = next(
+        item for item in preview["resources"]
+        if item["resource"] == "singbox-sidecar"
+    )
+    assert sidecar_observation["classification"] == "THIRD", preview
+    patch_count = len([call for call in panel.calls if call[0] == "PATCH"])
+    result = lifecycle.recover_interrupted_lifecycle(
+        confirmed=True,
+        expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=journal["transaction_id"],
+        client_whitelist_state_file=api_path,
+        sidecar_file=sidecar_path,
+        state_file=state_path,
+        template_api_call_fn=panel,
+    )
+    assert result["status"] == "RECOVERY_REQUIRED", result
+    assert result["panel_changed"] is False
+    assert sidecar_path.read_bytes() == original_third_bytes
+    assert panel.templates == original_panel
+    assert len([call for call in panel.calls if call[0] == "PATCH"]) == patch_count
+
+
 # DISABLE recovery refuses a corrupt/mutated recovery backup before any
 # Panel PATCH. The journal binds the private backup's exact raw SHA-256 and
 # independently binds its template and sidecar before/after images.
