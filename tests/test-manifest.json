@@ -1481,6 +1481,22 @@
         "pty"
       ],
       "notes": "PTY regressions verify Routing Sources menu action mapping for ACTIVE/OFF/UNKNOWN states and prohibit legacy schedule mutation from invalid or stale menu choices; command execution is captured in a fixture."
+    },
+    {
+      "id": "routing-client-whitelist-crash-recovery",
+      "path": "tests/client-whitelist-crash-recovery.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3",
+        "PyYAML",
+        "symlink_support",
+        "subprocess",
+        "signal"
+      ],
+      "notes": "Exercises APPLYING/DISABLING transaction-journal classification, third-party Panel/sidecar drift preservation, Panel outage, corrupted-journal evidence retention, repeat recovery and DISABLE COMMIT_INTENT. Uses subprocess SIGKILL after durable intent and after a disk-backed fake Panel compensation PATCH; recovery is restarted against persisted fixture files. No live Panel or host service is mutated."
     }
   ],
   "required_coverage": [
