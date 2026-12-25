@@ -762,6 +762,129 @@ with tempfile.TemporaryDirectory() as temp:
     assert sidecar.read_bytes() == third_raw
 
 
+# Raw-byte writer durability failures: file fsync must fail before publication;
+# directory fsync may fail after atomic publication, which remains classifiable
+# from the durable journal intent. Missing renameat2 must never fall back to
+# an unconditional replace.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    sidecar = root / "state" / "routing" / "sidecar.json"
+    sidecar.parent.mkdir(parents=True, mode=0o700)
+    sidecar.parent.chmod(0o700)
+    payload = {
+        "schema_version": 1,
+        "templates": {
+            "550e8400-e29b-41d4-a716-446655440099": [{"tag": "raw-writer-fsync"}]
+        },
+    }
+    raw = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    real_fsync = os.fsync
+    counter = {"calls": 0}
+
+    def fail_raw_file_fsync(fd):
+        counter["calls"] += 1
+        if counter["calls"] == 1:
+            raise OSError("injected raw sidecar file fsync failure")
+        return real_fsync(fd)
+
+    os.fsync = fail_raw_file_fsync
+    try:
+        raises(
+            OSError,
+            whitelist_api._atomic_private_bytes,
+            sidecar,
+            raw,
+            expected_current_exists=False,
+            expected_current_sha256=None,
+        )
+    finally:
+        os.fsync = real_fsync
+    assert not sidecar.exists()
+    assert not list(sidecar.parent.glob("." + sidecar.name + ".*"))
+
+    # File fsync succeeds, RENAME_NOREPLACE publishes, parent fsync fails.
+    # The caller must report failure; the exact published bytes remain visible
+    # so a fresh process can classify AFTER against its durable intent.
+    counter["calls"] = 0
+
+    def fail_raw_directory_fsync(fd):
+        counter["calls"] += 1
+        if counter["calls"] == 2:
+            raise OSError("injected raw sidecar directory fsync failure")
+        return real_fsync(fd)
+
+    os.fsync = fail_raw_directory_fsync
+    try:
+        raises(
+            OSError,
+            whitelist_api._atomic_private_bytes,
+            sidecar,
+            raw,
+            expected_current_exists=False,
+            expected_current_sha256=None,
+        )
+    finally:
+        os.fsync = real_fsync
+    assert sidecar.read_bytes() == raw
+    assert whitelist_api.load_singbox_sidecar(sidecar) == payload
+
+    # Existing-file exchange directory-fsync failure: the exact after-image
+    # is live, and the operation is still reported as a durability failure.
+    after_payload = {
+        "schema_version": 1,
+        "templates": {
+            "550e8400-e29b-41d4-a716-446655440099": [{"tag": "raw-after"}]
+        },
+    }
+    raw_after = (json.dumps(after_payload, ensure_ascii=False) + "\n").encode("utf-8")
+    counter["calls"] = 0
+    os.fsync = fail_raw_directory_fsync
+    try:
+        raises(
+            OSError,
+            whitelist_api._atomic_private_bytes,
+            sidecar,
+            raw_after,
+            expected_current_exists=True,
+            expected_current_sha256=whitelist_api._raw_sha256(raw),
+        )
+    finally:
+        os.fsync = real_fsync
+    assert sidecar.read_bytes() == raw_after
+    assert whitelist_api.load_singbox_sidecar(sidecar) == after_payload
+
+    # If renameat2 is unavailable, the writer refuses the operation. Neither
+    # an absent destination nor an existing target is ever replaced using an
+    # unconditional os.replace fallback.
+    original_renameat2 = whitelist_api._renameat2
+
+    def unavailable_renameat2(*_args, **_kwargs):
+        raise OSError(38, "Function not implemented: renameat2 unavailable")
+
+    whitelist_api._renameat2 = unavailable_renameat2
+    try:
+        raises(
+            OSError,
+            whitelist_api._atomic_private_bytes,
+            sidecar.with_name("absent-sidecar.json"),
+            raw,
+            expected_current_exists=False,
+            expected_current_sha256=None,
+        )
+        raises(
+            OSError,
+            whitelist_api._atomic_private_bytes,
+            sidecar,
+            raw,
+            expected_current_exists=True,
+            expected_current_sha256=whitelist_api._raw_sha256(raw_after),
+        )
+    finally:
+        whitelist_api._renameat2 = original_renameat2
+    assert sidecar.read_bytes() == raw_after
+    assert not sidecar.with_name("absent-sidecar.json").exists()
+
+
 # Read-only discovery: one template of every type is selected without UUID config.
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
