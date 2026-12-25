@@ -476,6 +476,11 @@ with tempfile.TemporaryDirectory() as temp:
         state_file=state_path, template_api_call_fn=panel,
     )
     assert preview["status"] == "READY", preview
+    sidecar_observation = next(
+        item for item in preview["resources"]
+        if item["resource"] == "singbox-sidecar"
+    )
+    assert sidecar_observation["classification"] == "BOTH", preview
     result = lifecycle.recover_interrupted_lifecycle(
         confirmed=True, expected_state_sha256=preview["state_sha256"],
         expected_transaction_id=journal["transaction_id"],
@@ -486,8 +491,9 @@ with tempfile.TemporaryDirectory() as temp:
     assert live["templateJson"] == before["templateJson"]
 
 
-# A verified DISABLE COMMIT_INTENT finalizes OFF after a process restart,
-# but only while all Panel resources and sidecar remain exact BEFORE.
+# A verified DISABLE COMMIT_INTENT finalizes OFF after a process restart.
+# This fixture deliberately gives the sidecar identical BEFORE/AFTER images;
+# recovery must classify it as BOTH, not incorrectly reject the commit intent.
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     api = api_state(root)
