@@ -1348,7 +1348,7 @@ with tempfile.TemporaryDirectory() as temp:
             # The public ActionPlan adapter reports an incomplete rollback:
             # exact raw-byte inventory classified the operator's invalid JSON
             # as UNKNOWN and refused to replace it with either transaction image.
-            assert "rollback was incomplete" in str(exc)
+            assert "rollback was incomplete" in str(exc), str(exc)
             assert "refusing compensation" in str(exc)
         else:
             raise AssertionError("ambiguous sidecar publication failure was swallowed")
