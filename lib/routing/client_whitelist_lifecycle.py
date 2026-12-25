@@ -1943,6 +1943,17 @@ def enable_or_update(
         transaction_resources.append(
             _journal_resource(record, before_payload, after_payload)
         )
+    # Persist a raw-byte backup before PREPARED/APPLYING. Its exact SHA is
+    # embedded in the journal so recovery can reject a corrupt or substituted
+    # backup before any compensating Panel PATCH.
+    apply_backup = None
+    if plan.changed or plan.next_sidecar != plan.previous_sidecar:
+        apply_backup = whitelist_api._write_backup(
+            backup_dir,
+            plan,
+            sidecar_existed=current_sidecar_exists,
+            sidecar_raw_bytes=current_sidecar_raw,
+        )
     intended["transaction_journal"] = _build_transaction_journal(
         "APPLY",
         active_state,
@@ -1950,7 +1961,7 @@ def enable_or_update(
         _journal_sidecar(plan.previous_sidecar, current_sidecar_exists, current_sidecar_raw),
         plan.next_sidecar,
         managed_sidecar_existed,
-        backup=None,
+        backup=apply_backup,
         sidecar_after_raw_bytes=managed_sidecar_raw,
     )
     _write_state(state_file, intended)
@@ -2048,6 +2059,7 @@ def enable_or_update(
             api_call_fn=template_api_call_fn,
             before_apply_check=verify_before_patch,
             transaction_event_fn=record_apply_transaction_event,
+            backup_path=apply_backup,
         )
         conflicts = _verify_records(
             panel,
