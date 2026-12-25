@@ -1577,7 +1577,42 @@ def panel_call(_panel, method, path, body=None):
         return {"updated": True}
     raise AssertionError((method, path))
 
-if mode == "apply":
+real_write_state = life._write_state
+if mode == "apply-after-readback":
+    def kill_before_patch_verified_state_write(path, state):
+        journal = state.get("transaction_journal")
+        events = journal.get("recovery_evidence", []) if isinstance(journal, dict) else []
+        if events and events[-1].get("phase") == "PATCH_VERIFIED":
+            os.kill(os.getpid(), signal.SIGKILL)
+        return real_write_state(path, state)
+    life._write_state = kill_before_patch_verified_state_write
+elif mode == "apply-before-active-state":
+    def kill_before_active_state_write(path, state):
+        if (
+            state.get("status") == "ACTIVE"
+            and state.get("last_transaction", {}).get("result") == "COMMITTED"
+            and not state.get("transaction_journal")
+        ):
+            os.kill(os.getpid(), signal.SIGKILL)
+        return real_write_state(path, state)
+    life._write_state = kill_before_active_state_write
+elif mode == "disable-before-journal":
+    def kill_before_disable_journal_write(path, state):
+        if state.get("status") == "DISABLING" and state.get("transaction_journal"):
+            os.kill(os.getpid(), signal.SIGKILL)
+        return real_write_state(path, state)
+    life._write_state = kill_before_disable_journal_write
+elif mode == "disable-before-off-state":
+    def kill_before_off_state_write(path, state):
+        if (
+            state.get("status") == "OFF"
+            and state.get("last_transaction", {}).get("result") == "COMMITTED"
+            and not state.get("transaction_journal")
+        ):
+            os.kill(os.getpid(), signal.SIGKILL)
+        return real_write_state(path, state)
+
+if mode.startswith("apply"):
     current = json.loads(panel_path.read_text(encoding="utf-8"))
     empty_sidecar = {"schema_version": 1, "templates": {}}
     operations = []
@@ -1600,7 +1635,22 @@ if mode == "apply":
             target, field, before, after,
             api._sha256(before), api._sha256(after),
         ))
-    plan = api.WhitelistPlan(tuple(operations), empty_sidecar, empty_sidecar)
+    next_sidecar = empty_sidecar
+    if mode == "apply-sidecar-publish-kill":
+        next_sidecar = {
+            "schema_version": 1,
+            "templates": {
+                operations[0].target.uuid: [{"tag": "server-deployment:fixture", "remark": "publish-crash"}]
+            },
+        }
+        real_renameat2 = api._renameat2
+        def exchange_then_kill(source, destination, flags):
+            result = real_renameat2(source, destination, flags)
+            if flags == 1 and Path(destination) == sidecar_path:
+                os.kill(os.getpid(), signal.SIGKILL)
+            return result
+        api._renameat2 = exchange_then_kill
+    plan = api.WhitelistPlan(tuple(operations), empty_sidecar, next_sidecar)
     life._panel_and_plan = lambda *_args, **_kwargs: (panel_credentials, plan)
     result = life.enable_all_formats(
         str(artifact_path),
@@ -1614,8 +1664,16 @@ if mode == "apply":
         overrides_path=overrides_path,
         provider_config_path=provider_path,
     )
-elif mode == "disable":
+elif mode.startswith("disable"):
     state = life._load_state(state_path)
+    if mode == "disable-sidecar-restore-kill":
+        real_renameat2 = api._renameat2
+        def exchange_then_kill(source, destination, flags):
+            result = real_renameat2(source, destination, flags)
+            if flags == 2 and Path(destination) == sidecar_path:
+                os.kill(os.getpid(), signal.SIGKILL)
+            return result
+        api._renameat2 = exchange_then_kill
     result = life.disable(
         confirmed=True,
         expected_state_sha256=state["state_sha256"],
