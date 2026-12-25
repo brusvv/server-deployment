@@ -284,9 +284,9 @@ def panel_call(panel, method, path, body=None):
         temp = panel_path.with_suffix(".child.tmp")
         temp.write_text(json.dumps(data), encoding="utf-8")
         os.replace(temp, panel_path)
-        marker_path = Path(marker_path)
-        marker_path.write_text("PATCH committed by fake Panel adapter\\n", encoding="utf-8")
-        with marker_path.open("rb") as stream:
+        marker = Path(marker_path)
+        marker.write_text("PATCH committed by fake Panel adapter\\n", encoding="utf-8")
+        with marker.open("rb") as stream:
             os.fsync(stream.fileno())
         # Kill only after the external fixture durably records the commit.
         os.kill(os.getpid(), signal.SIGKILL)
