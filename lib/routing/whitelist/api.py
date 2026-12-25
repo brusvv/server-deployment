@@ -1139,11 +1139,22 @@ def _restore_sidecar(
         return
     try:
         if path.exists():
-            if not path.is_file():
-                raise WhitelistAPIError("sing-box sidecar restore target is not a regular file")
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise WhitelistAPIError("sing-box sidecar restore target is not a regular single-link file")
             path.unlink()
+            # Persist the unlink itself. A successful read-back of absence is
+            # not a durability guarantee until the containing directory fsyncs.
+            directory_fd = os.open(
+                path.parent,
+                os.O_RDONLY | getattr(os, "O_DIRECTORY", 0),
+            )
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
     except OSError as exc:
-        raise WhitelistAPIError(f"cannot remove newly created sing-box sidecar: {exc}") from exc
+        raise WhitelistAPIError(f"cannot remove newly created sing-box sidecar durably: {exc}") from exc
 
 
 def _apply_plan(
