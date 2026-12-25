@@ -62,6 +62,11 @@ def _lifecycle_preview(action_id: str, report: dict[str, Any], effect: str) -> d
     if not isinstance(state_sha, str) or len(state_sha) != 64:
         raise ClientWhitelistDispatchError("lifecycle preview has no state fingerprint")
     preconditions = [f"lifecycle_state_sha256:{state_sha}"]
+    if action_id == "routing.clientwhitelist.recover":
+        transaction_id = report.get("transaction_id")
+        if not isinstance(transaction_id, str) or len(transaction_id) != 32:
+            raise ClientWhitelistDispatchError("recovery preview has no valid transaction identity")
+        preconditions.append(f"transaction_id:{transaction_id}")
     reconcile_sha = report.get("reconcile_sha256")
     if action_id == "routing.clientwhitelist.reconcile":
         if not isinstance(reconcile_sha, str) or len(reconcile_sha) != 64:
@@ -627,6 +632,68 @@ def _apply_disable(
     )
 
 
+def _preview_recovery(*, _manager_module: Any = None, **kwargs: Any) -> dict[str, Any]:
+    from routing import client_whitelist_lifecycle
+
+    report = client_whitelist_lifecycle.preview_recovery(**kwargs)
+    if report.get("status") != "READY":
+        return report
+    return _lifecycle_preview(
+        "routing.clientwhitelist.recover",
+        report,
+        "Compensate only exact transaction after-images back to the recorded before-images.",
+    )
+
+
+def _apply_recovery(
+    *,
+    _manager_module: Any = None,
+    action_plan: dict[str, Any],
+    **kwargs: Any,
+) -> dict[str, Any]:
+    from routing import client_whitelist_lifecycle
+
+    plan = action_plan_from_dict(action_plan)
+    if (
+        plan.action_id != "routing.clientwhitelist.recover"
+        or len(plan.targets) != 1
+        or plan.targets[0].resource_id != "client_whitelist.lifecycle_state"
+        or plan.targets[0].expected_state_sha256 is None
+        or plan.confirmation_required is not True
+    ):
+        raise ClientWhitelistDispatchError("recovery ActionPlan targets an invalid lifecycle state")
+    kwargs.pop("confirmed", None)
+    kwargs.pop("expected_plan_sha256", None)
+    expected_transaction_id = next(
+        (
+            item.split(":", 1)[1]
+            for item in plan.preconditions
+            if item.startswith("transaction_id:")
+        ),
+        None,
+    )
+    if not expected_transaction_id:
+        raise ClientWhitelistDispatchError("recovery ActionPlan has no transaction identity")
+    result = client_whitelist_lifecycle.recover_interrupted_lifecycle(
+        confirmed=True,
+        expected_state_sha256=plan.targets[0].expected_state_sha256,
+        expected_transaction_id=expected_transaction_id,
+        **kwargs,
+    )
+    return _result_from_lifecycle(
+        plan,
+        result,
+        message_code="CLIENT_WHITELIST_RECOVERED",
+        message="Interrupted Client Whitelist transaction was compensated to its recorded before-images and verified.",
+        verified_checks=(
+            "transaction_identity_and_journal_validated",
+            "all_template_before_images_read_back",
+            "sidecar_before_image_read_back",
+            "prior_lifecycle_checkpoint_restored",
+        ),
+    )
+
+
 def _apply_reconcile(
     *,
     _manager_module: Any = None,
@@ -697,6 +764,12 @@ _REGISTRY = (
         aliases=("client-reconcile-state",),
         preview=_preview_reconcile,
         apply=_apply_reconcile,
+    ),
+    RegisteredClientWhitelistAction(
+        action_id="routing.clientwhitelist.recover",
+        aliases=("client-recover-interrupted",),
+        preview=_preview_recovery,
+        apply=_apply_recovery,
     ),
 )
 

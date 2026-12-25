@@ -1222,13 +1222,15 @@
       "area": "routing",
       "lifecycle": "active",
       "suite": "fast",
-      "evidence_level": "local_fixture_and_fault_injection",
+      "evidence_level": "local_fixture_and_subprocess",
       "requires": [
         "python3",
         "PyYAML",
-        "symlink_support"
+        "symlink_support",
+        "subprocess",
+        "signal"
       ],
-      "notes": "Mocks shared Remnawave API auth and all five Subscription Template types. Tests type/name discovery, ambiguous-template selectors, read-only preview, backup permissions, successful apply/read-back, idempotence, optimistic concurrency, ambiguous timeout after Panel commit, reverse rollback and incomplete rollback reporting. No live Panel is mutated."
+      "notes": "Mocks shared Remnawave API auth and all five Subscription Template types. Covers discovery, preview, apply/read-back, idempotence, optimistic concurrency, ambiguous timeout, reverse rollback, durable APPLY/DISABLE journal validation, BEFORE/AFTER/THIRD/UNKNOWN classification, third-party Panel/sidecar preservation and recovery idempotence. Uses subprocess SIGKILL before the first transaction mutation and immediately after a disk-backed fake Panel compensation PATCH, then resumes from persisted files. No live Panel or host service is mutated."
     },
     {
       "id": "routing-whitelist-renderers",
@@ -1479,6 +1481,22 @@
         "pty"
       ],
       "notes": "PTY regressions verify Routing Sources menu action mapping for ACTIVE/OFF/UNKNOWN states and prohibit legacy schedule mutation from invalid or stale menu choices; command execution is captured in a fixture."
+    },
+    {
+      "id": "routing-client-whitelist-crash-recovery",
+      "path": "tests/client-whitelist-crash-recovery.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3",
+        "PyYAML",
+        "symlink_support",
+        "subprocess",
+        "signal"
+      ],
+      "notes": "Exercises APPLYING/DISABLING transaction-journal classification, third-party Panel/sidecar drift preservation, Panel outage, corrupted-journal evidence retention, repeat recovery and DISABLE COMMIT_INTENT. Uses subprocess SIGKILL after durable intent and after a disk-backed fake Panel compensation PATCH; recovery is restarted against persisted fixture files. No live Panel or host service is mutated."
     }
   ],
   "required_coverage": [

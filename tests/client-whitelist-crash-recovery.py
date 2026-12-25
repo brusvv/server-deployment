@@ -1,0 +1,513 @@
+#!/usr/bin/env python3
+"""Crash-recovery contract tests for the Client Whitelist lifecycle.
+
+Tests use a fake Remnawave Panel and private temporary state only. The suite
+never contacts or mutates a live Panel or host service.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import uuid
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+
+import remnawave_api  # noqa: E402
+from routing import client_whitelist_lifecycle as lifecycle  # noqa: E402
+from routing.whitelist import api as whitelist_api  # noqa: E402
+
+
+class FakePanel:
+    def __init__(self):
+        self.templates = {}
+        self.calls = []
+        self.unavailable = False
+        for fmt, kind, field in (
+            ("xray", "XRAY_JSON", "templateJson"),
+            ("singbox", "SINGBOX", "templateJson"),
+            ("mihomo", "MIHOMO", "encodedTemplateYaml"),
+            ("stash", "STASH", "encodedTemplateYaml"),
+            ("clash", "CLASH", "encodedTemplateYaml"),
+        ):
+            template_uuid = str(uuid.uuid5(uuid.NAMESPACE_URL, "client-whitelist-crash/" + fmt))
+            payload = {"templateJson": {"routing": {"rules": [{"owner": "operator"}]}}} if field == "templateJson" else {"encodedTemplateYaml": "b3BlcmF0b3I="}
+            self.templates[template_uuid] = {
+                "uuid": template_uuid, "name": "Fixture " + fmt,
+                "templateType": kind, **payload,
+            }
+
+    def __call__(self, panel, method, path, body=None):
+        self.calls.append((method, path, copy.deepcopy(body)))
+        if self.unavailable:
+            raise remnawave_api.RemnawaveAPIError("Panel unavailable")
+        if method == "GET" and path.startswith(whitelist_api.TEMPLATE_LIST_PATH + "/"):
+            key = path.rsplit("/", 1)[1]
+            return copy.deepcopy(self.templates[key])
+        if method == "PATCH" and path == whitelist_api.TEMPLATE_LIST_PATH:
+            item = self.templates[body["uuid"]]
+            item.update({k: copy.deepcopy(v) for k, v in body.items() if k != "uuid"})
+            return {"updated": True}
+        raise AssertionError((method, path))
+
+
+def api_state(root: Path) -> Path:
+    path = root / "state" / "remnawave" / "api.json"
+    remnawave_api.save_config(
+        {
+            "url": "http://127.0.0.1:3000", "token": "fixture-token",
+            "tokenSource": "server-deployment",
+            "tokenUuid": "550e8400-e29b-41d4-a716-446655440000",
+            "consumers": ["subscription-templates"],
+            "scopes": [
+                "subscription-template:list",
+                "subscription-template:get",
+                "subscription-template:update",
+            ],
+        },
+        path,
+    )
+    return path
+
+
+def lifecycle_record(template, field, before, after):
+    return {
+        "format": next(fmt for fmt, typ in whitelist_api.TEMPLATE_TYPES.items() if typ == template["templateType"]),
+        "template_type": template["templateType"],
+        "name": template["name"],
+        "uuid": template["uuid"],
+        "field": field,
+        "original_payload": copy.deepcopy(before),
+        "original_sha256": whitelist_api._sha256(before),
+        "managed_payload": copy.deepcopy(after),
+        "managed_sha256": whitelist_api._sha256(after),
+    }
+
+
+def write_interrupted_state(state_path, panel, status="APPLYING", operation="APPLY", sidecar_path=None, third_party=False):
+    empty_sidecar = {"schema_version": 1, "templates": {}}
+    first = next(iter(panel.templates.values()))
+    field = "templateJson"
+    before = {field: copy.deepcopy(first[field])}
+    after = {field: {"routing": {"rules": [{"owner": "client-whitelist"}]}}}
+    record = lifecycle_record(first, field, before, after)
+    previous = None
+    if operation == "DISABLE":
+        previous = {
+            "schema_version": lifecycle.STATE_SCHEMA,
+            "kind": lifecycle.STATE_KIND,
+            "status": "ACTIVE",
+            "created_at": lifecycle._now(),
+            "updated_at": lifecycle._now(),
+            "formats": [record["format"]],
+            "templates": [record],
+            "baseline_sidecar": copy.deepcopy(empty_sidecar),
+            "baseline_sidecar_existed": False,
+            "managed_sidecar": copy.deepcopy(empty_sidecar),
+            "managed_sidecar_existed": False,
+        }
+        previous["state_sha256"] = whitelist_api._sha256(previous)
+        status = "DISABLING"
+        before, after = after, before
+    resource = lifecycle._journal_resource(record, before, after)
+    sidecar_before = lifecycle._journal_sidecar(empty_sidecar, False)
+    sidecar_after = lifecycle._journal_sidecar(empty_sidecar, False)
+    journal = lifecycle._build_transaction_journal(
+        operation, previous, [resource], sidecar_before, empty_sidecar, False,
+    )
+    state = {
+        "schema_version": lifecycle.STATE_SCHEMA,
+        "kind": lifecycle.STATE_KIND,
+        "status": status,
+        "created_at": lifecycle._now(),
+        "updated_at": lifecycle._now(),
+        "formats": [record["format"]],
+        "templates": [record],
+        "baseline_sidecar": copy.deepcopy(empty_sidecar),
+        "baseline_sidecar_existed": False,
+        "managed_sidecar": copy.deepcopy(
+            sidecar_after["payload"] if operation == "APPLY" else sidecar_before["payload"]
+        ),
+        "managed_sidecar_existed": False,
+        "transaction_journal": journal,
+    }
+    lifecycle._write_state(state_path, state)
+    first[field] = copy.deepcopy(after[field])
+    if third_party:
+        first[field] = {"operator": "third-party"}
+    return first, before, after, journal
+
+
+# A real child process creates a schema-valid, checksummed durable
+# APPLYING journal and is forcibly killed immediately afterwards. The parent
+# process then reads the same persisted state; it is not misrepresented as a
+# post-Panel-PATCH crash test.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state_path = root / "routing" / "lifecycle.json"
+    child_code = r"""
+import os
+import signal
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from routing import client_whitelist_lifecycle as life
+from routing.whitelist import api
+state_path = Path(sys.argv[2])
+before = {"templateJson": {}}
+after = {"templateJson": {"a": 1}}
+resource = {
+    "format": "xray", "template_type": "XRAY_JSON", "name": "x",
+    "uuid": "550e8400-e29b-41d4-a716-446655440000",
+    "field": "templateJson",
+    "before_payload": before, "before_sha256": api._sha256(before),
+    "after_payload": after, "after_sha256": api._sha256(after),
+}
+journal = life._build_transaction_journal(
+    "APPLY", None, [resource], life._journal_sidecar({}, False), {}, False
+)
+state = {
+    "schema_version": life.STATE_SCHEMA, "kind": life.STATE_KIND,
+    "status": "APPLYING", "created_at": life._now(),
+    "updated_at": life._now(), "formats": ["xray"],
+    "templates": [{
+        "format": "xray", "template_type": "XRAY_JSON", "name": "x",
+        "uuid": resource["uuid"], "field": "templateJson",
+        "original_payload": before, "original_sha256": api._sha256(before),
+        "managed_payload": after, "managed_sha256": api._sha256(after),
+    }],
+    "baseline_sidecar": {}, "baseline_sidecar_existed": False,
+    "managed_sidecar": {}, "managed_sidecar_existed": False,
+    "transaction_journal": journal,
+}
+life._write_state(state_path, state)
+os.kill(os.getpid(), signal.SIGKILL)
+"""
+    child = subprocess.Popen([sys.executable, "-c", child_code, str(ROOT / "lib"), str(state_path)])
+    assert child.wait() == -signal.SIGKILL
+    raw = json.loads(state_path.read_text(encoding="utf-8"))
+    unsigned = {key: value for key, value in raw.items() if key != "state_sha256"}
+    assert raw["status"] == "APPLYING"
+    assert raw["transaction_journal"]["transaction_id"]
+    assert raw["state_sha256"] == whitelist_api._sha256(unsigned)
+    assert raw["transaction_journal"]["resources"][0]["before_sha256"] == whitelist_api._sha256({"templateJson": {}})
+
+
+
+# Real subprocess SIGKILL immediately after its compensating Panel PATCH has
+# committed to a disk-backed fake Panel. A new process then re-inventories
+# the persisted Panel fixture and lifecycle journal and finishes recovery.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api = api_state(root)
+    panel = FakePanel()
+    sidecar = root / "routing" / "sidecar.json"
+    state_path = root / "routing" / "lifecycle.json"
+    panel_file = root / "routing" / "fake-panel.json"
+    live, before, after, journal = write_interrupted_state(
+        state_path, panel, operation="APPLY", sidecar_path=sidecar,
+    )
+    panel_file.parent.mkdir(parents=True, exist_ok=True)
+    panel_file.write_text(json.dumps({live["uuid"]: live}), encoding="utf-8")
+    child_code = r"""
+import json
+import os
+import signal
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from routing import client_whitelist_lifecycle as life
+from routing.whitelist import api as whitelist_api
+api_state, state_path, panel_path, sidecar_path = map(Path, sys.argv[2:6])
+expected_tx = sys.argv[6]
+def panel_call(panel, method, path, body=None):
+    data = json.loads(panel_path.read_text(encoding="utf-8"))
+    if method == "GET" and path.startswith(whitelist_api.TEMPLATE_LIST_PATH + "/"):
+        key = path.rsplit("/", 1)[1]
+        return data[key]
+    if method == "PATCH" and path == whitelist_api.TEMPLATE_LIST_PATH:
+        key = body["uuid"]
+        data[key].update({k: v for k, v in body.items() if k != "uuid"})
+        temp = panel_path.with_suffix(".tmp")
+        temp.write_text(json.dumps(data), encoding="utf-8")
+        os.replace(temp, panel_path)
+        # The Panel fixture has committed the compensation before the process
+        # is killed: this is the exact ambiguous PATCH response crash window.
+        os.kill(os.getpid(), signal.SIGKILL)
+    raise AssertionError((method, path))
+state = life._load_state(state_path)
+life.recover_interrupted_lifecycle(
+    confirmed=True,
+    expected_state_sha256=state["state_sha256"],
+    expected_transaction_id=expected_tx,
+    client_whitelist_state_file=api_state,
+    sidecar_file=sidecar_path,
+    state_file=state_path,
+    template_api_call_fn=panel_call,
+)
+"""
+    child = subprocess.Popen([
+        sys.executable, "-c", child_code, str(ROOT / "lib"),
+        str(api), str(state_path), str(panel_file), str(sidecar), journal["transaction_id"],
+    ])
+    assert child.wait() == -signal.SIGKILL
+    disk_panel = json.loads(panel_file.read_text(encoding="utf-8"))[live["uuid"]]
+    assert disk_panel["templateJson"] == before["templateJson"]
+    # Re-run recovery in this process with a fresh adapter backed by the same
+    # fixture state. The first compensation has already committed.
+    def persisted_panel_call(panel_arg, method, path, body=None):
+        data = json.loads(panel_file.read_text(encoding="utf-8"))
+        if method == "GET" and path.startswith(whitelist_api.TEMPLATE_LIST_PATH + "/"):
+            return copy.deepcopy(data[path.rsplit("/", 1)[1]])
+        if method == "PATCH" and path == whitelist_api.TEMPLATE_LIST_PATH:
+            item = data[body["uuid"]]
+            item.update({k: copy.deepcopy(v) for k, v in body.items() if k != "uuid"})
+            panel_file.write_text(json.dumps(data), encoding="utf-8")
+            return {"updated": True}
+        raise AssertionError((method, path))
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=persisted_panel_call,
+    )
+    assert preview["status"] == "READY", preview
+    recovered = lifecycle.recover_interrupted_lifecycle(
+        confirmed=True, expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=journal["transaction_id"],
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=persisted_panel_call,
+    )
+    assert recovered["status"] == "OFF", recovered
+    assert json.loads(panel_file.read_text(encoding="utf-8"))[live["uuid"]]["templateJson"] == before["templateJson"]
+
+# For both APPLYING and DISABLING, every transaction participant must be
+# classified before any compensation. A third-party value prevents ALL PATCH.
+for state_status, operation in (("APPLYING", "APPLY"), ("DISABLING", "DISABLE")):
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        api = api_state(root)
+        panel = FakePanel()
+        sidecar = root / "routing" / "sidecar.json"
+        state = root / "routing" / "lifecycle.json"
+        live, before, after, journal = write_interrupted_state(
+            state, panel, status=state_status, operation=operation,
+            sidecar_path=sidecar, third_party=True,
+        )
+        preview = lifecycle.preview_recovery(
+            client_whitelist_state_file=api, sidecar_file=sidecar,
+            state_file=state, template_api_call_fn=panel,
+        )
+        assert preview["status"] == "RECOVERY_REQUIRED" and not preview["can_recover"], preview
+        patches = len([call for call in panel.calls if call[0] == "PATCH"])
+        result = lifecycle.recover_interrupted_lifecycle(
+            confirmed=True,
+            expected_state_sha256=preview["state_sha256"],
+            expected_transaction_id=journal["transaction_id"],
+            client_whitelist_state_file=api,
+            sidecar_file=sidecar,
+            state_file=state,
+            template_api_call_fn=panel,
+        )
+        assert result["status"] == "RECOVERY_REQUIRED", result
+        assert len([call for call in panel.calls if call[0] == "PATCH"]) == patches
+        assert live["templateJson"] == {"operator": "third-party"}
+        saved = lifecycle._load_state(state)
+        assert saved["transaction_journal"]["transaction_id"] == journal["transaction_id"]
+
+# Exact AFTER is compensated to BEFORE. A second recovery preview is a
+# no-op after the prior lifecycle checkpoint has been restored.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api = api_state(root)
+    panel = FakePanel()
+    sidecar = root / "routing" / "sidecar.json"
+    state = root / "routing" / "lifecycle.json"
+    live, before, after, journal = write_interrupted_state(
+        state, panel, operation="APPLY", sidecar_path=sidecar,
+    )
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state, template_api_call_fn=panel,
+    )
+    assert preview["status"] == "READY", preview
+    result = lifecycle.recover_interrupted_lifecycle(
+        confirmed=True,
+        expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=journal["transaction_id"],
+        client_whitelist_state_file=api,
+        sidecar_file=sidecar,
+        state_file=state,
+        template_api_call_fn=panel,
+    )
+    assert result["status"] == "OFF", result
+    assert live["templateJson"] == before["templateJson"]
+    assert lifecycle.preview_recovery(
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state, template_api_call_fn=panel,
+    )["status"] == "NOT_REQUIRED"
+
+# Panel outage is UNKNOWN and produces RECOVERY_REQUIRED without a PATCH.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api = api_state(root)
+    panel = FakePanel()
+    sidecar = root / "routing" / "sidecar.json"
+    state = root / "routing" / "lifecycle.json"
+    live, before, after, journal = write_interrupted_state(
+        state, panel, operation="APPLY", sidecar_path=sidecar,
+    )
+    panel.unavailable = True
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state, template_api_call_fn=panel,
+    )
+    assert preview["status"] == "RECOVERY_REQUIRED"
+    assert not preview["can_recover"]
+    assert all(item["classification"] == "UNKNOWN" for item in preview["resources"] if item["resource"] != "singbox-sidecar")
+
+
+# Interrupt the recovery process immediately after durable compensation intent.
+# The restarted process must re-inventory and classify BEFORE state as a no-op,
+# then safely finalize the prior OFF checkpoint.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api = api_state(root)
+    panel = FakePanel()
+    sidecar = root / "routing" / "sidecar.json"
+    state_path = root / "routing" / "lifecycle.json"
+    live, before, after, journal = write_interrupted_state(
+        state_path, panel, operation="APPLY", sidecar_path=sidecar,
+    )
+    # Emulate the exact post-PATCH / pre-journal-progress durability window:
+    # the Panel now contains BEFORE, while the journal still has COMPENSATING
+    # intent. A killed recovery must be restartable from those durable facts.
+    live["templateJson"] = copy.deepcopy(before["templateJson"])
+    state = lifecycle._load_state(state_path)
+    state["transaction_journal"]["phase"] = "COMPENSATING"
+    state["transaction_journal"]["recovery_evidence"].append({
+        "at": lifecycle._now(), "phase": "TEMPLATE_COMPENSATION_INTENT",
+        "resource": "xray/" + live["uuid"],
+        "expected_after_sha256": journal["resources"][0]["after_sha256"],
+        "target_before_sha256": journal["resources"][0]["before_sha256"],
+    })
+    lifecycle._write_state(state_path, state)
+    child_code = (
+        "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"
+    )
+    child = subprocess.Popen([sys.executable, "-c", child_code])
+    assert child.wait() == -signal.SIGKILL
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert preview["status"] == "READY", preview
+    result = lifecycle.recover_interrupted_lifecycle(
+        confirmed=True, expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=journal["transaction_id"],
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert result["status"] == "OFF"
+    assert live["templateJson"] == before["templateJson"]
+
+
+# A verified DISABLE COMMIT_INTENT finalizes OFF after a process restart,
+# but only while all Panel resources and sidecar remain exact BEFORE.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api = api_state(root)
+    panel = FakePanel()
+    sidecar = root / "routing" / "sidecar.json"
+    state_path = root / "routing" / "lifecycle.json"
+    live, before, after, journal = write_interrupted_state(
+        state_path, panel, operation="DISABLE", sidecar_path=sidecar,
+    )
+    live["templateJson"] = copy.deepcopy(after["templateJson"])
+    state = lifecycle._load_state(state_path)
+    state["transaction_journal"]["phase"] = "COMMIT_INTENT"
+    lifecycle._write_state(state_path, state)
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert preview["status"] == "READY", preview
+    result = lifecycle.recover_interrupted_lifecycle(
+        confirmed=True, expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=journal["transaction_id"],
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert result["status"] == "OFF", result
+    assert lifecycle._load_state(state_path)["last_transaction"]["result"] == "COMMITTED"
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api = api_state(root)
+    panel = FakePanel()
+    sidecar = root / "routing" / "sidecar.json"
+    state_path = root / "routing" / "lifecycle.json"
+    live, before, after, journal = write_interrupted_state(
+        state_path, panel, operation="DISABLE", sidecar_path=sidecar,
+    )
+    live["templateJson"] = copy.deepcopy(after["templateJson"])
+    state = lifecycle._load_state(state_path)
+    state["transaction_journal"]["phase"] = "COMMIT_INTENT"
+    lifecycle._write_state(state_path, state)
+    live["templateJson"] = {"operator": "drift-after-commit-intent"}
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert preview["status"] == "RECOVERY_REQUIRED"
+    before_patches = len([call for call in panel.calls if call[0] == "PATCH"])
+    result = lifecycle.recover_interrupted_lifecycle(
+        confirmed=True, expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=journal["transaction_id"],
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert result["status"] == "RECOVERY_REQUIRED"
+    assert len([call for call in panel.calls if call[0] == "PATCH"]) == before_patches
+    assert live["templateJson"] == {"operator": "drift-after-commit-intent"}
+
+
+# A journal whose own schema/fingerprints do not validate is never used for
+# compensation. The original state bytes remain intact and an adjacent,
+# create-only diagnostic is emitted.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api = api_state(root)
+    panel = FakePanel()
+    sidecar = root / "routing" / "sidecar.json"
+    state_path = root / "routing" / "lifecycle.json"
+    live, before, after, journal = write_interrupted_state(
+        state_path, panel, operation="APPLY", sidecar_path=sidecar,
+    )
+    state = lifecycle._load_state(state_path)
+    state["transaction_journal"]["resources"][0]["after_sha256"] = "0" * 64
+    lifecycle._write_state(state_path, state)
+    corrupted_bytes = state_path.read_bytes()
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert preview["status"] == "RECOVERY_REQUIRED"
+    result = lifecycle.recover_interrupted_lifecycle(
+        confirmed=True, expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=journal["transaction_id"],
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert result["status"] == "RECOVERY_REQUIRED"
+    assert state_path.read_bytes() == corrupted_bytes
+    evidence = Path(str(state_path) + ".recovery-evidence.json")
+    assert evidence.is_file()
+    assert json.loads(evidence.read_text(encoding="utf-8"))["classification"] == "UNKNOWN"
+    assert not [call for call in panel.calls if call[0] == "PATCH"]
+
+print("Client Whitelist crash-recovery contract tests passed.")
