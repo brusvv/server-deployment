@@ -1663,4 +1663,100 @@ with tempfile.TemporaryDirectory() as temp:
     assert retained["transaction_journal"]["transaction_id"] == journal["transaction_id"]
 
 
+
+# A disabled sidecar with an operator-created file is THIRD even when the
+# parsed empty mapping equals the default; existence is part of its identity.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api_state = setup_state(root)
+    fake = FakePanel()
+    sidecar = root / "state" / "routing" / "sidecar.json"
+    lifecycle_state = root / "state" / "routing" / "client-whitelist-lifecycle.json"
+    target_row = fake.listing[0]
+    target = DiscoveredTemplate("xray", target_row["uuid"], target_row["name"], "XRAY_JSON")
+    before = {"templateJson": copy.deepcopy(fake.templates[target.uuid]["templateJson"])}
+    after = {"templateJson": {"routing": {"rules": [{"ruleTag": "after-sidecar"}]}}}
+    record = {
+        "format": "xray", "template_type": "XRAY_JSON", "name": target.name,
+        "uuid": target.uuid, "field": "templateJson",
+        "original_payload": before, "original_sha256": whitelist_api._sha256(before),
+        "managed_payload": after, "managed_sha256": whitelist_api._sha256(after),
+    }
+    journal = lifecycle._build_transaction_journal(
+        "APPLY", None,
+        [lifecycle._journal_resource(record, before, after)],
+        lifecycle._journal_sidecar({}, False), {}, False,
+    )
+    applying = {
+        "schema_version": lifecycle.STATE_SCHEMA, "kind": lifecycle.STATE_KIND,
+        "status": "APPLYING", "created_at": lifecycle._now(), "updated_at": lifecycle._now(),
+        "formats": ["xray"], "templates": [record],
+        "baseline_sidecar": {}, "baseline_sidecar_existed": False,
+        "managed_sidecar": {}, "managed_sidecar_existed": False,
+        "transaction_journal": journal,
+    }
+    lifecycle._write_state(lifecycle_state, applying)
+    fake.templates[target.uuid]["templateJson"] = copy.deepcopy(after["templateJson"])
+    # Empty sidecar file differs from an absent sidecar: ownership/existence
+    # cannot be normalized away by load_singbox_sidecar().
+    sidecar.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    sidecar.write_text(json.dumps({"schema_version": 1, "templates": {}}), encoding="utf-8")
+    sidecar.chmod(0o600)
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api_state, sidecar_file=sidecar,
+        state_file=lifecycle_state, template_api_call_fn=fake,
+    )
+    assert preview["status"] == "RECOVERY_REQUIRED"
+    assert any(item["resource"] == "singbox-sidecar" and item["classification"] == "THIRD" for item in preview["resources"])
+
+# A malformed journal must refuse recovery and must never PATCH Panel.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api_state = setup_state(root)
+    fake = FakePanel()
+    sidecar = root / "state" / "routing" / "sidecar.json"
+    lifecycle_state = root / "state" / "routing" / "client-whitelist-lifecycle.json"
+    target_row = fake.listing[0]
+    target = DiscoveredTemplate("xray", target_row["uuid"], target_row["name"], "XRAY_JSON")
+    before = {"templateJson": copy.deepcopy(fake.templates[target.uuid]["templateJson"])}
+    after = {"templateJson": {"operator": "managed-after"}}
+    record = {
+        "format": "xray", "template_type": "XRAY_JSON", "name": target.name,
+        "uuid": target.uuid, "field": "templateJson",
+        "original_payload": before, "original_sha256": whitelist_api._sha256(before),
+        "managed_payload": after, "managed_sha256": whitelist_api._sha256(after),
+    }
+    journal = lifecycle._build_transaction_journal(
+        "APPLY", None, [lifecycle._journal_resource(record, before, after)],
+        lifecycle._journal_sidecar({}, False), {}, False,
+    )
+    journal["resources"][0]["before_sha256"] = "0" * 64
+    applying = {
+        "schema_version": lifecycle.STATE_SCHEMA, "kind": lifecycle.STATE_KIND,
+        "status": "APPLYING", "created_at": lifecycle._now(), "updated_at": lifecycle._now(),
+        "formats": ["xray"], "templates": [record],
+        "baseline_sidecar": {}, "baseline_sidecar_existed": False,
+        "managed_sidecar": {}, "managed_sidecar_existed": False,
+        "transaction_journal": journal,
+    }
+    lifecycle._write_state(lifecycle_state, applying)
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api_state, sidecar_file=sidecar,
+        state_file=lifecycle_state, template_api_call_fn=fake,
+    )
+    assert preview["status"] == "RECOVERY_REQUIRED" and not preview["can_recover"]
+    before_patches = len([call for call in fake.calls if call[0] == "PATCH"])
+    raises(
+        lifecycle.ClientWhitelistLifecycleError,
+        lifecycle.recover_interrupted_lifecycle,
+        confirmed=True,
+        expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=journal["transaction_id"],
+        client_whitelist_state_file=api_state,
+        sidecar_file=sidecar,
+        state_file=lifecycle_state,
+        template_api_call_fn=fake,
+    )
+    assert len([call for call in fake.calls if call[0] == "PATCH"]) == before_patches
+
 print("Client Whitelist API discovery, preview, apply, rollback and lifecycle tests passed.")
