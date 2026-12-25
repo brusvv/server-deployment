@@ -1780,47 +1780,6 @@ for crash_at in range(1, 6):
         terminal = lifecycle._load_state(state_path)
         assert terminal["status"] == "OFF" and "transaction_journal" not in terminal
 
-# UPDATE from an existing ACTIVE checkpoint is a distinct recovery target:
-# kill after the third template PATCH, then a fresh process must restore the
-# prior managed ACTIVE images, not turn the lifecycle OFF.
-with tempfile.TemporaryDirectory() as temp:
-    root = Path(temp)
-    fixture = build_active_subprocess_fixture(root, with_sidecar=False)
-    artifact_path, overrides_path, provider_path = recovery_artifact_fixture(root)
-    result_path = root / "update-recovery-result.json"
-    child_args = [
-        sys.executable, "-c", persistent_transaction_child, str(ROOT / "lib"),
-        str(fixture["api_path"]), str(fixture["state_path"]), str(fixture["panel_path"]),
-        str(fixture["sidecar_path"]), str(fixture["backup_dir"]),
-        str(artifact_path), str(overrides_path), str(provider_path), str(result_path),
-    ]
-    killed = subprocess.Popen([*child_args, "update", "3"])
-    assert killed.wait() == -signal.SIGKILL, "UPDATE did not SIGKILL after the third Panel PATCH"
-    interrupted = lifecycle._load_state(fixture["state_path"])
-    journal = interrupted["transaction_journal"]
-    assert interrupted["status"] == "APPLYING"
-    assert journal["operation"] == "APPLY"
-    assert isinstance(journal["previous_lifecycle_state"], dict)
-    assert journal["previous_lifecycle_state"]["status"] == "ACTIVE"
-    assert len([
-        item for item in journal["recovery_evidence"]
-        if item["phase"] == "PATCH_INTENT"
-    ]) == 3
-    assert len([
-        item for item in journal["recovery_evidence"]
-        if item["phase"] == "PATCH_VERIFIED"
-    ]) == 2
-    resumed = subprocess.Popen([*child_args, "recover", "0"])
-    assert resumed.wait() == 0
-    result = json.loads(result_path.read_text(encoding="utf-8"))
-    assert result["status"] == "ACTIVE", result
-    assert json.loads(fixture["panel_path"].read_text(encoding="utf-8")) == fixture["managed_panel"]
-    terminal = lifecycle._load_state(fixture["state_path"])
-    assert terminal["status"] == "ACTIVE"
-    assert terminal["templates"] == interrupted["transaction_journal"]["previous_lifecycle_state"]["templates"]
-    assert "transaction_journal" not in terminal
-
-
 # DISABLE: kill after each ordered restore PATCH, then require a fresh process
 # to compensate back to the full ACTIVE managed before-image.
 for crash_at in range(1, 6):
@@ -2211,6 +2170,47 @@ with tempfile.TemporaryDirectory() as temp:
     assert fixture["sidecar_path"].read_bytes() == fixture["managed_raw"]
     assert json.loads(fixture["panel_path"].read_text(encoding="utf-8")) == fixture["managed_panel"]
     assert lifecycle._load_state(fixture["state_path"])["status"] == "ACTIVE"
+
+
+# UPDATE from an existing ACTIVE checkpoint is a distinct recovery target:
+# kill after the third template PATCH, then a fresh process must restore the
+# prior managed ACTIVE images, not turn the lifecycle OFF.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    fixture = build_active_subprocess_fixture(root, with_sidecar=False)
+    artifact_path, overrides_path, provider_path = recovery_artifact_fixture(root)
+    result_path = root / "update-recovery-result.json"
+    child_args = [
+        sys.executable, "-c", persistent_transaction_child, str(ROOT / "lib"),
+        str(fixture["api_path"]), str(fixture["state_path"]), str(fixture["panel_path"]),
+        str(fixture["sidecar_path"]), str(fixture["backup_dir"]),
+        str(artifact_path), str(overrides_path), str(provider_path), str(result_path),
+    ]
+    killed = subprocess.Popen([*child_args, "update", "3"])
+    assert killed.wait() == -signal.SIGKILL, "UPDATE did not SIGKILL after the third Panel PATCH"
+    interrupted = lifecycle._load_state(fixture["state_path"])
+    journal = interrupted["transaction_journal"]
+    assert interrupted["status"] == "APPLYING"
+    assert journal["operation"] == "APPLY"
+    assert isinstance(journal["previous_lifecycle_state"], dict)
+    assert journal["previous_lifecycle_state"]["status"] == "ACTIVE"
+    assert len([
+        item for item in journal["recovery_evidence"]
+        if item["phase"] == "PATCH_INTENT"
+    ]) == 3
+    assert len([
+        item for item in journal["recovery_evidence"]
+        if item["phase"] == "PATCH_VERIFIED"
+    ]) == 2
+    resumed = subprocess.Popen([*child_args, "recover", "0"])
+    assert resumed.wait() == 0
+    result = json.loads(result_path.read_text(encoding="utf-8"))
+    assert result["status"] == "ACTIVE", result
+    assert json.loads(fixture["panel_path"].read_text(encoding="utf-8")) == fixture["managed_panel"]
+    terminal = lifecycle._load_state(fixture["state_path"])
+    assert terminal["status"] == "ACTIVE"
+    assert terminal["templates"] == interrupted["transaction_journal"]["previous_lifecycle_state"]["templates"]
+    assert "transaction_journal" not in terminal
 
 
 # DISABLE recovery refuses a corrupt/mutated recovery backup before any
