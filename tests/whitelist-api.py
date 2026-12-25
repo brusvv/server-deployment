@@ -1557,14 +1557,14 @@ with tempfile.TemporaryDirectory() as temp:
     journal = lifecycle._build_transaction_journal(
         "APPLY", previous,
         [lifecycle._journal_resource(record, before, after)],
-        lifecycle._journal_sidecar({}, False), {}, False,
+        lifecycle._journal_sidecar({"schema_version": 1, "templates": {}}, False), {"schema_version": 1, "templates": {}}, False,
     )
     applying = {
         "schema_version": lifecycle.STATE_SCHEMA, "kind": lifecycle.STATE_KIND,
         "status": "APPLYING", "created_at": lifecycle._now(), "updated_at": lifecycle._now(),
         "formats": ["xray"], "templates": [record],
-        "baseline_sidecar": {}, "baseline_sidecar_existed": False,
-        "managed_sidecar": {}, "managed_sidecar_existed": False,
+        "baseline_sidecar": {"schema_version": 1, "templates": {}}, "baseline_sidecar_existed": False,
+        "managed_sidecar": {"schema_version": 1, "templates": {}}, "managed_sidecar_existed": False,
         "transaction_journal": journal,
     }
     lifecycle._write_state(lifecycle_state, applying)
@@ -1631,14 +1631,14 @@ with tempfile.TemporaryDirectory() as temp:
     journal = lifecycle._build_transaction_journal(
         "APPLY", None,
         [lifecycle._journal_resource(record, before, after)],
-        lifecycle._journal_sidecar({}, False), {}, False,
+        lifecycle._journal_sidecar({"schema_version": 1, "templates": {}}, False), {}, False,
     )
     applying = {
         "schema_version": lifecycle.STATE_SCHEMA, "kind": lifecycle.STATE_KIND,
         "status": "APPLYING", "created_at": lifecycle._now(), "updated_at": lifecycle._now(),
         "formats": ["xray"], "templates": [record],
-        "baseline_sidecar": {}, "baseline_sidecar_existed": False,
-        "managed_sidecar": {}, "managed_sidecar_existed": False,
+        "baseline_sidecar": {"schema_version": 1, "templates": {}}, "baseline_sidecar_existed": False,
+        "managed_sidecar": {"schema_version": 1, "templates": {}}, "managed_sidecar_existed": False,
         "transaction_journal": journal,
     }
     lifecycle._write_state(lifecycle_state, applying)
@@ -1686,14 +1686,14 @@ with tempfile.TemporaryDirectory() as temp:
     journal = lifecycle._build_transaction_journal(
         "APPLY", None,
         [lifecycle._journal_resource(record, before, after)],
-        lifecycle._journal_sidecar({}, False), {}, False,
+        lifecycle._journal_sidecar({"schema_version": 1, "templates": {}}, False), {}, False,
     )
     applying = {
         "schema_version": lifecycle.STATE_SCHEMA, "kind": lifecycle.STATE_KIND,
         "status": "APPLYING", "created_at": lifecycle._now(), "updated_at": lifecycle._now(),
         "formats": ["xray"], "templates": [record],
-        "baseline_sidecar": {}, "baseline_sidecar_existed": False,
-        "managed_sidecar": {}, "managed_sidecar_existed": False,
+        "baseline_sidecar": {"schema_version": 1, "templates": {}}, "baseline_sidecar_existed": False,
+        "managed_sidecar": {"schema_version": 1, "templates": {}}, "managed_sidecar_existed": False,
         "transaction_journal": journal,
     }
     lifecycle._write_state(lifecycle_state, applying)
@@ -1729,15 +1729,15 @@ with tempfile.TemporaryDirectory() as temp:
     }
     journal = lifecycle._build_transaction_journal(
         "APPLY", None, [lifecycle._journal_resource(record, before, after)],
-        lifecycle._journal_sidecar({}, False), {}, False,
+        lifecycle._journal_sidecar({"schema_version": 1, "templates": {}}, False), {}, False,
     )
     journal["resources"][0]["before_sha256"] = "0" * 64
     applying = {
         "schema_version": lifecycle.STATE_SCHEMA, "kind": lifecycle.STATE_KIND,
         "status": "APPLYING", "created_at": lifecycle._now(), "updated_at": lifecycle._now(),
         "formats": ["xray"], "templates": [record],
-        "baseline_sidecar": {}, "baseline_sidecar_existed": False,
-        "managed_sidecar": {}, "managed_sidecar_existed": False,
+        "baseline_sidecar": {"schema_version": 1, "templates": {}}, "baseline_sidecar_existed": False,
+        "managed_sidecar": {"schema_version": 1, "templates": {}}, "managed_sidecar_existed": False,
         "transaction_journal": journal,
     }
     lifecycle._write_state(lifecycle_state, applying)
