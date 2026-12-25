@@ -2137,8 +2137,21 @@ def enable_or_update(
                         conflicts.append(f"{operation.target.format}: rollback state differs from original")
                 except Exception as read_exc:
                     conflicts.append(f"{operation.target.format}: {read_exc}")
-            if whitelist_api.load_singbox_sidecar(sidecar_path) != plan.previous_sidecar or sidecar_path.exists() != current_sidecar_exists:
-                conflicts.append("Sing-box ownership sidecar rollback differs from original")
+            try:
+                rollback_sidecar_exists, rollback_sidecar_raw = whitelist_api._read_sidecar_raw(sidecar_path)
+                if (
+                    whitelist_api.load_singbox_sidecar(sidecar_path) != plan.previous_sidecar
+                    or rollback_sidecar_exists != current_sidecar_exists
+                    or rollback_sidecar_raw != current_sidecar_raw
+                ):
+                    conflicts.append(
+                        "Sing-box ownership sidecar raw-byte rollback differs from original"
+                    )
+            except Exception as sidecar_read_exc:
+                conflicts.append(
+                    "Sing-box ownership sidecar raw-byte rollback is UNKNOWN: "
+                    f"{type(sidecar_read_exc).__name__}"
+                )
         if not conflicts:
             # The in-process compensation reached every transaction BEFORE image.
             # Persist a recovery receipt rather than deleting the durable journal
@@ -2151,8 +2164,30 @@ def enable_or_update(
             completed["formats"] = list(active_state["formats"]) if active_state else []
             completed["baseline_sidecar"] = deepcopy(active_state["baseline_sidecar"]) if active_state else deepcopy(plan.previous_sidecar)
             completed["baseline_sidecar_existed"] = active_state["baseline_sidecar_existed"] if active_state else current_sidecar_exists
+            completed["baseline_sidecar_raw_sha256"] = (
+                active_state.get("baseline_sidecar_raw_sha256")
+                if active_state else current_sidecar_raw_sha256
+            )
+            completed["baseline_sidecar_raw_bytes_b64"] = (
+                active_state.get("baseline_sidecar_raw_bytes_b64")
+                if active_state else (
+                    base64.b64encode(current_sidecar_raw).decode("ascii")
+                    if current_sidecar_raw is not None else None
+                )
+            )
             completed["managed_sidecar"] = deepcopy(active_state["managed_sidecar"]) if active_state else deepcopy(plan.previous_sidecar)
             completed["managed_sidecar_existed"] = active_state["managed_sidecar_existed"] if active_state else current_sidecar_exists
+            completed["managed_sidecar_raw_sha256"] = (
+                active_state.get("managed_sidecar_raw_sha256")
+                if active_state else current_sidecar_raw_sha256
+            )
+            completed["managed_sidecar_raw_bytes_b64"] = (
+                active_state.get("managed_sidecar_raw_bytes_b64")
+                if active_state else (
+                    base64.b64encode(current_sidecar_raw).decode("ascii")
+                    if current_sidecar_raw is not None else None
+                )
+            )
             journal = intended["transaction_journal"]
             try:
                 archived = _archive_transaction_journal(state_file, journal, "ROLLED_BACK")
