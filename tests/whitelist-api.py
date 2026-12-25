@@ -9,6 +9,7 @@ import hashlib
 import os
 from pathlib import Path
 import stat
+from types import SimpleNamespace
 import subprocess
 import signal
 import sys
@@ -479,6 +480,128 @@ def _make_selector_file(root: Path, overrides: dict[str, str | None]) -> Path:
     document["templates"].update(overrides)
     private_file(path, document)
     return path
+
+
+# Private sidecar filesystem safety matrix: symlink, hardlink, owner,
+# file mode, directory mode, file fsync, directory fsync and atomic replace.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    sidecar = root / "state" / "routing" / "sidecar.json"
+    sidecar.parent.mkdir(parents=True, mode=0o700)
+    sidecar.parent.chmod(0o700)
+    payload = {"schema_version": 1, "templates": {}}
+    whitelist_api._atomic_private_json(sidecar, payload)
+    original_bytes = sidecar.read_bytes()
+
+    linked = sidecar.with_name("sidecar-hardlink.json")
+    os.link(sidecar, linked)
+    raises(WhitelistAPIError, whitelist_api.load_singbox_sidecar, sidecar)
+    linked.unlink()
+    assert whitelist_api.load_singbox_sidecar(sidecar) == payload
+
+    symlink = sidecar.with_name("sidecar-symlink.json")
+    symlink.symlink_to(sidecar)
+    raises(WhitelistAPIError, whitelist_api.load_singbox_sidecar, symlink)
+    symlink.unlink()
+
+    sidecar.chmod(0o644)
+    raises(WhitelistAPIError, whitelist_api.load_singbox_sidecar, sidecar)
+    sidecar.chmod(0o600)
+    sidecar.parent.chmod(0o755)
+    raises(WhitelistAPIError, whitelist_api.load_singbox_sidecar, sidecar)
+    sidecar.parent.chmod(0o700)
+
+    real_lstat = Path.lstat
+
+    def wrong_file_owner(path_obj, *args, **kwargs):
+        info = real_lstat(path_obj, *args, **kwargs)
+        if path_obj == sidecar:
+            return SimpleNamespace(
+                st_mode=info.st_mode, st_uid=os.geteuid() + 1,
+                st_nlink=info.st_nlink,
+            )
+        return info
+
+    Path.lstat = wrong_file_owner
+    try:
+        raises(WhitelistAPIError, whitelist_api.load_singbox_sidecar, sidecar)
+    finally:
+        Path.lstat = real_lstat
+
+    real_stat = Path.stat
+
+    def wrong_parent_owner(path_obj, *args, **kwargs):
+        info = real_stat(path_obj, *args, **kwargs)
+        if path_obj == sidecar.parent:
+            return SimpleNamespace(
+                st_mode=info.st_mode, st_uid=os.geteuid() + 1,
+                st_nlink=info.st_nlink,
+            )
+        return info
+
+    Path.stat = wrong_parent_owner
+    try:
+        raises(WhitelistAPIError, whitelist_api.load_singbox_sidecar, sidecar)
+    finally:
+        Path.stat = real_stat
+
+    # A file-fsync failure happens before replace: the committed file remains
+    # the exact old file and the write raises.
+    real_fsync = os.fsync
+    fsync_calls = {"count": 0}
+
+    def fail_file_fsync(fd):
+        fsync_calls["count"] += 1
+        if fsync_calls["count"] == 1:
+            raise OSError("injected temp-file fsync failure")
+        return real_fsync(fd)
+
+    os.fsync = fail_file_fsync
+    try:
+        raises(OSError, whitelist_api._atomic_private_json, sidecar, {
+            "schema_version": 1, "templates": {"x": []}
+        })
+    finally:
+        os.fsync = real_fsync
+    assert sidecar.read_bytes() == original_bytes
+
+    # A directory-fsync failure is after atomic replacement: the new image may
+    # be visible, but the writer must report the durability failure.
+    fsync_calls = {"count": 0}
+
+    def fail_directory_fsync(fd):
+        fsync_calls["count"] += 1
+        if fsync_calls["count"] == 2:
+            raise OSError("injected directory fsync failure")
+        return real_fsync(fd)
+
+    os.fsync = fail_directory_fsync
+    try:
+        raises(OSError, whitelist_api._atomic_private_json, sidecar, {
+            "schema_version": 1, "templates": {"x": []}
+        })
+    finally:
+        os.fsync = real_fsync
+    assert whitelist_api.load_singbox_sidecar(sidecar) == {
+        "schema_version": 1, "templates": {"x": []}
+    }
+
+    # Atomic replace failure occurs before publication and leaves the target
+    # bytes intact.
+    before_replace = sidecar.read_bytes()
+    real_replace = os.replace
+
+    def fail_replace(source, destination):
+        if Path(destination) == sidecar:
+            raise OSError("injected atomic replace failure")
+        return real_replace(source, destination)
+
+    os.replace = fail_replace
+    try:
+        raises(OSError, whitelist_api._atomic_private_json, sidecar, payload)
+    finally:
+        os.replace = real_replace
+    assert sidecar.read_bytes() == before_replace
 
 
 # Read-only discovery: one template of every type is selected without UUID config.
