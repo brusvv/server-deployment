@@ -256,10 +256,10 @@ def _journal_sidecar(payload, existed, raw_bytes=None):
     if type(existed) is not bool:
         raise ClientWhitelistLifecycleError("sidecar journal existence must be a boolean")
     if existed:
-        exact_bytes = (
-            whitelist_api._private_json_bytes(payload)
-            if raw_bytes is None else raw_bytes
-        )
+        # Never synthesize an existing sidecar before-image from parsed
+        # JSON: that would silently discard original whitespace/key order.
+        # Callers must provide the exact bytes they actually observed.
+        exact_bytes = raw_bytes
         if not isinstance(exact_bytes, bytes):
             raise ClientWhitelistLifecycleError("sidecar raw before/after image is not bytes")
         try:
