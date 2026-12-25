@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import argparse
 import base64
+import ctypes
+import errno
 from collections import defaultdict
 from copy import deepcopy
 from dataclasses import dataclass
@@ -189,6 +191,235 @@ def _canonical_json(value: Any) -> str:
 
 def _sha256(value: Any) -> str:
     return hashlib.sha256(_canonical_json(value).encode("utf-8")).hexdigest()
+
+
+def _raw_sha256(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def _private_json_bytes(data: dict[str, Any]) -> bytes:
+    """Return the exact UTF-8 bytes emitted by the private JSON writer."""
+    try:
+        return (json.dumps(data, ensure_ascii=False, indent=2) + "\\n").encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise WhitelistAPIError(f"value is not JSON serializable: {exc}") from exc
+
+
+def _renameat2(source: Path, destination: Path, flags: int) -> None:
+    """Linux atomic rename primitive used for no-replace and compare/exchange."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    function = getattr(libc, "renameat2", None)
+    if function is None:
+        raise WhitelistAPIError("filesystem does not expose renameat2; refusing non-CAS sidecar publication")
+    function.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    function.restype = ctypes.c_int
+    result = function(
+        -100, os.fsencode(source), -100, os.fsencode(destination), flags
+    )
+    if result != 0:
+        error_number = ctypes.get_errno()
+        raise OSError(error_number, os.strerror(error_number), str(source), str(destination))
+
+
+def _fsync_directory(path: Path) -> None:
+    directory_fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(directory_fd)
+    finally:
+        os.close(directory_fd)
+
+
+def _read_sidecar_raw(path: str | Path) -> tuple[bool, bytes | None]:
+    target = Path(path)
+    _reject_symlink_components(target)
+    if not target.exists():
+        return False, None
+    _require_private_file(target, "sing-box ownership sidecar")
+    try:
+        return True, target.read_bytes()
+    except OSError as exc:
+        raise WhitelistAPIError(f"cannot read raw sing-box sidecar bytes {target}: {exc}") from exc
+
+
+def _atomic_private_bytes(
+    path: str | Path,
+    raw_bytes: bytes,
+    *,
+    expected_current_exists: bool,
+    expected_current_sha256: str | None,
+) -> str:
+    """Publish exact bytes with an atomic filesystem compare/exchange precondition.
+
+    Existing targets are exchanged with a fsynced temp inode, and the captured
+    previous inode is verified before it is discarded. Absent targets use
+    RENAME_NOREPLACE. This prevents a concurrent replacement from being
+    silently overwritten between the precondition read and publication.
+    """
+    target = Path(path)
+    if not isinstance(raw_bytes, bytes):
+        raise WhitelistAPIError("private byte publication requires bytes")
+    if type(expected_current_exists) is not bool:
+        raise WhitelistAPIError("expected sidecar existence must be a boolean")
+    if expected_current_exists:
+        if not isinstance(expected_current_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_current_sha256):
+            raise WhitelistAPIError("expected existing sidecar requires a raw SHA-256")
+    elif expected_current_sha256 is not None:
+        raise WhitelistAPIError("absent sidecar precondition must not include a raw SHA-256")
+
+    _reject_symlink_components(target)
+    parent = target.parent
+    try:
+        parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        parent_info = parent.stat(follow_symlinks=False)
+        if not stat.S_ISDIR(parent_info.st_mode) or parent_info.st_uid != os.geteuid():
+            raise WhitelistAPIError("sidecar parent must be an operator-owned directory")
+        if stat.S_IMODE(parent_info.st_mode) & 0o077:
+            raise WhitelistAPIError("sidecar parent must be private (0700)")
+    except OSError as exc:
+        raise WhitelistAPIError(f"cannot prepare private sidecar directory {parent}: {exc}") from exc
+
+    if expected_current_exists:
+        _require_private_file(target, "sing-box sidecar publication target")
+        current_raw = target.read_bytes()
+        if _raw_sha256(current_raw) != expected_current_sha256:
+            raise WhitelistAPIError("sing-box sidecar changed concurrently before publication")
+    elif target.exists() or target.is_symlink():
+        raise WhitelistAPIError("sing-box sidecar was created concurrently before publication")
+
+    descriptor, temporary_name = tempfile.mkstemp(prefix="." + target.name + ".", dir=str(parent))
+    temporary = Path(temporary_name)
+    preserve_temporary = False
+    candidate_info = None
+    try:
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "wb") as output:
+            output.write(raw_bytes)
+            output.flush()
+            os.fsync(output.fileno())
+        candidate_info = temporary.stat(follow_symlinks=False)
+
+        if expected_current_exists:
+            _renameat2(temporary, target, 2)  # RENAME_EXCHANGE
+            captured = temporary.read_bytes()
+            captured_sha256 = _raw_sha256(captured)
+            if captured_sha256 != expected_current_sha256:
+                # The destination was replaced after the optimistic read. Put
+                # that exact inode back only while our candidate still owns the
+                # destination; otherwise preserve the captured file as evidence.
+                current_info = target.stat(follow_symlinks=False)
+                if (current_info.st_dev, current_info.st_ino) == (
+                    candidate_info.st_dev, candidate_info.st_ino
+                ):
+                    _renameat2(temporary, target, 2)
+                    _fsync_directory(parent)
+                else:
+                    preserve_temporary = True
+                raise WhitelistAPIError(
+                    "sing-box sidecar changed concurrently at atomic publication; replacement was refused"
+                )
+            _require_private_file(temporary, "captured prior sing-box sidecar")
+            temporary.unlink()
+        else:
+            _renameat2(temporary, target, 1)  # RENAME_NOREPLACE
+
+        _fsync_directory(parent)
+        _require_private_file(target, "published sing-box sidecar")
+        published = target.read_bytes()
+        digest = _raw_sha256(published)
+        if published != raw_bytes:
+            raise WhitelistAPIError("published sing-box sidecar raw-byte read-back mismatch")
+        return digest
+    except Exception:
+        if temporary.exists() and not preserve_temporary:
+            try:
+                info = temporary.lstat()
+                if stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_nlink == 1:
+                    temporary.unlink()
+                    _fsync_directory(parent)
+            except OSError:
+                pass
+        raise
+
+
+def _remove_private_file_expected(
+    path: str | Path,
+    *,
+    expected_current_exists: bool,
+    expected_current_sha256: str | None,
+) -> None:
+    """Remove a sidecar only after atomically capturing and verifying its inode."""
+    target = Path(path)
+    _reject_symlink_components(target)
+    if not expected_current_exists:
+        if target.exists() or target.is_symlink():
+            raise WhitelistAPIError("sidecar was created concurrently before removal")
+        return
+    if not isinstance(expected_current_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_current_sha256):
+        raise WhitelistAPIError("sidecar removal requires an expected raw SHA-256")
+    _require_private_file(target, "sing-box sidecar removal target")
+    tombstone = target.with_name("." + target.name + ".remove." + uuidlib.uuid4().hex)
+    _renameat2(target, tombstone, 1)  # RENAME_NOREPLACE
+    try:
+        _require_private_file(tombstone, "captured sing-box sidecar removal target")
+        captured = tombstone.read_bytes()
+        if _raw_sha256(captured) != expected_current_sha256:
+            if target.exists() or target.is_symlink():
+                raise WhitelistAPIError(
+                    "sidecar changed concurrently during removal; captured third-party bytes retained"
+                )
+            _renameat2(tombstone, target, 1)
+            _fsync_directory(target.parent)
+            raise WhitelistAPIError("sidecar changed concurrently during removal; original file restored")
+        tombstone.unlink()
+        _fsync_directory(target.parent)
+        if target.exists() or target.is_symlink():
+            raise WhitelistAPIError("sidecar was recreated concurrently during removal")
+    except Exception:
+        # A mismatching captured inode is evidence, not cleanup material.
+        if tombstone.exists():
+            try:
+                _require_private_file(tombstone, "captured sing-box sidecar evidence")
+                if _raw_sha256(tombstone.read_bytes()) == expected_current_sha256:
+                    tombstone.unlink()
+                    _fsync_directory(target.parent)
+            except Exception:
+                pass
+        raise
+
+
+def _restore_sidecar_bytes(
+    path: str | Path,
+    raw_bytes: bytes | None,
+    *,
+    existed_before: bool,
+    expected_current_exists: bool,
+    expected_current_sha256: str | None,
+) -> None:
+    """Restore a journaled sidecar image using its exact original bytes."""
+    if existed_before:
+        if not isinstance(raw_bytes, bytes):
+            raise WhitelistAPIError("journal has no raw-byte before-image for an existing sidecar")
+        try:
+            parsed = json.loads(raw_bytes.decode("utf-8"), object_pairs_hook=_json_pairs)
+        except (UnicodeError, json.JSONDecodeError) as exc:
+            raise WhitelistAPIError("journaled raw sidecar before-image is corrupt") from exc
+        if not isinstance(parsed, dict) or set(parsed) != {"schema_version", "templates"}:
+            raise WhitelistAPIError("journaled raw sidecar before-image has an invalid schema")
+        _atomic_private_bytes(
+            path,
+            raw_bytes,
+            expected_current_exists=expected_current_exists,
+            expected_current_sha256=expected_current_sha256,
+        )
+        loaded = load_singbox_sidecar(path)
+        if loaded != parsed:
+            raise WhitelistAPIError("restored sidecar JSON read-back mismatch")
+    else:
+        _remove_private_file_expected(
+            path,
+            expected_current_exists=expected_current_exists,
+            expected_current_sha256=expected_current_sha256,
+        )
 
 
 def _reject_symlink_components(path: Path) -> None:
