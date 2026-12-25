@@ -1229,13 +1229,34 @@ def _apply_plan(
             )
         else:
             try:
-                _restore_sidecar(
-                    sidecar_path,
-                    plan.previous_sidecar,
-                    existed_before=sidecar_existed,
+                current_sidecar = load_singbox_sidecar(sidecar_path)
+                current_sidecar_existed = sidecar_path.exists()
+                if (
+                    current_sidecar == plan.previous_sidecar
+                    and current_sidecar_existed == sidecar_existed
+                ):
+                    pass
+                elif (
+                    plan.next_sidecar != plan.previous_sidecar
+                    and current_sidecar == plan.next_sidecar
+                    and current_sidecar_existed
+                ):
+                    # The publication may have completed before an fsync or
+                    # later error. Compensate only while the exact after-image
+                    # is still present; preserve any third-party sidecar edit.
+                    _restore_sidecar(
+                        sidecar_path,
+                        plan.previous_sidecar,
+                        existed_before=sidecar_existed,
+                    )
+                else:
+                    sidecar_errors.append(
+                        "sing-box ownership sidecar changed after apply; refusing to overwrite newer or unknown state"
+                    )
+            except Exception as exc:  # noqa: BLE001 - unknown state is never overwritten
+                sidecar_errors.append(
+                    f"sing-box ownership sidecar could not be verified; refusing compensation ({type(exc).__name__})"
                 )
-            except Exception as exc:  # noqa: BLE001
-                sidecar_errors.append(str(exc))
         if rollback_errors or sidecar_errors:
             details = "; ".join(rollback_errors + sidecar_errors)
             raise WhitelistAPIError(

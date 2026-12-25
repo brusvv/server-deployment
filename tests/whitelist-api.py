@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
 import remnawave_api  # noqa: E402
+import routing.whitelist.api as whitelist_api  # noqa: E402
 import routing.whitelist.dlc as dlc_module  # noqa: E402
 from routing.common.models import NetworkRule  # noqa: E402
 from routing import client_whitelist_lifecycle as lifecycle  # noqa: E402
@@ -978,6 +979,52 @@ with tempfile.TemporaryDirectory() as temp:
     else:
         raise AssertionError("concurrent template change was overwritten")
     assert not any(call[0] == "PATCH" for call in fake.calls)
+
+# An ambiguous local sidecar publication must not blindly restore its
+# previous bytes over an operator edit made after the new sidecar was published.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    expanded = build_artifact(root)
+    state = setup_state(root)
+    fake = FakePanel()
+    sidecar = root / "state" / "routing" / "sidecar.json"
+    backup_dir = root / "backups"
+    operator_bytes = b"operator sidecar edit after ambiguous publication\\n"
+    original_atomic_write = whitelist_api._atomic_private_json
+    injected = {"done": False}
+
+    def publish_then_operator_edit(path, document):
+        original_atomic_write(path, document)
+        if Path(path) == sidecar and not injected["done"]:
+            Path(path).write_bytes(operator_bytes)
+            Path(path).chmod(0o600)
+            injected["done"] = True
+            raise OSError("simulated directory fsync failure after sidecar publication")
+
+    whitelist_api._atomic_private_json = publish_then_operator_edit
+    try:
+        try:
+            apply_client_whitelist(
+                expanded,
+                confirmed=True,
+                state_file=state,
+                selectors_file=_make_selector_file(root, {"xray": "Test Xray Template"}),
+                sidecar_file=sidecar,
+                backup_dir=backup_dir,
+                api_call_fn=fake,
+            )
+        except WhitelistAPIError as exc:
+            assert "rollback was incomplete" in str(exc)
+            assert "sidecar" in str(exc)
+            assert "Recovery backup:" in str(exc)
+        else:
+            raise AssertionError("ambiguous sidecar publication failure was swallowed")
+    finally:
+        whitelist_api._atomic_private_json = original_atomic_write
+    assert injected["done"]
+    assert fake.templates == make_templates()[0]
+    assert sidecar.read_bytes() == operator_bytes
+
 
 # Incomplete compensating rollback is reported rather than hidden.
 with tempfile.TemporaryDirectory() as temp:
