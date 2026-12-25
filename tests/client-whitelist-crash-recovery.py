@@ -326,4 +326,64 @@ with tempfile.TemporaryDirectory() as temp:
     assert result["status"] == "OFF"
     assert live["templateJson"] == before["templateJson"]
 
+
+# A verified DISABLE COMMIT_INTENT finalizes OFF after a process restart,
+# but only while all Panel resources and sidecar remain exact BEFORE.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api = api_state(root)
+    panel = FakePanel()
+    sidecar = root / "routing" / "sidecar.json"
+    state_path = root / "routing" / "lifecycle.json"
+    live, before, after, journal = write_interrupted_state(
+        state_path, panel, operation="DISABLE", sidecar_path=sidecar,
+    )
+    live["templateJson"] = copy.deepcopy(before["templateJson"])
+    state = lifecycle._load_state(state_path)
+    state["transaction_journal"]["phase"] = "COMMIT_INTENT"
+    lifecycle._write_state(state_path, state)
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert preview["status"] == "READY", preview
+    result = lifecycle.recover_interrupted_lifecycle(
+        confirmed=True, expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=journal["transaction_id"],
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert result["status"] == "OFF", result
+    assert lifecycle._load_state(state_path)["last_transaction"]["result"] == "COMMITTED"
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api = api_state(root)
+    panel = FakePanel()
+    sidecar = root / "routing" / "sidecar.json"
+    state_path = root / "routing" / "lifecycle.json"
+    live, before, after, journal = write_interrupted_state(
+        state_path, panel, operation="DISABLE", sidecar_path=sidecar,
+    )
+    live["templateJson"] = copy.deepcopy(before["templateJson"])
+    state = lifecycle._load_state(state_path)
+    state["transaction_journal"]["phase"] = "COMMIT_INTENT"
+    lifecycle._write_state(state_path, state)
+    live["templateJson"] = {"operator": "drift-after-commit-intent"}
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert preview["status"] == "RECOVERY_REQUIRED"
+    before_patches = len([call for call in panel.calls if call[0] == "PATCH"])
+    result = lifecycle.recover_interrupted_lifecycle(
+        confirmed=True, expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=journal["transaction_id"],
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert result["status"] == "RECOVERY_REQUIRED"
+    assert len([call for call in panel.calls if call[0] == "PATCH"]) == before_patches
+    assert live["templateJson"] == {"operator": "drift-after-commit-intent"}
+
 print("Client Whitelist crash-recovery contract tests passed.")
