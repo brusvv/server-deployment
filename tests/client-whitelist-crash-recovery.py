@@ -47,6 +47,18 @@ class FakePanel:
         self.calls.append((method, path, copy.deepcopy(body)))
         if self.unavailable:
             raise remnawave_api.RemnawaveAPIError("Panel unavailable")
+        if method == "GET" and path == whitelist_api.TEMPLATE_LIST_PATH:
+            return {
+                "total": len(self.templates),
+                "templates": [
+                    {
+                        "uuid": item["uuid"], "name": item["name"],
+                        "templateType": item["templateType"],
+                        "viewPosition": index,
+                    }
+                    for index, item in enumerate(self.templates.values())
+                ],
+            }
         if method == "GET" and path.startswith(whitelist_api.TEMPLATE_LIST_PATH + "/"):
             key = path.rsplit("/", 1)[1]
             return copy.deepcopy(self.templates[key])
