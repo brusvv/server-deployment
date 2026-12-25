@@ -221,8 +221,7 @@ from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from routing import client_whitelist_lifecycle as life
 from routing.whitelist import api as whitelist_api
-api_state, state_path, panel_path, sidecar_path, expected_tx = map(Path, sys.argv[2:7])
-# The last argument is a transaction UUID, not a path.
+api_state, state_path, panel_path, sidecar_path = map(Path, sys.argv[2:6])
 expected_tx = sys.argv[6]
 def panel_call(panel, method, path, body=None):
     data = json.loads(panel_path.read_text(encoding="utf-8"))
