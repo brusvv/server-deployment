@@ -165,8 +165,8 @@ This addendum supersedes older branch/PR status statements above for the Client 
 - PR #70: OPEN / Draft / mergeable=false; no merge.
 - Self-review base: `audit/pr83-self-review-20261225` @ `c605f66a0985e8d0dc4f3e9799c97d7e3c9df5ba`.
 - Agent 2 recovery branch: `feature/client-whitelist-crash-recovery-agent2-20261225` @ `19fd7d4c43628955a9ff9f920913155274706c35`.
-- Authoritative recovery working branch: `feature/client-whitelist-crash-recovery-20261225` @ `3d6453f4082aa6392b246520aca937f75cf7a227`.
-- Recovery working branch is 60 commits ahead / 0 behind Canonical and 50 ahead / 1 behind Agent 2, with common base `c605f66a...`. Commit counts are history facts, not quality scores. Agent 2 branch is retained; no branch deletion, force push or merge was performed.
+- Authoritative recovery working branch: `feature/client-whitelist-crash-recovery-20261225`. The tested source/test baseline is `649eba5916b7878fc5a703fb9ac2860f63820aec`; subsequent commits on this branch are documentation/manifest checkpoints only. Resolve the live branch tip before any further operation.
+- The working branch and Agent 2 are diverged from common base `c605f66a...`; compare counts are intentionally not pinned in this document because each documentation checkpoint changes them. Agent 2 branch is retained; no branch deletion, force push or merge was performed.
 
 ### Verified recovery-branch CI
 
