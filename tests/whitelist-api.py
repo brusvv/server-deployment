@@ -1320,18 +1320,19 @@ with tempfile.TemporaryDirectory() as temp:
     sidecar = root / "state" / "routing" / "sidecar.json"
     backup_dir = root / "backups"
     operator_bytes = b"operator sidecar edit after ambiguous publication\\n"
-    original_atomic_write = whitelist_api._atomic_private_json
+    original_atomic_write = whitelist_api._atomic_private_bytes
     injected = {"done": False}
 
-    def publish_then_operator_edit(path, document):
-        original_atomic_write(path, document)
+    def publish_then_operator_edit(path, raw_bytes, **kwargs):
+        result = original_atomic_write(path, raw_bytes, **kwargs)
         if Path(path) == sidecar and not injected["done"]:
             Path(path).write_bytes(operator_bytes)
             Path(path).chmod(0o600)
             injected["done"] = True
-            raise OSError("simulated directory fsync failure after sidecar publication")
+            raise OSError("simulated ambiguous failure after raw-byte sidecar publication")
+        return result
 
-    whitelist_api._atomic_private_json = publish_then_operator_edit
+    whitelist_api._atomic_private_bytes = publish_then_operator_edit
     try:
         try:
             apply_client_whitelist(
@@ -1344,17 +1345,18 @@ with tempfile.TemporaryDirectory() as temp:
                 api_call_fn=fake,
             )
         except WhitelistAPIError as exc:
-            # The public ActionPlan adapter returns its bounded diagnostic,
-            # while the original compensation backup remains on disk.
-            assert "cannot read sing-box ownership sidecar" in str(exc)
-            assert "sidecar.json" in str(exc)
+            # The public ActionPlan adapter reports an incomplete rollback:
+            # exact raw-byte inventory classified the operator's invalid JSON
+            # as UNKNOWN and refused to replace it with either transaction image.
+            assert "rollback was incomplete" in str(exc)
+            assert "refusing compensation" in str(exc)
         else:
             raise AssertionError("ambiguous sidecar publication failure was swallowed")
         recovery_backups = list(backup_dir.glob("client-whitelist-*.json"))
         assert recovery_backups, "ambiguous sidecar publication did not preserve a recovery backup"
         assert all(stat.S_IMODE(path.stat().st_mode) == 0o600 for path in recovery_backups)
     finally:
-        whitelist_api._atomic_private_json = original_atomic_write
+        whitelist_api._atomic_private_bytes = original_atomic_write
     assert injected["done"]
     assert fake.templates == make_templates()[0]
     assert sidecar.read_bytes() == operator_bytes
