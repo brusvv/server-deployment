@@ -386,4 +386,39 @@ with tempfile.TemporaryDirectory() as temp:
     assert len([call for call in panel.calls if call[0] == "PATCH"]) == before_patches
     assert live["templateJson"] == {"operator": "drift-after-commit-intent"}
 
+
+# A journal whose own schema/fingerprints do not validate is never used for
+# compensation. The original state bytes remain intact and an adjacent,
+# create-only diagnostic is emitted.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api = api_state(root)
+    panel = FakePanel()
+    sidecar = root / "routing" / "sidecar.json"
+    state_path = root / "routing" / "lifecycle.json"
+    live, before, after, journal = write_interrupted_state(
+        state_path, panel, operation="APPLY", sidecar_path=sidecar,
+    )
+    state = lifecycle._load_state(state_path)
+    state["transaction_journal"]["resources"][0]["after_sha256"] = "0" * 64
+    lifecycle._write_state(state_path, state)
+    corrupted_bytes = state_path.read_bytes()
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert preview["status"] == "RECOVERY_REQUIRED"
+    result = lifecycle.recover_interrupted_lifecycle(
+        confirmed=True, expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=journal["transaction_id"],
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert result["status"] == "RECOVERY_REQUIRED"
+    assert state_path.read_bytes() == corrupted_bytes
+    evidence = Path(str(state_path) + ".recovery-evidence.json")
+    assert evidence.is_file()
+    assert json.loads(evidence.read_text(encoding="utf-8"))["classification"] == "UNKNOWN"
+    assert not [call for call in panel.calls if call[0] == "PATCH"]
+
 print("Client Whitelist crash-recovery contract tests passed.")
