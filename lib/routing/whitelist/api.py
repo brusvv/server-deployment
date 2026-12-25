@@ -200,12 +200,19 @@ def _reject_symlink_components(path: Path) -> None:
 def _require_private_file(path: Path, label: str) -> None:
     _reject_symlink_components(path)
     try:
-        info = path.stat()
+        info = path.lstat()
+        parent_info = path.parent.stat()
         if not stat.S_ISREG(info.st_mode):
             raise WhitelistAPIError(f"{label} must be a regular file: {path}")
+        if info.st_uid != os.geteuid():
+            raise WhitelistAPIError(f"{label} must be owned by the current service user: {path}")
+        if info.st_nlink != 1:
+            raise WhitelistAPIError(f"{label} must have exactly one hard link: {path}")
         if stat.S_IMODE(info.st_mode) != 0o600:
             raise WhitelistAPIError(f"{label} must have mode 0600: {path}")
-        if stat.S_IMODE(path.parent.stat().st_mode) & 0o077:
+        if not stat.S_ISDIR(parent_info.st_mode) or parent_info.st_uid != os.geteuid():
+            raise WhitelistAPIError(f"{label} parent must be a directory owned by the current service user: {path.parent}")
+        if stat.S_IMODE(parent_info.st_mode) & 0o077:
             raise WhitelistAPIError(f"{label} parent must be private (0700): {path.parent}")
     except OSError as exc:
         raise WhitelistAPIError(f"cannot inspect {label} {path}: {exc}") from exc
@@ -229,11 +236,24 @@ def _atomic_private_json(path: Path, data: dict[str, Any]) -> None:
     parent = path.parent
     try:
         parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        parent_info = parent.stat()
+        if not stat.S_ISDIR(parent_info.st_mode) or parent_info.st_uid != os.geteuid():
+            raise WhitelistAPIError(
+                f"private state directory must be owned by the current service user: {parent}"
+            )
         os.chmod(parent, 0o700)
+        if path.exists():
+            existing = path.lstat()
+            if not stat.S_ISREG(existing.st_mode):
+                raise WhitelistAPIError(f"protected state destination is not a regular file: {path}")
+            if existing.st_uid != os.geteuid():
+                raise WhitelistAPIError(f"protected state destination has the wrong owner: {path}")
+            if existing.st_nlink != 1:
+                raise WhitelistAPIError(f"protected state destination must have exactly one hard link: {path}")
+            if stat.S_IMODE(existing.st_mode) != 0o600:
+                raise WhitelistAPIError(f"protected state destination must have mode 0600: {path}")
     except OSError as exc:
         raise WhitelistAPIError(f"cannot create private state directory {parent}: {exc}") from exc
-    if path.exists() and not path.is_file():
-        raise WhitelistAPIError(f"protected state destination is not a regular file: {path}")
     descriptor, temporary = tempfile.mkstemp(prefix="." + path.name + ".", dir=str(parent))
     try:
         os.fchmod(descriptor, 0o600)
@@ -1139,9 +1159,7 @@ def _restore_sidecar(
         return
     try:
         if path.exists():
-            info = path.lstat()
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                raise WhitelistAPIError("sing-box sidecar restore target is not a regular single-link file")
+            _require_private_file(path, "sing-box ownership sidecar restore target")
             path.unlink()
             # Persist the unlink itself. A successful read-back of absence is
             # not a durability guarantee until the containing directory fsyncs.
