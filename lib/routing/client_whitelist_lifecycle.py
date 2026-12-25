@@ -2155,11 +2155,36 @@ def disable(
             "disable blocked to protect manual changes: " + "; ".join(conflicts)
         )
 
+    sidecar_path = Path(sidecar_file)
+    managed_sidecar_exists, managed_sidecar_raw = whitelist_api._read_sidecar_raw(sidecar_path)
+    if (
+        managed_sidecar_exists != state["managed_sidecar_existed"]
+        or whitelist_api.load_singbox_sidecar(sidecar_path) != state["managed_sidecar"]
+    ):
+        raise ClientWhitelistLifecycleError("managed sidecar changed before DISABLE backup")
+    if state.get("managed_sidecar_raw_sha256") is not None and (
+        state["managed_sidecar_raw_sha256"] != whitelist_api._raw_sha256(managed_sidecar_raw)
+    ):
+        raise ClientWhitelistLifecycleError("managed sidecar raw bytes changed before DISABLE backup")
+    baseline_sidecar_raw = _state_sidecar_raw(state, "baseline_sidecar")
+    if state["baseline_sidecar_existed"] and baseline_sidecar_raw is None:
+        raise ClientWhitelistLifecycleError(
+            "ACTIVE lifecycle lacks the original sidecar raw-byte baseline; refusing byte-inexact DISABLE"
+        )
+    managed_sidecar_raw_sha256 = (
+        whitelist_api._raw_sha256(managed_sidecar_raw)
+        if managed_sidecar_raw is not None else None
+    )
+    baseline_sidecar_raw_sha256 = (
+        whitelist_api._raw_sha256(baseline_sidecar_raw)
+        if baseline_sidecar_raw is not None else None
+    )
+
     backup = whitelist_api._backup_path(backup_dir)
     whitelist_api._atomic_private_json(
         backup,
         {
-            "schema_version": 1,
+            "schema_version": 2,
             "kind": "server-deployment-client-whitelist-disable",
             "created_at": _now(),
             "templates": [
@@ -2174,7 +2199,19 @@ def disable(
                 for item in state["templates"]
             ],
             "managed_sidecar": state["managed_sidecar"],
+            "managed_sidecar_existed": managed_sidecar_exists,
+            "managed_sidecar_raw_sha256": managed_sidecar_raw_sha256,
+            "managed_sidecar_raw_bytes_b64": (
+                base64.b64encode(managed_sidecar_raw).decode("ascii")
+                if managed_sidecar_raw is not None else None
+            ),
             "baseline_sidecar": state["baseline_sidecar"],
+            "baseline_sidecar_existed": state["baseline_sidecar_existed"],
+            "baseline_sidecar_raw_sha256": baseline_sidecar_raw_sha256,
+            "baseline_sidecar_raw_bytes_b64": (
+                base64.b64encode(baseline_sidecar_raw).decode("ascii")
+                if baseline_sidecar_raw is not None else None
+            ),
         },
     )
 
@@ -2190,10 +2227,11 @@ def disable(
         "DISABLE",
         state,
         transaction_resources,
-        _journal_sidecar(state["managed_sidecar"], state["managed_sidecar_existed"]),
+        _journal_sidecar(state["managed_sidecar"], managed_sidecar_exists, managed_sidecar_raw),
         state["baseline_sidecar"],
         state["baseline_sidecar_existed"],
         backup=backup,
+        sidecar_after_raw_bytes=baseline_sidecar_raw,
     )
     _write_state(state_file, disabling)
 
@@ -2243,17 +2281,26 @@ def disable(
             "at": _now(), "phase": "SIDECAR_RESTORE_INTENT", "resource": "singbox-sidecar",
             "before_sha256": whitelist_api._sha256(state["managed_sidecar"]),
             "after_sha256": whitelist_api._sha256(state["baseline_sidecar"]),
+            "before_raw_sha256": managed_sidecar_raw_sha256,
+            "after_raw_sha256": baseline_sidecar_raw_sha256,
         })
         disabling["updated_at"] = _now()
         _write_state(state_file, disabling)
-        whitelist_api._restore_sidecar(
-            Path(sidecar_file),
-            state["baseline_sidecar"],
+        whitelist_api._restore_sidecar_bytes(
+            sidecar_path,
+            baseline_sidecar_raw,
             existed_before=state["baseline_sidecar_existed"],
+            expected_current_exists=managed_sidecar_exists,
+            expected_current_sha256=managed_sidecar_raw_sha256,
         )
-        current_sidecar = whitelist_api.load_singbox_sidecar(Path(sidecar_file))
-        if current_sidecar != state["baseline_sidecar"] or Path(sidecar_file).exists() != state["baseline_sidecar_existed"]:
-            raise ClientWhitelistLifecycleError("Sing-box ownership sidecar restore read-back mismatch")
+        restored_exists, restored_raw = whitelist_api._read_sidecar_raw(sidecar_path)
+        current_sidecar = whitelist_api.load_singbox_sidecar(sidecar_path)
+        if (
+            current_sidecar != state["baseline_sidecar"]
+            or restored_exists != state["baseline_sidecar_existed"]
+            or restored_raw != baseline_sidecar_raw
+        ):
+            raise ClientWhitelistLifecycleError("Sing-box ownership sidecar raw-byte restore read-back mismatch")
         disabling["transaction_journal"]["recovery_evidence"].append({
             "at": _now(), "phase": "SIDECAR_RESTORE_VERIFIED", "resource": "singbox-sidecar",
             "after_sha256": whitelist_api._sha256(state["baseline_sidecar"]),
@@ -2271,13 +2318,15 @@ def disable(
                 raise ClientWhitelistLifecycleError(
                     f"{record['format']} template changed before DISABLE commit intent"
                 )
-        final_sidecar = whitelist_api.load_singbox_sidecar(Path(sidecar_file))
+        final_sidecar_exists, final_sidecar_raw = whitelist_api._read_sidecar_raw(sidecar_path)
+        final_sidecar = whitelist_api.load_singbox_sidecar(sidecar_path)
         if (
             final_sidecar != state["baseline_sidecar"]
-            or Path(sidecar_file).exists() != state["baseline_sidecar_existed"]
+            or final_sidecar_exists != state["baseline_sidecar_existed"]
+            or final_sidecar_raw != baseline_sidecar_raw
         ):
             raise ClientWhitelistLifecycleError(
-                "Sing-box sidecar changed before DISABLE commit intent"
+                "Sing-box sidecar raw bytes changed before DISABLE commit intent"
             )
     except BaseException as exc:
         rollback_errors: list[str] = []
@@ -2329,30 +2378,36 @@ def disable(
         # the baseline sidecar is its after-image. Never replace a third state.
         try:
             sidecar_path = Path(sidecar_file)
+            current_sidecar_existed, current_sidecar_raw = whitelist_api._read_sidecar_raw(sidecar_path)
             current_sidecar = whitelist_api.load_singbox_sidecar(sidecar_path)
-            current_sidecar_existed = sidecar_path.exists()
             if (
                 current_sidecar == state["managed_sidecar"]
-                and current_sidecar_existed == state["managed_sidecar_existed"]
+                and current_sidecar_existed == managed_sidecar_exists
+                and current_sidecar_raw == managed_sidecar_raw
             ):
                 pass
             elif (
                 current_sidecar == state["baseline_sidecar"]
                 and current_sidecar_existed == state["baseline_sidecar_existed"]
+                and current_sidecar_raw == baseline_sidecar_raw
             ):
                 disabling["transaction_journal"]["recovery_evidence"].append({
                     "at": _now(), "phase": "SIDECAR_COMPENSATION_INTENT",
                     "resource": "singbox-sidecar",
-                    "before_sha256": whitelist_api._sha256(state["managed_sidecar"]),
-                    "after_sha256": whitelist_api._sha256(state["baseline_sidecar"]),
+                    "before_sha256": whitelist_api._sha256(state["baseline_sidecar"]),
+                    "after_sha256": whitelist_api._sha256(state["managed_sidecar"]),
+                    "before_raw_sha256": baseline_sidecar_raw_sha256,
+                    "after_raw_sha256": managed_sidecar_raw_sha256,
                 })
                 disabling["transaction_journal"]["phase"] = "COMPENSATING"
                 disabling["updated_at"] = _now()
                 _write_state(state_file, disabling)
-                whitelist_api._restore_sidecar(
+                whitelist_api._restore_sidecar_bytes(
                     sidecar_path,
-                    state["managed_sidecar"],
-                    existed_before=state["managed_sidecar_existed"],
+                    managed_sidecar_raw,
+                    existed_before=managed_sidecar_exists,
+                    expected_current_exists=state["baseline_sidecar_existed"],
+                    expected_current_sha256=baseline_sidecar_raw_sha256,
                 )
                 disabling["transaction_journal"]["recovery_evidence"].append({
                     "at": _now(), "phase": "SIDECAR_COMPENSATION_VERIFIED",
