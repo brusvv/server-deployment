@@ -1429,14 +1429,37 @@ def enable_or_update(
             if whitelist_api.load_singbox_sidecar(sidecar_path) != plan.previous_sidecar or sidecar_path.exists() != current_sidecar_exists:
                 conflicts.append("Sing-box ownership sidecar rollback differs from original")
         if not conflicts:
-            if active_state:
-                _write_state(state_file, active_state)
-            else:
-                _remove_state(state_file)
+            # The in-process compensation reached every transaction BEFORE image.
+            # Persist a recovery receipt rather than deleting the durable journal
+            # or silently removing the OFF checkpoint; this preserves evidence
+            # if the final lifecycle checkpoint write itself is interrupted.
+            completed = deepcopy(intended)
+            completed.pop("transaction_journal", None)
+            completed["status"] = active_state["status"] if active_state else "OFF"
+            completed["templates"] = deepcopy(active_state["templates"]) if active_state else []
+            completed["formats"] = list(active_state["formats"]) if active_state else []
+            completed["baseline_sidecar"] = deepcopy(active_state["baseline_sidecar"]) if active_state else deepcopy(plan.previous_sidecar)
+            completed["baseline_sidecar_existed"] = active_state["baseline_sidecar_existed"] if active_state else current_sidecar_exists
+            completed["managed_sidecar"] = deepcopy(active_state["managed_sidecar"]) if active_state else deepcopy(plan.previous_sidecar)
+            completed["managed_sidecar_existed"] = active_state["managed_sidecar_existed"] if active_state else current_sidecar_exists
+            completed["last_recovery"] = {
+                "transaction_id": intended["transaction_journal"]["transaction_id"],
+                "operation": "APPLY",
+                "completed_at": _now(),
+                "result": "COMPENSATED_TO_BEFORE",
+            }
+            completed["updated_at"] = _now()
+            _write_state(state_file, completed)
         else:
             intended["status"] = "RECOVERY_REQUIRED"
             intended["updated_at"] = _now()
             intended["recovery_details"] = conflicts
+            journal = intended.get("transaction_journal")
+            if isinstance(journal, dict):
+                journal["recovery_evidence"].append({
+                    "at": _now(), "phase": "IN_PROCESS_COMPENSATION_INCOMPLETE",
+                    "details": conflicts,
+                })
             _write_state(state_file, intended)
         raise ClientWhitelistLifecycleError(str(exc)) from exc
 
@@ -1690,8 +1713,19 @@ def disable(
         if rollback_errors:
             disabling["status"] = "RECOVERY_REQUIRED"
             disabling["recovery_details"] = rollback_errors
+            disabling["transaction_journal"]["recovery_evidence"].append({
+                "at": _now(), "phase": "IN_PROCESS_COMPENSATION_INCOMPLETE",
+                "details": rollback_errors,
+            })
         else:
             disabling["status"] = "ACTIVE"
+            disabling.pop("transaction_journal", None)
+            disabling["last_recovery"] = {
+                "transaction_id": state["transaction_journal"]["transaction_id"],
+                "operation": "DISABLE",
+                "completed_at": _now(),
+                "result": "COMPENSATED_TO_BEFORE",
+            }
         disabling["updated_at"] = _now()
         _write_state(state_file, disabling)
         raise ClientWhitelistLifecycleError(
