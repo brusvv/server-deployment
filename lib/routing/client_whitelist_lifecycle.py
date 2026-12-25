@@ -545,18 +545,18 @@ def recover_interrupted_lifecycle(
         try:
             if not evidence_path.exists():
                 whitelist_api._atomic_private_json(evidence_path, evidence_doc)
-        except Exception:
-            pass
-        evidence = state.get("transaction_journal")
-        if isinstance(evidence, dict) and isinstance(evidence.get("recovery_evidence"), list):
-            evidence["recovery_evidence"].append({
-                "at": _now(), "phase": "PREFLIGHT_UNKNOWN",
-                "error_type": type(exc).__name__,
-            })
-            state["status"] = "RECOVERY_REQUIRED"
-            state["recovery_details"] = [{"classification": "UNKNOWN", "error": type(exc).__name__}]
-            state["updated_at"] = _now()
-            _write_state(state_file, state)
+        except Exception as evidence_exc:
+            # Do not silently downgrade an evidence-write failure. No remote
+            # mutation has occurred, and the original lifecycle/journal bytes
+            # remain untouched; make the persistence failure explicit.
+            raise ClientWhitelistLifecycleError(
+                "Client Whitelist recovery preflight failed and diagnostic evidence "
+                f"could not be persisted ({type(evidence_exc).__name__}); "
+                "the original lifecycle state was left unchanged"
+            ) from evidence_exc
+        # A failed inventory/journal validation is not authority to rewrite the
+        # lifecycle record. Preserve its exact bytes and keep the diagnostic in
+        # the adjacent create-only evidence file.
         return {
             "mode": "CLIENT_WHITELIST_RECOVERY",
             "status": "RECOVERY_REQUIRED",
