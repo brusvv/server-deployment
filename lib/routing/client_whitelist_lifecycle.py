@@ -269,9 +269,7 @@ def _classify_sidecar(path, before, after):
 
 def _recovery_inventory(state, panel, sidecar_file, api_call_fn):
     journal = _validate_transaction_journal(state.get("transaction_journal"), state["status"])
-    if journal.get("phase") == "COMPENSATING":
-        pass
-    elif journal.get("phase") != "PREPARED":
+    if journal.get("phase") not in {"PREPARED", "COMPENSATING", "COMMIT_INTENT"}:
         raise ClientWhitelistLifecycleError("Client Whitelist transaction journal phase is invalid")
     if journal.get("phase") not in {"PREPARED", "COMPENSATING"}:
         raise ClientWhitelistLifecycleError("Client Whitelist transaction journal phase is invalid")
@@ -389,6 +387,10 @@ def preview_recovery(
             "panel_changed": False,
         }
     safe = all(item["classification"] in {"BEFORE", "AFTER"} for item in observations)
+    if journal["phase"] == "COMMIT_INTENT" and (
+        any(item["classification"] != "BEFORE" for item in observations)
+    ):
+        safe = False
     return {
         "mode": "READ_ONLY_CLIENT_WHITELIST_RECOVERY_PREVIEW",
         "status": "READY" if safe else "RECOVERY_REQUIRED",
@@ -1822,6 +1824,18 @@ def disable(
             f"Client Whitelist disable failed; recovery backup: {backup}; "
             f"rollback errors: {rollback_errors or 'none'}; cause: {exc}"
         ) from exc
+
+    # Persist a final commit intent before writing OFF. If the OFF state
+    # replacement is interrupted, recovery can distinguish a verified,
+    # fully restored DISABLE from an operation still being compensated.
+    disabling["transaction_journal"]["phase"] = "COMMIT_INTENT"
+    disabling["transaction_journal"]["recovery_evidence"].append({
+        "at": _now(), "phase": "DISABLE_ALL_RESOURCES_VERIFIED",
+        "template_count": len(state["templates"]),
+        "sidecar_sha256": whitelist_api._sha256(state["baseline_sidecar"]),
+    })
+    disabling["updated_at"] = _now()
+    _write_state(state_file, disabling)
 
     off_state = {
         "schema_version": STATE_SCHEMA,
