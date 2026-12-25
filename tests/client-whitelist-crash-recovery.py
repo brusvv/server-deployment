@@ -281,4 +281,49 @@ with tempfile.TemporaryDirectory() as temp:
     assert not preview["can_recover"]
     assert all(item["classification"] == "UNKNOWN" for item in preview["resources"] if item["resource"] != "singbox-sidecar")
 
+
+# Interrupt the recovery process immediately after durable compensation intent.
+# The restarted process must re-inventory and classify BEFORE state as a no-op,
+# then safely finalize the prior OFF checkpoint.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api = api_state(root)
+    panel = FakePanel()
+    sidecar = root / "routing" / "sidecar.json"
+    state_path = root / "routing" / "lifecycle.json"
+    live, before, after, journal = write_interrupted_state(
+        state_path, panel, operation="APPLY", sidecar_path=sidecar,
+    )
+    # Emulate the exact post-PATCH / pre-journal-progress durability window:
+    # the Panel now contains BEFORE, while the journal still has COMPENSATING
+    # intent. A killed recovery must be restartable from those durable facts.
+    live["templateJson"] = copy.deepcopy(before["templateJson"])
+    state = lifecycle._load_state(state_path)
+    state["transaction_journal"]["phase"] = "COMPENSATING"
+    state["transaction_journal"]["recovery_evidence"].append({
+        "at": lifecycle._now(), "phase": "TEMPLATE_COMPENSATION_INTENT",
+        "resource": "xray/" + live["uuid"],
+        "expected_after_sha256": journal["resources"][0]["after_sha256"],
+        "target_before_sha256": journal["resources"][0]["before_sha256"],
+    })
+    lifecycle._write_state(state_path, state)
+    child_code = (
+        "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"
+    )
+    child = subprocess.Popen([sys.executable, "-c", child_code])
+    assert child.wait() == -signal.SIGKILL
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert preview["status"] == "READY", preview
+    result = lifecycle.recover_interrupted_lifecycle(
+        confirmed=True, expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=journal["transaction_id"],
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert result["status"] == "OFF"
+    assert live["templateJson"] == before["templateJson"]
+
 print("Client Whitelist crash-recovery contract tests passed.")
