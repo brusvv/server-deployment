@@ -200,12 +200,19 @@ def _reject_symlink_components(path: Path) -> None:
 def _require_private_file(path: Path, label: str) -> None:
     _reject_symlink_components(path)
     try:
-        info = path.stat()
+        info = path.lstat()
         if not stat.S_ISREG(info.st_mode):
             raise WhitelistAPIError(f"{label} must be a regular file: {path}")
+        if info.st_uid != os.geteuid():
+            raise WhitelistAPIError(f"{label} must be owned by the current operator: {path}")
+        if info.st_nlink != 1:
+            raise WhitelistAPIError(f"{label} must not be a hard-linked file: {path}")
         if stat.S_IMODE(info.st_mode) != 0o600:
             raise WhitelistAPIError(f"{label} must have mode 0600: {path}")
-        if stat.S_IMODE(path.parent.stat().st_mode) & 0o077:
+        parent_info = path.parent.stat(follow_symlinks=False)
+        if not stat.S_ISDIR(parent_info.st_mode) or parent_info.st_uid != os.geteuid():
+            raise WhitelistAPIError(f"{label} parent must be an operator-owned directory: {path.parent}")
+        if stat.S_IMODE(parent_info.st_mode) & 0o077:
             raise WhitelistAPIError(f"{label} parent must be private (0700): {path.parent}")
     except OSError as exc:
         raise WhitelistAPIError(f"cannot inspect {label} {path}: {exc}") from exc

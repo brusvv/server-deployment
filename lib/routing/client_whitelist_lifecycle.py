@@ -544,16 +544,6 @@ def recover_interrupted_lifecycle(
                 whitelist_api._atomic_private_json(evidence_path, evidence_doc)
         except Exception:
             pass
-        evidence = state.get("transaction_journal")
-        if isinstance(evidence, dict) and isinstance(evidence.get("recovery_evidence"), list):
-            evidence["recovery_evidence"].append({
-                "at": _now(), "phase": "PREFLIGHT_UNKNOWN",
-                "error_type": type(exc).__name__,
-            })
-            state["status"] = "RECOVERY_REQUIRED"
-            state["recovery_details"] = [{"classification": "UNKNOWN", "error": type(exc).__name__}]
-            state["updated_at"] = _now()
-            _write_state(state_file, state)
         return {
             "mode": "CLIENT_WHITELIST_RECOVERY",
             "status": "RECOVERY_REQUIRED",
@@ -2083,6 +2073,24 @@ def disable(
         })
         disabling["updated_at"] = _now()
         _write_state(state_file, disabling)
+
+        # Re-read the complete resource set after all per-resource writes.
+        # COMMIT_INTENT is not durable until every template and the sidecar
+        # still match the exact DISABLE after-image.
+        for record in state["templates"]:
+            final_payload = _read_payload(panel, record, api_call_fn=template_api_call_fn)
+            if final_payload != record["original_payload"]:
+                raise ClientWhitelistLifecycleError(
+                    f"{record['format']} template changed before DISABLE commit intent"
+                )
+        final_sidecar = whitelist_api.load_singbox_sidecar(Path(sidecar_file))
+        if (
+            final_sidecar != state["baseline_sidecar"]
+            or Path(sidecar_file).exists() != state["baseline_sidecar_existed"]
+        ):
+            raise ClientWhitelistLifecycleError(
+                "Sing-box sidecar changed before DISABLE commit intent"
+            )
     except BaseException as exc:
         rollback_errors: list[str] = []
         for record in reversed(attempted):

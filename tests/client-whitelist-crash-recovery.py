@@ -753,4 +753,75 @@ except BaseException as exc:
     assert archived.is_file()
     assert hashlib.sha256(archived.read_bytes()).hexdigest() == terminal["journal_sha256"]
 
+
+# DISABLE must perform a final complete read-back after sidecar restoration
+# and before COMMIT_INTENT. A late operator edit must remain untouched.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api = api_state(root)
+    panel = FakePanel()
+    sidecar = root / "routing" / "sidecar.json"
+    state_path = root / "routing" / "lifecycle.json"
+    backup_dir = root / "routing" / "backups"
+    selected = next(
+        item for item in panel.templates.values()
+        if item["templateType"] == "XRAY_JSON"
+    )
+    field = "templateJson"
+    original_payload = {field: copy.deepcopy(selected[field])}
+    managed_payload = {
+        field: {"routing": {"rules": [{"ruleTag": "server-deployment:client-whitelist:v1:fixture"}]}}
+    }
+    selected[field] = copy.deepcopy(managed_payload[field])
+    active_record = lifecycle_record(selected, field, original_payload, managed_payload)
+    active_state = {
+        "schema_version": lifecycle.STATE_SCHEMA,
+        "kind": lifecycle.STATE_KIND,
+        "status": "ACTIVE",
+        "created_at": lifecycle._now(),
+        "updated_at": lifecycle._now(),
+        "formats": [active_record["format"]],
+        "templates": [active_record],
+        "baseline_sidecar": {"schema_version": 1, "templates": {}},
+        "baseline_sidecar_existed": False,
+        "managed_sidecar": {"schema_version": 1, "templates": {}},
+        "managed_sidecar_existed": False,
+    }
+    lifecycle._write_state(state_path, active_state)
+    expected_state = lifecycle._load_state(state_path)
+    third_party = {field: {"operator": "late-edit"}}
+    original_restore = whitelist_api._restore_sidecar
+    injected = {"done": False}
+
+    def restore_then_operator_edit(path, payload, *, existed_before):
+        original_restore(path, payload, existed_before=existed_before)
+        if not injected["done"]:
+            panel.templates[selected["uuid"]][field] = copy.deepcopy(third_party[field])
+            injected["done"] = True
+
+    whitelist_api._restore_sidecar = restore_then_operator_edit
+    try:
+        try:
+            lifecycle.disable(
+                confirmed=True,
+                expected_state_sha256=expected_state["state_sha256"],
+                client_whitelist_state_file=api,
+                sidecar_file=sidecar,
+                backup_dir=backup_dir,
+                state_file=state_path,
+                template_api_call_fn=panel,
+            )
+        except lifecycle.ClientWhitelistLifecycleError:
+            pass
+        else:
+            raise AssertionError("DISABLE committed OFF after a late Panel edit")
+    finally:
+        whitelist_api._restore_sidecar = original_restore
+    assert injected["done"]
+    interrupted = lifecycle._load_state(state_path)
+    assert interrupted["status"] == "RECOVERY_REQUIRED", interrupted
+    assert "transaction_journal" in interrupted
+    assert panel.templates[selected["uuid"]][field] == third_party[field]
+
+
 print("Client Whitelist crash-recovery contract tests passed.")

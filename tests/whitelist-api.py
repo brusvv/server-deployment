@@ -69,6 +69,22 @@ def private_file(path: Path, payload: dict) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     path.chmod(0o600)
 
+# Protected sidecars must be private, operator-owned, and single-link files.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    sidecar = root / "state" / "sidecar.json"
+    private_file(sidecar, {"schema_version": 1, "templates": {}})
+    hardlink = root / "state" / "sidecar-hardlink.json"
+    os.link(sidecar, hardlink)
+    raises(WhitelistAPIError, whitelist_api.load_singbox_sidecar, sidecar)
+    hardlink.unlink()
+    sidecar.chmod(0o644)
+    raises(WhitelistAPIError, whitelist_api.load_singbox_sidecar, sidecar)
+    sidecar.chmod(0o600)
+    symlink = root / "state" / "sidecar-symlink.json"
+    symlink.symlink_to(sidecar)
+    raises(WhitelistAPIError, whitelist_api.load_singbox_sidecar, symlink)
+
 
 def source_fixture_paths(root: Path) -> tuple[Path, Path]:
     """Return private, absent-by-default operator/provider config paths."""
