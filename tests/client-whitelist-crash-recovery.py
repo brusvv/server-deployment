@@ -1521,4 +1521,54 @@ result_path.write_text(json.dumps(result), encoding="utf-8")
     )["status"] == "NOT_REQUIRED"
 
 
+# DISABLE recovery refuses a corrupt/mutated recovery backup before any
+# Panel PATCH. The journal binds the private backup's exact raw SHA-256 and
+# independently binds its template and sidecar before/after images.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api = api_state(root)
+    panel = FakePanel()
+    sidecar = root / "routing" / "sidecar.json"
+    state_path = root / "routing" / "lifecycle.json"
+    live, before, after, journal = write_interrupted_state(
+        state_path, panel, operation="DISABLE", sidecar_path=sidecar,
+    )
+    backup_path = Path(journal["backup"])
+    original_backup_bytes = backup_path.read_bytes()
+    assert whitelist_api._raw_sha256(original_backup_bytes) == journal["backup_sha256"]
+    corrupt_backup_bytes = original_backup_bytes + b"\\noperator-corruption"
+    backup_path.write_bytes(corrupt_backup_bytes)
+    backup_path.chmod(0o600)
+    original_state_bytes = state_path.read_bytes()
+    panel_before = copy.deepcopy(panel.templates)
+    patches_before = len([call for call in panel.calls if call[0] == "PATCH"])
+
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api,
+        sidecar_file=sidecar,
+        state_file=state_path,
+        template_api_call_fn=panel,
+    )
+    assert preview["status"] == "RECOVERY_REQUIRED" and not preview["can_recover"], preview
+    result = lifecycle.recover_interrupted_lifecycle(
+        confirmed=True,
+        expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=journal["transaction_id"],
+        client_whitelist_state_file=api,
+        sidecar_file=sidecar,
+        state_file=state_path,
+        template_api_call_fn=panel,
+    )
+    assert result["status"] == "RECOVERY_REQUIRED", result
+    assert result["panel_changed"] is False
+    assert state_path.read_bytes() == original_state_bytes
+    assert backup_path.read_bytes() == corrupt_backup_bytes
+    assert panel.templates == panel_before
+    assert len([call for call in panel.calls if call[0] == "PATCH"]) == patches_before
+    evidence_path = Path(result["evidence_file"])
+    assert evidence_path.is_file()
+    evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+    assert evidence["classification"] == "UNKNOWN"
+
+
 print("Client Whitelist crash-recovery contract tests passed.")
