@@ -366,6 +366,8 @@ class FakePanel:
         self.operator_change_after_commit_uuid = None
         self.operator_change_after_commit_payload = None
         self.operator_change_after_commit_used = False
+        self.sidecar_mutation_fn = None
+        self.sidecar_mutation_used = False
         self.hosts = []
 
     def __call__(self, panel, method, path, body=None):
@@ -409,6 +411,9 @@ class FakePanel:
             self.templates[template_uuid].update(
                 {key: copy.deepcopy(value) for key, value in body.items() if key != "uuid"}
             )
+            if self.sidecar_mutation_fn is not None and not self.sidecar_mutation_used:
+                self.sidecar_mutation_used = True
+                self.sidecar_mutation_fn()
             if (
                 template_uuid == self.fail_after_commit_uuid
                 and not self.fail_after_commit_used
@@ -980,6 +985,49 @@ with tempfile.TemporaryDirectory() as temp:
     else:
         raise AssertionError("concurrent template change was overwritten")
     assert not any(call[0] == "PATCH" for call in fake.calls)
+
+# Sidecar existence is part of the pre-image. A concurrent creation of an
+# empty JSON sidecar (same parsed payload, different existence) must not be
+# mistaken for the original absent sidecar or overwritten by publication.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    expanded = build_artifact(root)
+    state = setup_state(root)
+    fake = FakePanel()
+    sidecar = root / "state" / "routing" / "sidecar.json"
+    assert not sidecar.exists()
+    external_bytes = b'{ "schema_version": 1, "templates": {} }\\n'
+
+    def create_equivalent_sidecar():
+        sidecar.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        sidecar.write_bytes(external_bytes)
+        sidecar.chmod(0o600)
+
+    fake.sidecar_mutation_fn = create_equivalent_sidecar
+    try:
+        _api_apply_client_whitelist(
+            expanded,
+            confirmed=True,
+            state_file=state,
+            selectors_file=_make_selector_file(root, {"xray": "Test Xray Template"}),
+            backup_dir=root / "backups",
+            sidecar_file=sidecar,
+            api_call_fn=fake,
+        )
+    except WhitelistAPIError as exc:
+        assert "sidecar changed concurrently" in str(exc)
+    else:
+        raise AssertionError("concurrent sidecar creation was not detected")
+    assert sidecar.read_bytes() == external_bytes
+    assert all(
+        fake.templates[item["uuid"]][
+            "templateJson" if item["templateType"] == "XRAY_JSON" else "encodedTemplateYaml"
+        ] == make_templates()[0][item["uuid"]][
+            "templateJson" if item["templateType"] == "XRAY_JSON" else "encodedTemplateYaml"
+        ]
+        for item in fake.listing
+    )
+
 
 # An ambiguous local sidecar publication must not blindly restore its
 # previous bytes over an operator edit made after the new sidecar was published.
