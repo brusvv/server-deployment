@@ -200,7 +200,7 @@ def _raw_sha256(value: bytes) -> str:
 def _private_json_bytes(data: dict[str, Any]) -> bytes:
     """Return the exact UTF-8 bytes emitted by the private JSON writer."""
     try:
-        return (json.dumps(data, ensure_ascii=False, indent=2) + "\\n").encode("utf-8")
+        return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     except (TypeError, ValueError) as exc:
         raise WhitelistAPIError(f"value is not JSON serializable: {exc}") from exc
 
@@ -347,7 +347,13 @@ def _remove_private_file_expected(
     expected_current_exists: bool,
     expected_current_sha256: str | None,
 ) -> None:
-    """Remove a sidecar only after atomically capturing and verifying its inode."""
+    """Remove a sidecar only after atomically capturing and verifying its inode.
+
+    A captured file is never silently discarded on an error path. If its
+    fingerprint is unexpected or any later durability step fails, the
+    tombstone remains as recovery evidence unless the exact file is safely
+    restored to the original pathname.
+    """
     target = Path(path)
     _reject_symlink_components(target)
     if not expected_current_exists:
@@ -359,33 +365,26 @@ def _remove_private_file_expected(
     _require_private_file(target, "sing-box sidecar removal target")
     tombstone = target.with_name("." + target.name + ".remove." + uuidlib.uuid4().hex)
     _renameat2(target, tombstone, 1)  # RENAME_NOREPLACE
-    try:
-        _require_private_file(tombstone, "captured sing-box sidecar removal target")
-        captured = tombstone.read_bytes()
-        if _raw_sha256(captured) != expected_current_sha256:
-            if target.exists() or target.is_symlink():
-                raise WhitelistAPIError(
-                    "sidecar changed concurrently during removal; captured third-party bytes retained"
-                )
+    _fsync_directory(target.parent)
+    _require_private_file(tombstone, "captured sing-box sidecar removal target")
+    captured = tombstone.read_bytes()
+    if _raw_sha256(captured) != expected_current_sha256:
+        if target.exists() or target.is_symlink():
+            raise WhitelistAPIError(
+                f"sidecar changed concurrently during removal; captured file retained at {tombstone}"
+            )
+        try:
             _renameat2(tombstone, target, 1)
             _fsync_directory(target.parent)
-            raise WhitelistAPIError("sidecar changed concurrently during removal; original file restored")
-        tombstone.unlink()
-        _fsync_directory(target.parent)
-        if target.exists() or target.is_symlink():
-            raise WhitelistAPIError("sidecar was recreated concurrently during removal")
-    except Exception:
-        # A mismatching captured inode is evidence, not cleanup material.
-        if tombstone.exists():
-            try:
-                _require_private_file(tombstone, "captured sing-box sidecar evidence")
-                if _raw_sha256(tombstone.read_bytes()) == expected_current_sha256:
-                    tombstone.unlink()
-                    _fsync_directory(target.parent)
-            except Exception:
-                pass
-        raise
-
+        except Exception as restore_exc:
+            raise WhitelistAPIError(
+                f"sidecar removal precondition failed and captured file remains at {tombstone}"
+            ) from restore_exc
+        raise WhitelistAPIError("sidecar changed concurrently during removal; original file restored")
+    tombstone.unlink()
+    _fsync_directory(target.parent)
+    if target.exists() or target.is_symlink():
+        raise WhitelistAPIError("sidecar was recreated concurrently during removal")
 
 def _restore_sidecar_bytes(
     path: str | Path,
