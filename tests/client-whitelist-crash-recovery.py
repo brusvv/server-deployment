@@ -338,7 +338,7 @@ with tempfile.TemporaryDirectory() as temp:
     live, before, after, journal = write_interrupted_state(
         state_path, panel, operation="DISABLE", sidecar_path=sidecar,
     )
-    live["templateJson"] = copy.deepcopy(before["templateJson"])
+    live["templateJson"] = copy.deepcopy(after["templateJson"])
     state = lifecycle._load_state(state_path)
     state["transaction_journal"]["phase"] = "COMMIT_INTENT"
     lifecycle._write_state(state_path, state)
@@ -365,7 +365,7 @@ with tempfile.TemporaryDirectory() as temp:
     live, before, after, journal = write_interrupted_state(
         state_path, panel, operation="DISABLE", sidecar_path=sidecar,
     )
-    live["templateJson"] = copy.deepcopy(before["templateJson"])
+    live["templateJson"] = copy.deepcopy(after["templateJson"])
     state = lifecycle._load_state(state_path)
     state["transaction_journal"]["phase"] = "COMMIT_INTENT"
     lifecycle._write_state(state_path, state)
