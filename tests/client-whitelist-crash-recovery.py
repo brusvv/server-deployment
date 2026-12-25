@@ -1595,7 +1595,7 @@ def panel_call(_panel, method, path, body=None):
         finally:
             os.close(directory_fd)
         patches["count"] += 1
-        if mode in {"apply", "disable"} and patches["count"] == crash_at:
+        if mode in {"apply", "update", "disable"} and patches["count"] == crash_at:
             os.kill(os.getpid(), signal.SIGKILL)
         return {"updated": True}
     raise AssertionError((method, path))
