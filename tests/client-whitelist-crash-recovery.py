@@ -802,6 +802,7 @@ life._panel_and_plan = lambda *args, **kwargs: (panel, plan)
 try:
     life.enable_all_formats(
         str(panel_path.parent / "unused-expansion.json"),
+        confirmed=True,
         expected_plan_fingerprint=plan.summary()["plan_sha256"],
         client_whitelist_state_file=api_state,
         sidecar_file=sidecar_path,
