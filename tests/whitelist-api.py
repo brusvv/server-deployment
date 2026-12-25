@@ -1014,11 +1014,15 @@ with tempfile.TemporaryDirectory() as temp:
                 api_call_fn=fake,
             )
         except WhitelistAPIError as exc:
-            assert "rollback was incomplete" in str(exc)
-            assert "sidecar" in str(exc)
-            assert "Recovery backup:" in str(exc)
+            # The public ActionPlan adapter returns its bounded diagnostic,
+            # while the original compensation backup remains on disk.
+            assert "cannot read sing-box ownership sidecar" in str(exc)
+            assert "sidecar.json" in str(exc)
         else:
             raise AssertionError("ambiguous sidecar publication failure was swallowed")
+        recovery_backups = list(backup_dir.glob("client-whitelist-*.json"))
+        assert recovery_backups, "ambiguous sidecar publication did not preserve a recovery backup"
+        assert all(stat.S_IMODE(path.stat().st_mode) == 0o600 for path in recovery_backups)
     finally:
         whitelist_api._atomic_private_json = original_atomic_write
     assert injected["done"]
