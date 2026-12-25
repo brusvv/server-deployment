@@ -1641,18 +1641,39 @@ with tempfile.TemporaryDirectory() as temp:
         state_file=lifecycle_state, template_api_call_fn=fake,
     )
     assert disable_preview["status"] == "READY"
-    operator_sidecar_bytes = b"operator sidecar edit during disable\\n"
-    original_restore_sidecar = lifecycle.whitelist_api._restore_sidecar
+    operator_sidecar_document = {
+        "schema_version": 1,
+        "templates": {
+            fake.listing[0]["uuid"]: [{"tag": "operator-sidecar-edit-during-disable"}]
+        },
+    }
+    operator_sidecar_bytes = (
+        json.dumps(operator_sidecar_document, ensure_ascii=False, indent=2) + "\\n"
+    ).encode("utf-8")
+    original_restore_sidecar = lifecycle.whitelist_api._restore_sidecar_bytes
     injected = {"done": False}
 
-    def restore_then_operator_edit(path, previous, *, existed_before):
-        original_restore_sidecar(path, previous, existed_before=existed_before)
-        if not injected["done"] and previous == lifecycle._load_state(lifecycle_state)["baseline_sidecar"]:
+    def restore_then_operator_edit(
+        path, raw_bytes, *, existed_before,
+        expected_current_exists, expected_current_sha256,
+    ):
+        original_restore_sidecar(
+            path,
+            raw_bytes,
+            existed_before=existed_before,
+            expected_current_exists=expected_current_exists,
+            expected_current_sha256=expected_current_sha256,
+        )
+        if (
+            not injected["done"]
+            and not existed_before
+            and raw_bytes is None
+        ):
             Path(path).write_bytes(operator_sidecar_bytes)
             Path(path).chmod(0o600)
             injected["done"] = True
 
-    lifecycle.whitelist_api._restore_sidecar = restore_then_operator_edit
+    lifecycle.whitelist_api._restore_sidecar_bytes = restore_then_operator_edit
     try:
         try:
             lifecycle.disable(
@@ -1667,7 +1688,7 @@ with tempfile.TemporaryDirectory() as temp:
         else:
             raise AssertionError("disable accepted a sidecar changed during compensation")
     finally:
-        lifecycle.whitelist_api._restore_sidecar = original_restore_sidecar
+        lifecycle.whitelist_api._restore_sidecar_bytes = original_restore_sidecar
     assert injected["done"]
     assert sidecar.read_bytes() == operator_sidecar_bytes
     assert lifecycle.status(lifecycle_state)["status"] == "RECOVERY_REQUIRED"
