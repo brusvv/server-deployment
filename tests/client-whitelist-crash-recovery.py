@@ -1202,16 +1202,38 @@ with tempfile.TemporaryDirectory() as temp:
     lifecycle._write_state(state_path, active_state)
     expected_state = lifecycle._load_state(state_path)
     third_party = {field: {"operator": "late-edit-after-sidecar-restore"}}
-    original_restore = whitelist_api._restore_sidecar
+    operator_sidecar_bytes = (
+        json.dumps(
+            {"schema_version": 1, "templates": {
+                selected["uuid"]: [{"tag": "operator-late-edit"}]
+            }},
+            ensure_ascii=False,
+            indent=2,
+        ) + "\\n"
+    ).encode("utf-8")
+    original_restore = whitelist_api._restore_sidecar_bytes
     injected = {"done": False}
 
-    def restore_then_operator_edit(path, payload, *, existed_before):
-        original_restore(path, payload, existed_before=existed_before)
+    def restore_then_operator_edit(
+        path, raw_bytes, *, existed_before,
+        expected_current_exists, expected_current_sha256,
+    ):
+        original_restore(
+            path,
+            raw_bytes,
+            existed_before=existed_before,
+            expected_current_exists=expected_current_exists,
+            expected_current_sha256=expected_current_sha256,
+        )
         if not injected["done"]:
+            # Simulate an independent operator changing both participant types
+            # after sidecar restore but before the full DISABLE commit inventory.
+            Path(path).write_bytes(operator_sidecar_bytes)
+            Path(path).chmod(0o600)
             panel.templates[selected["uuid"]][field] = copy.deepcopy(third_party[field])
             injected["done"] = True
 
-    whitelist_api._restore_sidecar = restore_then_operator_edit
+    whitelist_api._restore_sidecar_bytes = restore_then_operator_edit
     try:
         try:
             lifecycle.disable(
@@ -1228,8 +1250,9 @@ with tempfile.TemporaryDirectory() as temp:
         else:
             raise AssertionError("DISABLE committed OFF after a late Panel edit")
     finally:
-        whitelist_api._restore_sidecar = original_restore
+        whitelist_api._restore_sidecar_bytes = original_restore
     assert injected["done"]
+    assert sidecar.read_bytes() == operator_sidecar_bytes
     interrupted = lifecycle._load_state(state_path)
     assert interrupted["status"] == "RECOVERY_REQUIRED", interrupted
     assert "transaction_journal" in interrupted
