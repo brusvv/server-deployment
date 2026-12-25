@@ -1870,4 +1870,6 @@ __all__ = [
     "enable_all_formats",
     "preview_disable",
     "disable",
+    "preview_recovery",
+    "recover_interrupted_lifecycle",
 ]
