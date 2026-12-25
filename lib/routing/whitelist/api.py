@@ -1248,7 +1248,11 @@ def _apply_plan(
         # Refuse to overwrite an ownership file changed by another process
         # while the Panel operations were in flight.
         current_sidecar = load_singbox_sidecar(sidecar_path)
-        if current_sidecar != plan.previous_sidecar:
+        current_sidecar_existed = sidecar_path.exists()
+        if (
+            current_sidecar != plan.previous_sidecar
+            or current_sidecar_existed != sidecar_existed
+        ):
             sidecar_conflict = True
             raise WhitelistAPIError(
                 "sing-box ownership sidecar changed during apply; refusing to overwrite newer state"
