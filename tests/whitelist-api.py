@@ -29,6 +29,8 @@ from routing.whitelist.api import (  # noqa: E402
     FORMATS,
     TEMPLATE_LIST_PATH,
     WhitelistAPIError,
+    TemplateOperation,
+    _rollback,
     _render_payload,
     apply_client_whitelist as _api_apply_client_whitelist,
     configure_template_selectors_interactive,
@@ -357,6 +359,8 @@ class FakePanel:
         self.concurrent_change_used = False
         self.template_get_counts = {}
         self.rollback_fail_uuid = None
+        self.rollback_get_fail_uuid = None
+        self.rollback_get_fail_used = False
         self.hosts = []
 
     def __call__(self, panel, method, path, body=None):
@@ -372,6 +376,14 @@ class FakePanel:
             self.template_get_counts[template_uuid] = (
                 self.template_get_counts.get(template_uuid, 0) + 1
             )
+            if (
+                self.rollback_get_fail_uuid == template_uuid
+                and not self.rollback_get_fail_used
+            ):
+                self.rollback_get_fail_used = True
+                raise remnawave_api.RemnawaveAPIError(
+                    "simulated Panel GET failure during Client Whitelist compensation"
+                )
             current = copy.deepcopy(self.templates[template_uuid])
             if (
                 self.concurrent_change_uuid == template_uuid
@@ -816,6 +828,86 @@ with tempfile.TemporaryDirectory() as temp:
         api_call_fn=fake,
     )
     assert not any(call[0] == "PATCH" for call in fake.calls)
+
+# Client Whitelist compensation is fail-closed when Panel read-back is
+# unavailable after an ambiguous PATCH. A blind before-image PATCH could
+# overwrite an operator change that happened after the forward commit.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    fake = FakePanel()
+    target_row = fake.listing[0]
+    template_uuid = target_row["uuid"]
+    before_payload = {
+        "templateJson": {"routing": {"rules": [{"ruleTag": "original"}]}}
+    }
+    after_payload = {
+        "templateJson": {"routing": {"rules": [{"ruleTag": "managed-after-image"}]}}
+    }
+    fake.templates[template_uuid]["templateJson"] = copy.deepcopy(after_payload["templateJson"])
+    fake.rollback_get_fail_uuid = template_uuid
+    operation = TemplateOperation(
+        target=DiscoveredTemplate(
+            format="xray",
+            uuid=template_uuid,
+            name=target_row["name"],
+            template_type="XRAY_JSON",
+        ),
+        field="templateJson",
+        before_payload=before_payload,
+        after_payload=after_payload,
+        before_sha256="0" * 64,
+        after_sha256="1" * 64,
+    )
+    errors = _rollback(
+        {"url": "http://127.0.0.1:3000", "token": "fake"},
+        [operation],
+        api_call_fn=fake,
+    )
+    assert len(errors) == 1 and "refusing a compensating PATCH" in errors[0], errors
+    assert fake.rollback_get_fail_used
+    assert fake.templates[template_uuid]["templateJson"] == after_payload["templateJson"]
+    assert not any(call[0] == "PATCH" for call in fake.calls), fake.calls
+
+
+# Even when GET succeeds, a third-party edit that no longer matches either
+# the saved before-image or our exact after-image must never be overwritten.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    fake = FakePanel()
+    target_row = fake.listing[0]
+    template_uuid = target_row["uuid"]
+    before_payload = {
+        "templateJson": {"routing": {"rules": [{"ruleTag": "original"}]}}
+    }
+    after_payload = {
+        "templateJson": {"routing": {"rules": [{"ruleTag": "managed-after-image"}]}}
+    }
+    operator_payload = {
+        "routing": {"rules": [{"ruleTag": "operator-added-concurrently"}]}
+    }
+    fake.templates[template_uuid]["templateJson"] = copy.deepcopy(operator_payload)
+    operation = TemplateOperation(
+        target=DiscoveredTemplate(
+            format="xray",
+            uuid=template_uuid,
+            name=target_row["name"],
+            template_type="XRAY_JSON",
+        ),
+        field="templateJson",
+        before_payload=before_payload,
+        after_payload=after_payload,
+        before_sha256="0" * 64,
+        after_sha256="1" * 64,
+    )
+    errors = _rollback(
+        {"url": "http://127.0.0.1:3000", "token": "fake"},
+        [operation],
+        api_call_fn=fake,
+    )
+    assert len(errors) == 1 and "does not match the operation after-image" in errors[0], errors
+    assert fake.templates[template_uuid]["templateJson"] == operator_payload
+    assert not any(call[0] == "PATCH" for call in fake.calls), fake.calls
+
 
 # A timeout after the third Panel commit is treated as ambiguous. The failed
 # operation and the previous two are restored in reverse order and read back.

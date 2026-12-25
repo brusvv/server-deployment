@@ -1069,17 +1069,37 @@ def _rollback(
     errors: list[str] = []
     for operation in reversed(attempted):
         body = {"uuid": operation.target.uuid, **operation.before_payload}
-        read_error: Exception | None = None
         try:
             current = _get_template(panel, operation.target, api_call_fn=api_call_fn)
-        except Exception as exc:  # noqa: BLE001 - still attempt idempotent restore PATCH
-            current = None
-            read_error = exc
-        if current is not None and all(
+        except Exception as exc:  # noqa: BLE001 - fail closed when live state is unknown
+            errors.append(
+                f"{operation.target.format}/{operation.target.uuid}: "
+                "current Panel state could not be read after an ambiguous Client Whitelist PATCH; "
+                f"refusing a compensating PATCH to avoid overwriting newer operator state "
+                f"({type(exc).__name__})"
+            )
+            continue
+
+        if all(
             current.get(key) == value
             for key, value in operation.before_payload.items()
         ):
             continue
+
+        # Compensation is a content-CAS: restore only when the exact managed
+        # fields still contain the after-image sent by this operation. A
+        # third value may be an independent operator edit and must be kept.
+        if not all(
+            current.get(key) == value
+            for key, value in operation.after_payload.items()
+        ):
+            errors.append(
+                f"{operation.target.format}/{operation.target.uuid}: "
+                "Panel template changed after the Client Whitelist PATCH; "
+                "refusing to overwrite state that does not match the operation after-image"
+            )
+            continue
+
         try:
             _api_call(
                 panel,
@@ -1095,10 +1115,10 @@ def _rollback(
             ):
                 raise WhitelistAPIError("restore read-back did not match the saved original")
         except Exception as exc:  # noqa: BLE001 - attempt every reverse operation
-            details = f"{exc}"
-            if read_error is not None:
-                details = f"pre-restore read failed ({read_error}); restore failed ({exc})"
-            errors.append(f"{operation.target.format}/{operation.target.uuid}: {details}")
+            errors.append(
+                f"{operation.target.format}/{operation.target.uuid}: "
+                f"compensating PATCH/read-back failed ({type(exc).__name__})"
+            )
     return errors
 
 
