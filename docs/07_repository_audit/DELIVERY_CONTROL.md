@@ -155,7 +155,9 @@ GitHub connector не предоставляет branch-delete action; ветк�
 
 **Authoritative isolated branch:** `work/client-whitelist-recovery-audit-20261225`  
 **Code/test checkpoint:** `f7d306d1dbf6140cc0bc0d5e4fe3b7b28b040475`  
-**Manifest checkpoint:** `51d283d210a95e0a9b21589aebe79c8639508d62`
+**Manifest checkpoint:** `51d283d210a95e0a9b21589aebe79c8639508d62`  
+**Branch checkpoint:** `e5eea45ddc08e3d19f2ad85f26774aeeb51f5fa8`  
+**Current docs-only backlog commit:** `5f73e71ea19a3d6b46b8687fe7f8ece9d0fb07bb`
 
 ### F-02 delivery evidence
 
@@ -190,5 +192,5 @@ Subprocess/fault evidence includes:
 
 ### Branch consolidation disposition
 
-Thirteen refs were re-enumerated against Canonical `feature/mtproxyl-haproxy-nginx-inspector` at `d87d0604994d71f1f21bcc5ab03ce5015a40a248`. The authoritative Working branch is 139 ahead / 0 behind at manifest checkpoint `51d283d...`. Agent 2 and Long recovery are ARCHIVE CANDIDATE only; their requirements/implementation are represented in Working. All active, protected, default, candidate-PR and unrelated workstream/harness branches remain KEEP. No deletion candidates were approved or executed. Full refs, merge-base, ahead/behind, PR mapping, unique commit analysis and evidence are in `BRANCH_CONSOLIDATION_CHECKPOINT_2026-12-25.md`.
+Thirteen refs were re-enumerated against Canonical `feature/mtproxyl-haproxy-nginx-inspector` at `d87d0604994d71f1f21bcc5ab03ce5015a40a248`. At the branch-consolidation snapshot, authoritative Working HEAD was `d7634097ec3fde6058bf5a98d5a07fe676ba8cbf`, 140 ahead / 0 behind. The branch map is recorded in `BRANCH_CONSOLIDATION_CHECKPOINT_2026-12-25.md`, committed as `e5eea45ddc08e3d19f2ad85f26774aeeb51f5fa8`; the subsequent backlog-only commit is `5f73e71ea19a3d6b46b8687fe7f8ece9d0fb07bb`. Agent 2 and Long recovery are ARCHIVE CANDIDATE only; their requirements/implementation are represented in Working. All active, protected, default, candidate-PR and unrelated workstream/harness branches remain KEEP. No deletion candidates were approved or executed. No archive or delete action was performed.
 
