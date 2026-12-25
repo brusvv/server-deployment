@@ -637,6 +637,50 @@ with tempfile.TemporaryDirectory() as temp:
     assert not [call for call in panel.calls if call[0] == "PATCH"]
 
 
+# A failed diagnostic write must be surfaced, not silently swallowed;
+# the corrupted lifecycle bytes and Panel state remain untouched.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api = api_state(root)
+    panel = FakePanel()
+    sidecar = root / "routing" / "sidecar.json"
+    state_path = root / "routing" / "lifecycle.json"
+    live, before, after, journal = write_interrupted_state(
+        state_path, panel, operation="APPLY", sidecar_path=sidecar,
+    )
+    state = lifecycle._load_state(state_path)
+    state["transaction_journal"]["resources"][0]["after_sha256"] = "0" * 64
+    lifecycle._write_state(state_path, state)
+    original_bytes = state_path.read_bytes()
+    evidence_path = Path(str(state_path) + ".recovery-evidence.json")
+    original_atomic = whitelist_api._atomic_private_json
+
+    def fail_evidence_write(path, document):
+        if Path(path) == evidence_path:
+            raise OSError("injected evidence write failure")
+        return original_atomic(path, document)
+
+    whitelist_api._atomic_private_json = fail_evidence_write
+    try:
+        try:
+            lifecycle.recover_interrupted_lifecycle(
+                confirmed=True,
+                expected_state_sha256=lifecycle._load_state(state_path)["state_sha256"],
+                expected_transaction_id=journal["transaction_id"],
+                client_whitelist_state_file=api, sidecar_file=sidecar,
+                state_file=state_path, template_api_call_fn=panel,
+            )
+        except lifecycle.ClientWhitelistLifecycleError as exc:
+            assert "evidence could not be persisted" in str(exc)
+        else:
+            raise AssertionError("recovery swallowed a diagnostic evidence persistence failure")
+    finally:
+        whitelist_api._atomic_private_json = original_atomic
+    assert state_path.read_bytes() == original_bytes
+    assert not evidence_path.exists()
+    assert not [call for call in panel.calls if call[0] == "PATCH"]
+
+
 # Real DISABLE entrypoint crash: the child performs the public lifecycle
 # disable, commits its first Panel PATCH to a disk-backed adapter, then dies.
 # A fresh process re-inventories and compensates to the prior ACTIVE snapshot.
