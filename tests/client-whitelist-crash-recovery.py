@@ -1762,7 +1762,7 @@ for crash_at in range(1, 6):
         assert len(intent_events) == crash_at
         assert len(verified_events) == crash_at - 1
         disk_panel = json.loads(panel_path.read_text(encoding="utf-8"))
-        after_uuids = {e["resource"].split("/", 1)[1] for e in intent_events}
+        after_uuids = {e["resource"] for e in intent_events}
         for resource in journal["resources"]:
             current = disk_panel[resource["uuid"]][resource["field"]]
             expected = resource["after_payload"] if resource["uuid"] in after_uuids else resource["before_payload"]
