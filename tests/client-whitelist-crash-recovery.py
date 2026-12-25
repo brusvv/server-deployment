@@ -339,8 +339,26 @@ resource = {
     "before_payload": before, "before_sha256": api._sha256(before),
     "after_payload": after, "after_sha256": api._sha256(after),
 }
+backup_path = state_path.parent / "backups" / "client-whitelist-apply.json"
+api._atomic_private_json(
+    backup_path,
+    {
+        "schema_version": 2,
+        "kind": "server-deployment-client-whitelist",
+        "created_at": life._now(),
+        "templates": [{
+            "format": "xray", "template_type": "XRAY_JSON", "name": "x",
+            "uuid": resource["uuid"], "payload": before, "sha256": api._sha256(before),
+        }],
+        "singbox_sidecar": {},
+        "singbox_sidecar_existed": False,
+        "singbox_sidecar_raw_sha256": None,
+        "singbox_sidecar_raw_bytes_b64": None,
+    },
+)
 journal = life._build_transaction_journal(
-    "APPLY", None, [resource], life._journal_sidecar({}, False), {}, False
+    "APPLY", None, [resource], life._journal_sidecar({}, False), {}, False,
+    backup=backup_path,
 )
 state = {
     "schema_version": life.STATE_SCHEMA, "kind": life.STATE_KIND,
