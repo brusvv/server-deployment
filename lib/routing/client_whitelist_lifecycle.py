@@ -557,6 +557,30 @@ def _recovery_inventory(state, panel, sidecar_file, api_call_fn):
         raise ClientWhitelistLifecycleError("DISABLE transaction has no prior ACTIVE checkpoint")
 
 
+    before_image = journal["sidecar_before"]
+    checkpoint_prefix = "managed_sidecar" if previous is not None else "baseline_sidecar"
+    if (
+        (
+            previous.get("managed_sidecar") if previous is not None
+            else state.get("baseline_sidecar")
+        ) != before_image["payload"]
+        or (
+            previous.get("managed_sidecar_existed") if previous is not None
+            else state.get("baseline_sidecar_existed")
+        ) != before_image["existed"]
+        or (
+            previous.get("managed_sidecar_raw_sha256") if previous is not None
+            else state.get("baseline_sidecar_raw_sha256")
+        ) != before_image["raw_sha256"]
+        or (
+            previous.get("managed_sidecar_raw_bytes_b64") if previous is not None
+            else state.get("baseline_sidecar_raw_bytes_b64")
+        ) != before_image["raw_bytes_b64"]
+    ):
+        raise ClientWhitelistLifecycleError(
+            "journal raw-byte sidecar BEFORE image does not match the prior lifecycle checkpoint"
+        )
+
     state_sidecar_image = (
         journal["sidecar_after"] if journal["operation"] == "APPLY"
         else journal["sidecar_before"]
@@ -568,7 +592,7 @@ def _recovery_inventory(state, panel, sidecar_file, api_call_fn):
         or state.get("managed_sidecar_raw_bytes_b64") != state_sidecar_image["raw_bytes_b64"]
     ):
         raise ClientWhitelistLifecycleError(
-            "journal raw-byte sidecar image does not match the lifecycle checkpoint"
+            "journal raw-byte sidecar managed image does not match the lifecycle checkpoint"
         )
 
     state_records = state.get("templates")
@@ -1784,6 +1808,10 @@ def enable_or_update(
         if current_sidecar != active_state["managed_sidecar"] or current_sidecar_exists != active_state["managed_sidecar_existed"]:
             raise ClientWhitelistLifecycleError("Sing-box ownership state changed; refusing update")
         recorded_managed_raw = active_state.get("managed_sidecar_raw_sha256")
+        if active_state["managed_sidecar_existed"] and recorded_managed_raw is None:
+            raise ClientWhitelistLifecycleError(
+                "active lifecycle has no exact managed sidecar bytes; refusing byte-inexact update"
+            )
         if recorded_managed_raw is not None and recorded_managed_raw != current_sidecar_raw_sha256:
             raise ClientWhitelistLifecycleError("Sing-box managed sidecar raw bytes changed; refusing update")
         baseline_sidecar_raw = _state_sidecar_raw(active_state, "baseline_sidecar")
@@ -2266,6 +2294,10 @@ def disable(
         or whitelist_api.load_singbox_sidecar(sidecar_path) != state["managed_sidecar"]
     ):
         raise ClientWhitelistLifecycleError("managed sidecar changed before DISABLE backup")
+    if state["managed_sidecar_existed"] and state.get("managed_sidecar_raw_sha256") is None:
+        raise ClientWhitelistLifecycleError(
+            "ACTIVE lifecycle has no exact managed sidecar bytes; refusing byte-inexact DISABLE"
+        )
     if state.get("managed_sidecar_raw_sha256") is not None and (
         state["managed_sidecar_raw_sha256"] != whitelist_api._raw_sha256(managed_sidecar_raw)
     ):
