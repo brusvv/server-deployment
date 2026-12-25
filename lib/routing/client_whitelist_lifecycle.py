@@ -332,8 +332,16 @@ def _state_sidecar_raw(state, prefix):
     return raw
 
 
-def _build_transaction_journal(operation, previous_state, resources, sidecar_before,
-                               sidecar_after, sidecar_after_existed, backup=None):
+def _build_transaction_journal(
+    operation,
+    previous_state,
+    resources,
+    sidecar_before,
+    sidecar_after,
+    sidecar_after_existed,
+    backup=None,
+    sidecar_after_raw_bytes=None,
+):
     import uuid
     return {
         "schema_version": 2,
@@ -344,7 +352,7 @@ def _build_transaction_journal(operation, previous_state, resources, sidecar_bef
         "previous_lifecycle_state": deepcopy(previous_state),
         "resources": deepcopy(resources),
         "sidecar_before": deepcopy(sidecar_before),
-        "sidecar_after": _journal_sidecar(sidecar_after, sidecar_after_existed),
+        "sidecar_after": _journal_sidecar(sidecar_after, sidecar_after_existed, sidecar_after_raw_bytes),
         "backup": str(backup) if backup else None,
         "recovery_evidence": [],
     }
@@ -798,22 +806,38 @@ def recover_interrupted_lifecycle(
         state["updated_at"] = _now()
         _write_state(state_file, state)
 
-    sidecar_class, sidecar_error = _classify_sidecar(sidecar_file, journal["sidecar_before"], journal["sidecar_after"])
+    sidecar_class, sidecar_error = _classify_sidecar(
+        sidecar_file, journal["sidecar_before"], journal["sidecar_after"]
+    )
+    sidecar_path = Path(sidecar_file)
+    sidecar_before_raw = _sidecar_raw_bytes(journal["sidecar_before"])
+    sidecar_after_raw = _sidecar_raw_bytes(journal["sidecar_after"])
     if sidecar_class == "AFTER":
-        sidecar_path = Path(sidecar_file)
-        current = whitelist_api.load_singbox_sidecar(sidecar_path)
-        if current != journal["sidecar_after"]["payload"] or not sidecar_path.exists():
-            raise ClientWhitelistLifecycleError("sidecar changed after recovery preview; refusing compensation")
-        whitelist_api._restore_sidecar(
+        current_exists, current_raw = whitelist_api._read_sidecar_raw(sidecar_path)
+        if (
+            current_exists != journal["sidecar_after"]["existed"]
+            or current_raw != sidecar_after_raw
+            or whitelist_api.load_singbox_sidecar(sidecar_path) != journal["sidecar_after"]["payload"]
+        ):
+            raise ClientWhitelistLifecycleError(
+                "sidecar raw bytes changed after recovery preview; refusing compensation"
+            )
+        whitelist_api._restore_sidecar_bytes(
             sidecar_path,
-            journal["sidecar_before"]["payload"],
+            sidecar_before_raw,
             existed_before=journal["sidecar_before"]["existed"],
+            expected_current_exists=current_exists,
+            expected_current_sha256=journal["sidecar_after"]["raw_sha256"],
         )
     elif sidecar_class not in {"BEFORE", "BOTH"}:
         raise ClientWhitelistLifecycleError("sidecar cannot be classified during recovery; refusing compensation")
-    restored_sidecar = whitelist_api.load_singbox_sidecar(Path(sidecar_file))
-    if restored_sidecar != journal["sidecar_before"]["payload"] or Path(sidecar_file).exists() != journal["sidecar_before"]["existed"]:
-        raise ClientWhitelistLifecycleError("sidecar recovery read-back mismatch")
+    restored_exists, restored_raw = whitelist_api._read_sidecar_raw(sidecar_path)
+    if (
+        restored_exists != journal["sidecar_before"]["existed"]
+        or restored_raw != sidecar_before_raw
+        or whitelist_api.load_singbox_sidecar(sidecar_path) != journal["sidecar_before"]["payload"]
+    ):
+        raise ClientWhitelistLifecycleError("sidecar raw-byte recovery read-back mismatch")
 
     # Final complete read-back gates the prior lifecycle checkpoint.
     final_observations = []
@@ -1772,6 +1796,7 @@ def enable_or_update(
         plan.next_sidecar,
         managed_sidecar_existed,
         backup=None,
+        sidecar_after_raw_bytes=managed_sidecar_raw,
     )
     _write_state(state_file, intended)
 
