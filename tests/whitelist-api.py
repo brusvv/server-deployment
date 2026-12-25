@@ -559,7 +559,7 @@ with tempfile.TemporaryDirectory() as temp:
     os.fsync = fail_file_fsync
     try:
         raises(OSError, whitelist_api._atomic_private_json, sidecar, {
-            "schema_version": 1, "templates": {"x": []}
+            "schema_version": 1, "templates": {"550e8400-e29b-41d4-a716-446655440002": []}
         })
     finally:
         os.fsync = real_fsync
@@ -578,12 +578,12 @@ with tempfile.TemporaryDirectory() as temp:
     os.fsync = fail_directory_fsync
     try:
         raises(OSError, whitelist_api._atomic_private_json, sidecar, {
-            "schema_version": 1, "templates": {"x": []}
+            "schema_version": 1, "templates": {"550e8400-e29b-41d4-a716-446655440002": []}
         })
     finally:
         os.fsync = real_fsync
     assert whitelist_api.load_singbox_sidecar(sidecar) == {
-        "schema_version": 1, "templates": {"x": []}
+        "schema_version": 1, "templates": {"550e8400-e29b-41d4-a716-446655440002": []}
     }
 
     # Atomic replace failure occurs before publication and leaves the target
