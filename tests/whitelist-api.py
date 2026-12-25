@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import stat
 import subprocess
+import signal
 import sys
 import tempfile
 import uuid as uuidlib
