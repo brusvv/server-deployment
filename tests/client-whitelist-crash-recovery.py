@@ -1209,7 +1209,7 @@ with tempfile.TemporaryDirectory() as temp:
             }},
             ensure_ascii=False,
             indent=2,
-        ) + "\\n"
+        ) + "\n"
     ).encode("utf-8")
     original_restore = whitelist_api._restore_sidecar_bytes
     injected = {"done": False}
