@@ -17,7 +17,7 @@ Recovery is serialized against cooperating Server Deployment lifecycle writers u
 1. Stop other Server Deployment Client Whitelist lifecycle commands.
 2. Invoke the read-only recovery preview through the Client Whitelist Action Registry. Confirm transaction ID, operation, lifecycle state SHA, every template UUID/name/format, before/after SHA-256 classifications, sidecar PRESENT/ABSENT state and any diagnostic errors. Do not bypass the preview-bound ActionPlan.
 3. If any target is THIRD or UNKNOWN, do not approve automated compensation. Preserve the journal and evidence; use a separately reviewed manual remediation plan.
-4. For PREPARED/APPLYING/COMPENSATING transactions, if every target is BEFORE, AFTER, or BOTH (BOTH is permitted only when the exact recorded before/after images are identical), run the explicitly confirmed recovery operation. It compensates only exact AFTER values back to their recorded BEFORE values; BEFORE and BOTH are no-ops. For COMMIT_INTENT (APPLY or DISABLE), every Panel template and sidecar must classify as AFTER or BOTH; BOTH proves that the exact after-image is also the before-image. Recovery finalizes ACTIVE or OFF respectively without issuing PATCH. Any THIRD/UNKNOWN or drift blocks finalization.
+4. For PREPARED/APPLYING/COMPENSATING transactions, if every target is BEFORE, AFTER, or BOTH (BOTH is permitted only when the exact recorded before/after images are identical), run the explicitly confirmed recovery operation. It compensates only exact AFTER values back to their recorded BEFORE values; BEFORE and BOTH are no-ops. Before writing DISABLE COMMIT_INTENT, the implementation performs a final complete read-back of every restored Panel template and the sidecar after sidecar restoration. For COMMIT_INTENT (APPLY or DISABLE), every Panel template and sidecar must classify as AFTER or BOTH; BOTH proves that the exact after-image is also the before-image. Recovery finalizes ACTIVE or OFF respectively without issuing PATCH. Any THIRD/UNKNOWN or drift blocks finalization.
 5. Verify the terminal lifecycle status and archive receipt. A repeated read-only preview must report NOT_REQUIRED after successful terminalization; repeating recovery must not issue another Panel PATCH.
 6. Retain the recovery backup, diagnostic evidence and terminal journal archive for audit. Terminal journals are stored under `<state-file>.transactions/<transaction-id>.json`; lifecycle state stores the archive path and SHA-256. Do not delete the journal archive or sidecar manually.
 
@@ -30,7 +30,7 @@ BEFORE/AFTER require exact canonical managed-field payload fingerprints. BOTH me
 - Successful APPLY compensation from OFF returns to OFF only after full read-back of all before-images.
 - Successful APPLY update compensation returns to its prior ACTIVE checkpoint only after full read-back of the prior managed images.
 - Successful DISABLE compensation returns to prior ACTIVE state only after full read-back of every managed image.
-- Any ambiguous result remains RECOVERY_REQUIRED with durable evidence.
+- Any ambiguous result remains RECOVERY_REQUIRED with durable evidence. A late Panel edit discovered during the final DISABLE inventory blocks COMMIT_INTENT; compensation preserves the third-party value rather than writing OFF.
 - Repeating successful recovery is a no-op and must not issue another Panel PATCH. Terminal COMMITTED/ROLLED_BACK journal content is archived and retained.
 
 ## F-05
