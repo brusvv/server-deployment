@@ -2,12 +2,18 @@
   "schema_version": 1,
   "repository": "brusvv/server-deployment",
   "baseline": "feature/mtproxyl-haproxy-nginx-inspector",
-  "candidate_branch": "reconcile/pr70-into-current-canonical-20261224",
+  "candidate_branch": "work/client-whitelist-recovery-audit-20261225",
   "run_status": {
-    "result": "RECONCILIATION_CI_PASS_VM_AND_INDEPENDENT_REVIEW_PENDING",
-    "scope": "The product/source/test tree at 4c65c4b873aab5ebedc85904bd1efcff9f21fdbf passed Push #8811 (51609714922), PR #8812 (51609721069) and candidate #387 (51609721021). The subsequent docs/manifest status HEAD 2c374e214a598476143616b85dbadd020c431e8a also passed Push #8813 (51610590693: Fast/static SUCCESS; Integration/filesystem SUCCESS), PR #8814 (51610601044: both SUCCESS) and candidate #388 (51610600999: SUCCESS). This next commit only refreshes the recorded CI/review status. Ownership VM-01..VM-08, live systemd, live Panel/Client Whitelist, disposable-host and production acceptance remain NOT_RUN. Independent Code Review is blocked by the configured review service usage limit; separate Security Review remains outstanding. CI does not establish runtime acceptance or MUP.",
-    "last_verified_sha": "2c374e214a598476143616b85dbadd020c431e8a",
-    "workflow_run_id": 51610590693
+    "result": "CI_PASS_F02_PARTIALLY_IMPLEMENTED_ACCEPTANCE_OPEN",
+    "scope": "The exact work-branch tree at 7deca2a1c61a8941de68f11ad5811a4851aef44b passed GitHub Actions Push run #8909 (51761050675): Fast and static regressions job 160016735791 SUCCESS; Integration and filesystem regressions job 160016736383 SUCCESS. The run exercises local fixtures, filesystem fault injection and subprocess SIGKILL against a persistent file-backed Panel mock; it is not live Panel or Ubuntu VM runtime acceptance. F-02 remains OPEN because raw-byte sidecar provenance and the exhaustive multi-resource PATCH/read-back/sidecar/terminal-state crash-boundary matrix are not yet proven. F-05 remains OPEN. Disposable Ubuntu 24.04 runtime acceptance and live Panel acceptance remain NOT_RUN. Do not mark F-02 PASS or MUP READY from these CI results.",
+    "last_verified_sha": "7deca2a1c61a8941de68f11ad5811a4851aef44b",
+    "workflow_run_id": 51761050675,
+    "workflow": "Push #8909",
+    "fast_static_job_id": 160016735791,
+    "fast_static_conclusion": "success",
+    "integration_filesystem_job_id": 160016736383,
+    "integration_filesystem_conclusion": "success",
+    "completed_at": "2026-12-25T09:16:09Z"
   },
   "tests": [
     {
@@ -1230,7 +1236,7 @@
         "subprocess",
         "signal"
       ],
-      "notes": "Mocks shared Remnawave API auth and all five Subscription Template types. Covers discovery, preview, apply/read-back, idempotence, optimistic concurrency, ambiguous timeout, reverse rollback, durable APPLY/DISABLE journal validation, BEFORE/AFTER/BOTH/THIRD/UNKNOWN classification, third-party Panel/sidecar preservation and recovery idempotence. Sidecar filesystem checks include symlink, hardlink, owner/mode, file/directory fsync, atomic replace and concurrent same-payload creation with existence drift. Raw-byte sidecar provenance and the complete transaction-boundary matrix remain open. No live Panel or host service is mutated."
+      "notes": "Mocks shared Remnawave API auth and all five Subscription Template types. Covers discovery, preview, apply/read-back, idempotence, optimistic concurrency, ambiguous timeout, reverse rollback, durable APPLY/DISABLE journal validation, BEFORE/AFTER/BOTH/THIRD/UNKNOWN classification, third-party Panel/sidecar preservation and recovery idempotence. Sidecar filesystem checks include symlink, hardlink, owner/mode, file/directory fsync, atomic replace and concurrent same-payload creation with existence drift. Raw-byte sidecar provenance and the complete transaction-boundary matrix remain open. No live Panel or host service is mutated. Additional tests reject wrong-owner files/directories and hardlinks; preserve exact sidecar bytes on ambiguous third-party drift."
     },
     {
       "id": "routing-whitelist-renderers",
@@ -1496,7 +1502,7 @@
         "subprocess",
         "signal"
       ],
-      "notes": "Exercises APPLYING/DISABLING journal classification (including BOTH when exact before/after images are identical), third-party Panel/sidecar drift preservation, Panel outage, corrupt-journal evidence retention and evidence-write failure, repeat recovery, COMMIT_INTENT finalization for APPLY and DISABLE, final complete DISABLE participant read-back, late operator-edit preservation and terminal journal archive retention. Uses independent subprocess SIGKILL after the public APPLY entrypoint commits a disk-backed Panel PATCH but before read-back, after the public DISABLE entrypoint commits a disk-backed Panel PATCH, and after a recovery compensation PATCH. Recovery restarts from persisted files. This is not exhaustive coverage of every PATCH/sidecar/terminal-state crash boundary; no live Panel or host service is mutated."
+      "notes": "Exercises APPLYING/DISABLING journal classification (including BOTH when exact before/after images are identical), third-party Panel/sidecar drift preservation, Panel outage, corrupt-journal evidence retention and evidence-write failure, repeat recovery, COMMIT_INTENT finalization for APPLY and DISABLE, final complete DISABLE participant read-back, late operator-edit preservation, backup-before-journal write failure, sidecar fingerprint mismatch classified THIRD, and terminal journal archive retention. Uses independent subprocess SIGKILL after the public APPLY entrypoint commits a disk-backed Panel PATCH but before read-back, after the public DISABLE entrypoint commits a disk-backed Panel PATCH, and after a recovery compensation PATCH. Recovery restarts from persisted files. Not exhaustive of every PATCH/sidecar/terminal-state crash boundary; raw-byte sidecar provenance remains open. No live Panel or host service is mutated."
     }
   ],
   "required_coverage": [
