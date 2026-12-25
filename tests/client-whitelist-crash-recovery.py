@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import json
 import hashlib
+import base64
 import ipaddress
 import os
 from pathlib import Path
@@ -1272,6 +1273,217 @@ with tempfile.TemporaryDirectory() as temp:
     assert lifecycle._load_state(state_path)["status"] == "ACTIVE"
     assert not lifecycle._load_state(state_path).get("transaction_journal")
     assert not [call for call in panel.calls if call[0] == "PATCH"]
+
+
+# Real subprocess SIGKILL immediately after the atomic sidecar exchange during
+# recovery. The first process has durably written SIDECAR_COMPENSATION_INTENT;
+# a fresh process must reclassify the on-disk raw bytes and finish idempotently.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api_path = api_state(root)
+    state_path = root / "routing" / "lifecycle.json"
+    sidecar_path = root / "routing" / "sidecar.json"
+    panel_path = root / "routing" / "fake-panel.json"
+    child_result = root / "recovery-child-result.json"
+    sidecar_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    sidecar_path.parent.chmod(0o700)
+
+    template_uuid = str(uuid.uuid5(uuid.NAMESPACE_URL, "client-whitelist-raw-sidecar-sigkill"))
+    baseline_sidecar = {
+        "schema_version": 1,
+        "templates": {
+            template_uuid: [{"tag": "baseline", "remark": "café"}],
+        },
+    }
+    managed_sidecar = {
+        "schema_version": 1,
+        "templates": {
+            template_uuid: [{"tag": "managed", "remark": "λ"}],
+        },
+    }
+    baseline_raw = (
+        json.dumps(baseline_sidecar, ensure_ascii=False, indent=2) + "\n"
+    ).encode("utf-8")
+    managed_raw = json.dumps(
+        managed_sidecar, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    assert json.loads(baseline_raw) == baseline_sidecar
+    assert json.loads(managed_raw) == managed_sidecar
+    sidecar_path.write_bytes(managed_raw)
+    sidecar_path.chmod(0o600)
+
+    template = {
+        "uuid": template_uuid,
+        "name": "Fixture Xray",
+        "templateType": "XRAY_JSON",
+        "templateJson": {"routing": {"rules": [{"owner": "operator"}]}},
+    }
+    before_payload = {"templateJson": copy.deepcopy(template["templateJson"])}
+    after_payload = {
+        "templateJson": {"routing": {"rules": [{"owner": "client-whitelist"}]}}
+    }
+    template["templateJson"] = copy.deepcopy(after_payload["templateJson"])
+    panel_path.write_text(json.dumps({template_uuid: template}), encoding="utf-8")
+    panel_path.chmod(0o600)
+
+    record = lifecycle_record(template, "templateJson", before_payload, after_payload)
+    resource = lifecycle._journal_resource(record, before_payload, after_payload)
+    journal = lifecycle._build_transaction_journal(
+        "APPLY",
+        None,
+        [resource],
+        lifecycle._journal_sidecar(baseline_sidecar, True, baseline_raw),
+        managed_sidecar,
+        True,
+        sidecar_after_raw_bytes=managed_raw,
+    )
+    state = {
+        "schema_version": lifecycle.STATE_SCHEMA,
+        "kind": lifecycle.STATE_KIND,
+        "status": "APPLYING",
+        "created_at": lifecycle._now(),
+        "updated_at": lifecycle._now(),
+        "formats": ["xray"],
+        "templates": [record],
+        "baseline_sidecar": baseline_sidecar,
+        "baseline_sidecar_existed": True,
+        "baseline_sidecar_raw_sha256": whitelist_api._raw_sha256(baseline_raw),
+        "baseline_sidecar_raw_bytes_b64": base64.b64encode(baseline_raw).decode("ascii"),
+        "managed_sidecar": managed_sidecar,
+        "managed_sidecar_existed": True,
+        "managed_sidecar_raw_sha256": whitelist_api._raw_sha256(managed_raw),
+        "managed_sidecar_raw_bytes_b64": base64.b64encode(managed_raw).decode("ascii"),
+        "transaction_journal": journal,
+    }
+    lifecycle._write_state(state_path, state)
+
+    child_code = r"""
+import json
+import os
+import signal
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from routing import client_whitelist_lifecycle as life
+from routing.whitelist import api
+api_path, state_path, panel_path, sidecar_path, result_path = map(Path, sys.argv[2:7])
+mode = sys.argv[7]
+
+def panel_call(_panel, method, path, body=None):
+    data = json.loads(panel_path.read_text(encoding="utf-8"))
+    if method == "GET" and path == api.TEMPLATE_LIST_PATH:
+        return {
+            "total": len(data),
+            "templates": [
+                {"uuid": item["uuid"], "name": item["name"],
+                 "templateType": item["templateType"], "viewPosition": index}
+                for index, item in enumerate(data.values())
+            ],
+        }
+    if method == "GET" and path.startswith(api.TEMPLATE_LIST_PATH + "/"):
+        return data[path.rsplit("/", 1)[1]]
+    if method == "PATCH" and path == api.TEMPLATE_LIST_PATH:
+        data[body["uuid"]].update({
+            key: value for key, value in body.items() if key != "uuid"
+        })
+        temp_file = panel_path.with_name(panel_path.name + ".tmp")
+        with temp_file.open("w", encoding="utf-8") as stream:
+            json.dump(data, stream, ensure_ascii=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_file, panel_path)
+        directory_fd = os.open(
+            panel_path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+        )
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+        return {"updated": True}
+    raise AssertionError((method, path))
+
+if mode == "kill-after-exchange":
+    real_renameat2 = api._renameat2
+    def rename_then_kill(source, destination, flags):
+        result = real_renameat2(source, destination, flags)
+        if flags == 2 and Path(destination) == sidecar_path:
+            os.kill(os.getpid(), signal.SIGKILL)
+        return result
+    api._renameat2 = rename_then_kill
+
+state = life._load_state(state_path)
+preview = life.preview_recovery(
+    client_whitelist_state_file=api_path,
+    sidecar_file=sidecar_path,
+    state_file=state_path,
+    template_api_call_fn=panel_call,
+)
+assert preview["status"] == "READY", preview
+assert preview["can_recover"], preview
+result = life.recover_interrupted_lifecycle(
+    confirmed=True,
+    expected_state_sha256=preview["state_sha256"],
+    expected_transaction_id=state["transaction_journal"]["transaction_id"],
+    client_whitelist_state_file=api_path,
+    sidecar_file=sidecar_path,
+    state_file=state_path,
+    template_api_call_fn=panel_call,
+)
+result_path.write_text(json.dumps(result), encoding="utf-8")
+"""
+    child_args = [
+        sys.executable,
+        "-c",
+        child_code,
+        str(ROOT / "lib"),
+        str(api_path),
+        str(state_path),
+        str(panel_path),
+        str(sidecar_path),
+        str(child_result),
+    ]
+    killed = subprocess.Popen([*child_args, "kill-after-exchange"])
+    assert killed.wait() == -signal.SIGKILL, "recovery process did not die after raw sidecar exchange"
+
+    # The exchange happened but the old managed inode remains as an orphaned
+    # temporary path because the killed process never completed cleanup/fsync.
+    assert sidecar_path.read_bytes() == baseline_raw
+    interrupted = lifecycle._load_state(state_path)
+    assert interrupted["status"] == "APPLYING"
+    assert interrupted["transaction_journal"]["phase"] == "COMPENSATING"
+    assert any(
+        item["phase"] == "SIDECAR_COMPENSATION_INTENT"
+        for item in interrupted["transaction_journal"]["recovery_evidence"]
+    )
+    disk_panel = json.loads(panel_path.read_text(encoding="utf-8"))[template_uuid]
+    assert disk_panel["templateJson"] == before_payload["templateJson"]
+    orphaned = [
+        item for item in sidecar_path.parent.glob(".sidecar.json.*")
+        if item.is_file() and item.read_bytes() == managed_raw
+    ]
+    assert orphaned, "the crash-left prior inode was not retained as evidence"
+
+    # A new interpreter reloads the durable state and file-backed Panel. It
+    # observes exact BEFORE/BOTH images, performs no second PATCH, archives the
+    # transaction and restores OFF; the next preview is NOT_REQUIRED.
+    resumed = subprocess.Popen([*child_args, "recover"])
+    assert resumed.wait() == 0, (
+        child_result.read_text(encoding="utf-8") if child_result.exists() else "recovery child returned no result"
+    )
+    child_output = json.loads(child_result.read_text(encoding="utf-8"))
+    assert child_output["status"] == "OFF", child_output
+    assert sidecar_path.read_bytes() == baseline_raw
+    final_state = lifecycle._load_state(state_path)
+    assert final_state["status"] == "OFF"
+    assert "transaction_journal" not in final_state
+    assert lifecycle.preview_recovery(
+        client_whitelist_state_file=api_path,
+        sidecar_file=sidecar_path,
+        state_file=state_path,
+        template_api_call_fn=lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("terminal recovery preview attempted a Panel request")
+        ),
+    )["status"] == "NOT_REQUIRED"
 
 
 print("Client Whitelist crash-recovery contract tests passed.")
