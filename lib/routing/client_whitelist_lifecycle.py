@@ -822,6 +822,20 @@ def recover_interrupted_lifecycle(
             raise ClientWhitelistLifecycleError(
                 "sidecar raw bytes changed after recovery preview; refusing compensation"
             )
+        journal["phase"] = "COMPENSATING"
+        journal["recovery_evidence"].append({
+            "at": _now(),
+            "phase": "SIDECAR_COMPENSATION_INTENT",
+            "resource": "singbox-sidecar",
+            "before_raw_sha256": journal["sidecar_after"]["raw_sha256"],
+            "after_raw_sha256": journal["sidecar_before"]["raw_sha256"],
+        })
+        state["transaction_journal"] = journal
+        state["updated_at"] = _now()
+        # The intent is durable before the atomic filesystem exchange. If the
+        # process is SIGKILLed after rename but before fsync/read-back, a fresh
+        # process reclassifies exact raw bytes and resumes idempotently.
+        _write_state(state_file, state)
         whitelist_api._restore_sidecar_bytes(
             sidecar_path,
             sidecar_before_raw,
@@ -838,6 +852,16 @@ def recover_interrupted_lifecycle(
         or whitelist_api.load_singbox_sidecar(sidecar_path) != journal["sidecar_before"]["payload"]
     ):
         raise ClientWhitelistLifecycleError("sidecar raw-byte recovery read-back mismatch")
+    if sidecar_class == "AFTER":
+        journal["recovery_evidence"].append({
+            "at": _now(),
+            "phase": "SIDECAR_COMPENSATION_VERIFIED",
+            "resource": "singbox-sidecar",
+            "after_raw_sha256": journal["sidecar_before"]["raw_sha256"],
+        })
+        state["transaction_journal"] = journal
+        state["updated_at"] = _now()
+        _write_state(state_file, state)
 
     # Final complete read-back gates the prior lifecycle checkpoint.
     final_observations = []
