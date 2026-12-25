@@ -1469,15 +1469,24 @@ def enable_or_update(
         "managed_sidecar_existed": current_sidecar_exists or plan.next_sidecar != plan.previous_sidecar,
     }
     transaction_resources = []
-    for operation in plan.operations:
-        record = {
-            "format": operation.target.format,
-            "template_type": operation.target.template_type,
-            "name": operation.target.name,
-            "uuid": operation.target.uuid,
-            "field": operation.field,
-        }
-        transaction_resources.append(_journal_resource(record, operation.before_payload, operation.after_payload))
+    operation_by_uuid = {
+        operation.target.uuid: operation for operation in plan.operations
+    }
+    # The journal inventory must cover the complete resulting ACTIVE set,
+    # including templates which needed no PATCH during this update. Such
+    # entries have identical before/after images and are read-verified during
+    # recovery but never need compensation.
+    for record in records:
+        operation = operation_by_uuid.get(record["uuid"])
+        if operation is None:
+            before_payload = deepcopy(record["managed_payload"])
+            after_payload = deepcopy(record["managed_payload"])
+        else:
+            before_payload = operation.before_payload
+            after_payload = operation.after_payload
+        transaction_resources.append(
+            _journal_resource(record, before_payload, after_payload)
+        )
     intended["transaction_journal"] = _build_transaction_journal(
         "APPLY",
         active_state,
