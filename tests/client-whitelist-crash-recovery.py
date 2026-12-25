@@ -1521,6 +1521,272 @@ result_path.write_text(json.dumps(result), encoding="utf-8")
     )["status"] == "NOT_REQUIRED"
 
 
+# Each of the five Panel PATCH boundaries is independently SIGKILLed for
+# public APPLY and public DISABLE. Every recovery runs in a fresh interpreter
+# and reloads the persistent file-backed Panel plus checksummed journal.
+persistent_transaction_child = r"""
+import base64
+import copy
+import json
+import os
+import signal
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from routing import client_whitelist_lifecycle as life
+from routing.whitelist import api
+api_path, state_path, panel_path, sidecar_path, backup_dir, artifact_path, overrides_path, provider_path, result_path = map(Path, sys.argv[2:11])
+mode = sys.argv[11]
+crash_at = int(sys.argv[12])
+panel_credentials = {"url": "http://127.0.0.1:3000", "token": "fixture-token"}
+patches = {"count": 0}
+
+def panel_call(_panel, method, path, body=None):
+    data = json.loads(panel_path.read_text(encoding="utf-8"))
+    if method == "GET" and path == api.TEMPLATE_LIST_PATH:
+        return {
+            "total": len(data),
+            "templates": [
+                {"uuid": item["uuid"], "name": item["name"],
+                 "templateType": item["templateType"], "viewPosition": index}
+                for index, item in enumerate(data.values())
+            ],
+        }
+    if method == "GET" and path.startswith(api.TEMPLATE_LIST_PATH + "/"):
+        return copy.deepcopy(data[path.rsplit("/", 1)[1]])
+    if method == "PATCH" and path == api.TEMPLATE_LIST_PATH:
+        data[body["uuid"]].update({
+            key: copy.deepcopy(value) for key, value in body.items() if key != "uuid"
+        })
+        temp_file = panel_path.with_name(panel_path.name + ".tmp")
+        with temp_file.open("w", encoding="utf-8") as stream:
+            json.dump(data, stream, ensure_ascii=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_file, panel_path)
+        directory_fd = os.open(
+            panel_path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+        )
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+        patches["count"] += 1
+        if mode in {"apply", "disable"} and patches["count"] == crash_at:
+            os.kill(os.getpid(), signal.SIGKILL)
+        return {"updated": True}
+    raise AssertionError((method, path))
+
+if mode == "apply":
+    current = json.loads(panel_path.read_text(encoding="utf-8"))
+    empty_sidecar = {"schema_version": 1, "templates": {}}
+    operations = []
+    for fmt in api.FORMATS:
+        template_type = api.TEMPLATE_TYPES[fmt]
+        template = next(item for item in current.values() if item["templateType"] == template_type)
+        field = api.TEMPLATE_FIELDS[fmt]
+        before = {field: copy.deepcopy(template[field])}
+        if field == "templateJson":
+            after = {
+                field: {
+                    "routing": {"rules": [{"owner": "client-whitelist", "format": fmt}]},
+                    "remnawave": {"addVirtualHostAsOutbound": True},
+                }
+            }
+        else:
+            after = {field: base64.b64encode(("managed:" + fmt).encode()).decode("ascii")}
+        target = api.DiscoveredTemplate(fmt, template["uuid"], template["name"], template_type)
+        operations.append(api.TemplateOperation(
+            target, field, before, after,
+            api._sha256(before), api._sha256(after),
+        ))
+    plan = api.WhitelistPlan(tuple(operations), empty_sidecar, empty_sidecar)
+    life._panel_and_plan = lambda *_args, **_kwargs: (panel_credentials, plan)
+    result = life.enable_all_formats(
+        str(artifact_path),
+        confirmed=True,
+        expected_plan_fingerprint=plan.summary()["plan_sha256"],
+        client_whitelist_state_file=api_path,
+        sidecar_file=sidecar_path,
+        state_file=state_path,
+        backup_dir=backup_dir,
+        template_api_call_fn=panel_call,
+        overrides_path=overrides_path,
+        provider_config_path=provider_path,
+    )
+elif mode == "disable":
+    state = life._load_state(state_path)
+    result = life.disable(
+        confirmed=True,
+        expected_state_sha256=state["state_sha256"],
+        client_whitelist_state_file=api_path,
+        sidecar_file=sidecar_path,
+        state_file=state_path,
+        backup_dir=backup_dir,
+        template_api_call_fn=panel_call,
+    )
+elif mode == "recover":
+    state = life._load_state(state_path)
+    preview = life.preview_recovery(
+        client_whitelist_state_file=api_path,
+        sidecar_file=sidecar_path,
+        state_file=state_path,
+        template_api_call_fn=panel_call,
+    )
+    assert preview["status"] == "READY", preview
+    result = life.recover_interrupted_lifecycle(
+        confirmed=True,
+        expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=state["transaction_journal"]["transaction_id"],
+        client_whitelist_state_file=api_path,
+        sidecar_file=sidecar_path,
+        state_file=state_path,
+        template_api_call_fn=panel_call,
+    )
+else:
+    raise AssertionError(mode)
+result_path.write_text(json.dumps(result), encoding="utf-8")
+"""
+
+# APPLY: kill after each ordered template PATCH, then require a fresh process
+# to restore every participant to the OFF before-image.
+for crash_at in range(1, 6):
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        api_path = api_state(root)
+        panel = FakePanel()
+        original_panel = copy.deepcopy(panel.templates)
+        panel_path = root / "routing" / "fake-panel.json"
+        state_path = root / "routing" / "lifecycle.json"
+        sidecar_path = root / "routing" / "sidecar.json"
+        backup_dir = root / "routing" / "backups"
+        artifact_path, overrides_path, provider_path = recovery_artifact_fixture(root)
+        panel_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        panel_path.write_text(json.dumps(panel.templates), encoding="utf-8")
+        panel_path.chmod(0o600)
+        result_path = root / "apply-recovery-result.json"
+        child_args = [
+            sys.executable, "-c", persistent_transaction_child, str(ROOT / "lib"),
+            str(api_path), str(state_path), str(panel_path), str(sidecar_path),
+            str(backup_dir), str(artifact_path), str(overrides_path), str(provider_path),
+            str(result_path),
+        ]
+        killed = subprocess.Popen([*child_args, "apply", str(crash_at)])
+        assert killed.wait() == -signal.SIGKILL, f"APPLY did not SIGKILL at PATCH {crash_at}"
+        interrupted = lifecycle._load_state(state_path)
+        journal = interrupted["transaction_journal"]
+        assert interrupted["status"] == "APPLYING"
+        intent_events = [e for e in journal["recovery_evidence"] if e["phase"] == "PATCH_INTENT"]
+        verified_events = [e for e in journal["recovery_evidence"] if e["phase"] == "PATCH_VERIFIED"]
+        assert len(intent_events) == crash_at
+        assert len(verified_events) == crash_at - 1
+        disk_panel = json.loads(panel_path.read_text(encoding="utf-8"))
+        after_uuids = {e["resource"].split("/", 1)[1] for e in intent_events}
+        for resource in journal["resources"]:
+            current = disk_panel[resource["uuid"]][resource["field"]]
+            expected = resource["after_payload"] if resource["uuid"] in after_uuids else resource["before_payload"]
+            assert current == expected[resource["field"]], (crash_at, resource["format"], current, expected)
+        resumed = subprocess.Popen([*child_args, "recover", "0"])
+        assert resumed.wait() == 0, f"APPLY recovery failed at PATCH {crash_at}"
+        recovery_result = json.loads(result_path.read_text(encoding="utf-8"))
+        assert recovery_result["status"] == "OFF", recovery_result
+        assert json.loads(panel_path.read_text(encoding="utf-8")) == original_panel
+        terminal = lifecycle._load_state(state_path)
+        assert terminal["status"] == "OFF" and "transaction_journal" not in terminal
+
+# DISABLE: kill after each ordered restore PATCH, then require a fresh process
+# to compensate back to the full ACTIVE managed before-image.
+for crash_at in range(1, 6):
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        api_path = api_state(root)
+        panel = FakePanel()
+        original_panel = copy.deepcopy(panel.templates)
+        records = []
+        formats = []
+        for fmt in whitelist_api.FORMATS:
+            template = next(item for item in panel.templates.values()
+                            if item["templateType"] == whitelist_api.TEMPLATE_TYPES[fmt])
+            field = whitelist_api.TEMPLATE_FIELDS[fmt]
+            before = {field: copy.deepcopy(template[field])}
+            if field == "templateJson":
+                managed = {
+                    field: {
+                        "routing": {"rules": [{"owner": "client-whitelist", "format": fmt}]},
+                        "remnawave": {"addVirtualHostAsOutbound": True},
+                    }
+                }
+            else:
+                managed = {field: base64.b64encode(("managed:" + fmt).encode()).decode("ascii")}
+            records.append(lifecycle_record(template, field, before, managed))
+            formats.append(fmt)
+            template[field] = copy.deepcopy(managed[field])
+        managed_panel = copy.deepcopy(panel.templates)
+        panel_path = root / "routing" / "fake-panel.json"
+        state_path = root / "routing" / "lifecycle.json"
+        sidecar_path = root / "routing" / "sidecar.json"
+        backup_dir = root / "routing" / "backups"
+        panel_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        panel_path.write_text(json.dumps(panel.templates), encoding="utf-8")
+        panel_path.chmod(0o600)
+        lifecycle._write_state(state_path, {
+            "schema_version": lifecycle.STATE_SCHEMA,
+            "kind": lifecycle.STATE_KIND,
+            "status": "ACTIVE",
+            "created_at": lifecycle._now(),
+            "updated_at": lifecycle._now(),
+            "formats": formats,
+            "templates": records,
+            "baseline_sidecar": {"schema_version": 1, "templates": {}},
+            "baseline_sidecar_existed": False,
+            "baseline_sidecar_raw_sha256": None,
+            "baseline_sidecar_raw_bytes_b64": None,
+            "managed_sidecar": {"schema_version": 1, "templates": {}},
+            "managed_sidecar_existed": False,
+            "managed_sidecar_raw_sha256": None,
+            "managed_sidecar_raw_bytes_b64": None,
+        })
+        result_path = root / "disable-recovery-result.json"
+        child_args = [
+            sys.executable, "-c", persistent_transaction_child, str(ROOT / "lib"),
+            str(api_path), str(state_path), str(panel_path), str(sidecar_path),
+            str(backup_dir), str(root / "unused-artifact"), str(root / "unused-overrides"),
+            str(root / "unused-provider"), str(result_path),
+        ]
+        killed = subprocess.Popen([*child_args, "disable", str(crash_at)])
+        assert killed.wait() == -signal.SIGKILL, f"DISABLE did not SIGKILL at PATCH {crash_at}"
+        interrupted = lifecycle._load_state(state_path)
+        journal = interrupted["transaction_journal"]
+        assert interrupted["status"] == "DISABLING"
+        assert len([e for e in journal["recovery_evidence"] if e["phase"] == "PATCH_INTENT"]) == crash_at
+        assert len([e for e in journal["recovery_evidence"] if e["phase"] == "PATCH_VERIFIED"]) == crash_at - 1
+        disk_panel = json.loads(panel_path.read_text(encoding="utf-8"))
+        after_uuids = {
+            e["resource"].split("/", 1)[1]
+            for e in journal["recovery_evidence"] if e["phase"] == "PATCH_INTENT"
+        }
+        for resource in journal["resources"]:
+            current = disk_panel[resource["uuid"]][resource["field"]]
+            expected = resource["after_payload"] if resource["uuid"] in after_uuids else resource["before_payload"]
+            assert current == expected[resource["field"]], (crash_at, resource["format"], current, expected)
+        resumed = subprocess.Popen([*child_args, "recover", "0"])
+        assert resumed.wait() == 0, f"DISABLE recovery failed at PATCH {crash_at}"
+        recovery_result = json.loads(result_path.read_text(encoding="utf-8"))
+        assert recovery_result["status"] == "ACTIVE", recovery_result
+        assert json.loads(panel_path.read_text(encoding="utf-8")) == managed_panel
+        terminal = lifecycle._load_state(state_path)
+        assert terminal["status"] == "ACTIVE" and "transaction_journal" not in terminal
+        preview = lifecycle.preview_recovery(
+            client_whitelist_state_file=api_path,
+            sidecar_file=sidecar_path,
+            state_file=state_path,
+            template_api_call_fn=lambda *_args, **_kwargs: (_ for _ in ()).throw(
+                AssertionError("terminal recovery preview attempted a Panel request")
+            ),
+        )
+        assert preview["status"] == "NOT_REQUIRED"
+
+
 # DISABLE recovery refuses a corrupt/mutated recovery backup before any
 # Panel PATCH. The journal binds the private backup's exact raw SHA-256 and
 # independently binds its template and sidecar before/after images.
