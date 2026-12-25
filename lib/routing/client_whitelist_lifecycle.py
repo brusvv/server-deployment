@@ -326,9 +326,13 @@ def _validate_transaction_journal(journal, state_status):
 
 def _classify_resource(current, before, after):
     digest = whitelist_api._sha256(current)
-    if digest == before["sha256"] and current == before["payload"]:
+    matches_before = digest == before["sha256"] and current == before["payload"]
+    matches_after = digest == after["sha256"] and current == after["payload"]
+    if matches_before and matches_after:
+        return "BOTH"
+    if matches_before:
         return "BEFORE"
-    if digest == after["sha256"] and current == after["payload"]:
+    if matches_after:
         return "AFTER"
     return "THIRD"
 
@@ -680,7 +684,7 @@ def recover_interrupted_lifecycle(
     # the first write, so a known third value never causes partial rollback.
     for resource in reversed(journal["resources"]):
         observation = next(item for item in observations if item["resource"] == resource["format"] + "/" + resource["uuid"])
-        if observation["classification"] == "BEFORE":
+        if observation["classification"] in {"BEFORE", "BOTH"}:
             continue
         record = {key: resource[key] for key in ("format", "template_type", "name", "uuid", "field")}
         journal["phase"] = "COMPENSATING"
