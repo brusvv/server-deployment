@@ -1733,9 +1733,7 @@ with tempfile.TemporaryDirectory() as temp:
     )
     assert preview["status"] == "RECOVERY_REQUIRED" and not preview["can_recover"]
     before_patches = len([call for call in fake.calls if call[0] == "PATCH"])
-    raises(
-        lifecycle.ClientWhitelistLifecycleError,
-        lifecycle.recover_interrupted_lifecycle,
+    recovery = lifecycle.recover_interrupted_lifecycle(
         confirmed=True,
         expected_state_sha256=preview["state_sha256"],
         expected_transaction_id=journal["transaction_id"],
@@ -1744,6 +1742,12 @@ with tempfile.TemporaryDirectory() as temp:
         state_file=lifecycle_state,
         template_api_call_fn=fake,
     )
+    assert recovery["status"] == "RECOVERY_REQUIRED"
+    assert recovery["panel_changed"] is False
     assert len([call for call in fake.calls if call[0] == "PATCH"]) == before_patches
+    evidence_file = Path(recovery["evidence_file"])
+    assert evidence_file.is_file()
+    evidence = json.loads(evidence_file.read_text(encoding="utf-8"))
+    assert evidence["classification"] == "UNKNOWN"
 
 print("Client Whitelist API discovery, preview, apply, rollback and lifecycle tests passed.")
