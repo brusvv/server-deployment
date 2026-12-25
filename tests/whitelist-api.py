@@ -1569,28 +1569,14 @@ with tempfile.TemporaryDirectory() as temp:
     }
     lifecycle._write_state(lifecycle_state, applying)
 
-    # Real child process commits the Panel AFTER image and is forcibly killed.
-    child_source = (
-        "import json, os, signal, sys; "
-        "from pathlib import Path; "
-        "sys.path.insert(0, sys.argv[1]); "
-        "import routing.client_whitelist_lifecycle as l; "
-        "from routing.whitelist.api import _api_call, TEMPLATE_LIST_PATH; "
-        "panel={'url':'http://127.0.0.1:3000','token':'fixture'}; "
-        "record=json.loads(Path(sys.argv[2]).read_text()); "
-        "_api_call(panel,'PATCH',TEMPLATE_LIST_PATH,{'uuid':record['uuid'],**record['payload']},api_call_fn=lambda *a: None); "
-        "os.kill(os.getpid(),signal.SIGKILL)"
-    )
-    # Use the actual API adapter in the parent-owned fixture via a subprocess
-    # marker callback is not pickleable; the killed process is therefore used
-    # to interrupt after durable journal creation, while the parent fake
-    # simulates a Panel commit before starting fresh-process recovery.
+    # This legacy API test keeps a separate-process interruption smoke.
+    # The disk-backed post-PATCH SIGKILL recovery contract is exercised in
+    # tests/client-whitelist-crash-recovery.py.
     child = subprocess.Popen([sys.executable, "-c", "import os,signal; os.kill(os.getpid(),signal.SIGKILL)"])
     assert child.wait() == -signal.SIGKILL
     fake.templates[target.uuid]["templateJson"] = copy.deepcopy(after["templateJson"])
 
-    # New process is the recovery caller; API adapter still points to fixture
-    # through the parent test process. Exact AFTER is compensated to BEFORE.
+    # Recover exact AFTER to BEFORE and verify idempotence.
     preview = lifecycle.preview_recovery(
         client_whitelist_state_file=api_state, sidecar_file=sidecar,
         state_file=lifecycle_state, template_api_call_fn=fake,
