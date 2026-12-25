@@ -510,6 +510,91 @@ def _classify_resource(current, before, after):
     return "THIRD"
 
 
+def _verify_apply_backup(journal):
+    if journal.get("operation") != "APPLY":
+        return
+    before = journal["sidecar_before"]
+    after = journal["sidecar_after"]
+    changed_resources = [
+        item for item in journal["resources"]
+        if item["before_payload"] != item["after_payload"]
+    ]
+    sidecar_changed = (
+        before["existed"] != after["existed"]
+        or before["raw_sha256"] != after["raw_sha256"]
+        or before["payload"] != after["payload"]
+    )
+    backup_value = journal.get("backup")
+    backup_digest = journal.get("backup_sha256")
+    if backup_value is None:
+        if changed_resources or sidecar_changed:
+            raise ClientWhitelistLifecycleError(
+                "APPLY recovery journal has mutations but no bound raw-byte backup"
+            )
+        return
+    if not isinstance(backup_value, str) or not isinstance(backup_digest, str):
+        raise ClientWhitelistLifecycleError("APPLY recovery backup reference is malformed")
+    backup_path = Path(backup_value)
+    whitelist_api._require_private_file(
+        backup_path, "Client Whitelist APPLY recovery backup"
+    )
+    raw_backup = backup_path.read_bytes()
+    if whitelist_api._raw_sha256(raw_backup) != backup_digest:
+        raise ClientWhitelistLifecycleError("Client Whitelist APPLY backup raw SHA-256 mismatch")
+    try:
+        backup = json.loads(
+            raw_backup.decode("utf-8"),
+            object_pairs_hook=whitelist_api._json_pairs,
+        )
+    except (UnicodeError, json.JSONDecodeError, whitelist_api.WhitelistAPIError) as exc:
+        raise ClientWhitelistLifecycleError("Client Whitelist APPLY backup is not valid unambiguous JSON") from exc
+    if (
+        not isinstance(backup, dict)
+        or backup.get("schema_version") != 2
+        or backup.get("kind") != "server-deployment-client-whitelist"
+    ):
+        raise ClientWhitelistLifecycleError("Client Whitelist APPLY backup schema is invalid")
+
+    if (
+        backup.get("singbox_sidecar") != before["payload"]
+        or backup.get("singbox_sidecar_existed") != before["existed"]
+        or backup.get("singbox_sidecar_raw_sha256") != before["raw_sha256"]
+        or backup.get("singbox_sidecar_raw_bytes_b64") != before["raw_bytes_b64"]
+    ):
+        raise ClientWhitelistLifecycleError(
+            "Client Whitelist APPLY backup sidecar before-image does not match the journal"
+        )
+    saved_templates = backup.get("templates")
+    if not isinstance(saved_templates, list):
+        raise ClientWhitelistLifecycleError("Client Whitelist APPLY backup template inventory is malformed")
+    saved_by_uuid = {
+        item.get("uuid"): item for item in saved_templates
+        if isinstance(item, dict) and isinstance(item.get("uuid"), str)
+    }
+    if len(saved_by_uuid) != len(saved_templates):
+        raise ClientWhitelistLifecycleError("Client Whitelist APPLY backup has duplicate/invalid template identities")
+    resource_by_uuid = {item["uuid"]: item for item in journal["resources"]}
+    if not set(resource_by_uuid).issuperset(saved_by_uuid):
+        raise ClientWhitelistLifecycleError("Client Whitelist APPLY backup contains unknown template targets")
+    for item in changed_resources:
+        if item["uuid"] not in saved_by_uuid:
+            raise ClientWhitelistLifecycleError(
+                "Client Whitelist APPLY backup is missing a changed template before-image"
+            )
+    for template_uuid, saved in saved_by_uuid.items():
+        resource = resource_by_uuid[template_uuid]
+        if (
+            saved.get("format") != resource["format"]
+            or saved.get("template_type") != resource["template_type"]
+            or saved.get("name") != resource["name"]
+            or saved.get("payload") != resource["before_payload"]
+            or saved.get("sha256") != resource["before_sha256"]
+        ):
+            raise ClientWhitelistLifecycleError(
+                "Client Whitelist APPLY backup template before-image does not match the journal"
+            )
+
+
 def _classify_sidecar(path, before, after):
     target = Path(path)
     try:
@@ -544,6 +629,7 @@ def _classify_sidecar(path, before, after):
 
 def _recovery_inventory(state, panel, sidecar_file, api_call_fn):
     journal = _validate_transaction_journal(state.get("transaction_journal"), state["status"])
+    _verify_apply_backup(journal)
     _verify_disable_backup(journal)
     if journal.get("phase") not in {"PREPARED", "APPLYING", "COMPENSATING", "COMMIT_INTENT"}:
         raise ClientWhitelistLifecycleError("Client Whitelist transaction journal phase is invalid")
