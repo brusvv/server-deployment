@@ -1138,7 +1138,7 @@ with tempfile.TemporaryDirectory() as temp:
             api_call_fn=fake,
         )
     except WhitelistAPIError as exc:
-        assert "sidecar changed concurrently" in str(exc)
+        assert "sidecar changed during apply" in str(exc)
     else:
         raise AssertionError("concurrent sidecar creation was not detected")
     assert sidecar.read_bytes() == external_bytes
