@@ -561,6 +561,47 @@ with tempfile.TemporaryDirectory() as temp:
     assert live["templateJson"] == {"operator": "drift-after-commit-intent"}
 
 
+# A Panel template can also be a no-op transaction participant. Its
+# identical before/after payload must classify as BOTH and satisfy COMMIT_INTENT
+# only because the exact image proves both sides of the transaction.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api = api_state(root)
+    panel = FakePanel()
+    sidecar = root / "routing" / "sidecar.json"
+    state_path = root / "routing" / "lifecycle.json"
+    live, before, after, journal = write_interrupted_state(
+        state_path, panel, operation="APPLY", sidecar_path=sidecar,
+    )
+    live["templateJson"] = copy.deepcopy(before["templateJson"])
+    state = lifecycle._load_state(state_path)
+    resource = state["transaction_journal"]["resources"][0]
+    resource["after_payload"] = copy.deepcopy(resource["before_payload"])
+    resource["after_sha256"] = resource["before_sha256"]
+    state["templates"][0]["managed_payload"] = copy.deepcopy(
+        state["templates"][0]["original_payload"]
+    )
+    state["templates"][0]["managed_sha256"] = state["templates"][0]["original_sha256"]
+    state["transaction_journal"]["phase"] = "COMMIT_INTENT"
+    lifecycle._write_state(state_path, state)
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert preview["status"] == "READY", preview
+    assert all(item["classification"] == "BOTH" for item in preview["resources"]), preview
+    patches_before = len([call for call in panel.calls if call[0] == "PATCH"])
+    result = lifecycle.recover_interrupted_lifecycle(
+        confirmed=True, expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=journal["transaction_id"],
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert result["status"] == "ACTIVE", result
+    assert len([call for call in panel.calls if call[0] == "PATCH"]) == patches_before
+    assert live["templateJson"] == before["templateJson"]
+
+
 # A journal whose own schema/fingerprints do not validate is never used for
 # compensation. The original state bytes remain intact and an adjacent,
 # create-only diagnostic is emitted.
