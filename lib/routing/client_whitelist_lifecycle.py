@@ -269,6 +269,50 @@ def _classify_sidecar(path, before, after):
 
 def _recovery_inventory(state, panel, sidecar_file, api_call_fn):
     journal = _validate_transaction_journal(state.get("transaction_journal"), state["status"])
+    if journal.get("phase") == "COMPENSATING":
+        pass
+    elif journal.get("phase") != "PREPARED":
+        raise ClientWhitelistLifecycleError("Client Whitelist transaction journal phase is invalid")
+    if journal.get("phase") not in {"PREPARED", "COMPENSATING"}:
+        raise ClientWhitelistLifecycleError("Client Whitelist transaction journal phase is invalid")
+    previous = journal.get("previous_lifecycle_state")
+    if previous is not None:
+        if (
+            not isinstance(previous, dict)
+            or previous.get("status") != "ACTIVE"
+            or previous.get("schema_version") != STATE_SCHEMA
+            or previous.get("kind") != STATE_KIND
+            or previous.get("state_sha256") != whitelist_api._sha256(
+                {key: value for key, value in previous.items() if key != "state_sha256"}
+            )
+        ):
+            raise ClientWhitelistLifecycleError("previous ACTIVE lifecycle checkpoint is invalid")
+    elif journal["operation"] != "APPLY":
+        raise ClientWhitelistLifecycleError("DISABLE transaction has no prior ACTIVE checkpoint")
+
+    state_records = state.get("templates")
+    if not isinstance(state_records, list) or not state_records:
+        raise ClientWhitelistLifecycleError("interrupted lifecycle has no managed template records")
+    state_by_uuid = {
+        record.get("uuid"): record for record in state_records
+        if isinstance(record, dict) and isinstance(record.get("uuid"), str)
+    }
+    if len(state_by_uuid) != len(state_records):
+        raise ClientWhitelistLifecycleError("interrupted lifecycle template records are ambiguous")
+    if set(state_by_uuid) != {item["uuid"] for item in journal["resources"]}:
+        raise ClientWhitelistLifecycleError("journal targets do not exactly match the lifecycle template set")
+    for item in journal["resources"]:
+        state_record = state_by_uuid[item["uuid"]]
+        if (
+            state_record.get("format") != item["format"]
+            or state_record.get("template_type") != item["template_type"]
+            or state_record.get("name") != item["name"]
+            or state_record.get("field") != item["field"]
+        ):
+            raise ClientWhitelistLifecycleError("journal template identity differs from lifecycle state")
+
+    # The lifecycle status may have been changed to RECOVERY_REQUIRED by an
+    # earlier blocked recovery. The journal operation remains authoritative.
     observations = []
     for resource in journal["resources"]:
         record = {key: resource[key] for key in ("format", "template_type", "name", "uuid", "field")}
@@ -455,6 +499,7 @@ def recover_interrupted_lifecycle(
         }
     else:
         restored = deepcopy(previous)
+        restored.pop("state_sha256", None)
         restored["last_recovery"] = receipt
         restored["updated_at"] = _now()
     _write_state(state_file, restored)
