@@ -2218,6 +2218,16 @@ def disable(
     disabling = deepcopy(state)
     disabling["status"] = "DISABLING"
     disabling["updated_at"] = _now()
+    disabling["managed_sidecar_raw_sha256"] = managed_sidecar_raw_sha256
+    disabling["managed_sidecar_raw_bytes_b64"] = (
+        base64.b64encode(managed_sidecar_raw).decode("ascii")
+        if managed_sidecar_raw is not None else None
+    )
+    disabling["baseline_sidecar_raw_sha256"] = baseline_sidecar_raw_sha256
+    disabling["baseline_sidecar_raw_bytes_b64"] = (
+        base64.b64encode(baseline_sidecar_raw).decode("ascii")
+        if baseline_sidecar_raw is not None else None
+    )
     transaction_resources = []
     for record in state["templates"]:
         transaction_resources.append(
@@ -2304,6 +2314,7 @@ def disable(
         disabling["transaction_journal"]["recovery_evidence"].append({
             "at": _now(), "phase": "SIDECAR_RESTORE_VERIFIED", "resource": "singbox-sidecar",
             "after_sha256": whitelist_api._sha256(state["baseline_sidecar"]),
+            "after_raw_sha256": baseline_sidecar_raw_sha256,
         })
         disabling["updated_at"] = _now()
         _write_state(state_file, disabling)
@@ -2413,6 +2424,7 @@ def disable(
                     "at": _now(), "phase": "SIDECAR_COMPENSATION_VERIFIED",
                     "resource": "singbox-sidecar",
                     "after_sha256": whitelist_api._sha256(state["managed_sidecar"]),
+                    "after_raw_sha256": managed_sidecar_raw_sha256,
                 })
                 disabling["updated_at"] = _now()
                 _write_state(state_file, disabling)
@@ -2494,8 +2506,12 @@ def disable(
         "scope_mode": None,
         "baseline_sidecar": {},
         "baseline_sidecar_existed": False,
+        "baseline_sidecar_raw_sha256": None,
+        "baseline_sidecar_raw_bytes_b64": None,
         "managed_sidecar": {},
         "managed_sidecar_existed": False,
+        "managed_sidecar_raw_sha256": None,
+        "managed_sidecar_raw_bytes_b64": None,
         "last_transaction": {
             "transaction_id": disabling.get("transaction_journal", {}).get("transaction_id"),
             "operation": "DISABLE",
