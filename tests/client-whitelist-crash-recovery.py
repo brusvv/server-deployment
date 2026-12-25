@@ -2213,6 +2213,70 @@ with tempfile.TemporaryDirectory() as temp:
     assert "transaction_journal" not in terminal
 
 
+# APPLY backup is created before journal publication and bound by raw SHA.
+# A corrupted backup is a preflight UNKNOWN: preserve the lifecycle journal
+# bytes and every Panel resource; do not enter compensation.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api_path = api_state(root)
+    panel = FakePanel()
+    panel_path = root / "routing" / "fake-panel.json"
+    state_path = root / "routing" / "lifecycle.json"
+    sidecar_path = root / "routing" / "sidecar.json"
+    backup_dir = root / "routing" / "backups"
+    artifact_path, overrides_path, provider_path = recovery_artifact_fixture(root)
+    panel_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    panel_path.write_text(json.dumps(panel.templates), encoding="utf-8")
+    panel_path.chmod(0o600)
+    result_path = root / "apply-backup-result.json"
+    child_args = [
+        sys.executable, "-c", persistent_transaction_child, str(ROOT / "lib"),
+        str(api_path), str(state_path), str(panel_path), str(sidecar_path),
+        str(backup_dir), str(artifact_path), str(overrides_path), str(provider_path),
+        str(result_path),
+    ]
+    killed = subprocess.Popen([*child_args, "apply", "1"])
+    assert killed.wait() == -signal.SIGKILL, "APPLY did not SIGKILL after its first PATCH"
+    interrupted = lifecycle._load_state(state_path)
+    journal = interrupted["transaction_journal"]
+    backup_path = Path(journal["backup"])
+    original_backup = backup_path.read_bytes()
+    assert whitelist_api._raw_sha256(original_backup) == journal["backup_sha256"]
+    backup_path.write_bytes(original_backup + b"\\ncorrupt-backup")
+    backup_path.chmod(0o600)
+    state_bytes = state_path.read_bytes()
+    panel_bytes = panel_path.read_bytes()
+
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api_path,
+        sidecar_file=sidecar_path,
+        state_file=state_path,
+        template_api_call_fn=lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("corrupt backup should be rejected before Panel inventory")
+        ),
+    )
+    assert preview["status"] == "RECOVERY_REQUIRED" and not preview["can_recover"], preview
+    recovery = lifecycle.recover_interrupted_lifecycle(
+        confirmed=True,
+        expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=journal["transaction_id"],
+        client_whitelist_state_file=api_path,
+        sidecar_file=sidecar_path,
+        state_file=state_path,
+        template_api_call_fn=lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("corrupt backup should be rejected before Panel compensation")
+        ),
+    )
+    assert recovery["status"] == "RECOVERY_REQUIRED", recovery
+    assert recovery["panel_changed"] is False
+    assert state_path.read_bytes() == state_bytes
+    assert panel_path.read_bytes() == panel_bytes
+    assert backup_path.read_bytes() == original_backup + b"\\ncorrupt-backup"
+    evidence = Path(recovery["evidence_file"])
+    assert evidence.is_file()
+    assert json.loads(evidence.read_text(encoding="utf-8"))["classification"] == "UNKNOWN"
+
+
 # DISABLE recovery refuses a corrupt/mutated recovery backup before any
 # Panel PATCH. The journal binds the private backup's exact raw SHA-256 and
 # independently binds its template and sidecar before/after images.
