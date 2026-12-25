@@ -149,3 +149,64 @@ GitHub connector не предоставляет branch-delete action; ветк�
 
 **Owner action:** разрешить DigitalOcean account warning/Droplet quota и выполнить `bash scripts/provision-runtime-acceptance-do.sh --execute` с отдельным test SSH keypair, operator IPv4 `/32` и подтверждённым provider console. После создания baseline snapshot начинать Stage A на продуктовой базе `7d7437e...`.
 
+
+
+---
+
+## 7. Client Whitelist Crash Recovery checkpoint — 2026-12-25
+
+This addendum supersedes older branch/PR status statements above for the Client Whitelist recovery workstream only. It does not revise the broader MUP/runtime scope.
+
+### Current GitHub snapshot
+
+- Default branch `main`: `1d32629310802c770547aa352c16e7908cff7378`.
+- Canonical Integration `feature/mtproxyl-haproxy-nginx-inspector`: `d87d0604994d71f1f21bcc5ab03ce5015a40a248`.
+- PR #83: OPEN / Draft / mergeable; head `27c70a1a71adfc961e5f8f02a79163c7557883c2`. Do not merge before independent review gates.
+- PR #70: OPEN / Draft / mergeable=false; no merge.
+- Self-review base: `audit/pr83-self-review-20261225` @ `c605f66a0985e8d0dc4f3e9799c97d7e3c9df5ba`.
+- Agent 2 recovery branch: `feature/client-whitelist-crash-recovery-agent2-20261225` @ `19fd7d4c43628955a9ff9f920913155274706c35`.
+- Authoritative recovery working branch: `feature/client-whitelist-crash-recovery-20261225` @ `3d6453f4082aa6392b246520aca937f75cf7a227`.
+- Recovery working branch is 60 commits ahead / 0 behind Canonical and 50 ahead / 1 behind Agent 2, with common base `c605f66a...`. Commit counts are history facts, not quality scores. Agent 2 branch is retained; no branch deletion, force push or merge was performed.
+
+### Verified recovery-branch CI
+
+The source/test HEAD `649eba5916b7878fc5a703fb9ac2860f63820aec` passed Push workflow [51758025985](https://github.com/brusvv/server-deployment/actions/runs/51758025985):
+- Fast/static: SUCCESS.
+- Integration/filesystem: SUCCESS.
+- Fast logs explicitly show `Client Whitelist API discovery, preview, apply, rollback and lifecycle tests passed` and `Client Whitelist crash-recovery contract tests passed`.
+
+The following documentation/manifest-only commit updates this checkpoint and the recorded test status. It does not change the tested source/test tree.
+
+### F-02 status — OPEN
+
+Implemented and fixture/CI-tested:
+- durable transaction journal and explicit recovery preview/action;
+- APPLY/DISABLE compensation and COMMIT_INTENT handling;
+- BEFORE/AFTER/BOTH/THIRD/UNKNOWN classification;
+- malformed journal is read-only: original lifecycle/journal bytes are preserved and only adjacent diagnostic evidence is written;
+- DISABLE final all-resource read-back before COMMIT_INTENT;
+- sidecar private-file owner/mode, symlink and hardlink checks;
+- subprocess SIGKILL with a disk-backed fake Panel after recovery compensation PATCH and after the public DISABLE PATCH;
+- regression preservation of the prior F-01/F-03/F-04 rollback protections.
+
+Still blocking closure:
+1. Sidecar journal uses canonical JSON fingerprints, not exact raw-byte fingerprints. Whitespace/key-order-only byte changes with identical JSON are not distinguished. Exact raw-byte before-image capture/restore is not implemented.
+2. The full requested fault-injection matrix is incomplete: multiple-template APPLY/DISABLE interruption at every PATCH boundary, timeout-after-commit, SIGKILL after read-back before journal update, during sidecar publication, and immediately before ACTIVE/OFF state write still need explicit evidence.
+3. Disposable Ubuntu 24.04 VM and live Panel acceptance remain NOT_RUN.
+
+### F-05 status — OPEN
+
+The project client uses GET/compare/PATCH and local lifecycle locking. No deployed-Panel server-side ETag/If-Match, revision predicate, conditional PATCH or server-enforced mutation lock has been proven. Do not call this CAS.
+
+### Runtime and release gates
+
+- Disposable Ubuntu 24.04 VM acceptance: NOT_RUN.
+- Live Panel acceptance: NOT_RUN; no live Panel operation was attempted.
+- Independent Code Review: NOT_RUN / unavailable in the previous review-service attempt; self-review is not independent review.
+- Separate Security Review: NOT_RUN.
+- No merge into Canonical, PR #83 or `main`.
+- No production VPS, Docker, Xray, Nginx, Remnawave, HAProxy, firewall, SSH, nftables, routes or `config/domains.env` was changed.
+
+### Decision
+
+Keep the recovery branch isolated and authoritative for the next implementation pass. Do not close F-02/F-05, do not integrate into PR #83 or Canonical, and do not claim Runtime Acceptance or MUP. Next work is exact raw-byte sidecar provenance followed by the remaining fault-injection matrix and exact-head CI.
