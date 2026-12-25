@@ -1222,13 +1222,15 @@
       "area": "routing",
       "lifecycle": "active",
       "suite": "fast",
-      "evidence_level": "local_fixture_and_fault_injection",
+      "evidence_level": "local_fixture_and_subprocess",
       "requires": [
         "python3",
         "PyYAML",
-        "symlink_support"
+        "symlink_support",
+        "subprocess",
+        "signal"
       ],
-      "notes": "Mocks shared Remnawave API auth and all five Subscription Template types. Tests type/name discovery, ambiguous-template selectors, read-only preview, backup permissions, successful apply/read-back, idempotence, optimistic concurrency, ambiguous timeout after Panel commit, reverse rollback and incomplete rollback reporting. No live Panel is mutated."
+      "notes": "Mocks shared Remnawave API auth and all five Subscription Template types. Covers discovery, preview, apply/read-back, idempotence, optimistic concurrency, ambiguous timeout, reverse rollback, durable APPLY/DISABLE journal validation, BEFORE/AFTER/THIRD/UNKNOWN classification, third-party Panel/sidecar preservation, and recovery idempotence. The SIGKILL child-process check is currently a process-interruption smoke around the persisted journal, not a fully isolated live Panel transaction. No live Panel is mutated."
     },
     {
       "id": "routing-whitelist-renderers",
