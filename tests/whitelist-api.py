@@ -1119,7 +1119,7 @@ with tempfile.TemporaryDirectory() as temp:
     fake = FakePanel()
     sidecar = root / "state" / "routing" / "sidecar.json"
     assert not sidecar.exists()
-    external_bytes = b'{ "schema_version": 1, "templates": {} }\\n'
+    external_bytes = b'{ "schema_version": 1, "templates": {} }\n'
 
     def create_equivalent_sidecar():
         sidecar.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -1138,7 +1138,7 @@ with tempfile.TemporaryDirectory() as temp:
             api_call_fn=fake,
         )
     except WhitelistAPIError as exc:
-        assert "sidecar changed during apply" in str(exc)
+        assert "sidecar changed concurrently" in str(exc)
     else:
         raise AssertionError("concurrent sidecar creation was not detected")
     assert sidecar.read_bytes() == external_bytes
