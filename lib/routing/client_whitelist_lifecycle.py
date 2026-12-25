@@ -326,9 +326,13 @@ def _validate_transaction_journal(journal, state_status):
 
 def _classify_resource(current, before, after):
     digest = whitelist_api._sha256(current)
-    if digest == before["sha256"] and current == before["payload"]:
+    matches_before = digest == before["sha256"] and current == before["payload"]
+    matches_after = digest == after["sha256"] and current == after["payload"]
+    if matches_before and matches_after:
+        return "BOTH"
+    if matches_before:
         return "BEFORE"
-    if digest == after["sha256"] and current == after["payload"]:
+    if matches_after:
         return "AFTER"
     return "THIRD"
 
@@ -343,9 +347,22 @@ def _classify_sidecar(path, before, after):
         digest = whitelist_api._sha256(current)
     except Exception as exc:
         return "UNKNOWN", f"sidecar read failed: {type(exc).__name__}"
-    for label, expected in (("BEFORE", before), ("AFTER", after)):
-        if exists == expected["existed"] and current == expected["payload"] and digest == expected["sha256"]:
-            return label, None
+    matches_before = (
+        exists == before["existed"]
+        and current == before["payload"]
+        and digest == before["sha256"]
+    )
+    matches_after = (
+        exists == after["existed"]
+        and current == after["payload"]
+        and digest == after["sha256"]
+    )
+    if matches_before and matches_after:
+        return "BOTH", None
+    if matches_before:
+        return "BEFORE", None
+    if matches_after:
+        return "AFTER", None
     return "THIRD", "sidecar fingerprint matches neither transaction image"
 
 
@@ -470,9 +487,9 @@ def preview_recovery(
             "state_sha256": state["state_sha256"],
             "panel_changed": False,
         }
-    safe = all(item["classification"] in {"BEFORE", "AFTER"} for item in observations)
+    safe = all(item["classification"] in {"BEFORE", "AFTER", "BOTH"} for item in observations)
     if journal["phase"] == "COMMIT_INTENT" and (
-        any(item["classification"] != "AFTER" for item in observations)
+        any(item["classification"] not in {"AFTER", "BOTH"} for item in observations)
     ):
         safe = False
     return {
@@ -548,7 +565,7 @@ def recover_interrupted_lifecycle(
         }
     if expected_transaction_id != journal["transaction_id"]:
         raise ClientWhitelistLifecycleError("Client Whitelist transaction identity changed after recovery preview")
-    conflicts = [item for item in observations if item["classification"] not in {"BEFORE", "AFTER"}]
+    conflicts = [item for item in observations if item["classification"] not in {"BEFORE", "AFTER", "BOTH"}]
     if conflicts:
         state["status"] = "RECOVERY_REQUIRED"
         state["recovery_details"] = [
@@ -572,7 +589,7 @@ def recover_interrupted_lifecycle(
     # finalizes the intended terminal state only while every resource still
     # matches its exact AFTER image; it never infers success from PATCH status.
     if journal["phase"] == "COMMIT_INTENT":
-        if any(item["classification"] != "AFTER" for item in observations):
+        if any(item["classification"] not in {"AFTER", "BOTH"} for item in observations):
             state["status"] = "RECOVERY_REQUIRED"
             state["recovery_details"] = [
                 {"resource": item["resource"], "classification": item["classification"]}
@@ -662,7 +679,7 @@ def recover_interrupted_lifecycle(
     # the first write, so a known third value never causes partial rollback.
     for resource in reversed(journal["resources"]):
         observation = next(item for item in observations if item["resource"] == resource["format"] + "/" + resource["uuid"])
-        if observation["classification"] == "BEFORE":
+        if observation["classification"] in {"BEFORE", "BOTH"}:
             continue
         record = {key: resource[key] for key in ("format", "template_type", "name", "uuid", "field")}
         journal["phase"] = "COMPENSATING"
@@ -707,7 +724,7 @@ def recover_interrupted_lifecycle(
             journal["sidecar_before"]["payload"],
             existed_before=journal["sidecar_before"]["existed"],
         )
-    elif sidecar_class != "BEFORE":
+    elif sidecar_class not in {"BEFORE", "BOTH"}:
         raise ClientWhitelistLifecycleError("sidecar cannot be classified during recovery; refusing compensation")
     restored_sidecar = whitelist_api.load_singbox_sidecar(Path(sidecar_file))
     if restored_sidecar != journal["sidecar_before"]["payload"] or Path(sidecar_file).exists() != journal["sidecar_before"]["existed"]:
