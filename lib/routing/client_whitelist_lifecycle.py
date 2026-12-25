@@ -159,12 +159,24 @@ def _archive_transaction_journal(
         existing = whitelist_api._read_private_json(
             archive_path, "Client Whitelist terminal transaction journal"
         )
+        expected = deepcopy(journal)
+        expected["phase"] = terminal_phase
+        existing_core = {
+            key: value for key, value in existing.items()
+            if key not in {"completed_at", "archive_schema_version"}
+        }
+        expected_core = {
+            key: value for key, value in expected.items()
+            if key not in {"completed_at", "archive_schema_version"}
+        }
         if (
             existing.get("transaction_id") != transaction_id
             or existing.get("phase") != terminal_phase
+            or existing.get("archive_schema_version") != 1
+            or existing_core != expected_core
         ):
             raise ClientWhitelistLifecycleError(
-                "terminal transaction archive already exists with conflicting identity or phase"
+                "terminal transaction archive already exists with conflicting content or identity"
             )
     else:
         archived = deepcopy(journal)
