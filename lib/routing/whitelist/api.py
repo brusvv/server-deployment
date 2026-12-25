@@ -1324,6 +1324,69 @@ def _write_backup(
     return backup
 
 
+def _verify_apply_backup(
+    backup_path: str | Path,
+    plan: WhitelistPlan,
+    *,
+    sidecar_existed: bool,
+    sidecar_raw_bytes: bytes | None,
+) -> str:
+    """Verify an existing APPLY backup against the exact plan and raw sidecar."""
+    target = Path(backup_path)
+    _require_private_file(target, "Client Whitelist APPLY recovery backup")
+    raw = target.read_bytes()
+    try:
+        document = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_json_pairs,
+        )
+    except (UnicodeError, json.JSONDecodeError, WhitelistAPIError) as exc:
+        raise WhitelistAPIError("Client Whitelist APPLY backup is not valid unambiguous JSON") from exc
+    if (
+        not isinstance(document, dict)
+        or document.get("schema_version") != 2
+        or document.get("kind") != "server-deployment-client-whitelist"
+    ):
+        raise WhitelistAPIError("Client Whitelist APPLY backup schema is invalid")
+
+    expected_raw_digest = _raw_sha256(sidecar_raw_bytes) if sidecar_raw_bytes is not None else None
+    expected_raw_b64 = (
+        base64.b64encode(sidecar_raw_bytes).decode("ascii")
+        if sidecar_raw_bytes is not None else None
+    )
+    if (
+        document.get("singbox_sidecar") != plan.previous_sidecar
+        or document.get("singbox_sidecar_existed") is not sidecar_existed
+        or document.get("singbox_sidecar_raw_sha256") != expected_raw_digest
+        or document.get("singbox_sidecar_raw_bytes_b64") != expected_raw_b64
+    ):
+        raise WhitelistAPIError("Client Whitelist APPLY backup raw sidecar image does not match the plan")
+
+    saved_templates = document.get("templates")
+    if not isinstance(saved_templates, list):
+        raise WhitelistAPIError("Client Whitelist APPLY backup template inventory is malformed")
+    saved_by_uuid = {
+        item.get("uuid"): item for item in saved_templates
+        if isinstance(item, dict) and isinstance(item.get("uuid"), str)
+    }
+    expected_by_uuid = {item.target.uuid: item for item in plan.operations}
+    if len(saved_by_uuid) != len(saved_templates) or set(saved_by_uuid) != set(expected_by_uuid):
+        raise WhitelistAPIError("Client Whitelist APPLY backup template targets do not match the plan")
+    for template_uuid, operation in expected_by_uuid.items():
+        saved = saved_by_uuid[template_uuid]
+        if (
+            saved.get("format") != operation.target.format
+            or saved.get("template_type") != operation.target.template_type
+            or saved.get("name") != operation.target.name
+            or saved.get("payload") != operation.before_payload
+            or saved.get("sha256") != operation.before_sha256
+        ):
+            raise WhitelistAPIError(
+                "Client Whitelist APPLY backup before-image does not match the plan"
+            )
+    return _raw_sha256(raw)
+
+
 def _rollback(
     panel: dict[str, Any],
     attempted: list[TemplateOperation],
@@ -1429,6 +1492,7 @@ def _apply_plan(
     api_call_fn: Callable | None,
     before_apply_check: Callable[[], None] | None = None,
     transaction_event_fn: Callable[[str, TemplateOperation | None], None] | None = None,
+    backup_path: str | Path | None = None,
 ) -> dict[str, Any]:
     if not plan.changed and plan.next_sidecar == plan.previous_sidecar:
         return {**plan.summary(), "applied": False, "reason": "already_current"}
@@ -1450,8 +1514,18 @@ def _apply_plan(
     sidecar_after_sha256 = (
         _raw_sha256(sidecar_after_raw) if sidecar_after_raw is not None else None
     )
-    backup = _write_backup(
-        backup_dir,
+    backup = (
+        _write_backup(
+            backup_dir,
+            plan,
+            sidecar_existed=sidecar_before_exists,
+            sidecar_raw_bytes=sidecar_before_raw,
+        )
+        if backup_path is None
+        else Path(backup_path)
+    )
+    _verify_apply_backup(
+        backup,
         plan,
         sidecar_existed=sidecar_before_exists,
         sidecar_raw_bytes=sidecar_before_raw,
