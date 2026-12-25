@@ -196,6 +196,93 @@ os.kill(os.getpid(), signal.SIGKILL)
     assert raw["transaction_journal"]["resources"][0]["before_sha256"] == whitelist_api._sha256({"templateJson": {}})
 
 
+
+# Real subprocess SIGKILL immediately after its compensating Panel PATCH has
+# committed to a disk-backed fake Panel. A new process then re-inventories
+# the persisted Panel fixture and lifecycle journal and finishes recovery.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api = api_state(root)
+    panel = FakePanel()
+    sidecar = root / "routing" / "sidecar.json"
+    state_path = root / "routing" / "lifecycle.json"
+    panel_file = root / "routing" / "fake-panel.json"
+    live, before, after, journal = write_interrupted_state(
+        state_path, panel, operation="APPLY", sidecar_path=sidecar,
+    )
+    panel_file.parent.mkdir(parents=True, exist_ok=True)
+    panel_file.write_text(json.dumps({live["uuid"]: live}), encoding="utf-8")
+    child_code = r"""
+import json
+import os
+import signal
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from routing import client_whitelist_lifecycle as life
+from routing.whitelist import api as whitelist_api
+api_state, state_path, panel_path, sidecar_path, expected_tx = map(Path, sys.argv[2:7])
+# The last argument is a transaction UUID, not a path.
+expected_tx = sys.argv[6]
+def panel_call(panel, method, path, body=None):
+    data = json.loads(panel_path.read_text(encoding="utf-8"))
+    if method == "GET" and path.startswith(whitelist_api.TEMPLATE_LIST_PATH + "/"):
+        key = path.rsplit("/", 1)[1]
+        return data[key]
+    if method == "PATCH" and path == whitelist_api.TEMPLATE_LIST_PATH:
+        key = body["uuid"]
+        data[key].update({k: v for k, v in body.items() if k != "uuid"})
+        temp = panel_path.with_suffix(".tmp")
+        temp.write_text(json.dumps(data), encoding="utf-8")
+        os.replace(temp, panel_path)
+        # The Panel fixture has committed the compensation before the process
+        # is killed: this is the exact ambiguous PATCH response crash window.
+        os.kill(os.getpid(), signal.SIGKILL)
+    raise AssertionError((method, path))
+state = life._load_state(state_path)
+life.recover_interrupted_lifecycle(
+    confirmed=True,
+    expected_state_sha256=state["state_sha256"],
+    expected_transaction_id=expected_tx,
+    client_whitelist_state_file=api_state,
+    sidecar_file=sidecar_path,
+    state_file=state_path,
+    template_api_call_fn=panel_call,
+)
+"""
+    child = subprocess.Popen([
+        sys.executable, "-c", child_code, str(ROOT / "lib"),
+        str(api), str(state_path), str(panel_file), str(sidecar), journal["transaction_id"],
+    ])
+    assert child.wait() == -signal.SIGKILL
+    disk_panel = json.loads(panel_file.read_text(encoding="utf-8"))[live["uuid"]]
+    assert disk_panel["templateJson"] == before["templateJson"]
+    # Re-run recovery in this process with a fresh adapter backed by the same
+    # fixture state. The first compensation has already committed.
+    def persisted_panel_call(panel_arg, method, path, body=None):
+        data = json.loads(panel_file.read_text(encoding="utf-8"))
+        if method == "GET" and path.startswith(whitelist_api.TEMPLATE_LIST_PATH + "/"):
+            return copy.deepcopy(data[path.rsplit("/", 1)[1]])
+        if method == "PATCH" and path == whitelist_api.TEMPLATE_LIST_PATH:
+            item = data[body["uuid"]]
+            item.update({k: copy.deepcopy(v) for k, v in body.items() if k != "uuid"})
+            panel_file.write_text(json.dumps(data), encoding="utf-8")
+            return {"updated": True}
+        raise AssertionError((method, path))
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=persisted_panel_call,
+    )
+    assert preview["status"] == "READY", preview
+    recovered = lifecycle.recover_interrupted_lifecycle(
+        confirmed=True, expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=journal["transaction_id"],
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=persisted_panel_call,
+    )
+    assert recovered["status"] == "OFF", recovered
+    assert json.loads(panel_file.read_text(encoding="utf-8"))[live["uuid"]]["templateJson"] == before["templateJson"]
+
 # For both APPLYING and DISABLING, every transaction participant must be
 # classified before any compensation. A third-party value prevents ALL PATCH.
 for state_status, operation in (("APPLYING", "APPLY"), ("DISABLING", "DISABLE")):
