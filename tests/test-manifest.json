@@ -14,7 +14,10 @@
     "integration_filesystem_job_id": 160092826406,
     "integration_filesystem_conclusion": "success",
     "completed_at": "2026-12-25T12:28:58Z",
-    "docs_only_followups": "ADR_CLIENT_WHITELIST_CRASH_RECOVERY.md and CLIENT_WHITELIST_CRASH_RECOVERY_RUNBOOK.md were updated after implementation and source/test validation; later docs/manifest commit will trigger its own CI."
+    "docs_only_followups": "The canonical ADR and runbook were updated for schema-v2 raw-byte backups and renameat2 compare/exchange after source/test validation. Branch consolidation checkpoint BRANCH_CONSOLIDATION_CHECKPOINT_2026-12-25.md was added at commit e5eea45ddc08e3d19f2ad85f26774aeeb51f5fa8. Defect backlog update 5f73e71ea19a3d6b46b8687fe7f8ece9d0fb07bb and Delivery Control update b56613f817f4c2d46c087d9cb3871071c4e2f829 are documentation-only. The exact source/test SHA remains f7d306d1dbf6140cc0bc0d5e4fe3b7b28b040475, verified by Push #8957; subsequent branch/consolidation documentation does not change that tested source/test tree. Their GitHub Push workflows are checked separately; do not infer source changes or Runtime Acceptance from docs-only runs.",
+    "branch_checkpoint_commit": "e5eea45ddc08e3d19f2ad85f26774aeeb51f5fa8",
+    "latest_backlog_commit": "5f73e71ea19a3d6b46b8687fe7f8ece9d0fb07bb",
+    "latest_delivery_control_commit": "b56613f817f4c2d46c087d9cb3871071c4e2f829"
   },
   "tests": [
     {
