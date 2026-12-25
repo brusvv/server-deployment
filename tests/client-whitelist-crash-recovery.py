@@ -1426,6 +1426,13 @@ with tempfile.TemporaryDirectory() as temp:
 
     record = lifecycle_record(template, "templateJson", before_payload, after_payload)
     resource = lifecycle._journal_resource(record, before_payload, after_payload)
+    apply_backup = write_apply_recovery_backup(
+        root,
+        record,
+        baseline_sidecar,
+        sidecar_existed=True,
+        sidecar_raw_bytes=baseline_raw,
+    )
     journal = lifecycle._build_transaction_journal(
         "APPLY",
         None,
@@ -1433,6 +1440,7 @@ with tempfile.TemporaryDirectory() as temp:
         lifecycle._journal_sidecar(baseline_sidecar, True, baseline_raw),
         managed_sidecar,
         True,
+        backup=apply_backup,
         sidecar_after_raw_bytes=managed_raw,
     )
     state = {
