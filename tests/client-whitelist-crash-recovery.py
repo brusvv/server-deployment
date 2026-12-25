@@ -91,6 +91,7 @@ def lifecycle_record(template, field, before, after):
 
 
 def write_interrupted_state(state_path, panel, status="APPLYING", operation="APPLY", sidecar_path=None, third_party=False):
+    empty_sidecar = {"schema_version": 1, "templates": {}}
     first = next(iter(panel.templates.values()))
     field = "templateJson"
     before = {field: copy.deepcopy(first[field])}
@@ -106,19 +107,19 @@ def write_interrupted_state(state_path, panel, status="APPLYING", operation="APP
             "updated_at": lifecycle._now(),
             "formats": [record["format"]],
             "templates": [record],
-            "baseline_sidecar": {"schema_version": 1, "templates": {}},
+            "baseline_sidecar": copy.deepcopy(empty_sidecar),
             "baseline_sidecar_existed": False,
-            "managed_sidecar": {"schema_version": 1, "templates": {}},
+            "managed_sidecar": copy.deepcopy(empty_sidecar),
             "managed_sidecar_existed": False,
         }
         previous["state_sha256"] = whitelist_api._sha256(previous)
         status = "DISABLING"
         before, after = after, before
     resource = lifecycle._journal_resource(record, before, after)
-    sidecar_before = lifecycle._journal_sidecar({}, False)
-    sidecar_after = lifecycle._journal_sidecar({}, False)
+    sidecar_before = lifecycle._journal_sidecar(empty_sidecar, False)
+    sidecar_after = lifecycle._journal_sidecar(empty_sidecar, False)
     journal = lifecycle._build_transaction_journal(
-        operation, previous, [resource], sidecar_before, {}, False,
+        operation, previous, [resource], sidecar_before, empty_sidecar, False,
     )
     state = {
         "schema_version": lifecycle.STATE_SCHEMA,
@@ -128,9 +129,11 @@ def write_interrupted_state(state_path, panel, status="APPLYING", operation="APP
         "updated_at": lifecycle._now(),
         "formats": [record["format"]],
         "templates": [record],
-        "baseline_sidecar": {},
+        "baseline_sidecar": copy.deepcopy(empty_sidecar),
         "baseline_sidecar_existed": False,
-        "managed_sidecar": {},
+        "managed_sidecar": copy.deepcopy(
+            sidecar_after["payload"] if operation == "APPLY" else sidecar_before["payload"]
+        ),
         "managed_sidecar_existed": False,
         "transaction_journal": journal,
     }
