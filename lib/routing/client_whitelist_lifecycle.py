@@ -1267,27 +1267,57 @@ def disable(
         for record in reversed(attempted):
             try:
                 current = _read_payload(panel, record, api_call_fn=template_api_call_fn)
-                if current != record["managed_payload"]:
-                    whitelist_api._api_call(
-                        panel,
-                        "PATCH",
-                        whitelist_api.TEMPLATE_LIST_PATH,
-                        {"uuid": record["uuid"], **record["managed_payload"]},
-                        api_call_fn=template_api_call_fn,
+                if current == record["managed_payload"]:
+                    continue
+                # A failed disable PATCH may have committed the original
+                # before-image, but a third value may be a concurrent operator
+                # edit. Restore managed state only when the exact disable
+                # after-image is still present.
+                if current != record["original_payload"]:
+                    rollback_errors.append(
+                        f"{record['format']}: template no longer matches the disable after-image; "
+                        "refusing to overwrite a possible concurrent operator change"
                     )
-                    verified = _read_payload(panel, record, api_call_fn=template_api_call_fn)
-                    if verified != record["managed_payload"]:
-                        raise ClientWhitelistLifecycleError("managed template rollback read-back mismatch")
+                    continue
+                whitelist_api._api_call(
+                    panel,
+                    "PATCH",
+                    whitelist_api.TEMPLATE_LIST_PATH,
+                    {"uuid": record["uuid"], **record["managed_payload"]},
+                    api_call_fn=template_api_call_fn,
+                )
+                verified = _read_payload(panel, record, api_call_fn=template_api_call_fn)
+                if verified != record["managed_payload"]:
+                    raise ClientWhitelistLifecycleError("managed template rollback read-back mismatch")
             except Exception as rollback_exc:
-                rollback_errors.append(f"{record['format']}: {rollback_exc}")
+                rollback_errors.append(f"{record['format']}: {type(rollback_exc).__name__}")
+
+        # The managed sidecar is the before-image for disable compensation;
+        # the baseline sidecar is its after-image. Never replace a third state.
         try:
-            whitelist_api._restore_sidecar(
-                Path(sidecar_file),
-                state["managed_sidecar"],
-                existed_before=state["managed_sidecar_existed"],
-            )
+            sidecar_path = Path(sidecar_file)
+            current_sidecar = whitelist_api.load_singbox_sidecar(sidecar_path)
+            current_sidecar_existed = sidecar_path.exists()
+            if (
+                current_sidecar == state["managed_sidecar"]
+                and current_sidecar_existed == state["managed_sidecar_existed"]
+            ):
+                pass
+            elif (
+                current_sidecar == state["baseline_sidecar"]
+                and current_sidecar_existed == state["baseline_sidecar_existed"]
+            ):
+                whitelist_api._restore_sidecar(
+                    sidecar_path,
+                    state["managed_sidecar"],
+                    existed_before=state["managed_sidecar_existed"],
+                )
+            else:
+                raise ClientWhitelistLifecycleError(
+                    "Sing-box sidecar changed after disable; refusing to overwrite possible operator state"
+                )
         except Exception as sidecar_exc:
-            rollback_errors.append(f"sidecar: {sidecar_exc}")
+            rollback_errors.append(f"sidecar: {type(sidecar_exc).__name__}")
         if rollback_errors:
             disabling["status"] = "RECOVERY_REQUIRED"
             disabling["recovery_details"] = rollback_errors

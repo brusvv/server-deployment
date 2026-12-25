@@ -361,6 +361,9 @@ class FakePanel:
         self.rollback_fail_uuid = None
         self.rollback_get_fail_uuid = None
         self.rollback_get_fail_used = False
+        self.operator_change_after_commit_uuid = None
+        self.operator_change_after_commit_payload = None
+        self.operator_change_after_commit_used = False
         self.hosts = []
 
     def __call__(self, panel, method, path, body=None):
@@ -409,6 +412,15 @@ class FakePanel:
                 and not self.fail_after_commit_used
             ):
                 self.fail_after_commit_used = True
+                if (
+                    self.operator_change_after_commit_uuid == template_uuid
+                    and self.operator_change_after_commit_payload is not None
+                ):
+                    field = "templateJson" if "templateJson" in self.templates[template_uuid] else "encodedTemplateYaml"
+                    self.templates[template_uuid][field] = copy.deepcopy(
+                        self.operator_change_after_commit_payload
+                    )
+                    self.operator_change_after_commit_used = True
                 raise remnawave_api.RemnawaveAPIError("simulated timeout after Panel commit")
             return {"updated": True}
         raise AssertionError((method, path, body))
@@ -1170,6 +1182,113 @@ with tempfile.TemporaryDirectory() as temp:
     patches_after = len([call for call in fake.calls if call[0] == "PATCH"])
     assert patches_after == patches_before
     assert lifecycle.status(lifecycle_state)["status"] == "ACTIVE"
+
+# Disable compensation is also content-CAS: a concurrent Panel edit after
+# an ambiguous restore PATCH must not be overwritten with the managed payload.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    expanded = build_artifact(root)
+    api_state = setup_state(root)
+    fake = FakePanel()
+    sidecar = root / "state" / "routing" / "sidecar.json"
+    lifecycle_state = root / "state" / "routing" / "client-whitelist-lifecycle.json"
+    preview = preview_client_whitelist(
+        expanded, formats=list(FORMATS), state_file=api_state,
+        sidecar_file=sidecar, api_call_fn=fake,
+    )
+    enable_test_lifecycle(
+        root, expanded, confirmed=True,
+        expected_plan_fingerprint=preview["plan_sha256"],
+        client_whitelist_state_file=api_state, sidecar_file=sidecar,
+        state_file=lifecycle_state, backup_dir=root / "backups",
+        template_api_call_fn=fake,
+    )
+    xray_uuid = fake.listing[0]["uuid"]
+    operator_payload = {"operator": "concurrent-edit-during-disable-rollback"}
+    fake.fail_after_commit_uuid = xray_uuid
+    fake.operator_change_after_commit_uuid = xray_uuid
+    fake.operator_change_after_commit_payload = operator_payload
+    disable_preview = lifecycle.preview_disable(
+        client_whitelist_state_file=api_state, sidecar_file=sidecar,
+        state_file=lifecycle_state, template_api_call_fn=fake,
+    )
+    assert disable_preview["status"] == "READY"
+    patches_before = len([call for call in fake.calls if call[0] == "PATCH"])
+    try:
+        lifecycle.disable(
+            confirmed=True,
+            expected_state_sha256=disable_preview["state_sha256"],
+            client_whitelist_state_file=api_state, sidecar_file=sidecar,
+            state_file=lifecycle_state, backup_dir=root / "backups",
+            template_api_call_fn=fake,
+        )
+    except lifecycle.ClientWhitelistLifecycleError as exc:
+        assert "rollback errors" in str(exc)
+    else:
+        raise AssertionError("disable swallowed an ambiguous PATCH with concurrent operator drift")
+    patches_after = len([call for call in fake.calls if call[0] == "PATCH"])
+    assert fake.operator_change_after_commit_used
+    assert patches_after == patches_before + 1, (patches_before, patches_after)
+    assert fake.templates[xray_uuid]["templateJson"] == operator_payload
+    assert lifecycle.status(lifecycle_state)["status"] == "RECOVERY_REQUIRED"
+
+
+# Sidecar compensation must preserve an operator-edited or unreadable file
+# rather than unconditionally restoring the previous managed sidecar.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    expanded = build_artifact(root)
+    api_state = setup_state(root)
+    fake = FakePanel()
+    sidecar = root / "state" / "routing" / "sidecar.json"
+    lifecycle_state = root / "state" / "routing" / "client-whitelist-lifecycle.json"
+    preview = preview_client_whitelist(
+        expanded, formats=list(FORMATS), state_file=api_state,
+        sidecar_file=sidecar, api_call_fn=fake,
+    )
+    enable_test_lifecycle(
+        root, expanded, confirmed=True,
+        expected_plan_fingerprint=preview["plan_sha256"],
+        client_whitelist_state_file=api_state, sidecar_file=sidecar,
+        state_file=lifecycle_state, backup_dir=root / "backups",
+        template_api_call_fn=fake,
+    )
+    disable_preview = lifecycle.preview_disable(
+        client_whitelist_state_file=api_state, sidecar_file=sidecar,
+        state_file=lifecycle_state, template_api_call_fn=fake,
+    )
+    assert disable_preview["status"] == "READY"
+    operator_sidecar_bytes = b"operator sidecar edit during disable\\n"
+    original_restore_sidecar = lifecycle.whitelist_api._restore_sidecar
+    injected = {"done": False}
+
+    def restore_then_operator_edit(path, previous, *, existed_before):
+        original_restore_sidecar(path, previous, existed_before=existed_before)
+        if not injected["done"] and previous == lifecycle._load_state(lifecycle_state)["baseline_sidecar"]:
+            Path(path).write_bytes(operator_sidecar_bytes)
+            Path(path).chmod(0o600)
+            injected["done"] = True
+
+    lifecycle.whitelist_api._restore_sidecar = restore_then_operator_edit
+    try:
+        try:
+            lifecycle.disable(
+                confirmed=True,
+                expected_state_sha256=disable_preview["state_sha256"],
+                client_whitelist_state_file=api_state, sidecar_file=sidecar,
+                state_file=lifecycle_state, backup_dir=root / "backups",
+                template_api_call_fn=fake,
+            )
+        except lifecycle.ClientWhitelistLifecycleError as exc:
+            assert "rollback errors" in str(exc)
+        else:
+            raise AssertionError("disable accepted a sidecar changed during compensation")
+    finally:
+        lifecycle.whitelist_api._restore_sidecar = original_restore_sidecar
+    assert injected["done"]
+    assert sidecar.read_bytes() == operator_sidecar_bytes
+    assert lifecycle.status(lifecycle_state)["status"] == "RECOVERY_REQUIRED"
+
 
 # Interactive apply confirmation follows the selected installer language.
 _original_language = os.environ.get("SD_LANGUAGE")
