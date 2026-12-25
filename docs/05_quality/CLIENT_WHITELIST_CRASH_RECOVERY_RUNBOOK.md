@@ -17,7 +17,7 @@ Recovery is serialized against cooperating Server Deployment lifecycle writers u
 1. Stop other Server Deployment Client Whitelist lifecycle commands.
 2. Run the new read-only recovery preview command first (when provided by the release containing this contract). Confirm transaction ID, operation, every template UUID/name/format, before/after SHA-256 classifications, sidecar existence/hash and any diagnostic errors.
 3. If any target is THIRD or UNKNOWN, do not approve automated compensation. Preserve the journal and evidence; use a separately reviewed manual remediation plan.
-4. If every target is BEFORE or AFTER, run the explicitly confirmed recovery operation. It compensates only exact AFTER values to their recorded BEFORE values.
+4. For PREPARED/COMPENSATING transactions, if every target is BEFORE or AFTER, run the explicitly confirmed recovery operation. It compensates only exact AFTER values back to their recorded BEFORE values. DISABLE in COMMIT_INTENT is a distinct terminal case: every Panel template and sidecar must still classify as AFTER (the fully restored baseline); recovery then finalizes OFF without issuing PATCH. Any drift blocks finalization.
 5. Run recovery again. The second pass must be idempotent and report all resources BEFORE, with the previous lifecycle checkpoint restored.
 6. Retain the recovery backup and evidence for audit. Do not delete the journal or sidecar manually.
 
