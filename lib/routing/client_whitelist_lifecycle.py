@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import base64
 import functools
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -251,19 +252,91 @@ def _journal_resource(record, before_payload, after_payload):
     }
 
 
-def _journal_sidecar(payload, existed):
+def _journal_sidecar(payload, existed, raw_bytes=None):
+    if type(existed) is not bool:
+        raise ClientWhitelistLifecycleError("sidecar journal existence must be a boolean")
+    if existed:
+        exact_bytes = (
+            whitelist_api._private_json_bytes(payload)
+            if raw_bytes is None else raw_bytes
+        )
+        if not isinstance(exact_bytes, bytes):
+            raise ClientWhitelistLifecycleError("sidecar raw before/after image is not bytes")
+        try:
+            parsed = json.loads(
+                exact_bytes.decode("utf-8"),
+                object_pairs_hook=whitelist_api._json_pairs,
+            )
+        except (UnicodeError, json.JSONDecodeError, whitelist_api.WhitelistAPIError) as exc:
+            raise ClientWhitelistLifecycleError("sidecar raw before/after image is not valid unambiguous JSON") from exc
+        if parsed != payload:
+            raise ClientWhitelistLifecycleError("sidecar raw bytes do not represent the journaled payload")
+        raw_digest = whitelist_api._raw_sha256(exact_bytes)
+        raw_b64 = base64.b64encode(exact_bytes).decode("ascii")
+    else:
+        if raw_bytes not in (None, b""):
+            raise ClientWhitelistLifecycleError("absent sidecar image cannot contain raw bytes")
+        raw_digest = None
+        raw_b64 = None
     return {
-        "existed": bool(existed),
+        "existed": existed,
         "payload": deepcopy(payload),
         "sha256": whitelist_api._sha256(payload),
+        "raw_sha256": raw_digest,
+        "raw_bytes_b64": raw_b64,
     }
+
+
+def _sidecar_raw_bytes(image):
+    if not isinstance(image, dict) or type(image.get("existed")) is not bool:
+        raise ClientWhitelistLifecycleError("sidecar raw image is malformed")
+    if not image["existed"]:
+        if image.get("raw_sha256") is not None or image.get("raw_bytes_b64") is not None:
+            raise ClientWhitelistLifecycleError("absent sidecar image contains raw-byte data")
+        return None
+    encoded = image.get("raw_bytes_b64")
+    digest = image.get("raw_sha256")
+    if not isinstance(encoded, str) or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ClientWhitelistLifecycleError("existing sidecar image is missing raw-byte provenance")
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+        parsed = json.loads(raw.decode("utf-8"), object_pairs_hook=whitelist_api._json_pairs)
+    except (ValueError, UnicodeError, json.JSONDecodeError, whitelist_api.WhitelistAPIError) as exc:
+        raise ClientWhitelistLifecycleError("journaled sidecar raw-byte image is corrupt") from exc
+    if whitelist_api._raw_sha256(raw) != digest or parsed != image.get("payload"):
+        raise ClientWhitelistLifecycleError("journaled sidecar raw-byte fingerprint does not match its payload")
+    return raw
+
+
+def _state_sidecar_raw(state, prefix):
+    existed = state.get(prefix + "_existed")
+    encoded = state.get(prefix + "_raw_bytes_b64")
+    digest = state.get(prefix + "_raw_sha256")
+    if existed is False:
+        if encoded is not None or digest is not None:
+            raise ClientWhitelistLifecycleError(f"{prefix} absent raw-byte checkpoint is malformed")
+        return None
+    if existed is not True:
+        raise ClientWhitelistLifecycleError(f"{prefix} existence checkpoint is missing")
+    if not isinstance(encoded, str) or not isinstance(digest, str):
+        raise ClientWhitelistLifecycleError(
+            f"{prefix} raw-byte provenance is missing; refusing a byte-inexact sidecar restore"
+        )
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+        parsed = json.loads(raw.decode("utf-8"), object_pairs_hook=whitelist_api._json_pairs)
+    except (ValueError, UnicodeError, json.JSONDecodeError, whitelist_api.WhitelistAPIError) as exc:
+        raise ClientWhitelistLifecycleError(f"{prefix} raw-byte checkpoint is corrupt") from exc
+    if whitelist_api._raw_sha256(raw) != digest or parsed != state.get(prefix):
+        raise ClientWhitelistLifecycleError(f"{prefix} raw-byte checkpoint does not match the saved payload")
+    return raw
 
 
 def _build_transaction_journal(operation, previous_state, resources, sidecar_before,
                                sidecar_after, sidecar_after_existed, backup=None):
     import uuid
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "transaction_id": uuid.uuid4().hex,
         "operation": operation,
         "phase": "PREPARED",
@@ -316,8 +389,15 @@ def _validate_transaction_journal(journal, state_status):
                 raise ClientWhitelistLifecycleError("Client Whitelist transaction payload fingerprint is invalid")
     for key in ("sidecar_before", "sidecar_after"):
         item = journal.get(key)
-        if not isinstance(item, dict) or set(item) != {"existed", "payload", "sha256"} or type(item.get("existed")) is not bool or not isinstance(item.get("payload"), dict) or item.get("sha256") != whitelist_api._sha256(item["payload"]):
+        if (
+            not isinstance(item, dict)
+            or set(item) != {"existed", "payload", "sha256", "raw_sha256", "raw_bytes_b64"}
+            or type(item.get("existed")) is not bool
+            or not isinstance(item.get("payload"), dict)
+            or item.get("sha256") != whitelist_api._sha256(item["payload"])
+        ):
             raise ClientWhitelistLifecycleError("Client Whitelist transaction sidecar fingerprint is invalid")
+        _sidecar_raw_bytes(item)
     evidence = journal.get("recovery_evidence")
     if not isinstance(evidence, list):
         raise ClientWhitelistLifecycleError("Client Whitelist recovery evidence is malformed")
@@ -340,33 +420,33 @@ def _classify_resource(current, before, after):
 def _classify_sidecar(path, before, after):
     target = Path(path)
     try:
-        exists = target.exists()
-        if target.is_symlink():
-            return "UNKNOWN", "sidecar path is a symlink"
+        exists, raw_bytes = whitelist_api._read_sidecar_raw(target)
         current = whitelist_api.load_singbox_sidecar(target)
         digest = whitelist_api._sha256(current)
+        raw_digest = whitelist_api._raw_sha256(raw_bytes) if raw_bytes is not None else None
     except Exception as exc:
         return "UNKNOWN", f"sidecar read failed: {type(exc).__name__}"
     matches_before = (
         exists == before["existed"]
         and current == before["payload"]
         and digest == before["sha256"]
+        and raw_digest == before["raw_sha256"]
     )
     matches_after = (
         exists == after["existed"]
         and current == after["payload"]
         and digest == after["sha256"]
+        and raw_digest == after["raw_sha256"]
     )
-    # Equal transaction images satisfy both sides. Preserve that fact instead
-    # of arbitrarily preferring BEFORE: COMMIT_INTENT must be able to prove
-    # that the intended after-image is present even when it is a no-op image.
+    # BOTH now requires exact raw-byte identity as well as payload/existence.
+    # Formatting-only or key-order changes classify THIRD, never BEFORE/AFTER.
     if matches_before and matches_after:
         return "BOTH", None
     if matches_before:
         return "BEFORE", None
     if matches_after:
         return "AFTER", None
-    return "THIRD", "sidecar fingerprint matches neither transaction image"
+    return "THIRD", "sidecar raw-byte or payload fingerprint matches neither transaction image"
 
 
 def _recovery_inventory(state, panel, sidecar_file, api_call_fn):
