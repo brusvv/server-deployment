@@ -1496,7 +1496,7 @@
         "subprocess",
         "signal"
       ],
-      "notes": "Exercises APPLYING/DISABLING transaction-journal classification, third-party Panel/sidecar drift preservation, Panel outage, corrupted-journal evidence retention, repeat recovery and DISABLE COMMIT_INTENT. Uses subprocess SIGKILL after durable intent and after a disk-backed fake Panel compensation PATCH; recovery is restarted against persisted fixture files. No live Panel or host service is mutated."
+      "notes": "Exercises APPLYING/DISABLING journal classification, third-party Panel/sidecar drift preservation, Panel outage, corrupted-journal evidence retention, repeat recovery, COMMIT_INTENT finalization for APPLY and DISABLE, and terminal journal archive retention. Uses subprocess SIGKILL before the first transaction mutation and immediately after a disk-backed fake Panel compensation PATCH; recovery is restarted against persisted fixture files. No live Panel or host service is mutated."
     }
   ],
   "required_coverage": [

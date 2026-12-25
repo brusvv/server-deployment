@@ -4,6 +4,7 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$ROOT"
 
 echo "== Extended+ shell-to-Python CLI contract =="
+python3 tests/client-whitelist-crash-recovery.py
 python3 tests/extended-plus-cli-contract.py
 
 echo "== Installer orchestration =="

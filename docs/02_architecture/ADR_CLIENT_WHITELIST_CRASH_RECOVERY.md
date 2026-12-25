@@ -1,13 +1,13 @@
 # ADR-CLW-001 — Durable Client Whitelist APPLYING/DISABLING Recovery
 
-- Status: Proposed for implementation on an isolated feature branch
+- Status: Implemented for fixture/CI acceptance; disposable VM and live test Panel acceptance pending
 - Date: 2026-12-25
 - Scope: Client Whitelist lifecycle transactions only
 - Base: audit/pr83-self-review-20261225 @ c605f66a0985e8d0dc4f3e9799c97d7e3c9df5ba
 
 ## Context
 
-The lifecycle persists APPLYING before the Panel update and DISABLING before restoration, but the prior document does not contain a per-template durable progress record. A process killed after a Panel PATCH can therefore leave an intermediate lifecycle state without enough operation evidence to classify every target. Normal enable/disable rejects intermediate states. The Panel API exposes GET /api/subscription-templates, GET /api/subscription-templates/{uuid}, and PATCH /api/subscription-templates; the inspected API client and published Python SDK do not establish an ETag/If-Match or revision-conditioned PATCH contract.
+The lifecycle previously persisted APPLYING/DISABLING as one checkpoint without recording each remote operation boundary. A process killed after a Panel PATCH could leave incomplete execution evidence. The current implementation now journals each APPLY template PATCH intent before the request and its verified result only after independent GET read-back; DISABLE records the same boundaries directly in the lifecycle transaction journal. The Panel API exposes GET /api/subscription-templates, GET /api/subscription-templates/{uuid}, and PATCH /api/subscription-templates; the inspected API client and published Python SDK do not establish an ETag/If-Match or revision-conditioned PATCH contract.
 
 ## Decision
 
@@ -16,15 +16,15 @@ Add a versioned transaction journal embedded in the checksummed private lifecycl
 - exact target identity (format, template type, UUID, field);
 - canonical full managed-field before/after payloads and SHA-256 fingerprints;
 - sidecar before/after existence, payload and canonical fingerprints;
-- operation phase, resource classification observations, timestamps and diagnostic evidence.
+- operation phase, per-template PATCH/compensation intent and read-back result events, sidecar publication/restore events, resource classification observations, timestamps and diagnostic evidence.
 
-The transaction identity is generated before entering APPLYING/DISABLING. Journal state uses the existing atomic private JSON writer (temporary file fsync, atomic replace, directory fsync), mode 0600 under mode 0700 directory. A failed state write aborts before any Panel write.
+The transaction identity is generated before entering APPLYING/DISABLING. Before each Panel PATCH, the lifecycle persists a step intent through the atomic private JSON writer; only after independent GET read-back matches the exact after-image is the step marked verified. Compensation uses the same intent/verified ordering. Sidecar publish/restore boundaries are journaled separately. The atomic writer creates a mode-0600 temporary file, fsyncs it, atomically replaces the target and fsyncs the containing directory. Sidecar unlink compensation also fsyncs the containing directory. A failed intent write aborts before its corresponding external mutation.
 
-Recovery is an explicit serialized operator operation. It first validates the journal checksum/schema/identity and performs a complete read-only inventory of every target template and the sidecar. Every resource is classified as BEFORE, AFTER, or THIRD/UNKNOWN; read errors are UNKNOWN. No mutation is attempted until all resources have been read and classified. Recovery may compensate only an exact AFTER image back to the transaction's BEFORE image, and only if every resource is classifiable and no third/unknown resource exists. A resource already at BEFORE is a no-op. Sidecar restoration follows identical existence + exact-content checks. A failed compensation or failed read-back leaves RECOVERY_REQUIRED and retains the transaction journal and backup/evidence. Recovery is idempotent and repeatable.
+Recovery is an explicit serialized Action Registry operation (`routing.clientwhitelist.recover`, alias `client-recover-interrupted`) bound to the lifecycle state SHA and transaction ID. It validates the checksummed lifecycle state, journal schema/payload fingerprints and resource identities, then performs a complete read-only inventory of every target template and the sidecar. Every resource is classified as BEFORE, AFTER, or THIRD/UNKNOWN; read errors are UNKNOWN. No mutation is attempted until all resources have been read and classified. Recovery may compensate only an exact AFTER image back to the transaction's BEFORE image, and only if every resource is classifiable and no third/unknown resource exists. A resource already at BEFORE is a no-op. Sidecar restoration follows existence + canonical JSON payload fingerprints. Whitespace-only changes that parse to the same JSON object are not distinguished by the current semantic fingerprint; byte-for-byte sidecar provenance remains a residual hardening item. A failed compensation or failed read-back leaves RECOVERY_REQUIRED and retains the transaction journal and backup/evidence. On terminal COMMITTED/ROLLED_BACK, the full journal is archived under `<state-file>.transactions/<transaction-id>.json` (mode 0600, directory mode 0700); lifecycle state retains the archive path and SHA-256. Recovery is idempotent and repeatable.
 
 For APPLY from OFF: the safe recovery target is OFF only after every Panel template and sidecar has been read back as the exact pre-transaction image. For APPLY while updating an existing ACTIVE lifecycle: safe compensation targets the recorded prior ACTIVE snapshot and its managed Panel/sidecar fingerprints; otherwise RECOVERY_REQUIRED remains. For DISABLE: safe compensation targets the prior ACTIVE managed images. Recovery never infers success from a PATCH response alone.
 
-No recovery operation automatically commits ACTIVE or OFF from a partial/ambiguous state. After fully verified compensation, it restores the prior lifecycle checkpoint and records a completed recovery receipt; the original transaction evidence is retained in backup. It does not finalize the intended APPLY or DISABLE transaction. Manual operator intervention is required when the state cannot be proved.
+No recovery operation commits ACTIVE or OFF from a partial/ambiguous state. `COMMIT_INTENT` is written only after full all-resource read-back; after a restart, APPLY or DISABLE may be finalized only if every resource is independently read again as the exact transaction AFTER image. Normal compensation restores the prior lifecycle checkpoint only after full read-back, and archives the completed journal. Manual operator intervention is required when state cannot be proved.
 
 ## Transaction boundary map
 
@@ -39,7 +39,7 @@ No recovery operation automatically commits ACTIVE or OFF from a partial/ambiguo
 7. For each changed template: GET + compare BEFORE -> PATCH AFTER -> GET + compare AFTER.
 8. Publish sidecar via private temp write + fsync + replace + directory fsync; read back.
 9. Read back all template resources and sidecar as a complete set.
-10. Persist ACTIVE state and transaction completion receipt.
+10. Persist APPLY `COMMIT_INTENT`; archive the terminal journal; only then persist ACTIVE state with the immutable archive path/SHA receipt.
 
 Crash windows and recovery observations:
 - before boundary 5: no external mutation is authorized; previous state remains authoritative.
@@ -47,7 +47,7 @@ Crash windows and recovery observations:
 - between any two steps of 7: some templates may be BEFORE and some AFTER; recover reads all and compensates exact AFTERs only when all are BEFORE/AFTER and no UNKNOWN/THIRD values exist.
 - after sidecar rename but before fsync return: sidecar can be BEFORE or AFTER; compare exact existence/payload fingerprints before any compensation.
 - during final verification or before ACTIVE durable write: same all-resource classifier; never mark ACTIVE from inferred progress.
-- after durable ACTIVE write: operation is complete; APPLYING recovery is no longer applicable.
+- after durable COMMIT_INTENT, recovery may finalize ACTIVE only if all resources still equal AFTER; after the ACTIVE checkpoint write, terminal archive remains available for audit.
 
 ### DISABLE
 
@@ -59,7 +59,7 @@ Crash windows and recovery observations:
 6. For each template: GET + compare managed BEFORE -> PATCH original AFTER -> GET + compare original AFTER.
 7. Restore sidecar with exact precondition; fsync file and directory; read back.
 8. Read back every template and sidecar as a full set.
-9. Persist OFF state with transaction completion receipt.
+9. Persist DISABLE `COMMIT_INTENT`; archive the terminal journal; only then persist OFF state with the immutable archive path/SHA receipt.
 
 Crash windows:
 - after backup but before journal: no mutation; ACTIVE remains.
@@ -68,7 +68,7 @@ Crash windows:
 - after sidecar publication / during fsync: exact pair classification required; no unconditional restore.
 - during compensation: recovery reclassifies all resources; it does not trust a stale in-memory attempted list.
 - after successful compensation but before ACTIVE checkpoint write: repeat recovery reads all resources, sees BEFORE images and finalizes prior ACTIVE checkpoint.
-- after durable OFF checkpoint: operation complete; recovery is no longer needed.
+- after durable COMMIT_INTENT, recovery may finalize OFF only if all resources still equal AFTER; the terminal archive remains available for audit.
 
 ## Resource classifications
 

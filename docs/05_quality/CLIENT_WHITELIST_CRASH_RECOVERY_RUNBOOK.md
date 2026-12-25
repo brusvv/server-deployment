@@ -4,7 +4,7 @@
 
 This runbook covers recovery of an interrupted Client Whitelist APPLYING or DISABLING transaction. It is not a production Apply authorization and does not permit Restore Apply, Xray Guard, nftables, SSH, Nginx or service changes.
 
-Recovery is serialized against cooperating Server Deployment lifecycle writers using the Client Whitelist state lock. It is not a server-side Panel CAS: independent Panel administrators can still race a GET/compare/PATCH window.
+Recovery is serialized against cooperating Server Deployment lifecycle writers using the Client Whitelist state lock. The Action Registry exposes `routing.clientwhitelist.recover` (alias `client-recover-interrupted`) and binds confirmation to the lifecycle state SHA plus transaction ID. The alias is not yet surfaced in the interactive shell management menu. This is not a server-side Panel CAS: independent Panel administrators can still race a GET/compare/PATCH window.
 
 ## States
 
@@ -15,15 +15,15 @@ Recovery is serialized against cooperating Server Deployment lifecycle writers u
 ## Operator flow
 
 1. Stop other Server Deployment Client Whitelist lifecycle commands.
-2. Run the new read-only recovery preview command first (when provided by the release containing this contract). Confirm transaction ID, operation, every template UUID/name/format, before/after SHA-256 classifications, sidecar existence/hash and any diagnostic errors.
+2. Invoke the read-only recovery preview through the Client Whitelist Action Registry. Confirm transaction ID, operation, lifecycle state SHA, every template UUID/name/format, before/after SHA-256 classifications, sidecar PRESENT/ABSENT state and any diagnostic errors. Do not bypass the preview-bound ActionPlan.
 3. If any target is THIRD or UNKNOWN, do not approve automated compensation. Preserve the journal and evidence; use a separately reviewed manual remediation plan.
-4. For PREPARED/COMPENSATING transactions, if every target is BEFORE or AFTER, run the explicitly confirmed recovery operation. It compensates only exact AFTER values back to their recorded BEFORE values. DISABLE in COMMIT_INTENT is a distinct terminal case: every Panel template and sidecar must still classify as AFTER (the fully restored baseline); recovery then finalizes OFF without issuing PATCH. Any drift blocks finalization.
+4. For PREPARED/APPLYING/COMPENSATING transactions, if every target is BEFORE or AFTER, run the explicitly confirmed recovery operation. It compensates only exact AFTER values back to their recorded BEFORE values. For COMMIT_INTENT (APPLY or DISABLE), every Panel template and sidecar must still classify as AFTER; recovery finalizes ACTIVE or OFF respectively without issuing PATCH. Any drift blocks finalization.
 5. Run recovery again. The second pass must be idempotent and report all resources BEFORE, with the previous lifecycle checkpoint restored.
-6. Retain the recovery backup and evidence for audit. Do not delete the journal or sidecar manually.
+6. Retain the recovery backup, diagnostic evidence and terminal journal archive for audit. Terminal journals are stored under `<state-file>.transactions/<transaction-id>.json`; lifecycle state stores the archive path and SHA-256. Do not delete the journal archive or sidecar manually.
 
-## Classification
+## Classification and transaction journal
 
-BEFORE/AFTER require exact canonical managed-field payload fingerprints. Sidecar classification includes both file-existence and payload fingerprint. Read errors, malformed journal/sidecar, missing resources, identity mismatch and any third-party payload are UNKNOWN/THIRD and block all automatic writes.
+BEFORE/AFTER require exact canonical managed-field payload fingerprints. Sidecar classification includes both file-existence and canonical JSON payload fingerprint (not raw-byte equality; formatting-only changes are currently semantically equivalent). Every Panel PATCH/compensation and sidecar publish/restore boundary has a durable intent event, followed by a verified event only after read-back. The lifecycle state writer fsyncs the temporary file, atomically replaces the state and fsyncs the containing directory. Sidecar removal compensation now fsyncs its parent directory. Read errors, malformed journal/sidecar, missing resources, identity mismatch and any third-party payload are UNKNOWN/THIRD and block all automatic writes.
 
 ## Expected results
 
@@ -31,7 +31,7 @@ BEFORE/AFTER require exact canonical managed-field payload fingerprints. Sidecar
 - Successful APPLY update compensation returns to its prior ACTIVE checkpoint only after full read-back of the prior managed images.
 - Successful DISABLE compensation returns to prior ACTIVE state only after full read-back of every managed image.
 - Any ambiguous result remains RECOVERY_REQUIRED with durable evidence.
-- Repeating successful recovery is a no-op and must not issue another Panel PATCH.
+- Repeating successful recovery is a no-op and must not issue another Panel PATCH. Terminal COMMITTED/ROLLED_BACK journal content is archived and retained.
 
 ## F-05
 
