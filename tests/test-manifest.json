@@ -4,10 +4,10 @@
   "baseline": "feature/mtproxyl-haproxy-nginx-inspector",
   "candidate_branch": "reconcile/pr70-into-current-canonical-20261224",
   "run_status": {
-    "result": "RECONCILIATION_CI_PASS_VM_AND_INDEPENDENT_REVIEW_PENDING",
-    "scope": "The product/source/test tree at 4c65c4b873aab5ebedc85904bd1efcff9f21fdbf passed Push #8811 (51609714922), PR #8812 (51609721069) and candidate #387 (51609721021). The subsequent docs/manifest status HEAD 2c374e214a598476143616b85dbadd020c431e8a also passed Push #8813 (51610590693: Fast/static SUCCESS; Integration/filesystem SUCCESS), PR #8814 (51610601044: both SUCCESS) and candidate #388 (51610600999: SUCCESS). This next commit only refreshes the recorded CI/review status. Ownership VM-01..VM-08, live systemd, live Panel/Client Whitelist, disposable-host and production acceptance remain NOT_RUN. Independent Code Review is blocked by the configured review service usage limit; separate Security Review remains outstanding. CI does not establish runtime acceptance or MUP.",
-    "last_verified_sha": "2c374e214a598476143616b85dbadd020c431e8a",
-    "workflow_run_id": 51610590693
+    "result": "CLIENT_WHITELIST_RECOVERY_FIX_CI_PASS_F02_AND_F05_OPEN",
+    "scope": "Exact recovery-branch HEAD 649eba5916b7878fc5a703fb9ac2860f63820aec passed Push workflow 51758025985 on 2026-12-25: Fast/static SUCCESS and Integration/filesystem SUCCESS. This is fixture/CI evidence only. F-02 remains OPEN because raw-byte sidecar provenance and the complete APPLY/DISABLE fault-injection matrix are not yet proven. F-05 remains OPEN because no server-side Panel CAS contract has been verified. Disposable Ubuntu 24.04 VM, live Panel acceptance and independent Code/Security review remain NOT_RUN. No production VPS was modified.",
+    "last_verified_sha": "649eba5916b7878fc5a703fb9ac2860f63820aec",
+    "workflow_run_id": 51758025985
   },
   "tests": [
     {
@@ -1496,7 +1496,7 @@
         "subprocess",
         "signal"
       ],
-      "notes": "Exercises APPLYING/DISABLING journal classification, third-party Panel/sidecar drift preservation, Panel outage, corrupted-journal evidence retention, repeat recovery, COMMIT_INTENT finalization for APPLY and DISABLE, and terminal journal archive retention. Uses subprocess SIGKILL before the first transaction mutation and immediately after a disk-backed fake Panel compensation PATCH; recovery is restarted against persisted fixture files. No live Panel or host service is mutated."
+      "notes": "Exercises APPLYING/DISABLING transaction-journal classification (BEFORE/AFTER/BOTH/THIRD/UNKNOWN), third-party Panel/sidecar drift preservation, Panel outage, corrupted-journal byte preservation with adjacent read-only evidence, repeat recovery, and APPLY/DISABLE COMMIT_INTENT. Uses real subprocess SIGKILL with a disk-backed fake Panel after recovery compensation PATCH and after the public DISABLE PATCH. Also tests final all-resource DISABLE read-back, sidecar mode/owner, symlink and hardlink rejection. Known residuals: raw-byte sidecar provenance and several per-boundary SIGKILL/fault-injection cases remain open. No live Panel or host service is mutated."
     }
   ],
   "required_coverage": [
