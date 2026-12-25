@@ -769,6 +769,7 @@ def preview_recovery(
             "can_recover": False,
             "transaction_id": (state.get("transaction_journal") or {}).get("transaction_id"),
             "conflicts": [type(exc).__name__],
+            "diagnostic": str(exc),
             "resources": [],
             "state_sha256": state["state_sha256"],
             "panel_changed": False,
