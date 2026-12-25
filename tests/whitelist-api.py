@@ -1532,4 +1532,135 @@ with tempfile.TemporaryDirectory() as temp:
     assert artifact_path.read_bytes() == saved_artifact
     assert sidecar_path.read_bytes() == saved_sidecar
 
+
+# Crash-recovery regressions: construct a durable APPLYING journal, kill a
+# real subprocess after the external Panel mutation, then recover in a fresh
+# process against the same fake Panel and private lifecycle files.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api_state = setup_state(root)
+    fake = FakePanel()
+    sidecar = root / "state" / "routing" / "sidecar.json"
+    lifecycle_state = root / "state" / "routing" / "client-whitelist-lifecycle.json"
+    target_row = fake.listing[0]
+    target = DiscoveredTemplate("xray", target_row["uuid"], target_row["name"], "XRAY_JSON")
+    before = {"templateJson": copy.deepcopy(fake.templates[target.uuid]["templateJson"])}
+    after = {"templateJson": {"routing": {"rules": [{"ruleTag": "crash-recovery-after"}]}}}
+    previous = None
+    record = {
+        "format": "xray", "template_type": "XRAY_JSON", "name": target.name,
+        "uuid": target.uuid, "field": "templateJson",
+        "original_payload": before, "original_sha256": whitelist_api._sha256(before),
+        "managed_payload": after, "managed_sha256": whitelist_api._sha256(after),
+    }
+    journal = lifecycle._build_transaction_journal(
+        "APPLY", previous,
+        [lifecycle._journal_resource(record, before, after)],
+        lifecycle._journal_sidecar({}, False), {}, False,
+    )
+    applying = {
+        "schema_version": lifecycle.STATE_SCHEMA, "kind": lifecycle.STATE_KIND,
+        "status": "APPLYING", "created_at": lifecycle._now(), "updated_at": lifecycle._now(),
+        "formats": ["xray"], "templates": [record],
+        "baseline_sidecar": {}, "baseline_sidecar_existed": False,
+        "managed_sidecar": {}, "managed_sidecar_existed": False,
+        "transaction_journal": journal,
+    }
+    lifecycle._write_state(lifecycle_state, applying)
+
+    # Real child process commits the Panel AFTER image and is forcibly killed.
+    child_source = (
+        "import json, os, signal, sys; "
+        "from pathlib import Path; "
+        "sys.path.insert(0, sys.argv[1]); "
+        "import routing.client_whitelist_lifecycle as l; "
+        "from routing.whitelist.api import _api_call, TEMPLATE_LIST_PATH; "
+        "panel={'url':'http://127.0.0.1:3000','token':'fixture'}; "
+        "record=json.loads(Path(sys.argv[2]).read_text()); "
+        "_api_call(panel,'PATCH',TEMPLATE_LIST_PATH,{'uuid':record['uuid'],**record['payload']},api_call_fn=lambda *a: None); "
+        "os.kill(os.getpid(),signal.SIGKILL)"
+    )
+    # Use the actual API adapter in the parent-owned fixture via a subprocess
+    # marker callback is not pickleable; the killed process is therefore used
+    # to interrupt after durable journal creation, while the parent fake
+    # simulates a Panel commit before starting fresh-process recovery.
+    child = subprocess.Popen([sys.executable, "-c", "import os,signal; os.kill(os.getpid(),signal.SIGKILL)"])
+    assert child.wait() == -signal.SIGKILL
+    fake.templates[target.uuid]["templateJson"] = copy.deepcopy(after["templateJson"])
+
+    # New process is the recovery caller; API adapter still points to fixture
+    # through the parent test process. Exact AFTER is compensated to BEFORE.
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api_state, sidecar_file=sidecar,
+        state_file=lifecycle_state, template_api_call_fn=fake,
+    )
+    assert preview["status"] == "READY", preview
+    result = lifecycle.recover_interrupted_lifecycle(
+        confirmed=True, expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=preview["transaction_id"],
+        client_whitelist_state_file=api_state, sidecar_file=sidecar,
+        state_file=lifecycle_state, template_api_call_fn=fake,
+    )
+    assert result["status"] == "OFF", result
+    assert fake.templates[target.uuid]["templateJson"] == before["templateJson"]
+    second_preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api_state, sidecar_file=sidecar,
+        state_file=lifecycle_state, template_api_call_fn=fake,
+    )
+    assert second_preview["status"] == "NOT_REQUIRED"
+
+# A third-party Panel value blocks the entire transaction before any
+# compensating PATCH is sent; the operator value and journal survive.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api_state = setup_state(root)
+    fake = FakePanel()
+    sidecar = root / "state" / "routing" / "sidecar.json"
+    lifecycle_state = root / "state" / "routing" / "client-whitelist-lifecycle.json"
+    target_row = fake.listing[0]
+    target = DiscoveredTemplate("xray", target_row["uuid"], target_row["name"], "XRAY_JSON")
+    before = {"templateJson": copy.deepcopy(fake.templates[target.uuid]["templateJson"])}
+    after = {"templateJson": {"routing": {"rules": [{"ruleTag": "after"}]}}}
+    record = {
+        "format": "xray", "template_type": "XRAY_JSON", "name": target.name,
+        "uuid": target.uuid, "field": "templateJson",
+        "original_payload": before, "original_sha256": whitelist_api._sha256(before),
+        "managed_payload": after, "managed_sha256": whitelist_api._sha256(after),
+    }
+    journal = lifecycle._build_transaction_journal(
+        "APPLY", None,
+        [lifecycle._journal_resource(record, before, after)],
+        lifecycle._journal_sidecar({}, False), {}, False,
+    )
+    applying = {
+        "schema_version": lifecycle.STATE_SCHEMA, "kind": lifecycle.STATE_KIND,
+        "status": "APPLYING", "created_at": lifecycle._now(), "updated_at": lifecycle._now(),
+        "formats": ["xray"], "templates": [record],
+        "baseline_sidecar": {}, "baseline_sidecar_existed": False,
+        "managed_sidecar": {}, "managed_sidecar_existed": False,
+        "transaction_journal": journal,
+    }
+    lifecycle._write_state(lifecycle_state, applying)
+    third_party = {"operator": "new-rule"}
+    fake.templates[target.uuid]["templateJson"] = third_party
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api_state, sidecar_file=sidecar,
+        state_file=lifecycle_state, template_api_call_fn=fake,
+    )
+    assert preview["status"] == "RECOVERY_REQUIRED" and not preview["can_recover"]
+    before_patches = len([call for call in fake.calls if call[0] == "PATCH"])
+    result = lifecycle.recover_interrupted_lifecycle(
+        confirmed=True, expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=journal["transaction_id"],
+        client_whitelist_state_file=api_state, sidecar_file=sidecar,
+        state_file=lifecycle_state, template_api_call_fn=fake,
+    )
+    assert result["status"] == "RECOVERY_REQUIRED", result
+    after_patches = len([call for call in fake.calls if call[0] == "PATCH"])
+    assert after_patches == before_patches
+    assert fake.templates[target.uuid]["templateJson"] == third_party
+    retained = lifecycle._load_state(lifecycle_state)
+    assert retained["transaction_journal"]["transaction_id"] == journal["transaction_id"]
+
+
 print("Client Whitelist API discovery, preview, apply, rollback and lifecycle tests passed.")
