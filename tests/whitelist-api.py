@@ -1617,7 +1617,7 @@ with tempfile.TemporaryDirectory() as temp:
     journal = lifecycle._build_transaction_journal(
         "APPLY", None,
         [lifecycle._journal_resource(record, before, after)],
-        lifecycle._journal_sidecar({"schema_version": 1, "templates": {}}, False), {}, False,
+        lifecycle._journal_sidecar({"schema_version": 1, "templates": {}}, False), {"schema_version": 1, "templates": {}}, False,
     )
     applying = {
         "schema_version": lifecycle.STATE_SCHEMA, "kind": lifecycle.STATE_KIND,
@@ -1672,7 +1672,7 @@ with tempfile.TemporaryDirectory() as temp:
     journal = lifecycle._build_transaction_journal(
         "APPLY", None,
         [lifecycle._journal_resource(record, before, after)],
-        lifecycle._journal_sidecar({"schema_version": 1, "templates": {}}, False), {}, False,
+        lifecycle._journal_sidecar({"schema_version": 1, "templates": {}}, False), {"schema_version": 1, "templates": {}}, False,
     )
     applying = {
         "schema_version": lifecycle.STATE_SCHEMA, "kind": lifecycle.STATE_KIND,
@@ -1715,7 +1715,7 @@ with tempfile.TemporaryDirectory() as temp:
     }
     journal = lifecycle._build_transaction_journal(
         "APPLY", None, [lifecycle._journal_resource(record, before, after)],
-        lifecycle._journal_sidecar({"schema_version": 1, "templates": {}}, False), {}, False,
+        lifecycle._journal_sidecar({"schema_version": 1, "templates": {}}, False), {"schema_version": 1, "templates": {}}, False,
     )
     journal["resources"][0]["before_sha256"] = "0" * 64
     applying = {
