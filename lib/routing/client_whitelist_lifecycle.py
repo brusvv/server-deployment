@@ -154,6 +154,335 @@ def status(path: str | Path = DEFAULT_STATE_FILE) -> dict[str, Any]:
     }
 
 
+
+def _journal_resource(record, before_payload, after_payload):
+    return {
+        "format": record["format"],
+        "template_type": record["template_type"],
+        "name": record["name"],
+        "uuid": record["uuid"],
+        "field": record["field"],
+        "before_payload": deepcopy(before_payload),
+        "before_sha256": whitelist_api._sha256(before_payload),
+        "after_payload": deepcopy(after_payload),
+        "after_sha256": whitelist_api._sha256(after_payload),
+    }
+
+
+def _journal_sidecar(payload, existed):
+    return {
+        "existed": bool(existed),
+        "payload": deepcopy(payload),
+        "sha256": whitelist_api._sha256(payload),
+    }
+
+
+def _build_transaction_journal(operation, previous_state, resources, sidecar_before,
+                               sidecar_after, sidecar_after_existed, backup=None):
+    import uuid
+    return {
+        "schema_version": 1,
+        "transaction_id": uuid.uuid4().hex,
+        "operation": operation,
+        "phase": "PREPARED",
+        "started_at": _now(),
+        "previous_lifecycle_state": deepcopy(previous_state),
+        "resources": deepcopy(resources),
+        "sidecar_before": deepcopy(sidecar_before),
+        "sidecar_after": _journal_sidecar(sidecar_after, sidecar_after_existed),
+        "backup": str(backup) if backup else None,
+        "recovery_evidence": [],
+    }
+
+
+def _validate_transaction_journal(journal, state_status):
+    if not isinstance(journal, dict) or set(journal) != {
+        "schema_version", "transaction_id", "operation", "phase", "started_at",
+        "previous_lifecycle_state", "resources", "sidecar_before", "sidecar_after",
+        "backup", "recovery_evidence",
+    }:
+        raise ClientWhitelistLifecycleError("Client Whitelist transaction journal is malformed")
+    if journal.get("schema_version") != 1 or not isinstance(journal.get("transaction_id"), str):
+        raise ClientWhitelistLifecycleError("Client Whitelist transaction journal identity is invalid")
+    if len(journal["transaction_id"]) != 32 or any(c not in "0123456789abcdef" for c in journal["transaction_id"]):
+        raise ClientWhitelistLifecycleError("Client Whitelist transaction ID is invalid")
+    operation = journal.get("operation")
+    if (state_status == "APPLYING" and operation != "APPLY") or (
+        state_status == "DISABLING" and operation != "DISABLE"
+    ) or operation not in {"APPLY", "DISABLE"}:
+        raise ClientWhitelistLifecycleError("Client Whitelist transaction journal operation does not match lifecycle state")
+    resources = journal.get("resources")
+    if not isinstance(resources, list) or not resources:
+        raise ClientWhitelistLifecycleError("Client Whitelist transaction has no resource records")
+    seen = set()
+    for item in resources:
+        if not isinstance(item, dict) or set(item) != {
+            "format", "template_type", "name", "uuid", "field",
+            "before_payload", "before_sha256", "after_payload", "after_sha256",
+        }:
+            raise ClientWhitelistLifecycleError("Client Whitelist transaction resource is malformed")
+        key = item.get("uuid")
+        if not isinstance(key, str) or key in seen:
+            raise ClientWhitelistLifecycleError("Client Whitelist transaction has duplicate or invalid template identity")
+        seen.add(key)
+        if item.get("format") not in whitelist_api.FORMATS or item.get("template_type") != whitelist_api.TEMPLATE_TYPES[item["format"]] or item.get("field") != whitelist_api.TEMPLATE_FIELDS[item["format"]]:
+            raise ClientWhitelistLifecycleError("Client Whitelist transaction target contract is invalid")
+        for side in ("before", "after"):
+            payload = item.get(side + "_payload")
+            digest = item.get(side + "_sha256")
+            if not isinstance(payload, dict) or digest != whitelist_api._sha256(payload):
+                raise ClientWhitelistLifecycleError("Client Whitelist transaction payload fingerprint is invalid")
+    for key in ("sidecar_before", "sidecar_after"):
+        item = journal.get(key)
+        if not isinstance(item, dict) or set(item) != {"existed", "payload", "sha256"} or type(item.get("existed")) is not bool or not isinstance(item.get("payload"), dict) or item.get("sha256") != whitelist_api._sha256(item["payload"]):
+            raise ClientWhitelistLifecycleError("Client Whitelist transaction sidecar fingerprint is invalid")
+    evidence = journal.get("recovery_evidence")
+    if not isinstance(evidence, list):
+        raise ClientWhitelistLifecycleError("Client Whitelist recovery evidence is malformed")
+    return journal
+
+
+def _classify_resource(current, before, after):
+    digest = whitelist_api._sha256(current)
+    if digest == before["sha256"] and current == before["payload"]:
+        return "BEFORE"
+    if digest == after["sha256"] and current == after["payload"]:
+        return "AFTER"
+    return "THIRD"
+
+
+def _classify_sidecar(path, before, after):
+    target = Path(path)
+    try:
+        exists = target.exists()
+        if target.is_symlink():
+            return "UNKNOWN", "sidecar path is a symlink"
+        current = whitelist_api.load_singbox_sidecar(target)
+        digest = whitelist_api._sha256(current)
+    except Exception as exc:
+        return "UNKNOWN", f"sidecar read failed: {type(exc).__name__}"
+    for label, expected in (("BEFORE", before), ("AFTER", after)):
+        if exists == expected["existed"] and current == expected["payload"] and digest == expected["sha256"]:
+            return label, None
+    return "THIRD", "sidecar fingerprint matches neither transaction image"
+
+
+def _recovery_inventory(state, panel, sidecar_file, api_call_fn):
+    journal = _validate_transaction_journal(state.get("transaction_journal"), state["status"])
+    observations = []
+    for resource in journal["resources"]:
+        record = {key: resource[key] for key in ("format", "template_type", "name", "uuid", "field")}
+        try:
+            current = _read_payload(panel, record, api_call_fn=api_call_fn)
+            classification = _classify_resource(
+                current,
+                {"payload": resource["before_payload"], "sha256": resource["before_sha256"]},
+                {"payload": resource["after_payload"], "sha256": resource["after_sha256"]},
+            )
+            observations.append({
+                "resource": resource["format"] + "/" + resource["uuid"],
+                "classification": classification,
+                "current_sha256": whitelist_api._sha256(current),
+                "error": None,
+            })
+        except Exception as exc:
+            observations.append({
+                "resource": resource["format"] + "/" + resource["uuid"],
+                "classification": "UNKNOWN",
+                "current_sha256": None,
+                "error": type(exc).__name__,
+            })
+    sidecar_class, sidecar_error = _classify_sidecar(
+        sidecar_file, journal["sidecar_before"], journal["sidecar_after"]
+    )
+    observations.append({
+        "resource": "singbox-sidecar",
+        "classification": sidecar_class,
+        "current_sha256": None,
+        "error": sidecar_error,
+    })
+    return journal, observations
+
+
+@_serialized_lifecycle
+def preview_recovery(
+    *,
+    client_whitelist_state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
+    sidecar_file: str | Path = whitelist_api.DEFAULT_SIDECAR_FILE,
+    state_file: str | Path = DEFAULT_STATE_FILE,
+    template_api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    state = _load_state(state_file)
+    if state is None or state.get("status") not in {"APPLYING", "DISABLING", "RECOVERY_REQUIRED"}:
+        return {"mode": "READ_ONLY_CLIENT_WHITELIST_RECOVERY_PREVIEW", "status": "NOT_REQUIRED", "can_recover": False, "resources": [], "panel_changed": False}
+    panel = whitelist_api._load_panel_credentials(client_whitelist_state_file, api_call_fn=template_api_call_fn)
+    try:
+        journal, observations = _recovery_inventory(state, panel, sidecar_file, template_api_call_fn)
+    except Exception as exc:
+        return {
+            "mode": "READ_ONLY_CLIENT_WHITELIST_RECOVERY_PREVIEW",
+            "status": "RECOVERY_REQUIRED",
+            "can_recover": False,
+            "transaction_id": (state.get("transaction_journal") or {}).get("transaction_id"),
+            "conflicts": [type(exc).__name__],
+            "resources": [],
+            "state_sha256": state["state_sha256"],
+            "panel_changed": False,
+        }
+    safe = all(item["classification"] in {"BEFORE", "AFTER"} for item in observations)
+    return {
+        "mode": "READ_ONLY_CLIENT_WHITELIST_RECOVERY_PREVIEW",
+        "status": "READY" if safe else "RECOVERY_REQUIRED",
+        "can_recover": safe,
+        "operation": journal["operation"],
+        "transaction_id": journal["transaction_id"],
+        "resources": observations,
+        "state_sha256": state["state_sha256"],
+        "panel_changed": False,
+    }
+
+
+@_serialized_lifecycle
+def recover_interrupted_lifecycle(
+    *,
+    confirmed: bool = False,
+    expected_state_sha256: str | None = None,
+    expected_transaction_id: str | None = None,
+    client_whitelist_state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
+    sidecar_file: str | Path = whitelist_api.DEFAULT_SIDECAR_FILE,
+    state_file: str | Path = DEFAULT_STATE_FILE,
+    template_api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    if confirmed is not True:
+        raise ClientWhitelistLifecycleError("Client Whitelist recovery requires explicit confirmation")
+    state = _load_state(state_file)
+    if state is None or state.get("status") not in {"APPLYING", "DISABLING", "RECOVERY_REQUIRED"}:
+        raise ClientWhitelistLifecycleError("no interrupted Client Whitelist transaction requires recovery")
+    if expected_state_sha256 != state.get("state_sha256"):
+        raise ClientWhitelistLifecycleError("Client Whitelist lifecycle state changed after recovery preview")
+    panel = whitelist_api._load_panel_credentials(client_whitelist_state_file, api_call_fn=template_api_call_fn)
+    journal, observations = _recovery_inventory(state, panel, sidecar_file, template_api_call_fn)
+    if expected_transaction_id != journal["transaction_id"]:
+        raise ClientWhitelistLifecycleError("Client Whitelist transaction identity changed after recovery preview")
+    conflicts = [item for item in observations if item["classification"] not in {"BEFORE", "AFTER"}]
+    if conflicts:
+        state["status"] = "RECOVERY_REQUIRED"
+        state["recovery_details"] = [
+            {"resource": item["resource"], "classification": item["classification"], "error": item["error"]}
+            for item in conflicts
+        ]
+        journal["recovery_evidence"].append({"at": _now(), "phase": "PREFLIGHT_BLOCKED", "resources": observations})
+        state["transaction_journal"] = journal
+        state["updated_at"] = _now()
+        _write_state(state_file, state)
+        return {
+            "mode": "CLIENT_WHITELIST_RECOVERY",
+            "status": "RECOVERY_REQUIRED",
+            "transaction_id": journal["transaction_id"],
+            "conflicts": state["recovery_details"],
+            "state_file": str(state_file),
+            "panel_changed": False,
+        }
+
+    # Compensate only exact AFTER images. Every resource was classified before
+    # the first write, so a known third value never causes partial rollback.
+    for resource in reversed(journal["resources"]):
+        observation = next(item for item in observations if item["resource"] == resource["format"] + "/" + resource["uuid"])
+        if observation["classification"] == "BEFORE":
+            continue
+        record = {key: resource[key] for key in ("format", "template_type", "name", "uuid", "field")}
+        current = _read_payload(panel, record, api_call_fn=template_api_call_fn)
+        if _classify_resource(current, {"payload":resource["before_payload"],"sha256":resource["before_sha256"]}, {"payload":resource["after_payload"],"sha256":resource["after_sha256"]}) != "AFTER":
+            raise ClientWhitelistLifecycleError("Panel template changed after recovery preview; refusing compensation")
+        whitelist_api._api_call(
+            panel, "PATCH", whitelist_api.TEMPLATE_LIST_PATH,
+            {"uuid": resource["uuid"], **resource["before_payload"]},
+            api_call_fn=template_api_call_fn,
+        )
+        verified = _read_payload(panel, record, api_call_fn=template_api_call_fn)
+        if verified != resource["before_payload"]:
+            raise ClientWhitelistLifecycleError("Panel recovery compensation read-back mismatch")
+        journal["phase"] = "COMPENSATING"
+        journal["recovery_evidence"].append({
+            "at": _now(), "phase": "TEMPLATE_RESTORED",
+            "resource": resource["format"] + "/" + resource["uuid"],
+            "sha256": resource["before_sha256"],
+        })
+        state["transaction_journal"] = journal
+        state["updated_at"] = _now()
+        _write_state(state_file, state)
+
+    sidecar_class, sidecar_error = _classify_sidecar(sidecar_file, journal["sidecar_before"], journal["sidecar_after"])
+    if sidecar_class == "AFTER":
+        sidecar_path = Path(sidecar_file)
+        current = whitelist_api.load_singbox_sidecar(sidecar_path)
+        if current != journal["sidecar_after"]["payload"] or not sidecar_path.exists():
+            raise ClientWhitelistLifecycleError("sidecar changed after recovery preview; refusing compensation")
+        whitelist_api._restore_sidecar(
+            sidecar_path,
+            journal["sidecar_before"]["payload"],
+            existed_before=journal["sidecar_before"]["existed"],
+        )
+    elif sidecar_class != "BEFORE":
+        raise ClientWhitelistLifecycleError("sidecar cannot be classified during recovery; refusing compensation")
+    restored_sidecar = whitelist_api.load_singbox_sidecar(Path(sidecar_file))
+    if restored_sidecar != journal["sidecar_before"]["payload"] or Path(sidecar_file).exists() != journal["sidecar_before"]["existed"]:
+        raise ClientWhitelistLifecycleError("sidecar recovery read-back mismatch")
+
+    # Final complete read-back gates the prior lifecycle checkpoint.
+    final_observations = []
+    for resource in journal["resources"]:
+        record = {key: resource[key] for key in ("format", "template_type", "name", "uuid", "field")}
+        current = _read_payload(panel, record, api_call_fn=template_api_call_fn)
+        final_observations.append(current == resource["before_payload"])
+    if not all(final_observations):
+        raise ClientWhitelistLifecycleError("not all Panel templates returned to their before-images")
+    previous = journal.get("previous_lifecycle_state")
+    receipt = {
+        "transaction_id": journal["transaction_id"],
+        "operation": journal["operation"],
+        "completed_at": _now(),
+        "result": "COMPENSATED_TO_BEFORE",
+        "resources": observations,
+    }
+    if previous is None:
+        restored = {
+            "schema_version": STATE_SCHEMA, "kind": STATE_KIND, "status": "OFF",
+            "created_at": journal["started_at"], "updated_at": _now(),
+            "formats": [], "templates": [], "baseline_sidecar": {},
+            "baseline_sidecar_existed": False, "managed_sidecar": {},
+            "managed_sidecar_existed": False, "last_recovery": receipt,
+        }
+    else:
+        restored = deepcopy(previous)
+        restored["last_recovery"] = receipt
+        restored["updated_at"] = _now()
+    _write_state(state_file, restored)
+    return {
+        "mode": "CLIENT_WHITELIST_RECOVERED",
+        "status": restored["status"],
+        "transaction_id": journal["transaction_id"],
+        "recovery": receipt,
+        "state_file": str(state_file),
+        "panel_changed": any(item["classification"] == "AFTER" for item in observations),
+    }
+
+
+__all__ = [
+    "ClientWhitelistLifecycleError",
+    "DEFAULT_STATE_FILE",
+    "status",
+    "preview_managed_state_reconcile",
+    "reconcile_managed_state",
+    "enable_or_update",
+    "enable_all_formats",
+    "preview_disable",
+    "disable",
+    "preview_recovery",
+    "recover_interrupted_lifecycle",
+]
+
+
 def _panel_and_plan(
     expanded_list_path: str | Path,
     formats: list[str],
@@ -970,6 +1299,24 @@ def enable_or_update(
         "managed_sidecar": deepcopy(plan.next_sidecar),
         "managed_sidecar_existed": current_sidecar_exists or plan.next_sidecar != plan.previous_sidecar,
     }
+    transaction_resources = []
+    for operation in plan.operations:
+        record = {
+            "format": operation.target.format,
+            "template_type": operation.target.template_type,
+            "name": operation.target.name,
+            "uuid": operation.target.uuid,
+            "field": operation.field,
+        }
+        transaction_resources.append(_journal_resource(record, operation.before_payload, operation.after_payload))
+    intended["transaction_journal"] = _build_transaction_journal(
+        "APPLY",
+        active_state,
+        transaction_resources,
+        _journal_sidecar(plan.previous_sidecar, current_sidecar_exists),
+        plan.next_sidecar,
+        current_sidecar_exists or plan.next_sidecar != plan.previous_sidecar,
+    )
     _write_state(state_file, intended)
 
     def verify_before_patch() -> None:
@@ -1043,6 +1390,14 @@ def enable_or_update(
         intended["status"] = "ACTIVE"
         intended["updated_at"] = _now()
         intended["managed_sidecar_existed"] = sidecar_path.exists()
+        completed_journal = intended.pop("transaction_journal", None)
+        if completed_journal:
+            intended["last_transaction"] = {
+                "transaction_id": completed_journal["transaction_id"],
+                "operation": completed_journal["operation"],
+                "completed_at": _now(),
+                "result": "COMMITTED",
+            }
         _write_state(state_file, intended)
     except BaseException as exc:
         # Keep the prior lifecycle checkpoint only when every template is back
@@ -1229,6 +1584,20 @@ def disable(
     disabling = deepcopy(state)
     disabling["status"] = "DISABLING"
     disabling["updated_at"] = _now()
+    transaction_resources = []
+    for record in state["templates"]:
+        transaction_resources.append(
+            _journal_resource(record, record["managed_payload"], record["original_payload"])
+        )
+    disabling["transaction_journal"] = _build_transaction_journal(
+        "DISABLE",
+        state,
+        transaction_resources,
+        _journal_sidecar(state["managed_sidecar"], state["managed_sidecar_existed"]),
+        state["baseline_sidecar"],
+        state["baseline_sidecar_existed"],
+        backup=backup,
+    )
     _write_state(state_file, disabling)
 
     attempted: list[dict[str, Any]] = []
@@ -1348,6 +1717,13 @@ def disable(
         "baseline_sidecar_existed": False,
         "managed_sidecar": {},
         "managed_sidecar_existed": False,
+        "last_transaction": {
+            "transaction_id": disabling.get("transaction_journal", {}).get("transaction_id"),
+            "operation": "DISABLE",
+            "completed_at": _now(),
+            "result": "COMMITTED",
+            "backup": str(backup),
+        },
     }
     _write_state(state_file, off_state)
     return {
