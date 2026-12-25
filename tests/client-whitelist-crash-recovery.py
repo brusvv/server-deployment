@@ -1845,6 +1845,305 @@ for crash_at in range(1, 6):
         assert preview["status"] == "NOT_REQUIRED"
 
 
+def build_active_subprocess_fixture(root: Path, *, with_sidecar: bool):
+    api_path = api_state(root)
+    panel = FakePanel()
+    original_panel = copy.deepcopy(panel.templates)
+    records = []
+    formats = []
+    singbox_uuid = next(
+        item["uuid"] for item in panel.templates.values()
+        if item["templateType"] == "SINGBOX"
+    )
+    empty_sidecar = {"schema_version": 1, "templates": {}}
+    baseline_sidecar = copy.deepcopy(empty_sidecar)
+    managed_sidecar = copy.deepcopy(empty_sidecar)
+    baseline_raw = None
+    managed_raw = None
+    if with_sidecar:
+        baseline_sidecar = {
+            "schema_version": 1,
+            "templates": {singbox_uuid: [{"tag": "baseline", "remark": "baseline"}]},
+        }
+        managed_sidecar = {
+            "schema_version": 1,
+            "templates": {singbox_uuid: [{"tag": "managed", "remark": "managed"}]},
+        }
+        baseline_raw = (
+            json.dumps(baseline_sidecar, ensure_ascii=False, indent=2) + "\n"
+        ).encode("utf-8")
+        managed_raw = json.dumps(
+            managed_sidecar, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+
+    for fmt in whitelist_api.FORMATS:
+        template = next(
+            item for item in panel.templates.values()
+            if item["templateType"] == whitelist_api.TEMPLATE_TYPES[fmt]
+        )
+        field = whitelist_api.TEMPLATE_FIELDS[fmt]
+        original = {field: copy.deepcopy(template[field])}
+        if field == "templateJson":
+            managed = {
+                field: {
+                    "routing": {"rules": [{"owner": "client-whitelist", "format": fmt}]},
+                    "remnawave": {"addVirtualHostAsOutbound": True},
+                }
+            }
+        else:
+            managed = {
+                field: base64.b64encode(("managed:" + fmt).encode()).decode("ascii")
+            }
+        records.append(lifecycle_record(template, field, original, managed))
+        formats.append(fmt)
+        template[field] = copy.deepcopy(managed[field])
+
+    managed_panel = copy.deepcopy(panel.templates)
+    panel_path = root / "routing" / "fake-panel.json"
+    state_path = root / "routing" / "lifecycle.json"
+    sidecar_path = root / "routing" / "sidecar.json"
+    backup_dir = root / "routing" / "backups"
+    panel_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    panel_path.write_text(json.dumps(panel.templates), encoding="utf-8")
+    panel_path.chmod(0o600)
+    if managed_raw is not None:
+        sidecar_path.write_bytes(managed_raw)
+        sidecar_path.chmod(0o600)
+
+    lifecycle._write_state(state_path, {
+        "schema_version": lifecycle.STATE_SCHEMA,
+        "kind": lifecycle.STATE_KIND,
+        "status": "ACTIVE",
+        "created_at": lifecycle._now(),
+        "updated_at": lifecycle._now(),
+        "formats": formats,
+        "templates": records,
+        "artifact_sha256": "a" * 64,
+        "delivery_fingerprint": "FIXTURE_DELIVERY",
+        "scope_mode": "EXPLICIT_ALL_FIVE_FORMATS",
+        "baseline_sidecar": baseline_sidecar,
+        "baseline_sidecar_existed": with_sidecar,
+        "baseline_sidecar_raw_sha256": (
+            whitelist_api._raw_sha256(baseline_raw) if baseline_raw is not None else None
+        ),
+        "baseline_sidecar_raw_bytes_b64": (
+            base64.b64encode(baseline_raw).decode("ascii") if baseline_raw is not None else None
+        ),
+        "managed_sidecar": managed_sidecar,
+        "managed_sidecar_existed": with_sidecar,
+        "managed_sidecar_raw_sha256": (
+            whitelist_api._raw_sha256(managed_raw) if managed_raw is not None else None
+        ),
+        "managed_sidecar_raw_bytes_b64": (
+            base64.b64encode(managed_raw).decode("ascii") if managed_raw is not None else None
+        ),
+    })
+    state_bytes = state_path.read_bytes()
+    return {
+        "api_path": api_path,
+        "panel_path": panel_path,
+        "state_path": state_path,
+        "sidecar_path": sidecar_path,
+        "backup_dir": backup_dir,
+        "original_panel": original_panel,
+        "managed_panel": managed_panel,
+        "state_bytes": state_bytes,
+        "baseline_raw": baseline_raw,
+        "managed_raw": managed_raw,
+    }
+
+
+# APPLY: kill after GET/read-back but before durable PATCH_VERIFIED.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api_path = api_state(root)
+    panel = FakePanel()
+    original_panel = copy.deepcopy(panel.templates)
+    panel_path = root / "routing" / "fake-panel.json"
+    state_path = root / "routing" / "lifecycle.json"
+    sidecar_path = root / "routing" / "sidecar.json"
+    backup_dir = root / "routing" / "backups"
+    artifact_path, overrides_path, provider_path = recovery_artifact_fixture(root)
+    panel_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    panel_path.write_text(json.dumps(panel.templates), encoding="utf-8")
+    panel_path.chmod(0o600)
+    result_path = root / "apply-readback-result.json"
+    child_args = [
+        sys.executable, "-c", persistent_transaction_child, str(ROOT / "lib"),
+        str(api_path), str(state_path), str(panel_path), str(sidecar_path),
+        str(backup_dir), str(artifact_path), str(overrides_path), str(provider_path),
+        str(result_path),
+    ]
+    killed = subprocess.Popen([*child_args, "apply-after-readback", "1"])
+    assert killed.wait() == -signal.SIGKILL, "APPLY did not SIGKILL after read-back before PATCH_VERIFIED"
+    interrupted = lifecycle._load_state(state_path)
+    journal = interrupted["transaction_journal"]
+    assert interrupted["status"] == "APPLYING"
+    assert journal["recovery_evidence"][-1]["phase"] == "PATCH_INTENT"
+    assert not any(e["phase"] == "PATCH_VERIFIED" for e in journal["recovery_evidence"])
+    disk_panel = json.loads(panel_path.read_text(encoding="utf-8"))
+    first = journal["resources"][0]
+    assert disk_panel[first["uuid"]][first["field"]] == first["after_payload"][first["field"]]
+    resumed = subprocess.Popen([*child_args, "recover", "0"])
+    assert resumed.wait() == 0
+    assert json.loads(result_path.read_text(encoding="utf-8"))["status"] == "OFF"
+    assert json.loads(panel_path.read_text(encoding="utf-8")) == original_panel
+
+
+# APPLY: SIGKILL immediately after raw sidecar RENAME_NOREPLACE publication
+# and before directory fsync / read-back / SIDECAR_VERIFIED.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api_path = api_state(root)
+    panel = FakePanel()
+    original_panel = copy.deepcopy(panel.templates)
+    panel_path = root / "routing" / "fake-panel.json"
+    state_path = root / "routing" / "lifecycle.json"
+    sidecar_path = root / "routing" / "sidecar.json"
+    backup_dir = root / "routing" / "backups"
+    artifact_path, overrides_path, provider_path = recovery_artifact_fixture(root)
+    panel_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    panel_path.write_text(json.dumps(panel.templates), encoding="utf-8")
+    panel_path.chmod(0o600)
+    result_path = root / "apply-sidecar-publish-result.json"
+    child_args = [
+        sys.executable, "-c", persistent_transaction_child, str(ROOT / "lib"),
+        str(api_path), str(state_path), str(panel_path), str(sidecar_path),
+        str(backup_dir), str(artifact_path), str(overrides_path), str(provider_path),
+        str(result_path),
+    ]
+    killed = subprocess.Popen([*child_args, "apply-sidecar-publish-kill", "0"])
+    assert killed.wait() == -signal.SIGKILL, "APPLY did not SIGKILL during raw sidecar publication"
+    interrupted = lifecycle._load_state(state_path)
+    journal = interrupted["transaction_journal"]
+    assert journal["phase"] == "APPLYING"
+    assert journal["recovery_evidence"][-1]["phase"] == "SIDECAR_INTENT"
+    assert not any(e["phase"] == "SIDECAR_VERIFIED" for e in journal["recovery_evidence"])
+    assert sidecar_path.read_bytes() == lifecycle._sidecar_raw_bytes(journal["sidecar_after"])
+    assert json.loads(panel_path.read_text(encoding="utf-8")) != original_panel
+    resumed = subprocess.Popen([*child_args, "recover", "0"])
+    assert resumed.wait() == 0
+    assert json.loads(result_path.read_text(encoding="utf-8"))["status"] == "OFF"
+    assert not sidecar_path.exists()
+    assert json.loads(panel_path.read_text(encoding="utf-8")) == original_panel
+
+
+# APPLY: kill after durable COMMIT_INTENT and terminal archive, immediately
+# before ACTIVE lifecycle state publication. Recovery must finalize ACTIVE
+# only after independently inventorying all exact AFTER images again.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api_path = api_state(root)
+    panel = FakePanel()
+    panel_path = root / "routing" / "fake-panel.json"
+    state_path = root / "routing" / "lifecycle.json"
+    sidecar_path = root / "routing" / "sidecar.json"
+    backup_dir = root / "routing" / "backups"
+    artifact_path, overrides_path, provider_path = recovery_artifact_fixture(root)
+    panel_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    panel_path.write_text(json.dumps(panel.templates), encoding="utf-8")
+    panel_path.chmod(0o600)
+    result_path = root / "apply-active-result.json"
+    child_args = [
+        sys.executable, "-c", persistent_transaction_child, str(ROOT / "lib"),
+        str(api_path), str(state_path), str(panel_path), str(sidecar_path),
+        str(backup_dir), str(artifact_path), str(overrides_path), str(provider_path),
+        str(result_path),
+    ]
+    killed = subprocess.Popen([*child_args, "apply-before-active-state", "0"])
+    assert killed.wait() == -signal.SIGKILL, "APPLY did not SIGKILL before ACTIVE state publication"
+    interrupted = lifecycle._load_state(state_path)
+    assert interrupted["status"] == "APPLYING"
+    assert interrupted["transaction_journal"]["phase"] == "COMMIT_INTENT"
+    archives = list(Path(str(state_path) + ".transactions").glob("*.json"))
+    assert archives and json.loads(archives[0].read_text(encoding="utf-8"))["phase"] == "COMMITTED"
+    resumed = subprocess.Popen([*child_args, "recover", "0"])
+    assert resumed.wait() == 0
+    assert json.loads(result_path.read_text(encoding="utf-8"))["status"] == "ACTIVE"
+    assert lifecycle._load_state(state_path)["status"] == "ACTIVE"
+
+
+# DISABLE: SIGKILL after private backup publication but before the first
+# durable DISABLING journal. The old ACTIVE state is byte-preserved and Panel
+# remains fully managed; the orphan backup is safe and no PATCH has occurred.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    fixture = build_active_subprocess_fixture(root, with_sidecar=False)
+    result_path = root / "disable-before-journal-result.json"
+    child_args = [
+        sys.executable, "-c", persistent_transaction_child, str(ROOT / "lib"),
+        str(fixture["api_path"]), str(fixture["state_path"]), str(fixture["panel_path"]),
+        str(fixture["sidecar_path"]), str(fixture["backup_dir"]),
+        str(root / "unused-artifact"), str(root / "unused-overrides"),
+        str(root / "unused-provider"), str(result_path),
+    ]
+    killed = subprocess.Popen([*child_args, "disable-before-journal", "0"])
+    assert killed.wait() == -signal.SIGKILL, "DISABLE did not SIGKILL after backup before journal"
+    assert fixture["state_path"].read_bytes() == fixture["state_bytes"]
+    assert lifecycle._load_state(fixture["state_path"])["status"] == "ACTIVE"
+    backups = list(fixture["backup_dir"].glob("client-whitelist-*.json"))
+    assert len(backups) == 1
+    assert json.loads(fixture["panel_path"].read_text(encoding="utf-8")) == fixture["managed_panel"]
+
+
+# DISABLE: SIGKILL after durable COMMIT_INTENT and terminal archive, directly
+# before OFF state publication. Fresh-process recovery finalizes OFF only
+# after verifying every exact Panel and sidecar AFTER image.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    fixture = build_active_subprocess_fixture(root, with_sidecar=False)
+    result_path = root / "disable-before-off-result.json"
+    child_args = [
+        sys.executable, "-c", persistent_transaction_child, str(ROOT / "lib"),
+        str(fixture["api_path"]), str(fixture["state_path"]), str(fixture["panel_path"]),
+        str(fixture["sidecar_path"]), str(fixture["backup_dir"]),
+        str(root / "unused-artifact"), str(root / "unused-overrides"),
+        str(root / "unused-provider"), str(result_path),
+    ]
+    killed = subprocess.Popen([*child_args, "disable-before-off-state", "0"])
+    assert killed.wait() == -signal.SIGKILL, "DISABLE did not SIGKILL before OFF state publication"
+    interrupted = lifecycle._load_state(fixture["state_path"])
+    assert interrupted["status"] == "DISABLING"
+    assert interrupted["transaction_journal"]["phase"] == "COMMIT_INTENT"
+    archives = list(Path(str(fixture["state_path"]) + ".transactions").glob("*.json"))
+    assert archives and json.loads(archives[0].read_text(encoding="utf-8"))["phase"] == "COMMITTED"
+    resumed = subprocess.Popen([*child_args, "recover", "0"])
+    assert resumed.wait() == 0
+    assert json.loads(result_path.read_text(encoding="utf-8"))["status"] == "OFF"
+    assert lifecycle._load_state(fixture["state_path"])["status"] == "OFF"
+
+
+# DISABLE: SIGKILL after raw-byte baseline sidecar exchange. Recovery in a
+# fresh process must restore the prior ACTIVE managed bytes and all managed
+# templates, not assume the restore completed merely from the PATCH history.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    fixture = build_active_subprocess_fixture(root, with_sidecar=True)
+    result_path = root / "disable-sidecar-restore-result.json"
+    child_args = [
+        sys.executable, "-c", persistent_transaction_child, str(ROOT / "lib"),
+        str(fixture["api_path"]), str(fixture["state_path"]), str(fixture["panel_path"]),
+        str(fixture["sidecar_path"]), str(fixture["backup_dir"]),
+        str(root / "unused-artifact"), str(root / "unused-overrides"),
+        str(root / "unused-provider"), str(result_path),
+    ]
+    killed = subprocess.Popen([*child_args, "disable-sidecar-restore-kill", "0"])
+    assert killed.wait() == -signal.SIGKILL, "DISABLE did not SIGKILL during sidecar restore"
+    interrupted = lifecycle._load_state(fixture["state_path"])
+    assert interrupted["status"] == "DISABLING"
+    assert any(
+        item["phase"] == "SIDECAR_RESTORE_INTENT"
+        for item in interrupted["transaction_journal"]["recovery_evidence"]
+    )
+    assert fixture["sidecar_path"].read_bytes() == fixture["baseline_raw"]
+    resumed = subprocess.Popen([*child_args, "recover", "0"])
+    assert resumed.wait() == 0
+    assert json.loads(result_path.read_text(encoding="utf-8"))["status"] == "ACTIVE"
+    assert fixture["sidecar_path"].read_bytes() == fixture["managed_raw"]
+    assert json.loads(fixture["panel_path"].read_text(encoding="utf-8")) == fixture["managed_panel"]
+    assert lifecycle._load_state(fixture["state_path"])["status"] == "ACTIVE"
+
+
 # DISABLE recovery refuses a corrupt/mutated recovery backup before any
 # Panel PATCH. The journal binds the private backup's exact raw SHA-256 and
 # independently binds its template and sidecar before/after images.
