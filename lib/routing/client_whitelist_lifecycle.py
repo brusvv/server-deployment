@@ -445,9 +445,15 @@ def _verify_disable_backup(journal):
     raw_backup = backup_path.read_bytes()
     if whitelist_api._raw_sha256(raw_backup) != backup_digest:
         raise ClientWhitelistLifecycleError("Client Whitelist DISABLE backup raw SHA-256 mismatch")
-    backup = whitelist_api._read_private_json(
-        backup_path, "Client Whitelist DISABLE recovery backup"
-    )
+    try:
+        backup = json.loads(
+            raw_backup.decode("utf-8"),
+            object_pairs_hook=whitelist_api._json_pairs,
+        )
+    except (UnicodeError, json.JSONDecodeError, whitelist_api.WhitelistAPIError) as exc:
+        raise ClientWhitelistLifecycleError("Client Whitelist DISABLE backup is not valid unambiguous JSON") from exc
+    if not isinstance(backup, dict):
+        raise ClientWhitelistLifecycleError("Client Whitelist DISABLE backup root is malformed")
     if backup.get("schema_version") != 2 or backup.get("kind") != "server-deployment-client-whitelist-disable":
         raise ClientWhitelistLifecycleError("Client Whitelist DISABLE backup schema is invalid")
 
@@ -558,7 +564,6 @@ def _recovery_inventory(state, panel, sidecar_file, api_call_fn):
 
 
     before_image = journal["sidecar_before"]
-    checkpoint_prefix = "managed_sidecar" if previous is not None else "baseline_sidecar"
     if (
         (
             previous.get("managed_sidecar") if previous is not None
@@ -956,16 +961,34 @@ def recover_interrupted_lifecycle(
         or whitelist_api.load_singbox_sidecar(sidecar_path) != journal["sidecar_before"]["payload"]
     ):
         raise ClientWhitelistLifecycleError("sidecar raw-byte recovery read-back mismatch")
-    if sidecar_class == "AFTER":
-        journal["recovery_evidence"].append({
-            "at": _now(),
-            "phase": "SIDECAR_COMPENSATION_VERIFIED",
-            "resource": "singbox-sidecar",
-            "after_raw_sha256": journal["sidecar_before"]["raw_sha256"],
-        })
-        state["transaction_journal"] = journal
-        state["updated_at"] = _now()
-        _write_state(state_file, state)
+    sidecar_events = [
+        item for item in journal["recovery_evidence"]
+        if isinstance(item, dict) and item.get("resource") == "singbox-sidecar"
+        and item.get("phase") in {
+            "SIDECAR_COMPENSATION_INTENT",
+            "SIDECAR_COMPENSATION_VERIFIED",
+            "SIDECAR_BEFORE_VERIFIED",
+        }
+    ]
+    last_sidecar_event = sidecar_events[-1] if sidecar_events else None
+    verification_phase = (
+        "SIDECAR_COMPENSATION_VERIFIED"
+        if sidecar_class == "AFTER"
+        or (
+            last_sidecar_event is not None
+            and last_sidecar_event.get("phase") == "SIDECAR_COMPENSATION_INTENT"
+        )
+        else "SIDECAR_BEFORE_VERIFIED"
+    )
+    journal["recovery_evidence"].append({
+        "at": _now(),
+        "phase": verification_phase,
+        "resource": "singbox-sidecar",
+        "after_raw_sha256": journal["sidecar_before"]["raw_sha256"],
+    })
+    state["transaction_journal"] = journal
+    state["updated_at"] = _now()
+    _write_state(state_file, state)
 
     # Final complete read-back gates the prior lifecycle checkpoint.
     final_observations = []
