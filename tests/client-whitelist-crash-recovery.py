@@ -490,6 +490,9 @@ with tempfile.TemporaryDirectory() as temp:
         state_path, panel, operation="DISABLE", sidecar_path=sidecar,
     )
     live["templateJson"] = copy.deepcopy(after["templateJson"])
+    # A DISABLE COMMIT_INTENT represents every resource at the transaction
+    # after-image, including sidecar absence for this fixture.
+    sidecar.unlink(missing_ok=True)
     state = lifecycle._load_state(state_path)
     state["transaction_journal"]["phase"] = "COMMIT_INTENT"
     lifecycle._write_state(state_path, state)
