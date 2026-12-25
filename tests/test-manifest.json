@@ -1230,7 +1230,7 @@
         "subprocess",
         "signal"
       ],
-      "notes": "Mocks shared Remnawave API auth and all five Subscription Template types. Covers discovery, preview, apply/read-back, idempotence, optimistic concurrency, ambiguous timeout, reverse rollback, durable APPLY/DISABLE journal validation, BEFORE/AFTER/THIRD/UNKNOWN classification, third-party Panel/sidecar preservation and recovery idempotence. Uses subprocess SIGKILL before the first transaction mutation and immediately after a disk-backed fake Panel compensation PATCH, then resumes from persisted files. No live Panel or host service is mutated."
+      "notes": "Mocks shared Remnawave API auth and all five Subscription Template types. Covers discovery, preview, apply/read-back, idempotence, optimistic concurrency, ambiguous timeout, reverse rollback, durable APPLY/DISABLE journal validation, BEFORE/AFTER/BOTH/THIRD/UNKNOWN classification, third-party Panel/sidecar preservation and recovery idempotence. Sidecar filesystem checks include symlink, hardlink, owner/mode, file/directory fsync, atomic replace and concurrent same-payload creation with existence drift. Raw-byte sidecar provenance and the complete transaction-boundary matrix remain open. No live Panel or host service is mutated."
     },
     {
       "id": "routing-whitelist-renderers",
@@ -1496,7 +1496,7 @@
         "subprocess",
         "signal"
       ],
-      "notes": "Exercises APPLYING/DISABLING journal classification (including BOTH when exact sidecar before/after images are identical), third-party Panel/sidecar drift preservation, Panel outage, corrupted-journal evidence retention, repeat recovery, COMMIT_INTENT finalization for APPLY and DISABLE, and terminal journal archive retention. Uses subprocess SIGKILL before the first transaction mutation and immediately after a disk-backed fake Panel compensation PATCH; recovery is restarted against persisted fixture files. No live Panel or host service is mutated."
+      "notes": "Exercises APPLYING/DISABLING journal classification (including BOTH when exact before/after images are identical), third-party Panel/sidecar drift preservation, Panel outage, corrupt-journal evidence retention and evidence-write failure, repeat recovery, COMMIT_INTENT finalization for APPLY and DISABLE, and terminal journal archive retention. Uses independent subprocess SIGKILL after the public APPLY entrypoint commits a disk-backed Panel PATCH but before read-back, after the public DISABLE entrypoint commits a disk-backed Panel PATCH, and after a recovery compensation PATCH. Recovery restarts from persisted files. This is not exhaustive coverage of every PATCH/sidecar/terminal-state crash boundary; no live Panel or host service is mutated."
     }
   ],
   "required_coverage": [
