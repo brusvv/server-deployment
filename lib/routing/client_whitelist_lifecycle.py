@@ -343,6 +343,13 @@ def _build_transaction_journal(
     sidecar_after_raw_bytes=None,
 ):
     import uuid
+    backup_path = Path(backup) if backup else None
+    backup_sha256 = None
+    if backup_path is not None:
+        whitelist_api._require_private_file(
+            backup_path, "Client Whitelist transaction backup"
+        )
+        backup_sha256 = whitelist_api._raw_sha256(backup_path.read_bytes())
     return {
         "schema_version": 2,
         "transaction_id": uuid.uuid4().hex,
@@ -353,7 +360,8 @@ def _build_transaction_journal(
         "resources": deepcopy(resources),
         "sidecar_before": deepcopy(sidecar_before),
         "sidecar_after": _journal_sidecar(sidecar_after, sidecar_after_existed, sidecar_after_raw_bytes),
-        "backup": str(backup) if backup else None,
+        "backup": str(backup_path) if backup_path else None,
+        "backup_sha256": backup_sha256,
         "recovery_evidence": [],
     }
 
@@ -362,13 +370,24 @@ def _validate_transaction_journal(journal, state_status):
     if not isinstance(journal, dict) or set(journal) != {
         "schema_version", "transaction_id", "operation", "phase", "started_at",
         "previous_lifecycle_state", "resources", "sidecar_before", "sidecar_after",
-        "backup", "recovery_evidence",
+        "backup", "backup_sha256", "recovery_evidence",
     }:
         raise ClientWhitelistLifecycleError("Client Whitelist transaction journal is malformed")
     if journal.get("schema_version") != 2 or not isinstance(journal.get("transaction_id"), str):
         raise ClientWhitelistLifecycleError("Client Whitelist transaction journal identity is invalid")
     if len(journal["transaction_id"]) != 32 or any(c not in "0123456789abcdef" for c in journal["transaction_id"]):
         raise ClientWhitelistLifecycleError("Client Whitelist transaction ID is invalid")
+    if (
+        journal.get("backup") is None and journal.get("backup_sha256") is not None
+    ) or (
+        journal.get("backup") is not None
+        and (
+            not isinstance(journal.get("backup"), str)
+            or not isinstance(journal.get("backup_sha256"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", journal["backup_sha256"])
+        )
+    ):
+        raise ClientWhitelistLifecycleError("Client Whitelist transaction backup identity is invalid")
     operation = journal.get("operation")
     if (state_status == "APPLYING" and operation != "APPLY") or (
         state_status == "DISABLING" and operation != "DISABLE"
@@ -410,6 +429,66 @@ def _validate_transaction_journal(journal, state_status):
     if not isinstance(evidence, list):
         raise ClientWhitelistLifecycleError("Client Whitelist recovery evidence is malformed")
     return journal
+
+
+def _verify_disable_backup(journal):
+    if journal.get("operation") != "DISABLE":
+        return
+    backup_value = journal.get("backup")
+    backup_digest = journal.get("backup_sha256")
+    if not isinstance(backup_value, str) or not isinstance(backup_digest, str):
+        raise ClientWhitelistLifecycleError("DISABLE recovery journal has no verified backup reference")
+    backup_path = Path(backup_value)
+    whitelist_api._require_private_file(
+        backup_path, "Client Whitelist DISABLE recovery backup"
+    )
+    raw_backup = backup_path.read_bytes()
+    if whitelist_api._raw_sha256(raw_backup) != backup_digest:
+        raise ClientWhitelistLifecycleError("Client Whitelist DISABLE backup raw SHA-256 mismatch")
+    backup = whitelist_api._read_private_json(
+        backup_path, "Client Whitelist DISABLE recovery backup"
+    )
+    if backup.get("schema_version") != 2 or backup.get("kind") != "server-deployment-client-whitelist-disable":
+        raise ClientWhitelistLifecycleError("Client Whitelist DISABLE backup schema is invalid")
+
+    before = journal["sidecar_before"]
+    after = journal["sidecar_after"]
+    if (
+        backup.get("managed_sidecar") != before["payload"]
+        or backup.get("managed_sidecar_existed") != before["existed"]
+        or backup.get("managed_sidecar_raw_sha256") != before["raw_sha256"]
+        or backup.get("managed_sidecar_raw_bytes_b64") != before["raw_bytes_b64"]
+        or backup.get("baseline_sidecar") != after["payload"]
+        or backup.get("baseline_sidecar_existed") != after["existed"]
+        or backup.get("baseline_sidecar_raw_sha256") != after["raw_sha256"]
+        or backup.get("baseline_sidecar_raw_bytes_b64") != after["raw_bytes_b64"]
+    ):
+        raise ClientWhitelistLifecycleError(
+            "Client Whitelist DISABLE backup sidecar raw-byte images do not match the journal"
+        )
+    backup_templates = backup.get("templates")
+    if not isinstance(backup_templates, list):
+        raise ClientWhitelistLifecycleError("Client Whitelist DISABLE backup template inventory is malformed")
+    backup_by_uuid = {
+        item.get("uuid"): item for item in backup_templates
+        if isinstance(item, dict) and isinstance(item.get("uuid"), str)
+    }
+    if len(backup_by_uuid) != len(backup_templates) or set(backup_by_uuid) != {
+        item["uuid"] for item in journal["resources"]
+    }:
+        raise ClientWhitelistLifecycleError("Client Whitelist DISABLE backup target set does not match the journal")
+    for item in journal["resources"]:
+        saved = backup_by_uuid[item["uuid"]]
+        if (
+            saved.get("format") != item["format"]
+            or saved.get("template_type") != item["template_type"]
+            or saved.get("name") != item["name"]
+            or saved.get("current_managed_payload") != item["before_payload"]
+            or saved.get("restore_payload") != item["after_payload"]
+        ):
+            raise ClientWhitelistLifecycleError(
+                "Client Whitelist DISABLE backup template images do not match the journal"
+            )
 
 
 def _classify_resource(current, before, after):
@@ -459,6 +538,7 @@ def _classify_sidecar(path, before, after):
 
 def _recovery_inventory(state, panel, sidecar_file, api_call_fn):
     journal = _validate_transaction_journal(state.get("transaction_journal"), state["status"])
+    _verify_disable_backup(journal)
     if journal.get("phase") not in {"PREPARED", "APPLYING", "COMPENSATING", "COMMIT_INTENT"}:
         raise ClientWhitelistLifecycleError("Client Whitelist transaction journal phase is invalid")
     previous = journal.get("previous_lifecycle_state")
