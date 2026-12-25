@@ -465,6 +465,64 @@ def recover_interrupted_lifecycle(
             "panel_changed": False,
         }
 
+    # COMMIT_INTENT is a Disable-only terminal phase: every resource was
+    # already restored and read back before OFF could be committed. Do not
+    # replay an old rollback if any state drifted after that verification.
+    if journal["phase"] == "COMMIT_INTENT":
+        if journal["operation"] != "DISABLE" or any(
+            item["classification"] != "BEFORE" for item in observations
+        ):
+            state["status"] = "RECOVERY_REQUIRED"
+            state["recovery_details"] = [
+                {"resource": item["resource"], "classification": item["classification"]}
+                for item in observations
+            ]
+            journal["recovery_evidence"].append({
+                "at": _now(), "phase": "COMMIT_INTENT_DRIFT",
+                "resources": observations,
+            })
+            _write_state(state_file, state)
+            return {
+                "mode": "CLIENT_WHITELIST_RECOVERY",
+                "status": "RECOVERY_REQUIRED",
+                "transaction_id": journal["transaction_id"],
+                "conflicts": state["recovery_details"],
+                "state_file": str(state_file),
+                "panel_changed": False,
+            }
+        previous = journal["previous_lifecycle_state"]
+        if not isinstance(previous, dict):
+            raise ClientWhitelistLifecycleError("Disable commit intent has no previous ACTIVE checkpoint")
+        receipt = {
+            "transaction_id": journal["transaction_id"],
+            "operation": "DISABLE",
+            "completed_at": _now(),
+            "result": "DISABLED_AND_VERIFIED",
+            "resources": observations,
+        }
+        off = {
+            "schema_version": STATE_SCHEMA, "kind": STATE_KIND, "status": "OFF",
+            "created_at": previous["created_at"], "updated_at": _now(),
+            "last_disabled_at": _now(), "last_formats": list(previous["formats"]),
+            "last_backup": journal.get("backup"),
+            "formats": [], "templates": [], "artifact_sha256": None,
+            "delivery_fingerprint": None, "scope_mode": None,
+            "baseline_sidecar": {}, "baseline_sidecar_existed": False,
+            "managed_sidecar": {}, "managed_sidecar_existed": False,
+            "last_transaction": {
+                "transaction_id": journal["transaction_id"], "operation": "DISABLE",
+                "completed_at": _now(), "result": "COMMITTED",
+                "backup": journal.get("backup"),
+            },
+            "last_recovery": receipt,
+        }
+        _write_state(state_file, off)
+        return {
+            "mode": "CLIENT_WHITELIST_RECOVERED", "status": "OFF",
+            "transaction_id": journal["transaction_id"], "recovery": receipt,
+            "state_file": str(state_file), "panel_changed": False,
+        }
+
     # Compensate only exact AFTER images. Every resource was classified before
     # the first write, so a known third value never causes partial rollback.
     for resource in reversed(journal["resources"]):
