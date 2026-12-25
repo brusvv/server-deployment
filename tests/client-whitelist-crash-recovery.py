@@ -1634,6 +1634,7 @@ elif mode == "disable-before-off-state":
         ):
             os.kill(os.getpid(), signal.SIGKILL)
         return real_write_state(path, state)
+    life._write_state = kill_before_off_state_write
 
 if mode.startswith("apply"):
     current = json.loads(panel_path.read_text(encoding="utf-8"))
