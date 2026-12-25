@@ -1144,9 +1144,9 @@ with tempfile.TemporaryDirectory() as temp:
     assert sidecar.read_bytes() == external_bytes
     assert all(
         fake.templates[item["uuid"]][
-            "templateJson" if item["templateType"] == "XRAY_JSON" else "encodedTemplateYaml"
+            "templateJson" if item["templateType"] in {"XRAY_JSON", "SINGBOX"} else "encodedTemplateYaml"
         ] == make_templates()[0][item["uuid"]][
-            "templateJson" if item["templateType"] == "XRAY_JSON" else "encodedTemplateYaml"
+            "templateJson" if item["templateType"] in {"XRAY_JSON", "SINGBOX"} else "encodedTemplateYaml"
         ]
         for item in fake.listing
     )
