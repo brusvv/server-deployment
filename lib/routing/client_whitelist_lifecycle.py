@@ -452,9 +452,13 @@ def preview_recovery(
     state = _load_state(state_file)
     if state is None or state.get("status") not in {"APPLYING", "DISABLING", "RECOVERY_REQUIRED"}:
         return {"mode": "READ_ONLY_CLIENT_WHITELIST_RECOVERY_PREVIEW", "status": "NOT_REQUIRED", "can_recover": False, "resources": [], "panel_changed": False}
-    panel = whitelist_api._load_panel_credentials(client_whitelist_state_file, api_call_fn=template_api_call_fn)
     try:
-        journal, observations = _recovery_inventory(state, panel, sidecar_file, template_api_call_fn)
+        panel = whitelist_api._load_panel_credentials(
+            client_whitelist_state_file, api_call_fn=template_api_call_fn
+        )
+        journal, observations = _recovery_inventory(
+            state, panel, sidecar_file, template_api_call_fn
+        )
     except Exception as exc:
         return {
             "mode": "READ_ONLY_CLIENT_WHITELIST_RECOVERY_PREVIEW",
