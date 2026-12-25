@@ -2055,10 +2055,14 @@ with tempfile.TemporaryDirectory() as temp:
         "original_payload": before, "original_sha256": whitelist_api._sha256(before),
         "managed_payload": after, "managed_sha256": whitelist_api._sha256(after),
     }
+    apply_backup = write_apply_recovery_backup(
+        root, record, {"schema_version": 1, "templates": {}}
+    )
     journal = lifecycle._build_transaction_journal(
         "APPLY", previous,
         [lifecycle._journal_resource(record, before, after)],
-        lifecycle._journal_sidecar({"schema_version": 1, "templates": {}}, False), {"schema_version": 1, "templates": {}}, False,
+        lifecycle._journal_sidecar({"schema_version": 1, "templates": {}}, False),
+        {"schema_version": 1, "templates": {}}, False, backup=apply_backup,
     )
     applying = {
         "schema_version": lifecycle.STATE_SCHEMA, "kind": lifecycle.STATE_KIND,
@@ -2115,10 +2119,14 @@ with tempfile.TemporaryDirectory() as temp:
         "original_payload": before, "original_sha256": whitelist_api._sha256(before),
         "managed_payload": after, "managed_sha256": whitelist_api._sha256(after),
     }
+    apply_backup = write_apply_recovery_backup(
+        root, record, {"schema_version": 1, "templates": {}}
+    )
     journal = lifecycle._build_transaction_journal(
         "APPLY", None,
         [lifecycle._journal_resource(record, before, after)],
-        lifecycle._journal_sidecar({"schema_version": 1, "templates": {}}, False), {"schema_version": 1, "templates": {}}, False,
+        lifecycle._journal_sidecar({"schema_version": 1, "templates": {}}, False),
+        {"schema_version": 1, "templates": {}}, False, backup=apply_backup,
     )
     applying = {
         "schema_version": lifecycle.STATE_SCHEMA, "kind": lifecycle.STATE_KIND,
@@ -2170,10 +2178,14 @@ with tempfile.TemporaryDirectory() as temp:
         "original_payload": before, "original_sha256": whitelist_api._sha256(before),
         "managed_payload": after, "managed_sha256": whitelist_api._sha256(after),
     }
+    apply_backup = write_apply_recovery_backup(
+        root, record, {"schema_version": 1, "templates": {}}
+    )
     journal = lifecycle._build_transaction_journal(
         "APPLY", None,
         [lifecycle._journal_resource(record, before, after)],
-        lifecycle._journal_sidecar({"schema_version": 1, "templates": {}}, False), {"schema_version": 1, "templates": {}}, False,
+        lifecycle._journal_sidecar({"schema_version": 1, "templates": {}}, False),
+        {"schema_version": 1, "templates": {}}, False, backup=apply_backup,
     )
     applying = {
         "schema_version": lifecycle.STATE_SCHEMA, "kind": lifecycle.STATE_KIND,
@@ -2214,9 +2226,13 @@ with tempfile.TemporaryDirectory() as temp:
         "original_payload": before, "original_sha256": whitelist_api._sha256(before),
         "managed_payload": after, "managed_sha256": whitelist_api._sha256(after),
     }
+    apply_backup = write_apply_recovery_backup(
+        root, record, {"schema_version": 1, "templates": {}}
+    )
     journal = lifecycle._build_transaction_journal(
         "APPLY", None, [lifecycle._journal_resource(record, before, after)],
-        lifecycle._journal_sidecar({"schema_version": 1, "templates": {}}, False), {"schema_version": 1, "templates": {}}, False,
+        lifecycle._journal_sidecar({"schema_version": 1, "templates": {}}, False),
+        {"schema_version": 1, "templates": {}}, False, backup=apply_backup,
     )
     journal["resources"][0]["before_sha256"] = "0" * 64
     applying = {
