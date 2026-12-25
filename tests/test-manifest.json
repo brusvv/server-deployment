@@ -1230,7 +1230,7 @@
         "subprocess",
         "signal"
       ],
-      "notes": "Mocks shared Remnawave API auth and all five Subscription Template types. Covers discovery, preview, apply/read-back, idempotence, optimistic concurrency, ambiguous timeout, reverse rollback, durable APPLY/DISABLE journal validation, BEFORE/AFTER/THIRD/UNKNOWN classification, third-party Panel/sidecar preservation, and recovery idempotence. The SIGKILL child-process check is currently a process-interruption smoke around the persisted journal, not a fully isolated live Panel transaction. No live Panel is mutated."
+      "notes": "Mocks shared Remnawave API auth and all five Subscription Template types. Covers discovery, preview, apply/read-back, idempotence, optimistic concurrency, ambiguous timeout, reverse rollback, durable APPLY/DISABLE journal validation, BEFORE/AFTER/THIRD/UNKNOWN classification, third-party Panel/sidecar preservation and recovery idempotence. Uses subprocess SIGKILL before the first transaction mutation and immediately after a disk-backed fake Panel compensation PATCH, then resumes from persisted files. No live Panel or host service is mutated."
     },
     {
       "id": "routing-whitelist-renderers",
