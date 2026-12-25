@@ -2217,6 +2217,25 @@ def disable(
             f"rollback errors: {rollback_errors or 'none'}; cause: {exc}"
         ) from exc
 
+    # Re-read the complete participant set after all per-resource writes
+    # and sidecar restoration. Per-PATCH read-back alone leaves a race window
+    # before COMMIT_INTENT in which an external operator may change an earlier
+    # template while a later template or the sidecar is being restored.
+    for record in state["templates"]:
+        final_payload = _read_payload(panel, record, api_call_fn=template_api_call_fn)
+        if final_payload != record["original_payload"]:
+            raise ClientWhitelistLifecycleError(
+                f"{record['format']} template changed before DISABLE commit intent"
+            )
+    final_sidecar = whitelist_api.load_singbox_sidecar(Path(sidecar_file))
+    if (
+        final_sidecar != state["baseline_sidecar"]
+        or Path(sidecar_file).exists() != state["baseline_sidecar_existed"]
+    ):
+        raise ClientWhitelistLifecycleError(
+            "Sing-box sidecar changed before DISABLE commit intent"
+        )
+
     # Persist a final commit intent before writing OFF. If the OFF state
     # replacement is interrupted, recovery can distinguish a verified,
     # fully restored DISABLE from an operation still being compensated.
