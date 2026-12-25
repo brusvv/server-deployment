@@ -185,6 +185,44 @@ def lifecycle_record(template, field, before, after):
     }
 
 
+def write_apply_recovery_backup(
+    root: Path,
+    record: dict,
+    sidecar_payload: dict,
+    *,
+    sidecar_existed: bool = False,
+    sidecar_raw_bytes: bytes | None = None,
+) -> Path:
+    backup = root / "backups" / "client-whitelist-apply-fixture.json"
+    whitelist_api._atomic_private_json(
+        backup,
+        {
+            "schema_version": 2,
+            "kind": "server-deployment-client-whitelist",
+            "created_at": lifecycle._now(),
+            "templates": [{
+                "format": record["format"],
+                "template_type": record["template_type"],
+                "name": record["name"],
+                "uuid": record["uuid"],
+                "payload": record["original_payload"],
+                "sha256": record["original_sha256"],
+            }],
+            "singbox_sidecar": sidecar_payload,
+            "singbox_sidecar_existed": sidecar_existed,
+            "singbox_sidecar_raw_sha256": (
+                whitelist_api._raw_sha256(sidecar_raw_bytes)
+                if sidecar_raw_bytes is not None else None
+            ),
+            "singbox_sidecar_raw_bytes_b64": (
+                base64.b64encode(sidecar_raw_bytes).decode("ascii")
+                if sidecar_raw_bytes is not None else None
+            ),
+        },
+    )
+    return backup
+
+
 def write_interrupted_state(state_path, panel, status="APPLYING", operation="APPLY", sidecar_path=None, third_party=False):
     empty_sidecar = {"schema_version": 1, "templates": {}}
     first = next(iter(panel.templates.values()))
@@ -240,6 +278,8 @@ def write_interrupted_state(state_path, panel, status="APPLYING", operation="APP
                 "baseline_sidecar_raw_bytes_b64": None,
             },
         )
+    if operation == "APPLY":
+        backup = write_apply_recovery_backup(root, record, empty_sidecar)
     resource = lifecycle._journal_resource(record, before, after)
     sidecar_before = lifecycle._journal_sidecar(empty_sidecar, False)
     sidecar_after = lifecycle._journal_sidecar(empty_sidecar, False)
