@@ -271,8 +271,8 @@ def _recovery_inventory(state, panel, sidecar_file, api_call_fn):
     journal = _validate_transaction_journal(state.get("transaction_journal"), state["status"])
     if journal.get("phase") not in {"PREPARED", "COMPENSATING", "COMMIT_INTENT"}:
         raise ClientWhitelistLifecycleError("Client Whitelist transaction journal phase is invalid")
-    if journal.get("phase") not in {"PREPARED", "COMPENSATING"}:
-        raise ClientWhitelistLifecycleError("Client Whitelist transaction journal phase is invalid")
+    if journal.get("phase") == "COMMIT_INTENT" and journal.get("operation") != "DISABLE":
+        raise ClientWhitelistLifecycleError("only DISABLE may carry a commit intent")
     previous = journal.get("previous_lifecycle_state")
     if previous is not None:
         if (
