@@ -516,7 +516,7 @@ finding during branch cleanup.
 
 ## Client Whitelist F-02 crash recovery audit — 2026-12-25
 
-**Status: OPEN / PARTIALLY IMPLEMENTED — NOT ACCEPTED.** The recovery implementation and fault-injection coverage are materially stronger, but the complete acceptance matrix and final CI evidence are still required. Do not mark F-02 PASS or MUP READY from the current fixture/CI evidence.
+**Status: OPEN / PARTIALLY IMPLEMENTED — NOT ACCEPTED.** The recovery implementation and fixture-level fault-injection coverage are materially stronger. Push #8909 completed successfully on code/test SHA `7deca2a1c61a8941de68f11ad5811a4851aef44b`: Fast/static job `160016735791` SUCCESS and Integration/filesystem job `160016736383` SUCCESS (workflow run `51761050675`, completed 2026-12-25 09:16:09Z). This proves the recorded CI suites only; it does not close raw-byte sidecar provenance or every transaction crash boundary. F-02 remains OPEN; do not mark F-02 PASS or MUP READY.
 
 ### Root causes addressed in the isolated audit branch
 
@@ -537,12 +537,12 @@ finding during branch cleanup.
 ### Remaining F-02 acceptance blockers
 
 1. Raw-byte sidecar provenance is not journalled. Two sidecar files with semantically identical JSON but different original bytes are not distinguished by the current canonical-payload fingerprint. Exact byte provenance and restoration remain open.
-2. Not every APPLY and DISABLE boundary is covered by a real SIGKILL subprocess test. Multiple-template interruption after each individual PATCH, after read-back but before journal update, during sidecar publication/restore, before terminal ACTIVE/OFF write, and after backup creation but before the DISABLE journal still require explicit evidence.
+2. Not every APPLY and DISABLE boundary is covered by a real SIGKILL subprocess test. Multiple-template interruption after each individual PATCH, after read-back but before journal update, during sidecar publication/restore, and immediately before terminal ACTIVE/OFF write still require explicit evidence. DISABLE backup-before-journal is now covered by injected journal-write failure (the backup exists, ACTIVE bytes are preserved and no PATCH occurs), but not yet by a child-process SIGKILL at that exact boundary.
 3. Sidecar fsync/directory-fsync/atomic-replace injections currently exercise the file writer and related error handling, not every end-to-end journal/recovery boundary. Adversarial concurrent modification and all UNKNOWN/THIRD combinations require further coverage.
 4. No disposable Ubuntu 24.04 runtime-acceptance VM was used in this audit. VM acceptance is NOT_RUN; production VPS and live Panel were not touched.
 
 ### Separate defect
 
-F-05 remains OPEN. Public Remnawave API documentation exposes Subscription Template GET/PATCH operations but does not establish a server-enforced ETag/If-Match/revision precondition or atomic lock. Local flock and GET/compare/PATCH are not server-side CAS. Do not claim F-05 closed.
+F-05 remains OPEN. In the reviewed Remnawave backend source snapshot, `src/modules/subscription-template/subscription-template.controller.ts` passes PATCH body fields (UUID, name, template JSON/YAML) into the service without a revision header; `libs/contract/commands/subscription-template/update-template.command.ts` defines a body schema with no version/revision field; `subscription-template.service.ts` performs `findByUUID()` before update; and `subscription-template.repository.ts` calls Prisma `update({ where: { uuid }, data })` without an updatedAt/version predicate. Reviewed backend main snapshot: `6853666801d6d1925b6aec55824106100485777a`; file snapshots: controller `68e8b492c61923a6e5a1e81ae7a93568022ce6b0`, command `0a7e8eddd647960462b4386a42147fd4c15a29c6`, service `7cf9f07470b46e39c0ffbe940f6209c738a486b5`, repository `c3303ab260b4f7d8d7dc81062fa656dcc31772d9`. Public Panel latest release checked was 3.4.11 (2026-11-14); deployed Panel build was not pinned or probed live. The reviewed PATCH path exposes no server-enforced ETag/If-Match/revision condition. Local flock and GET/compare/PATCH are not server-side CAS. Do not claim F-05 closed.
 
 The authoritative candidate is the isolated branch `work/client-whitelist-recovery-audit-20261225`. No merge to Canonical Integration, PR #83, or main is authorized by this audit.
