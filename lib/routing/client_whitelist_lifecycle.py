@@ -425,21 +425,40 @@ def recover_interrupted_lifecycle(
         panel = whitelist_api._load_panel_credentials(client_whitelist_state_file, api_call_fn=template_api_call_fn)
         journal, observations = _recovery_inventory(state, panel, sidecar_file, template_api_call_fn)
     except Exception as exc:
-        state["status"] = "RECOVERY_REQUIRED"
+        # Preserve corrupt journal/state bytes. Only add an adjacent evidence
+        # record when no valid journal structure is available to extend.
+        evidence_path = Path(str(state_file) + ".recovery-evidence.json")
+        evidence_doc = {
+            "schema_version": 1,
+            "kind": "client-whitelist-recovery-diagnostic",
+            "recorded_at": _now(),
+            "transaction_id": expected_transaction_id,
+            "state_sha256": state.get("state_sha256"),
+            "classification": "UNKNOWN",
+            "error_type": type(exc).__name__,
+            "panel_changed": False,
+        }
+        try:
+            if not evidence_path.exists():
+                whitelist_api._atomic_private_json(evidence_path, evidence_doc)
+        except Exception:
+            pass
         evidence = state.get("transaction_journal")
         if isinstance(evidence, dict) and isinstance(evidence.get("recovery_evidence"), list):
             evidence["recovery_evidence"].append({
                 "at": _now(), "phase": "PREFLIGHT_UNKNOWN",
                 "error_type": type(exc).__name__,
             })
-        state["recovery_details"] = [{"classification": "UNKNOWN", "error": type(exc).__name__}]
-        state["updated_at"] = _now()
-        _write_state(state_file, state)
+            state["status"] = "RECOVERY_REQUIRED"
+            state["recovery_details"] = [{"classification": "UNKNOWN", "error": type(exc).__name__}]
+            state["updated_at"] = _now()
+            _write_state(state_file, state)
         return {
             "mode": "CLIENT_WHITELIST_RECOVERY",
             "status": "RECOVERY_REQUIRED",
             "transaction_id": expected_transaction_id,
-            "conflicts": state["recovery_details"],
+            "conflicts": [{"classification": "UNKNOWN", "error": type(exc).__name__}],
+            "evidence_file": str(evidence_path),
             "state_file": str(state_file),
             "panel_changed": False,
         }
