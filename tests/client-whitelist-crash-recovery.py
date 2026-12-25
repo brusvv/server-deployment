@@ -220,6 +220,18 @@ with tempfile.TemporaryDirectory() as temp:
 
     def persisted_panel_call(panel_arg, method, path, body=None):
         data = json.loads(panel_file.read_text(encoding="utf-8"))
+        if method == "GET" and path == whitelist_api.TEMPLATE_LIST_PATH:
+            return {
+                "total": len(data),
+                "templates": [
+                    {
+                        "uuid": item["uuid"], "name": item["name"],
+                        "templateType": item["templateType"],
+                        "viewPosition": index,
+                    }
+                    for index, item in enumerate(data.values())
+                ],
+            }
         if method == "GET" and path.startswith(whitelist_api.TEMPLATE_LIST_PATH + "/"):
             return copy.deepcopy(data[path.rsplit("/", 1)[1]])
         if method == "PATCH" and path == whitelist_api.TEMPLATE_LIST_PATH:
@@ -251,6 +263,18 @@ api_state, state_path, panel_path, sidecar_path = map(Path, sys.argv[2:6])
 expected_tx, marker_path, result_path = sys.argv[6:9]
 def panel_call(panel, method, path, body=None):
     data = json.loads(panel_path.read_text(encoding="utf-8"))
+    if method == "GET" and path == whitelist_api.TEMPLATE_LIST_PATH:
+        return {
+            "total": len(data),
+            "templates": [
+                {
+                    "uuid": item["uuid"], "name": item["name"],
+                    "templateType": item["templateType"],
+                    "viewPosition": index,
+                }
+                for index, item in enumerate(data.values())
+            ],
+        }
     if method == "GET" and path.startswith(whitelist_api.TEMPLATE_LIST_PATH + "/"):
         key = path.rsplit("/", 1)[1]
         return data[key]
