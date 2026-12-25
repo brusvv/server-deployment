@@ -1288,10 +1288,16 @@ def _backup_path(backup_dir: str | Path) -> Path:
     return candidate
 
 
-def _write_backup(backup_dir: str | Path, plan: WhitelistPlan) -> Path:
+def _write_backup(
+    backup_dir: str | Path,
+    plan: WhitelistPlan,
+    *,
+    sidecar_existed: bool,
+    sidecar_raw_bytes: bytes | None,
+) -> Path:
     backup = _backup_path(backup_dir)
     document = {
-        "schema_version": 1,
+        "schema_version": 2,
         "kind": "server-deployment-client-whitelist",
         "created_at": datetime.now(timezone.utc).isoformat(),
         "templates": [
@@ -1306,6 +1312,14 @@ def _write_backup(backup_dir: str | Path, plan: WhitelistPlan) -> Path:
             for item in plan.operations
         ],
         "singbox_sidecar": plan.previous_sidecar,
+        "singbox_sidecar_existed": sidecar_existed,
+        "singbox_sidecar_raw_sha256": (
+            _raw_sha256(sidecar_raw_bytes) if sidecar_raw_bytes is not None else None
+        ),
+        "singbox_sidecar_raw_bytes_b64": (
+            base64.b64encode(sidecar_raw_bytes).decode("ascii")
+            if sidecar_raw_bytes is not None else None
+        ),
     }
     _atomic_private_json(backup, document)
     return backup
@@ -1420,8 +1434,29 @@ def _apply_plan(
     if not plan.changed and plan.next_sidecar == plan.previous_sidecar:
         return {**plan.summary(), "applied": False, "reason": "already_current"}
 
-    backup = _write_backup(backup_dir, plan)
     sidecar_path = Path(sidecar_file)
+    sidecar_before_exists, sidecar_before_raw = _read_sidecar_raw(sidecar_path)
+    if sidecar_before_exists is not sidecar_existed:
+        raise WhitelistAPIError("sing-box ownership sidecar existence changed before apply backup")
+    if load_singbox_sidecar(sidecar_path) != plan.previous_sidecar:
+        raise WhitelistAPIError("sing-box ownership sidecar payload changed before apply backup")
+    sidecar_before_sha256 = (
+        _raw_sha256(sidecar_before_raw) if sidecar_before_raw is not None else None
+    )
+    sidecar_after_exists = sidecar_existed or plan.next_sidecar != plan.previous_sidecar
+    if plan.next_sidecar != plan.previous_sidecar:
+        sidecar_after_raw = _private_json_bytes(plan.next_sidecar)
+    else:
+        sidecar_after_raw = sidecar_before_raw
+    sidecar_after_sha256 = (
+        _raw_sha256(sidecar_after_raw) if sidecar_after_raw is not None else None
+    )
+    backup = _write_backup(
+        backup_dir,
+        plan,
+        sidecar_existed=sidecar_before_exists,
+        sidecar_raw_bytes=sidecar_before_raw,
+    )
     attempted: list[TemplateOperation] = []
     sidecar_conflict = False
     try:
@@ -1478,11 +1513,12 @@ def _apply_plan(
 
         # Refuse to overwrite an ownership file changed by another process
         # while the Panel operations were in flight.
+        current_sidecar_existed, current_sidecar_raw = _read_sidecar_raw(sidecar_path)
         current_sidecar = load_singbox_sidecar(sidecar_path)
-        current_sidecar_existed = sidecar_path.exists()
         if (
             current_sidecar != plan.previous_sidecar
-            or current_sidecar_existed != sidecar_existed
+            or current_sidecar_existed != sidecar_before_exists
+            or current_sidecar_raw != sidecar_before_raw
         ):
             sidecar_conflict = True
             raise WhitelistAPIError(
@@ -1492,9 +1528,22 @@ def _apply_plan(
         if plan.next_sidecar != plan.previous_sidecar:
             if transaction_event_fn is not None:
                 transaction_event_fn("SIDECAR_INTENT", None)
-            _atomic_private_json(sidecar_path, plan.next_sidecar)
-            if load_singbox_sidecar(sidecar_path) != plan.next_sidecar or not sidecar_path.exists():
-                raise WhitelistAPIError("sing-box ownership sidecar publication read-back mismatch")
+            if not isinstance(sidecar_after_raw, bytes):
+                raise WhitelistAPIError("sing-box sidecar after-image raw bytes are unavailable")
+            _atomic_private_bytes(
+                sidecar_path,
+                sidecar_after_raw,
+                expected_current_exists=sidecar_before_exists,
+                expected_current_sha256=sidecar_before_sha256,
+            )
+            published_exists, published_raw = _read_sidecar_raw(sidecar_path)
+            if (
+                load_singbox_sidecar(sidecar_path) != plan.next_sidecar
+                or published_exists != sidecar_after_exists
+                or published_raw != sidecar_after_raw
+                or (published_raw is not None and _raw_sha256(published_raw) != sidecar_after_sha256)
+            ):
+                raise WhitelistAPIError("sing-box ownership sidecar raw-byte publication read-back mismatch")
             if transaction_event_fn is not None:
                 transaction_event_fn("SIDECAR_VERIFIED", None)
     except Exception as original:  # noqa: BLE001 - every partial update is compensated
@@ -1511,25 +1560,28 @@ def _apply_plan(
             )
         else:
             try:
+                current_sidecar_existed, current_sidecar_raw = _read_sidecar_raw(sidecar_path)
                 current_sidecar = load_singbox_sidecar(sidecar_path)
-                current_sidecar_existed = sidecar_path.exists()
                 if (
                     current_sidecar == plan.previous_sidecar
-                    and current_sidecar_existed == sidecar_existed
+                    and current_sidecar_existed == sidecar_before_exists
+                    and current_sidecar_raw == sidecar_before_raw
                 ):
                     pass
                 elif (
                     plan.next_sidecar != plan.previous_sidecar
                     and current_sidecar == plan.next_sidecar
-                    and current_sidecar_existed
+                    and current_sidecar_existed == sidecar_after_exists
+                    and current_sidecar_raw == sidecar_after_raw
                 ):
-                    # The publication may have completed before an fsync or
-                    # later error. Compensate only while the exact after-image
-                    # is still present; preserve any third-party sidecar edit.
-                    _restore_sidecar(
+                    # Restore only while both the semantic payload and exact
+                    # transaction AFTER bytes are still present.
+                    _restore_sidecar_bytes(
                         sidecar_path,
-                        plan.previous_sidecar,
-                        existed_before=sidecar_existed,
+                        sidecar_before_raw,
+                        existed_before=sidecar_before_exists,
+                        expected_current_exists=sidecar_after_exists,
+                        expected_current_sha256=sidecar_after_sha256,
                     )
                 else:
                     sidecar_errors.append(
