@@ -388,7 +388,7 @@ def preview_recovery(
         }
     safe = all(item["classification"] in {"BEFORE", "AFTER"} for item in observations)
     if journal["phase"] == "COMMIT_INTENT" and (
-        any(item["classification"] != "BEFORE" for item in observations)
+        any(item["classification"] != "AFTER" for item in observations)
     ):
         safe = False
     return {
@@ -489,7 +489,7 @@ def recover_interrupted_lifecycle(
     # replay an old rollback if any state drifted after that verification.
     if journal["phase"] == "COMMIT_INTENT":
         if journal["operation"] != "DISABLE" or any(
-            item["classification"] != "BEFORE" for item in observations
+            item["classification"] != "AFTER" for item in observations
         ):
             state["status"] = "RECOVERY_REQUIRED"
             state["recovery_details"] = [
