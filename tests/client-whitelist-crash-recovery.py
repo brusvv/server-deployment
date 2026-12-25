@@ -1636,7 +1636,7 @@ elif mode == "disable-before-off-state":
         return real_write_state(path, state)
     life._write_state = kill_before_off_state_write
 
-if mode.startswith("apply"):
+if mode.startswith("apply") or mode == "update":
     current = json.loads(panel_path.read_text(encoding="utf-8"))
     empty_sidecar = {"schema_version": 1, "templates": {}}
     operations = []
@@ -1648,12 +1648,16 @@ if mode.startswith("apply"):
         if field == "templateJson":
             after = {
                 field: {
-                    "routing": {"rules": [{"owner": "client-whitelist", "format": fmt}]},
+                    "routing": {"rules": [{
+                        "owner": "client-whitelist-v2" if mode == "update" else "client-whitelist",
+                        "format": fmt,
+                    }]},
                     "remnawave": {"addVirtualHostAsOutbound": True},
                 }
             }
         else:
-            after = {field: base64.b64encode(("managed:" + fmt).encode()).decode("ascii")}
+            prefix = "managed-v2:" if mode == "update" else "managed:"
+            after = {field: base64.b64encode((prefix + fmt).encode()).decode("ascii")}
         target = api.DiscoveredTemplate(fmt, template["uuid"], template["name"], template_type)
         operations.append(api.TemplateOperation(
             target, field, before, after,
@@ -1775,6 +1779,47 @@ for crash_at in range(1, 6):
         assert json.loads(panel_path.read_text(encoding="utf-8")) == original_panel
         terminal = lifecycle._load_state(state_path)
         assert terminal["status"] == "OFF" and "transaction_journal" not in terminal
+
+# UPDATE from an existing ACTIVE checkpoint is a distinct recovery target:
+# kill after the third template PATCH, then a fresh process must restore the
+# prior managed ACTIVE images, not turn the lifecycle OFF.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    fixture = build_active_subprocess_fixture(root, with_sidecar=False)
+    artifact_path, overrides_path, provider_path = recovery_artifact_fixture(root)
+    result_path = root / "update-recovery-result.json"
+    child_args = [
+        sys.executable, "-c", persistent_transaction_child, str(ROOT / "lib"),
+        str(fixture["api_path"]), str(fixture["state_path"]), str(fixture["panel_path"]),
+        str(fixture["sidecar_path"]), str(fixture["backup_dir"]),
+        str(artifact_path), str(overrides_path), str(provider_path), str(result_path),
+    ]
+    killed = subprocess.Popen([*child_args, "update", "3"])
+    assert killed.wait() == -signal.SIGKILL, "UPDATE did not SIGKILL after the third Panel PATCH"
+    interrupted = lifecycle._load_state(fixture["state_path"])
+    journal = interrupted["transaction_journal"]
+    assert interrupted["status"] == "APPLYING"
+    assert journal["operation"] == "APPLY"
+    assert isinstance(journal["previous_lifecycle_state"], dict)
+    assert journal["previous_lifecycle_state"]["status"] == "ACTIVE"
+    assert len([
+        item for item in journal["recovery_evidence"]
+        if item["phase"] == "PATCH_INTENT"
+    ]) == 3
+    assert len([
+        item for item in journal["recovery_evidence"]
+        if item["phase"] == "PATCH_VERIFIED"
+    ]) == 2
+    resumed = subprocess.Popen([*child_args, "recover", "0"])
+    assert resumed.wait() == 0
+    result = json.loads(result_path.read_text(encoding="utf-8"))
+    assert result["status"] == "ACTIVE", result
+    assert json.loads(fixture["panel_path"].read_text(encoding="utf-8")) == fixture["managed_panel"]
+    terminal = lifecycle._load_state(fixture["state_path"])
+    assert terminal["status"] == "ACTIVE"
+    assert terminal["templates"] == interrupted["transaction_journal"]["previous_lifecycle_state"]["templates"]
+    assert "transaction_journal" not in terminal
+
 
 # DISABLE: kill after each ordered restore PATCH, then require a fresh process
 # to compensate back to the full ACTIVE managed before-image.
