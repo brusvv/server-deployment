@@ -514,35 +514,57 @@ finding during branch cleanup.
 
 ---
 
-## Client Whitelist F-02 crash recovery audit — 2026-12-25
+## Client Whitelist F-02 crash recovery — Agent 5 checkpoint, 2026-12-25
 
-**Status: OPEN / PARTIALLY IMPLEMENTED — NOT ACCEPTED.** The recovery implementation and fixture-level fault-injection coverage are materially stronger. Push #8909 completed successfully on code/test SHA `7deca2a1c61a8941de68f11ad5811a4851aef44b`: Fast/static job `160016735791` SUCCESS and Integration/filesystem job `160016736383` SUCCESS (workflow run `51761050675`, completed 2026-12-25 09:16:09Z). This proves the recorded CI suites only; it does not close raw-byte sidecar provenance or every transaction crash boundary. F-02 remains OPEN; do not mark F-02 PASS or MUP READY.
+**Implementation status: IMPLEMENTED / EXACT-HEAD CI VERIFIED on the current accepted code/test checkpoint; final independent review remains pending.** Do not conflate this with Runtime Acceptance, F-05 server-side CAS, integration or MUP. The most recent fully successful code/test checkpoint at this point is `296a422fe5a2fbf93a108ba1cbc11d34ac9b3bf8`, Push #8956 (`51784628637`): Fast/static job `160091898153` SUCCESS; Integration/filesystem job `160091897872` SUCCESS. A subsequent test-only addition at `f7d306d1dbf6140cc0bc0d5e4fe3b7b28b040475` is being checked separately by Push #8957 (`51784944058`); do not record that SHA as PASS until the run completes.
 
-### Root causes addressed in the isolated audit branch
+### Authoritative branch and preservation
 
-- Recovery preflight validation failures could silently ignore failure to persist the adjacent diagnostic evidence. The lifecycle state was also rewritten after an invalid journal was detected, contradicting the test contract that corrupt transaction bytes remain immutable. Preflight errors now preserve the original lifecycle bytes; inability to persist diagnostic evidence raises an explicit lifecycle error and performs no Panel PATCH.
-- Transaction participants whose exact before-image and after-image are identical were classified as BEFORE because classification returned the first match. A valid COMMIT_INTENT could consequently be rejected. Panel templates and sidecars now classify such no-op resources as BOTH; BOTH is accepted as proof of the after-image only when the exact before/after fingerprints are identical, and is a no-op during compensation.
-- APPLY sidecar preflight compared parsed JSON only and did not compare file existence. A concurrent creation of an empty sidecar with the same parsed payload could be overwritten. Preflight now compares both parsed payload and existence.
-- DISABLE previously lacked a final complete participant re-read after sidecar restoration and immediately before COMMIT_INTENT. It now re-reads every restored template and sidecar; a late operator edit blocks OFF finalization and remains untouched.
-- Private sidecar/state-file validation now rejects wrong owner, non-private parent, hardlinks, symlinks, non-regular files and incorrect mode. Restore of a newly created sidecar uses the same private-file validation before unlink.
+- Authoritative isolated candidate: `work/client-whitelist-recovery-audit-20261225`.
+- Audit baseline: `c605f66a0985e8d0dc4f3e9799c97d7e3c9df5ba`.
+- No merges to Canonical, PR #83, PR #70 or main; no branch deletion, force push, reset or rebase. All 13 refs remain present.
+- Agent 2's duplicate ADR requirements and Long recovery implementation/checkpoint changes have been reviewed and the normative raw-byte contract is carried in the canonical `ADR_CLIENT_WHITELIST_CRASH_RECOVERY.md`; do not maintain two competing ADRs.
+- F-01 `3e4231d7960647a4b02cbf66a80a8204cba9d9e8`, F-03 `718446f06b576e0d498e1884be40aa9c03c84945`, and F-04 `10e34693f168ee8484dae5574db31e21d889653e` remain in the common audit history. Their regression assertions were retained, not weakened.
 
-### Added / retained evidence
+### Implemented transaction and recovery contract
 
-- Subprocess SIGKILL after the public APPLY entrypoint has durably written PATCH_INTENT and the file-backed Panel fixture has committed the PATCH, before the read-back.
-- Subprocess SIGKILL after the public DISABLE entrypoint commits its first file-backed Panel PATCH; restart re-inventories and compensates.
-- Subprocess SIGKILL after a recovery compensation PATCH; fresh process reloads the durable journal and fixture.
-- Recovery after compensation-intent interruption; repeat-preview idempotency; APPLY/DISABLE third-party drift blocking; corrupt-journal evidence handling; Panel outage handling; APPLY and DISABLE COMMIT_INTENT checks including BOTH; late DISABLE operator edit after sidecar restore.
-- Sidecar tests now cover concurrent same-payload creation with existence drift, symlink, hardlink, owner/mode checks, file fsync, directory fsync and atomic-replace failure. The filesystem test matrix is still not the complete lifecycle recovery matrix.
+- Journal schema v2 stores exact sidecar PRESENT/ABSENT identity, canonical payload SHA, raw-byte SHA-256 and exact raw bytes (base64). Existing before-images are never reconstructed from parsed JSON. Key order, whitespace, newline and UTF-8 byte variations classify THIRD even if parsed JSON is equal.
+- APPLY/UPDATE and DISABLE write private schema-v2 before-image backups before durable transaction intent. Journal binds backup path and raw SHA. Recovery validates backup bytes/schema, exact template UUID set, template before-images and sidecar raw before/after images before Panel inventory or compensation. Corrupt/missing/mismatched backups are UNKNOWN; no Panel PATCH is attempted.
+- Existing sidecar publication uses Linux `renameat2(RENAME_EXCHANGE)`, verifies captured previous inode/raw SHA, fsyncs file and parent directory, and verifies exact published bytes. Absent sidecar publication uses `RENAME_NOREPLACE`. Sidecar removal uses an atomically captured tombstone. No unconditional replace fallback is permitted; unavailable `renameat2` fails closed.
+- Raw-byte recovery compensation has durable sidecar intent and verified events. A fresh process can resume after SIGKILL immediately after exchange using the persisted journal and actual file bytes.
+- Corrupt lifecycle/journal/backup evidence-write failures fail closed. Existing corrupt state bytes are preserved; diagnostic evidence is adjacent and explicit.
+- BEFORE/AFTER/BOTH/THIRD/UNKNOWN classification is exact. BOTH is accepted only when all semantic and raw-byte before/after images are identical. THIRD/UNKNOWN blocks automatic modification.
+- DISABLE performs final full-resource GET/read-back after sidecar restore and before COMMIT_INTENT. Late third-party Panel/sidecar changes block OFF and are preserved.
 
-### Remaining F-02 acceptance blockers
+### Fault-injection and subprocess evidence in the checked code/test checkpoint
 
-1. Raw-byte sidecar provenance is not journalled. Two sidecar files with semantically identical JSON but different original bytes are not distinguished by the current canonical-payload fingerprint. Exact byte provenance and restoration remain open.
-2. Not every APPLY and DISABLE boundary is covered by a real SIGKILL subprocess test. Multiple-template interruption after each individual PATCH, after read-back but before journal update, during sidecar publication/restore, and immediately before terminal ACTIVE/OFF write still require explicit evidence. DISABLE backup-before-journal is now covered by injected journal-write failure (the backup exists, ACTIVE bytes are preserved and no PATCH occurs), but not yet by a child-process SIGKILL at that exact boundary.
-3. Sidecar fsync/directory-fsync/atomic-replace injections currently exercise the file writer and related error handling, not every end-to-end journal/recovery boundary. Adversarial concurrent modification and all UNKNOWN/THIRD combinations require further coverage.
-4. No disposable Ubuntu 24.04 runtime-acceptance VM was used in this audit. VM acceptance is NOT_RUN; production VPS and live Panel were not touched.
+- Raw-byte tests cover whitespace, key order, newline, UTF-8 differences, PRESENT/ABSENT, exact restore, corrupt backup, concurrent existing-file replacement, concurrent create, file fsync failure, directory fsync failure after publication/exchange, and missing renameat2 with no fallback.
+- Sidecar safety covers symlink, hardlink, owner, mode and private parent checks, atomic replacement failure, directory fsync and concurrent modification.
+- Real child processes receive SIGKILL with a file-backed Panel mock. Recovery runs in a new interpreter and reloads the durable journal and fixture files; no parent in-memory Panel/lifecycle state is reused.
+- APPLY from OFF: SIGKILL after every one of five template PATCHes; exact PATCH_INTENT/PATCH_VERIFIED counts; recovery returns OFF and restores every before-image.
+- UPDATE from ACTIVE: SIGKILL after the third template PATCH; fresh recovery restores the prior ACTIVE managed images, not OFF.
+- APPLY windows: after PATCH before read-back; after read-back before PATCH_VERIFIED journal update; after raw sidecar publication before fsync/read-back; and after COMMIT_INTENT/archive before ACTIVE checkpoint write.
+- DISABLE: SIGKILL after backup before journal; after durable PREPARED journal before first PATCH; after each of five template PATCHes; after raw sidecar restore exchange; after full participant restore/read-back but before durable COMMIT_INTENT; and after COMMIT_INTENT/archive before OFF checkpoint write.
+- Repeated preview/recovery, corrupt APPLY and DISABLE backup, corrupt journal, evidence-write failure, third-party raw sidecar drift and late operator edit are explicitly checked.
+- The additional raw same-JSON/different-byte THIRD recovery assertion at `f7d306d...` is pending Push #8957; it is not part of #8956.
 
-### Separate defect
+### CI evidence
 
-F-05 remains OPEN. In the reviewed Remnawave backend source snapshot, `src/modules/subscription-template/subscription-template.controller.ts` passes PATCH body fields (UUID, name, template JSON/YAML) into the service without a revision header; `libs/contract/commands/subscription-template/update-template.command.ts` defines a body schema with no version/revision field; `subscription-template.service.ts` performs `findByUUID()` before update; and `subscription-template.repository.ts` calls Prisma `update({ where: { uuid }, data })` without an updatedAt/version predicate. Reviewed backend main snapshot: `6853666801d6d1925b6aec55824106100485777a`; file snapshots: controller `68e8b492c61923a6e5a1e81ae7a93568022ce6b0`, command `0a7e8eddd647960462b4386a42147fd4c15a29c6`, service `7cf9f07470b46e39c0ffbe940f6209c738a486b5`, repository `c3303ab260b4f7d8d7dc81062fa656dcc31772d9`. Public Panel latest release checked was 3.4.11 (2026-11-14); deployed Panel build was not pinned or probed live. The reviewed PATCH path exposes no server-enforced ETag/If-Match/revision condition. Local flock and GET/compare/PATCH are not server-side CAS. Do not claim F-05 closed.
+- Push #8953, run `51783834592`, source/test SHA `9f87c678bd3df0f9e9b3e053e201c6078f8a9422`: Fast/static and Integration/filesystem SUCCESS. Includes schema-v2 backups, raw-byte implementation, five-by-five PATCH SIGKILL matrix, UPDATE and terminal/sidecar boundaries.
+- Push #8955, run `51784278659`, docs SHA `1251e79e65e5f0b68b49b431fdd63e0478d91992`: both CI jobs SUCCESS.
+- Push #8956, run `51784628637`, code/test SHA `296a422fe5a2fbf93a108ba1cbc11d34ac9b3bf8`: Fast/static `160091898153` SUCCESS; Integration/filesystem `160091897872` SUCCESS. This includes the added DISABLE durable-journal-before-first-PATCH and before-COMMIT_INTENT subprocess boundaries.
+- Push #8957, run `51784944058`, test-only SHA `f7d306d1dbf6140cc0bc0d5e4fe3b7b28b040475`: pending; no PASS claim until both job results are complete.
 
-The authoritative candidate is the isolated branch `work/client-whitelist-recovery-audit-20261225`. No merge to Canonical Integration, PR #83, or main is authorized by this audit.
+### Remaining separate gates
+
+1. **Independent Code Review:** pending. The implementation and local CI evidence are ready for review; do not self-certify independent review.
+2. **Security Review:** pending.
+3. **Runtime Acceptance:** NOT_RUN. No separate disposable Ubuntu Server 24.04 VM was used. Production VPS and live Panel were not touched. Live Panel acceptance remains NOT_RUN and prohibited without permission.
+4. **F-05 server-side CAS:** OPEN. Reviewed backend path still provides no demonstrated server-enforced ETag/If-Match/revision predicate/lock; local flock and GET/compare/PATCH are not server-side CAS.
+5. **Integration:** not performed. The recovery branch remains isolated and no PR/Canonical/main merge is authorized.
+6. **MUP:** NOT READY; do not infer MUP from Client Whitelist CI.
+
+### F-05 source review reference
+
+Reviewed Remnawave backend main snapshot: `6853666801d6d1925b6aec55824106100485777a`. Controller passes PATCH body UUID/name/template fields without revision header; contract schema has no version/revision; service calls findByUUID then update; repository uses Prisma update filtered only by UUID. File snapshots: controller `68e8b492c61923a6e5a1e81ae7a93568022ce6b0`, command `0a7e8eddd647960462b4386a42147fd4c15a29c6`, service `7cf9f07470b46e39c0ffbe940f6209c738a486b5`, repository `c3303ab260b4f7d8d7dc81062fa656dcc31772d9`. Latest public Panel release checked: 3.4.11 (2026-11-14); deployed Panel build was not live-pinned.
+
