@@ -141,27 +141,60 @@ def write_interrupted_state(state_path, panel, status="APPLYING", operation="APP
     return first, before, after, journal
 
 
-# A real child process is forcibly killed after durable APPLYING intent. A
-# second process validates the persisted journal and confirms no host effect.
-# This is intentionally a process-boundary smoke; fake Panel mutation is kept
-# in this parent fixture and is tested separately below.
+# A real child process creates a schema-valid, checksummed durable
+# APPLYING journal and is forcibly killed immediately afterwards. The parent
+# process then reads the same persisted state; it is not misrepresented as a
+# post-Panel-PATCH crash test.
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     state_path = root / "routing" / "lifecycle.json"
-    child_code = (
-        "import os, signal, sys; "
-        "sys.path.insert(0, sys.argv[1]); "
-        "from pathlib import Path; "
-        "import routing.client_whitelist_lifecycle as life; "
-        "state=Path(sys.argv[2]); "
-        "life._write_state(state, {'schema_version':life.STATE_SCHEMA,'kind':life.STATE_KIND,'status':'APPLYING','created_at':life._now(),'updated_at':life._now(),'formats':[],'templates':[],'baseline_sidecar':{},'baseline_sidecar_existed':False,'managed_sidecar':{},'managed_sidecar_existed':False,'transaction_journal':{'schema_version':1,'transaction_id':'a'*32,'operation':'APPLY','phase':'PREPARED','started_at':life._now(),'previous_lifecycle_state':None,'resources':[{'format':'xray','template_type':'XRAY_JSON','name':'x','uuid':'550e8400-e29b-41d4-a716-446655440000','field':'templateJson','before_payload':{'templateJson':{}},'before_sha256':'x','after_payload':{'templateJson':{'a':1}},'after_sha256':'y'}],'sidecar_before':{'existed':False,'payload':{},'sha256':life.whitelist_api._sha256({})},'sidecar_after':{'existed':False,'payload':{},'sha256':life.whitelist_api._sha256({})},'backup':None,'recovery_evidence':[]}}); "
-        "os.kill(os.getpid(), signal.SIGKILL)"
-    )
+    child_code = r"""
+import os
+import signal
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from routing import client_whitelist_lifecycle as life
+from routing.whitelist import api
+state_path = Path(sys.argv[2])
+before = {"templateJson": {}}
+after = {"templateJson": {"a": 1}}
+resource = {
+    "format": "xray", "template_type": "XRAY_JSON", "name": "x",
+    "uuid": "550e8400-e29b-41d4-a716-446655440000",
+    "field": "templateJson",
+    "before_payload": before, "before_sha256": api._sha256(before),
+    "after_payload": after, "after_sha256": api._sha256(after),
+}
+journal = life._build_transaction_journal(
+    "APPLY", None, [resource], life._journal_sidecar({}, False), {}, False
+)
+state = {
+    "schema_version": life.STATE_SCHEMA, "kind": life.STATE_KIND,
+    "status": "APPLYING", "created_at": life._now(),
+    "updated_at": life._now(), "formats": ["xray"],
+    "templates": [{
+        "format": "xray", "template_type": "XRAY_JSON", "name": "x",
+        "uuid": resource["uuid"], "field": "templateJson",
+        "original_payload": before, "original_sha256": api._sha256(before),
+        "managed_payload": after, "managed_sha256": api._sha256(after),
+    }],
+    "baseline_sidecar": {}, "baseline_sidecar_existed": False,
+    "managed_sidecar": {}, "managed_sidecar_existed": False,
+    "transaction_journal": journal,
+}
+life._write_state(state_path, state)
+os.kill(os.getpid(), signal.SIGKILL)
+"""
     child = subprocess.Popen([sys.executable, "-c", child_code, str(ROOT / "lib"), str(state_path)])
     assert child.wait() == -signal.SIGKILL
     raw = json.loads(state_path.read_text(encoding="utf-8"))
+    unsigned = {key: value for key, value in raw.items() if key != "state_sha256"}
     assert raw["status"] == "APPLYING"
-    assert raw["transaction_journal"]["transaction_id"] == "a" * 32
+    assert raw["transaction_journal"]["transaction_id"]
+    assert raw["state_sha256"] == whitelist_api._sha256(unsigned)
+    assert raw["transaction_journal"]["resources"][0]["before_sha256"] == whitelist_api._sha256({"templateJson": {}})
+
 
 # For both APPLYING and DISABLING, every transaction participant must be
 # classified before any compensation. A third-party value prevents ALL PATCH.
