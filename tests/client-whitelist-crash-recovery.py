@@ -1691,6 +1691,25 @@ elif mode == "disable-before-journal":
             os.kill(os.getpid(), signal.SIGKILL)
         return real_write_state(path, state)
     life._write_state = kill_before_disable_journal_write
+elif mode == "disable-after-journal":
+    def persist_journal_then_kill(path, state):
+        result = real_write_state(path, state)
+        if (
+            state.get("status") == "DISABLING"
+            and state.get("transaction_journal", {}).get("phase") == "PREPARED"
+        ):
+            os.kill(os.getpid(), signal.SIGKILL)
+        return result
+    life._write_state = persist_journal_then_kill
+elif mode == "disable-before-commit-intent":
+    def kill_before_commit_intent_write(path, state):
+        if (
+            state.get("status") == "DISABLING"
+            and state.get("transaction_journal", {}).get("phase") == "COMMIT_INTENT"
+        ):
+            os.kill(os.getpid(), signal.SIGKILL)
+        return real_write_state(path, state)
+    life._write_state = kill_before_commit_intent_write
 elif mode == "disable-before-off-state":
     def kill_before_off_state_write(path, state):
         if (
@@ -2157,6 +2176,37 @@ with tempfile.TemporaryDirectory() as temp:
     assert lifecycle._load_state(state_path)["status"] == "ACTIVE"
 
 
+# DISABLE: SIGKILL after the durable DISABLING/PREPARED journal, before
+# the first Panel PATCH. Recovery sees all participants at BEFORE and returns
+# the exact prior ACTIVE managed checkpoint without issuing a Panel mutation.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    fixture = build_active_subprocess_fixture(root, with_sidecar=False)
+    result_path = root / "disable-after-journal-result.json"
+    child_args = [
+        sys.executable, "-c", persistent_transaction_child, str(ROOT / "lib"),
+        str(fixture["api_path"]), str(fixture["state_path"]), str(fixture["panel_path"]),
+        str(fixture["sidecar_path"]), str(fixture["backup_dir"]),
+        str(root / "unused-artifact"), str(root / "unused-overrides"),
+        str(root / "unused-provider"), str(result_path),
+    ]
+    killed = subprocess.Popen([*child_args, "disable-after-journal", "0"])
+    assert killed.wait() == -signal.SIGKILL, "DISABLE did not SIGKILL after durable journal before first PATCH"
+    interrupted = lifecycle._load_state(fixture["state_path"])
+    assert interrupted["status"] == "DISABLING"
+    assert interrupted["transaction_journal"]["phase"] == "PREPARED"
+    assert not [
+        event for event in interrupted["transaction_journal"]["recovery_evidence"]
+        if event.get("phase") == "PATCH_INTENT"
+    ]
+    assert json.loads(fixture["panel_path"].read_text(encoding="utf-8")) == fixture["managed_panel"]
+    resumed = subprocess.Popen([*child_args, "recover", "0"])
+    assert resumed.wait() == 0
+    assert json.loads(result_path.read_text(encoding="utf-8"))["status"] == "ACTIVE"
+    assert json.loads(fixture["panel_path"].read_text(encoding="utf-8")) == fixture["managed_panel"]
+    assert lifecycle._load_state(fixture["state_path"])["status"] == "ACTIVE"
+
+
 # DISABLE: SIGKILL after private backup publication but before the first
 # durable DISABLING journal. The old ACTIVE state is byte-preserved and Panel
 # remains fully managed; the orphan backup is safe and no PATCH has occurred.
@@ -2205,6 +2255,36 @@ with tempfile.TemporaryDirectory() as temp:
     assert resumed.wait() == 0
     assert json.loads(result_path.read_text(encoding="utf-8"))["status"] == "OFF"
     assert lifecycle._load_state(fixture["state_path"])["status"] == "OFF"
+
+
+# DISABLE: SIGKILL immediately before durable COMMIT_INTENT after all
+# template and sidecar restores/read-backs. Because the intent is not durable,
+# fresh recovery must compensate back to prior ACTIVE, never infer OFF.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    fixture = build_active_subprocess_fixture(root, with_sidecar=False)
+    result_path = root / "disable-before-commit-result.json"
+    child_args = [
+        sys.executable, "-c", persistent_transaction_child, str(ROOT / "lib"),
+        str(fixture["api_path"]), str(fixture["state_path"]), str(fixture["panel_path"]),
+        str(fixture["sidecar_path"]), str(fixture["backup_dir"]),
+        str(root / "unused-artifact"), str(root / "unused-overrides"),
+        str(root / "unused-provider"), str(result_path),
+    ]
+    killed = subprocess.Popen([*child_args, "disable-before-commit-intent", "0"])
+    assert killed.wait() == -signal.SIGKILL, "DISABLE did not SIGKILL before durable COMMIT_INTENT"
+    interrupted = lifecycle._load_state(fixture["state_path"])
+    assert interrupted["status"] == "DISABLING"
+    assert interrupted["transaction_journal"]["phase"] != "COMMIT_INTENT"
+    disk_panel = json.loads(fixture["panel_path"].read_text(encoding="utf-8"))
+    for resource in interrupted["transaction_journal"]["resources"]:
+        assert disk_panel[resource["uuid"]][resource["field"]] == resource["after_payload"][resource["field"]]
+    resumed = subprocess.Popen([*child_args, "recover", "0"])
+    assert resumed.wait() == 0
+    result = json.loads(result_path.read_text(encoding="utf-8"))
+    assert result["status"] == "ACTIVE", result
+    assert json.loads(fixture["panel_path"].read_text(encoding="utf-8")) == fixture["managed_panel"]
+    assert lifecycle._load_state(fixture["state_path"])["status"] == "ACTIVE"
 
 
 # DISABLE: SIGKILL after raw-byte baseline sidecar exchange. Recovery in a
