@@ -1069,4 +1069,78 @@ with tempfile.TemporaryDirectory() as temp:
     assert panel.templates[selected["uuid"]][field] == third_party[field]
 
 
+# DISABLE creates its private recovery backup before journalling intent.
+# If the first durable DISABLING-state write fails, the orphan backup is
+# harmless, the ACTIVE state is byte-preserved, and no Panel PATCH occurs.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api = api_state(root)
+    panel = FakePanel()
+    sidecar = root / "routing" / "sidecar.json"
+    state_path = root / "routing" / "lifecycle.json"
+    backup_dir = root / "routing" / "backups"
+    selected = next(
+        item for item in panel.templates.values()
+        if item["templateType"] == "XRAY_JSON"
+    )
+    field = "templateJson"
+    original_payload = {field: copy.deepcopy(selected[field])}
+    managed_payload = {
+        field: {"routing": {"rules": [{"ruleTag": "server-deployment:client-whitelist:v1:fixture"}]}}
+    }
+    selected[field] = copy.deepcopy(managed_payload[field])
+    active_record = {
+        "format": "xray", "template_type": "XRAY_JSON",
+        "name": selected["name"], "uuid": selected["uuid"], "field": field,
+        "original_payload": original_payload,
+        "original_sha256": whitelist_api._sha256(original_payload),
+        "managed_payload": managed_payload,
+        "managed_sha256": whitelist_api._sha256(managed_payload),
+    }
+    lifecycle._write_state(state_path, {
+        "schema_version": lifecycle.STATE_SCHEMA,
+        "kind": lifecycle.STATE_KIND,
+        "status": "ACTIVE",
+        "created_at": lifecycle._now(),
+        "updated_at": lifecycle._now(),
+        "formats": [active_record["format"]],
+        "templates": [active_record],
+        "baseline_sidecar": {"schema_version": 1, "templates": {}},
+        "baseline_sidecar_existed": False,
+        "managed_sidecar": {"schema_version": 1, "templates": {}},
+        "managed_sidecar_existed": False,
+    })
+    original_state_bytes = state_path.read_bytes()
+    original_write_state = lifecycle._write_state
+
+    def fail_disable_intent(path, state):
+        if state.get("status") == "DISABLING":
+            raise OSError("injected DISABLE journal fsync/write failure")
+        return original_write_state(path, state)
+
+    lifecycle._write_state = fail_disable_intent
+    try:
+        try:
+            lifecycle.disable(
+                confirmed=True,
+                expected_state_sha256=lifecycle._load_state(state_path)["state_sha256"],
+                client_whitelist_state_file=api,
+                sidecar_file=sidecar,
+                backup_dir=backup_dir,
+                state_file=state_path,
+                template_api_call_fn=panel,
+            )
+        except OSError as exc:
+            assert "DISABLE journal" in str(exc)
+        else:
+            raise AssertionError("DISABLE proceeded after its intent journal write failed")
+    finally:
+        lifecycle._write_state = original_write_state
+    assert list(backup_dir.glob("client-whitelist-*.json")), "pre-journal recovery backup missing"
+    assert state_path.read_bytes() == original_state_bytes
+    assert lifecycle._load_state(state_path)["status"] == "ACTIVE"
+    assert not lifecycle._load_state(state_path).get("transaction_journal")
+    assert not [call for call in panel.calls if call[0] == "PATCH"]
+
+
 print("Client Whitelist crash-recovery contract tests passed.")
