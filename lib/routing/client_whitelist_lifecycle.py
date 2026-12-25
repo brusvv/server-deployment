@@ -357,7 +357,7 @@ def _validate_transaction_journal(journal, state_status):
         "backup", "recovery_evidence",
     }:
         raise ClientWhitelistLifecycleError("Client Whitelist transaction journal is malformed")
-    if journal.get("schema_version") != 1 or not isinstance(journal.get("transaction_id"), str):
+    if journal.get("schema_version") != 2 or not isinstance(journal.get("transaction_id"), str):
         raise ClientWhitelistLifecycleError("Client Whitelist transaction journal identity is invalid")
     if len(journal["transaction_id"]) != 32 or any(c not in "0123456789abcdef" for c in journal["transaction_id"]):
         raise ClientWhitelistLifecycleError("Client Whitelist transaction ID is invalid")
@@ -469,19 +469,19 @@ def _recovery_inventory(state, panel, sidecar_file, api_call_fn):
         raise ClientWhitelistLifecycleError("DISABLE transaction has no prior ACTIVE checkpoint")
 
 
-    state_sidecar_expected = (
-        journal["sidecar_after"]["payload"] if journal["operation"] == "APPLY"
-        else journal["sidecar_before"]["payload"]
-    )
-    state_sidecar_existed = (
-        journal["sidecar_after"]["existed"] if journal["operation"] == "APPLY"
-        else journal["sidecar_before"]["existed"]
+    state_sidecar_image = (
+        journal["sidecar_after"] if journal["operation"] == "APPLY"
+        else journal["sidecar_before"]
     )
     if (
-        state.get("managed_sidecar") != state_sidecar_expected
-        or state.get("managed_sidecar_existed") != state_sidecar_existed
+        state.get("managed_sidecar") != state_sidecar_image["payload"]
+        or state.get("managed_sidecar_existed") != state_sidecar_image["existed"]
+        or state.get("managed_sidecar_raw_sha256") != state_sidecar_image["raw_sha256"]
+        or state.get("managed_sidecar_raw_bytes_b64") != state_sidecar_image["raw_bytes_b64"]
     ):
-        raise ClientWhitelistLifecycleError("journal sidecar image does not match the lifecycle checkpoint")
+        raise ClientWhitelistLifecycleError(
+            "journal raw-byte sidecar image does not match the lifecycle checkpoint"
+        )
 
     state_records = state.get("templates")
     if not isinstance(state_records, list) or not state_records:
@@ -1627,8 +1627,12 @@ def enable_or_update(
             "Subscription Templates or Sing-box ownership state changed after preview; run preview again"
         )
     sidecar_path = Path(sidecar_file)
+    current_sidecar_exists, current_sidecar_raw = whitelist_api._read_sidecar_raw(sidecar_path)
     current_sidecar = whitelist_api.load_singbox_sidecar(sidecar_path)
-    current_sidecar_exists = sidecar_path.exists()
+    current_sidecar_raw_sha256 = (
+        whitelist_api._raw_sha256(current_sidecar_raw)
+        if current_sidecar_raw is not None else None
+    )
 
     old_records = active_state.get("templates", []) if active_state else []
     old_by_format = {
@@ -1651,6 +1655,17 @@ def enable_or_update(
             )
         if current_sidecar != active_state["managed_sidecar"] or current_sidecar_exists != active_state["managed_sidecar_existed"]:
             raise ClientWhitelistLifecycleError("Sing-box ownership state changed; refusing update")
+        recorded_managed_raw = active_state.get("managed_sidecar_raw_sha256")
+        if recorded_managed_raw is not None and recorded_managed_raw != current_sidecar_raw_sha256:
+            raise ClientWhitelistLifecycleError("Sing-box managed sidecar raw bytes changed; refusing update")
+        baseline_sidecar_raw = _state_sidecar_raw(active_state, "baseline_sidecar")
+    else:
+        baseline_sidecar_raw = current_sidecar_raw
+
+    if active_state and active_state.get("baseline_sidecar_existed") and baseline_sidecar_raw is None:
+        raise ClientWhitelistLifecycleError(
+            "active lifecycle has no exact raw-byte baseline for an existing sidecar; refusing byte-inexact update"
+        )
 
     records_by_uuid = {
         record["uuid"]: deepcopy(record) for record in old_records
@@ -1675,6 +1690,26 @@ def enable_or_update(
         baseline_sidecar_existed = current_sidecar_exists
         created_at = _now()
 
+    managed_sidecar_existed = current_sidecar_exists or plan.next_sidecar != plan.previous_sidecar
+    if managed_sidecar_existed:
+        managed_sidecar_raw = (
+            whitelist_api._private_json_bytes(plan.next_sidecar)
+            if plan.next_sidecar != plan.previous_sidecar
+            else current_sidecar_raw
+        )
+        if managed_sidecar_raw is None:
+            raise ClientWhitelistLifecycleError("managed sidecar after-image bytes are unavailable")
+    else:
+        managed_sidecar_raw = None
+    baseline_sidecar_raw_sha256 = (
+        whitelist_api._raw_sha256(baseline_sidecar_raw)
+        if baseline_sidecar_raw is not None else None
+    )
+    managed_sidecar_raw_sha256 = (
+        whitelist_api._raw_sha256(managed_sidecar_raw)
+        if managed_sidecar_raw is not None else None
+    )
+
     observed_artifact_sha256 = _artifact_sha256(expanded_list_path)
     if (
         expected_candidate_artifact_sha256 is not None
@@ -1697,8 +1732,18 @@ def enable_or_update(
         "templates": records,
         "baseline_sidecar": baseline_sidecar,
         "baseline_sidecar_existed": baseline_sidecar_existed,
+        "baseline_sidecar_raw_sha256": baseline_sidecar_raw_sha256,
+        "baseline_sidecar_raw_bytes_b64": (
+            base64.b64encode(baseline_sidecar_raw).decode("ascii")
+            if baseline_sidecar_raw is not None else None
+        ),
         "managed_sidecar": deepcopy(plan.next_sidecar),
-        "managed_sidecar_existed": current_sidecar_exists or plan.next_sidecar != plan.previous_sidecar,
+        "managed_sidecar_existed": managed_sidecar_existed,
+        "managed_sidecar_raw_sha256": managed_sidecar_raw_sha256,
+        "managed_sidecar_raw_bytes_b64": (
+            base64.b64encode(managed_sidecar_raw).decode("ascii")
+            if managed_sidecar_raw is not None else None
+        ),
     }
     transaction_resources = []
     operation_by_uuid = {
@@ -1723,9 +1768,10 @@ def enable_or_update(
         "APPLY",
         active_state,
         transaction_resources,
-        _journal_sidecar(plan.previous_sidecar, current_sidecar_exists),
+        _journal_sidecar(plan.previous_sidecar, current_sidecar_exists, current_sidecar_raw),
         plan.next_sidecar,
-        current_sidecar_exists or plan.next_sidecar != plan.previous_sidecar,
+        managed_sidecar_existed,
+        backup=None,
     )
     _write_state(state_file, intended)
 
@@ -1748,9 +1794,14 @@ def enable_or_update(
                 raise ClientWhitelistLifecycleError(
                     "Subscription Settings changed while the plan was being prepared; no template PATCH was attempted"
                 )
-        if whitelist_api.load_singbox_sidecar(sidecar_path) != plan.previous_sidecar or sidecar_path.exists() != current_sidecar_exists:
+        latest_sidecar_exists, latest_sidecar_raw = whitelist_api._read_sidecar_raw(sidecar_path)
+        if (
+            whitelist_api.load_singbox_sidecar(sidecar_path) != plan.previous_sidecar
+            or latest_sidecar_exists != current_sidecar_exists
+            or latest_sidecar_raw != current_sidecar_raw
+        ):
             raise ClientWhitelistLifecycleError(
-                "Sing-box ownership sidecar changed while the plan was being prepared"
+                "Sing-box ownership sidecar raw bytes changed while the plan was being prepared"
             )
         if active_state:
             conflicts = _verify_records(
@@ -1830,6 +1881,14 @@ def enable_or_update(
             raise ClientWhitelistLifecycleError(
                 "post-apply verification failed: " + "; ".join(conflicts)
             )
+        verified_sidecar_exists, verified_sidecar_raw = whitelist_api._read_sidecar_raw(sidecar_path)
+        if (
+            verified_sidecar_exists != managed_sidecar_existed
+            or verified_sidecar_raw != managed_sidecar_raw
+        ):
+            raise ClientWhitelistLifecycleError(
+                "post-apply sing-box sidecar raw-byte verification failed"
+            )
         if expected_candidate_artifact_sha256 is not None:
             whitelist_api.load_generated_expansion(
                 expanded_list_path,
@@ -1855,6 +1914,14 @@ def enable_or_update(
         intended["status"] = "ACTIVE"
         intended["updated_at"] = _now()
         intended["managed_sidecar_existed"] = sidecar_path.exists()
+        intended["managed_sidecar_raw_sha256"] = (
+            whitelist_api._raw_sha256(verified_sidecar_raw)
+            if verified_sidecar_raw is not None else None
+        )
+        intended["managed_sidecar_raw_bytes_b64"] = (
+            base64.b64encode(verified_sidecar_raw).decode("ascii")
+            if verified_sidecar_raw is not None else None
+        )
         intended["last_transaction"] = {
             "transaction_id": journal["transaction_id"],
             "operation": "APPLY",
