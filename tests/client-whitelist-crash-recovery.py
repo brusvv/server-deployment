@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import json
 import hashlib
+import ipaddress
 import os
 from pathlib import Path
 import signal
@@ -23,6 +24,14 @@ sys.path.insert(0, str(ROOT / "lib"))
 import remnawave_api  # noqa: E402
 from routing import client_whitelist_lifecycle as lifecycle  # noqa: E402
 from routing.whitelist import api as whitelist_api  # noqa: E402
+from routing.common.models import NetworkRule  # noqa: E402
+from routing.whitelist.dlc import (  # noqa: E402
+    ExpandedClientList,
+    _selected_dlc_tags_sha256,
+    load_source_manifest,
+    validate_ru_zone_overlap,
+    write_expansion,
+)
 
 
 class FakePanel:
@@ -87,6 +96,78 @@ def api_state(root: Path) -> Path:
         path,
     )
     return path
+
+
+def recovery_artifact_fixture(root: Path):
+    """Build a trusted generated artifact and source fixtures for public APPLY tests."""
+    fixture_dir = root / "source-config-fixtures"
+    fixture_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fixture_dir.chmod(0o700)
+    overrides_path = fixture_dir / "operator-overrides.json"
+    provider_config_path = fixture_dir / "provider-config.json"
+    manifest = load_source_manifest(
+        overrides_path=overrides_path,
+        provider_config_path=provider_config_path,
+    )
+
+    ru_zone = root / "ru.zone"
+    rows = [
+        f"100.64.{index // 256}.{index % 256}/32"
+        for index in range(1, 1101)
+    ]
+    ru_zone.write_text("\\n".join(rows) + "\\n", encoding="utf-8")
+    ru_meta = validate_ru_zone_overlap(
+        [
+            NetworkRule(ipaddress.ip_network(token))
+            for token in manifest["client_whitelist"]["extra_cidrs"]
+        ],
+        ru_zone,
+        minimum_records=1000,
+    )
+    expected = {
+        "dlc_suffix_domains": 3,
+        "combined_suffix_domains": 4,
+        "exact_domains": 1,
+        "total_domains": 5,
+        "cidrs": len(manifest["client_whitelist"]["extra_cidrs"]),
+    }
+    artifact = ExpandedClientList(
+        suffix_domains=tuple(
+            f"suffix-{index:04d}.domain.invalid"
+            for index in range(expected["combined_suffix_domains"])
+        ),
+        exact_domains=("host.suffix-0000.domain.invalid",),
+        networks=tuple(sorted(
+            f"198.18.{index}.0/24" for index in range(expected["cidrs"])
+        )),
+        source_metadata={
+            "archive_sha256": manifest["source"]["archive_sha256"],
+            "guide_sha256": manifest["guide"]["sha256"],
+            "dlc_release": manifest["dlc"]["release"],
+            "dlc_commit": manifest["dlc"]["commit"],
+            "dlc_checkout_verified": True,
+            "dlc_tags_sha256": _selected_dlc_tags_sha256(manifest["dlc"]["tags"]),
+            "manual_sources": manifest["client_whitelist"]["_manual_sources"],
+            "renderer_tags": {
+                "xray_proxy": manifest["client_whitelist"]["proxy_tag"],
+                "xray_direct": manifest["client_whitelist"]["direct_tag"],
+            },
+            "dlc_expansion": {
+                "suffix_domains": expected["dlc_suffix_domains"],
+                "exact_domains": expected["exact_domains"],
+            },
+            "expected_expansion": expected,
+            "ru_zone": ru_meta,
+        },
+    )
+    output = root / "state" / "client-whitelist.txt"
+    write_expansion(
+        output,
+        artifact,
+        overrides_path=overrides_path,
+        expected_manifest=manifest,
+    )
+    return output, overrides_path, provider_config_path
 
 
 def lifecycle_record(template, field, before, after):
@@ -737,6 +818,7 @@ with tempfile.TemporaryDirectory() as temp:
     state_path = root / "routing" / "lifecycle.json"
     panel_file = root / "routing" / "fake-panel.json"
     backup_dir = root / "routing" / "backups"
+    artifact_path, overrides_path, provider_config_path = recovery_artifact_fixture(root)
     marker = root / "apply-patch-seen"
     child_result = root / "apply-child-result.json"
     template_uuid = str(uuid.uuid5(uuid.NAMESPACE_URL, "client-whitelist-apply-entrypoint-crash"))
@@ -759,8 +841,8 @@ from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from routing import client_whitelist_lifecycle as life
 from routing.whitelist import api as whitelist_api
-api_state, state_path, panel_path, sidecar_path, backup_dir, marker_path, result_path = map(Path, sys.argv[2:9])
-template_uuid = sys.argv[9]
+api_state, state_path, panel_path, sidecar_path, backup_dir, marker_path, result_path, artifact_path, overrides_path, provider_config_path = map(Path, sys.argv[2:12])
+template_uuid = sys.argv[12]
 before = {"templateJson": {"routing": {"rules": [{"owner": "operator"}]}}}
 after = {"templateJson": {"routing": {"rules": [{"owner": "client-whitelist"}]}}}
 target = whitelist_api.DiscoveredTemplate("xray", template_uuid, "Fixture Xray", "XRAY_JSON")
@@ -801,9 +883,11 @@ def panel_call(_panel, method, path, body=None):
 life._panel_and_plan = lambda *args, **kwargs: (panel, plan)
 try:
     life.enable_all_formats(
-        str(panel_path.parent / "unused-expansion.json"),
+        str(artifact_path),
         confirmed=True,
         expected_plan_fingerprint=plan.summary()["plan_sha256"],
+        overrides_path=overrides_path,
+        provider_config_path=provider_config_path,
         client_whitelist_state_file=api_state,
         sidecar_file=sidecar_path,
         state_file=state_path,
@@ -818,7 +902,8 @@ except BaseException as exc:
     child = subprocess.Popen([
         sys.executable, "-c", child_code, str(ROOT / "lib"),
         str(api), str(state_path), str(panel_file), str(sidecar),
-        str(backup_dir), str(marker), str(child_result), template_uuid,
+        str(backup_dir), str(marker), str(child_result),
+        str(artifact_path), str(overrides_path), str(provider_config_path), template_uuid,
     ])
     child_status = child.wait()
     assert child_status == -signal.SIGKILL, (
