@@ -110,6 +110,76 @@ def _write_state(path: str | Path, state: dict[str, Any]) -> None:
     whitelist_api._atomic_private_json(Path(path), document)
 
 
+
+
+def _archive_transaction_journal(
+    state_file: str | Path,
+    journal: dict[str, Any],
+    terminal_phase: str,
+) -> dict[str, str]:
+    """Durably retain a terminal journal outside the compact lifecycle checkpoint."""
+    if terminal_phase not in {"COMMITTED", "ROLLED_BACK"}:
+        raise ClientWhitelistLifecycleError("invalid terminal transaction journal phase")
+    transaction_id = journal.get("transaction_id")
+    if not isinstance(transaction_id, str) or not re.fullmatch(r"[0-9a-f]{32}", transaction_id):
+        raise ClientWhitelistLifecycleError("cannot archive a journal with an invalid transaction identity")
+
+    state_path = Path(state_file).expanduser().absolute()
+    archive_dir = state_path.parent / (state_path.name + ".transactions")
+    whitelist_api._reject_symlink_components(archive_dir)
+    created = not archive_dir.exists()
+    try:
+        archive_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        info = archive_dir.stat(follow_symlinks=False)
+        if (
+            not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != os.geteuid()
+            or stat.S_IMODE(info.st_mode) != 0o700
+        ):
+            raise ClientWhitelistLifecycleError(
+                "transaction archive directory must be operator-owned and mode 0700"
+            )
+        if created:
+            parent_fd = os.open(
+                archive_dir.parent,
+                os.O_RDONLY | getattr(os, "O_DIRECTORY", 0),
+            )
+            try:
+                os.fsync(parent_fd)
+            finally:
+                os.close(parent_fd)
+    except OSError as exc:
+        raise ClientWhitelistLifecycleError(
+            f"cannot prepare private transaction archive directory: {exc}"
+        ) from exc
+
+    archive_path = archive_dir / (transaction_id + ".json")
+    whitelist_api._reject_symlink_components(archive_path)
+    if archive_path.exists():
+        existing = whitelist_api._read_private_json(
+            archive_path, "Client Whitelist terminal transaction journal"
+        )
+        if (
+            existing.get("transaction_id") != transaction_id
+            or existing.get("phase") != terminal_phase
+        ):
+            raise ClientWhitelistLifecycleError(
+                "terminal transaction archive already exists with conflicting identity or phase"
+            )
+    else:
+        archived = deepcopy(journal)
+        archived["phase"] = terminal_phase
+        archived["completed_at"] = _now()
+        archived["archive_schema_version"] = 1
+        whitelist_api._atomic_private_json(archive_path, archived)
+
+    raw = archive_path.read_bytes()
+    return {
+        "journal_file": str(archive_path),
+        "journal_sha256": hashlib.sha256(raw).hexdigest(),
+    }
+
+
 def _remove_state(path: str | Path) -> None:
     target = Path(path)
     whitelist_api._reject_symlink_components(target)
@@ -271,8 +341,6 @@ def _recovery_inventory(state, panel, sidecar_file, api_call_fn):
     journal = _validate_transaction_journal(state.get("transaction_journal"), state["status"])
     if journal.get("phase") not in {"PREPARED", "APPLYING", "COMPENSATING", "COMMIT_INTENT"}:
         raise ClientWhitelistLifecycleError("Client Whitelist transaction journal phase is invalid")
-    if journal.get("phase") == "COMMIT_INTENT" and journal.get("operation") != "DISABLE":
-        raise ClientWhitelistLifecycleError("only DISABLE may carry a commit intent")
     previous = journal.get("previous_lifecycle_state")
     if previous is not None:
         if (
@@ -484,13 +552,11 @@ def recover_interrupted_lifecycle(
             "panel_changed": False,
         }
 
-    # COMMIT_INTENT is a Disable-only terminal phase: every resource was
-    # already restored and read back before OFF could be committed. Do not
-    # replay an old rollback if any state drifted after that verification.
+    # COMMIT_INTENT is written only after a complete final read-back. Recovery
+    # finalizes the intended terminal state only while every resource still
+    # matches its exact AFTER image; it never infers success from PATCH status.
     if journal["phase"] == "COMMIT_INTENT":
-        if journal["operation"] != "DISABLE" or any(
-            item["classification"] != "AFTER" for item in observations
-        ):
+        if any(item["classification"] != "AFTER" for item in observations):
             state["status"] = "RECOVERY_REQUIRED"
             state["recovery_details"] = [
                 {"resource": item["resource"], "classification": item["classification"]}
@@ -509,15 +575,48 @@ def recover_interrupted_lifecycle(
                 "state_file": str(state_file),
                 "panel_changed": False,
             }
+
+        if journal["operation"] == "APPLY":
+            archived = _archive_transaction_journal(state_file, journal, "COMMITTED")
+            active = deepcopy(state)
+            active.pop("transaction_journal", None)
+            active["status"] = "ACTIVE"
+            active["updated_at"] = _now()
+            active["last_transaction"] = {
+                "transaction_id": journal["transaction_id"],
+                "operation": "APPLY",
+                "completed_at": _now(),
+                "result": "COMMITTED",
+                **archived,
+            }
+            active.pop("recovery_details", None)
+            _write_state(state_file, active)
+            return {
+                "mode": "CLIENT_WHITELIST_RECOVERED", "status": "ACTIVE",
+                "transaction_id": journal["transaction_id"],
+                "recovery": {
+                    "transaction_id": journal["transaction_id"],
+                    "operation": "APPLY",
+                    "result": "COMMITTED_AND_VERIFIED",
+                    "resources": observations,
+                    **archived,
+                },
+                "state_file": str(state_file), "panel_changed": False,
+            }
+
+        if journal["operation"] != "DISABLE":
+            raise ClientWhitelistLifecycleError("commit intent has an unsupported transaction operation")
         previous = journal["previous_lifecycle_state"]
         if not isinstance(previous, dict):
             raise ClientWhitelistLifecycleError("Disable commit intent has no previous ACTIVE checkpoint")
+        archived = _archive_transaction_journal(state_file, journal, "COMMITTED")
         receipt = {
             "transaction_id": journal["transaction_id"],
             "operation": "DISABLE",
             "completed_at": _now(),
             "result": "DISABLED_AND_VERIFIED",
             "resources": observations,
+            **archived,
         }
         off = {
             "schema_version": STATE_SCHEMA, "kind": STATE_KIND, "status": "OFF",
@@ -532,6 +631,7 @@ def recover_interrupted_lifecycle(
                 "transaction_id": journal["transaction_id"], "operation": "DISABLE",
                 "completed_at": _now(), "result": "COMMITTED",
                 "backup": journal.get("backup"),
+                **archived,
             },
             "last_recovery": receipt,
         }
@@ -613,6 +713,8 @@ def recover_interrupted_lifecycle(
         "result": "COMPENSATED_TO_BEFORE",
         "resources": observations,
     }
+    archived = _archive_transaction_journal(state_file, journal, "ROLLED_BACK")
+    receipt.update(archived)
     if previous is None:
         restored = {
             "schema_version": STATE_SCHEMA, "kind": STATE_KIND, "status": "OFF",
@@ -620,11 +722,23 @@ def recover_interrupted_lifecycle(
             "formats": [], "templates": [], "baseline_sidecar": {},
             "baseline_sidecar_existed": False, "managed_sidecar": {},
             "managed_sidecar_existed": False, "last_recovery": receipt,
+            "last_transaction": {
+                "transaction_id": journal["transaction_id"],
+                "operation": journal["operation"],
+                "result": "ROLLED_BACK",
+                **archived,
+            },
         }
     else:
         restored = deepcopy(previous)
         restored.pop("state_sha256", None)
         restored["last_recovery"] = receipt
+        restored["last_transaction"] = {
+            "transaction_id": journal["transaction_id"],
+            "operation": journal["operation"],
+            "result": "ROLLED_BACK",
+            **archived,
+        }
         restored["updated_at"] = _now()
     _write_state(state_file, restored)
     return {
@@ -1607,17 +1721,29 @@ def enable_or_update(
                 expected_sidecar_sha256=expected_candidate_sidecar_sha256,
                 enforce_current_sources=enforce_current_sources,
             )
+        journal = intended["transaction_journal"]
+        journal["phase"] = "COMMIT_INTENT"
+        journal["recovery_evidence"].append({
+            "at": _now(), "phase": "APPLY_ALL_RESOURCES_VERIFIED",
+            "template_count": len(records),
+            "sidecar_sha256": whitelist_api._sha256(plan.next_sidecar),
+        })
+        intended["updated_at"] = _now()
+        # If interrupted after this durable intent, recovery may finalize ACTIVE
+        # only after independently reading every exact AFTER image again.
+        _write_state(state_file, intended)
+        archived = _archive_transaction_journal(state_file, journal, "COMMITTED")
+        intended.pop("transaction_journal", None)
         intended["status"] = "ACTIVE"
         intended["updated_at"] = _now()
         intended["managed_sidecar_existed"] = sidecar_path.exists()
-        completed_journal = intended.pop("transaction_journal", None)
-        if completed_journal:
-            intended["last_transaction"] = {
-                "transaction_id": completed_journal["transaction_id"],
-                "operation": completed_journal["operation"],
-                "completed_at": _now(),
-                "result": "COMMITTED",
-            }
+        intended["last_transaction"] = {
+            "transaction_id": journal["transaction_id"],
+            "operation": "APPLY",
+            "completed_at": _now(),
+            "result": "COMMITTED",
+            **archived,
+        }
         _write_state(state_file, intended)
     except BaseException as exc:
         # Keep the prior lifecycle checkpoint only when every template is back
@@ -1662,14 +1788,32 @@ def enable_or_update(
             completed["baseline_sidecar_existed"] = active_state["baseline_sidecar_existed"] if active_state else current_sidecar_exists
             completed["managed_sidecar"] = deepcopy(active_state["managed_sidecar"]) if active_state else deepcopy(plan.previous_sidecar)
             completed["managed_sidecar_existed"] = active_state["managed_sidecar_existed"] if active_state else current_sidecar_exists
-            completed["last_recovery"] = {
-                "transaction_id": intended["transaction_journal"]["transaction_id"],
-                "operation": "APPLY",
-                "completed_at": _now(),
-                "result": "COMPENSATED_TO_BEFORE",
-            }
-            completed["updated_at"] = _now()
-            _write_state(state_file, completed)
+            journal = intended["transaction_journal"]
+            try:
+                archived = _archive_transaction_journal(state_file, journal, "ROLLED_BACK")
+            except Exception as archive_exc:
+                intended["status"] = "RECOVERY_REQUIRED"
+                intended["recovery_details"] = [
+                    f"transaction archive failed after compensation: {type(archive_exc).__name__}"
+                ]
+                intended["updated_at"] = _now()
+                _write_state(state_file, intended)
+            else:
+                completed["last_recovery"] = {
+                    "transaction_id": journal["transaction_id"],
+                    "operation": "APPLY",
+                    "completed_at": _now(),
+                    "result": "COMPENSATED_TO_BEFORE",
+                    **archived,
+                }
+                completed["last_transaction"] = {
+                    "transaction_id": journal["transaction_id"],
+                    "operation": "APPLY",
+                    "result": "ROLLED_BACK",
+                    **archived,
+                }
+                completed["updated_at"] = _now()
+                _write_state(state_file, completed)
         else:
             intended["status"] = "RECOVERY_REQUIRED"
             intended["updated_at"] = _now()
@@ -1967,11 +2111,27 @@ def disable(
                 current_sidecar == state["baseline_sidecar"]
                 and current_sidecar_existed == state["baseline_sidecar_existed"]
             ):
+                disabling["transaction_journal"]["recovery_evidence"].append({
+                    "at": _now(), "phase": "SIDECAR_COMPENSATION_INTENT",
+                    "resource": "singbox-sidecar",
+                    "before_sha256": whitelist_api._sha256(state["managed_sidecar"]),
+                    "after_sha256": whitelist_api._sha256(state["baseline_sidecar"]),
+                })
+                disabling["transaction_journal"]["phase"] = "COMPENSATING"
+                disabling["updated_at"] = _now()
+                _write_state(state_file, disabling)
                 whitelist_api._restore_sidecar(
                     sidecar_path,
                     state["managed_sidecar"],
                     existed_before=state["managed_sidecar_existed"],
                 )
+                disabling["transaction_journal"]["recovery_evidence"].append({
+                    "at": _now(), "phase": "SIDECAR_COMPENSATION_VERIFIED",
+                    "resource": "singbox-sidecar",
+                    "after_sha256": whitelist_api._sha256(state["managed_sidecar"]),
+                })
+                disabling["updated_at"] = _now()
+                _write_state(state_file, disabling)
             else:
                 raise ClientWhitelistLifecycleError(
                     "Sing-box sidecar changed after disable; refusing to overwrite possible operator state"
@@ -1986,14 +2146,32 @@ def disable(
                 "details": rollback_errors,
             })
         else:
-            disabling["status"] = "ACTIVE"
-            disabling.pop("transaction_journal", None)
-            disabling["last_recovery"] = {
-                "transaction_id": state["transaction_journal"]["transaction_id"],
-                "operation": "DISABLE",
-                "completed_at": _now(),
-                "result": "COMPENSATED_TO_BEFORE",
-            }
+            try:
+                archived = _archive_transaction_journal(
+                    state_file, disabling["transaction_journal"], "ROLLED_BACK"
+                )
+            except Exception as archive_exc:
+                disabling["status"] = "RECOVERY_REQUIRED"
+                rollback_errors.append(
+                    f"transaction archive failed after compensation: {type(archive_exc).__name__}"
+                )
+                disabling["recovery_details"] = rollback_errors
+            else:
+                disabling["status"] = "ACTIVE"
+                disabling.pop("transaction_journal", None)
+                disabling["last_recovery"] = {
+                    "transaction_id": state["transaction_journal"]["transaction_id"],
+                    "operation": "DISABLE",
+                    "completed_at": _now(),
+                    "result": "COMPENSATED_TO_BEFORE",
+                    **archived,
+                }
+                disabling["last_transaction"] = {
+                    "transaction_id": state["transaction_journal"]["transaction_id"],
+                    "operation": "DISABLE",
+                    "result": "ROLLED_BACK",
+                    **archived,
+                }
         disabling["updated_at"] = _now()
         _write_state(state_file, disabling)
         raise ClientWhitelistLifecycleError(
@@ -2013,6 +2191,9 @@ def disable(
     disabling["updated_at"] = _now()
     _write_state(state_file, disabling)
 
+    archived = _archive_transaction_journal(
+        state_file, disabling["transaction_journal"], "COMMITTED"
+    )
     off_state = {
         "schema_version": STATE_SCHEMA,
         "kind": STATE_KIND,
@@ -2037,6 +2218,7 @@ def disable(
             "completed_at": _now(),
             "result": "COMMITTED",
             "backup": str(backup),
+            **archived,
         },
     }
     _write_state(state_file, off_state)
