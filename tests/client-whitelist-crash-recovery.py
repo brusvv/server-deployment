@@ -681,6 +681,153 @@ with tempfile.TemporaryDirectory() as temp:
     assert not [call for call in panel.calls if call[0] == "PATCH"]
 
 
+# Real APPLY entrypoint crash: the child enters enable_all_formats(),
+# durably writes PATCH_INTENT, commits the Panel mutation to a disk-backed
+# fixture, fsyncs it, and is SIGKILLed before the GET/read-back completes.
+# A fresh process must infer the committed after-image and compensate it.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api = api_state(root)
+    sidecar = root / "routing" / "sidecar.json"
+    state_path = root / "routing" / "lifecycle.json"
+    panel_file = root / "routing" / "fake-panel.json"
+    backup_dir = root / "routing" / "backups"
+    marker = root / "apply-patch-seen"
+    child_result = root / "apply-child-result.json"
+    template_uuid = str(uuid.uuid5(uuid.NAMESPACE_URL, "client-whitelist-apply-entrypoint-crash"))
+    field = "templateJson"
+    before = {field: {"routing": {"rules": [{"owner": "operator"}]}}}
+    after = {field: {"routing": {"rules": [{"owner": "client-whitelist"}]}}}
+    template = {
+        "uuid": template_uuid, "name": "Fixture Xray",
+        "templateType": "XRAY_JSON", **copy.deepcopy(before),
+    }
+    panel_file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    panel_file.write_text(json.dumps({template_uuid: template}), encoding="utf-8")
+
+    child_code = r"""
+import json
+import os
+import signal
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from routing import client_whitelist_lifecycle as life
+from routing.whitelist import api as whitelist_api
+api_state, state_path, panel_path, sidecar_path, backup_dir, marker_path, result_path = map(Path, sys.argv[2:9])
+template_uuid = sys.argv[9]
+before = {"templateJson": {"routing": {"rules": [{"owner": "operator"}]}}}
+after = {"templateJson": {"routing": {"rules": [{"owner": "client-whitelist"}]}}}
+target = whitelist_api.DiscoveredTemplate("xray", template_uuid, "Fixture Xray", "XRAY_JSON")
+operation = whitelist_api.TemplateOperation(
+    target, "templateJson", before, after,
+    whitelist_api._sha256(before), whitelist_api._sha256(after),
+)
+empty_sidecar = {"schema_version": 1, "templates": {}}
+plan = whitelist_api.WhitelistPlan((operation,), empty_sidecar, empty_sidecar)
+panel = {"url": "http://127.0.0.1:3000", "token": "fixture-token"}
+def panel_call(_panel, method, path, body=None):
+    data = json.loads(panel_path.read_text(encoding="utf-8"))
+    if method == "GET" and path == whitelist_api.TEMPLATE_LIST_PATH:
+        return {"total": len(data), "templates": [
+            {"uuid": item["uuid"], "name": item["name"],
+             "templateType": item["templateType"], "viewPosition": 0}
+            for item in data.values()
+        ]}
+    if method == "GET" and path.startswith(whitelist_api.TEMPLATE_LIST_PATH + "/"):
+        return data[path.rsplit("/", 1)[1]]
+    if method == "PATCH" and path == whitelist_api.TEMPLATE_LIST_PATH:
+        data[body["uuid"]].update({k: v for k, v in body.items() if k != "uuid"})
+        temp = panel_path.with_suffix(".child.tmp")
+        temp.write_text(json.dumps(data), encoding="utf-8")
+        with temp.open("rb") as stream:
+            os.fsync(stream.fileno())
+        os.replace(temp, panel_path)
+        dir_fd = os.open(panel_path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+        marker_path.write_text("APPLY PATCH committed\\n", encoding="utf-8")
+        with marker_path.open("rb") as stream:
+            os.fsync(stream.fileno())
+        os.kill(os.getpid(), signal.SIGKILL)
+    raise AssertionError((method, path))
+life._panel_and_plan = lambda *args, **kwargs: (panel, plan)
+try:
+    life.enable_all_formats(
+        str(panel_path.parent / "unused-expansion.json"),
+        expected_plan_fingerprint=plan.summary()["plan_sha256"],
+        client_whitelist_state_file=api_state,
+        sidecar_file=sidecar_path,
+        state_file=state_path,
+        backup_dir=backup_dir,
+        template_api_call_fn=panel_call,
+    )
+    result_path.write_text(json.dumps({"unexpected": "returned"}), encoding="utf-8")
+except BaseException as exc:
+    result_path.write_text(json.dumps({"error": type(exc).__name__, "detail": str(exc)}), encoding="utf-8")
+    raise
+"""
+    child = subprocess.Popen([
+        sys.executable, "-c", child_code, str(ROOT / "lib"),
+        str(api), str(state_path), str(panel_file), str(sidecar),
+        str(backup_dir), str(marker), str(child_result), template_uuid,
+    ])
+    child_status = child.wait()
+    assert child_status == -signal.SIGKILL, (
+        f"public APPLY subprocess did not die after its Panel PATCH: rc={child_status}, "
+        f"marker={marker.exists()}, "
+        f"child_result={child_result.read_text(encoding='utf-8') if child_result.exists() else 'no result'}"
+    )
+    assert marker.is_file()
+    interrupted = lifecycle._load_state(state_path)
+    assert interrupted["status"] == "APPLYING"
+    assert interrupted["transaction_journal"]["phase"] == "APPLYING"
+    assert any(
+        item["phase"] == "PATCH_INTENT"
+        for item in interrupted["transaction_journal"]["recovery_evidence"]
+    )
+    disk_panel = json.loads(panel_file.read_text(encoding="utf-8"))[template_uuid]
+    assert disk_panel[field] == after[field]
+
+    def persisted_apply_panel(_panel, method, path, body=None):
+        data = json.loads(panel_file.read_text(encoding="utf-8"))
+        if method == "GET" and path == whitelist_api.TEMPLATE_LIST_PATH:
+            return {"total": len(data), "templates": [
+                {"uuid": item["uuid"], "name": item["name"],
+                 "templateType": item["templateType"], "viewPosition": 0}
+                for item in data.values()
+            ]}
+        if method == "GET" and path.startswith(whitelist_api.TEMPLATE_LIST_PATH + "/"):
+            return copy.deepcopy(data[path.rsplit("/", 1)[1]])
+        if method == "PATCH" and path == whitelist_api.TEMPLATE_LIST_PATH:
+            data[body["uuid"]].update({k: copy.deepcopy(v) for k, v in body.items() if k != "uuid"})
+            temp = panel_file.with_suffix(".parent.tmp")
+            temp.write_text(json.dumps(data), encoding="utf-8")
+            os.replace(temp, panel_file)
+            return {"updated": True}
+        raise AssertionError((method, path))
+
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=persisted_apply_panel,
+    )
+    assert preview["status"] == "READY", preview
+    result = lifecycle.recover_interrupted_lifecycle(
+        confirmed=True, expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=interrupted["transaction_journal"]["transaction_id"],
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=persisted_apply_panel,
+    )
+    assert result["status"] == "OFF", result
+    assert json.loads(panel_file.read_text(encoding="utf-8"))[template_uuid][field] == before[field]
+    assert lifecycle.preview_recovery(
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=persisted_apply_panel,
+    )["status"] == "NOT_REQUIRED"
+
+
 # Real DISABLE entrypoint crash: the child performs the public lifecycle
 # disable, commits its first Panel PATCH to a disk-backed adapter, then dies.
 # A fresh process re-inventories and compensates to the prior ACTIVE snapshot.
