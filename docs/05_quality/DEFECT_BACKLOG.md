@@ -516,7 +516,7 @@ finding during branch cleanup.
 
 ## Client Whitelist F-02 crash recovery — Agent 5 checkpoint, 2026-12-25
 
-**Implementation status: IMPLEMENTED / EXACT-HEAD CI VERIFIED on the current accepted code/test checkpoint; final independent review remains pending.** Do not conflate this with Runtime Acceptance, F-05 server-side CAS, integration or MUP. The most recent fully successful code/test checkpoint at this point is `296a422fe5a2fbf93a108ba1cbc11d34ac9b3bf8`, Push #8956 (`51784628637`): Fast/static job `160091898153` SUCCESS; Integration/filesystem job `160091897872` SUCCESS. A subsequent test-only addition at `f7d306d1dbf6140cc0bc0d5e4fe3b7b28b040475` is being checked separately by Push #8957 (`51784944058`); do not record that SHA as PASS until the run completes.
+**Implementation status: IMPLEMENTED / EXACT-HEAD CI VERIFIED; independent review and runtime gates remain separate.** The accepted source/test checkpoint is `f7d306d1dbf6140cc0bc0d5e4fe3b7b28b040475`, verified by Push #8957 (`51784944058`): Fast/static job `160092826790` SUCCESS; Integration/filesystem job `160092826406` SUCCESS. The exact source/test tree includes the raw same-JSON/different-byte THIRD recovery assertion, schema-v2 APPLY/DISABLE backup validation, raw-byte sidecar publication/restore and the full subprocess crash matrix. Later commits are documentation/manifest/checkpoint updates only; Push #8958, #8959 and #8960 also completed successfully. Do not conflate this with F-05 server-side CAS, independent review, Ubuntu Runtime Acceptance, integration or MUP.
 
 ### Authoritative branch and preservation
 
@@ -546,14 +546,21 @@ finding during branch cleanup.
 - APPLY windows: after PATCH before read-back; after read-back before PATCH_VERIFIED journal update; after raw sidecar publication before fsync/read-back; and after COMMIT_INTENT/archive before ACTIVE checkpoint write.
 - DISABLE: SIGKILL after backup before journal; after durable PREPARED journal before first PATCH; after each of five template PATCHes; after raw sidecar restore exchange; after full participant restore/read-back but before durable COMMIT_INTENT; and after COMMIT_INTENT/archive before OFF checkpoint write.
 - Repeated preview/recovery, corrupt APPLY and DISABLE backup, corrupt journal, evidence-write failure, third-party raw sidecar drift and late operator edit are explicitly checked.
-- The additional raw same-JSON/different-byte THIRD recovery assertion at `f7d306d...` is pending Push #8957; it is not part of #8956.
+- The raw same-JSON/different-byte THIRD recovery assertion is included in `f7d306d...` and passed Push #8957; recovery preserves exact third-party bytes, issues no Panel PATCH and leaves the transaction `RECOVERY_REQUIRED`.
 
 ### CI evidence
 
 - Push #8953, run `51783834592`, source/test SHA `9f87c678bd3df0f9e9b3e053e201c6078f8a9422`: Fast/static and Integration/filesystem SUCCESS. Includes schema-v2 backups, raw-byte implementation, five-by-five PATCH SIGKILL matrix, UPDATE and terminal/sidecar boundaries.
 - Push #8955, run `51784278659`, docs SHA `1251e79e65e5f0b68b49b431fdd63e0478d91992`: both CI jobs SUCCESS.
 - Push #8956, run `51784628637`, code/test SHA `296a422fe5a2fbf93a108ba1cbc11d34ac9b3bf8`: Fast/static `160091898153` SUCCESS; Integration/filesystem `160091897872` SUCCESS. This includes the added DISABLE durable-journal-before-first-PATCH and before-COMMIT_INTENT subprocess boundaries.
-- Push #8957, run `51784944058`, test-only SHA `f7d306d1dbf6140cc0bc0d5e4fe3b7b28b040475`: pending; no PASS claim until both job results are complete.
+- Push #8957, run `51784944058`, source/test SHA `f7d306d1dbf6140cc0bc0d5e4fe3b7b28b040475`: Fast/static `160092826790` SUCCESS; Integration/filesystem `160092826406` SUCCESS.
+- Push #8958, run `51785112702`, documentation/backlog checkpoint: SUCCESS.
+- Push #8959, run `51785254501`, manifest checkpoint `51d283d210a95e0a9b21589aebe79c8639508d62`: Fast/static and Integration/filesystem SUCCESS.
+- Push #8960, run `51785539292`, DELIVERY_CONTROL checkpoint `d7634097ec3fde6058bf5a98d5a07fe676ba8cbf`: Fast/static and Integration/filesystem SUCCESS.
+- Branch consolidation checkpoint document added at commit `e5eea45ddc08e3d19f2ad85f26774aeeb51f5fa8`; Push #8961 is pending for that documentation-only commit at this update.
+
+
+Branch/PR disposition and all 13 ref snapshots are recorded in `docs/07_repository_audit/BRANCH_CONSOLIDATION_CHECKPOINT_2026-12-25.md`. It distinguishes KEEP from ARCHIVE CANDIDATE and DELETE CANDIDATE; no branches were deleted or archived.
 
 ### Remaining separate gates
 
