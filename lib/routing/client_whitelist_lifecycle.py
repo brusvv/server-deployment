@@ -269,7 +269,7 @@ def _classify_sidecar(path, before, after):
 
 def _recovery_inventory(state, panel, sidecar_file, api_call_fn):
     journal = _validate_transaction_journal(state.get("transaction_journal"), state["status"])
-    if journal.get("phase") not in {"PREPARED", "COMPENSATING", "COMMIT_INTENT"}:
+    if journal.get("phase") not in {"PREPARED", "APPLYING", "COMPENSATING", "COMMIT_INTENT"}:
         raise ClientWhitelistLifecycleError("Client Whitelist transaction journal phase is invalid")
     if journal.get("phase") == "COMMIT_INTENT" and journal.get("operation") != "DISABLE":
         raise ClientWhitelistLifecycleError("only DISABLE may carry a commit intent")
@@ -1534,6 +1534,47 @@ def enable_or_update(
         if before_apply_check is not None:
             before_apply_check()
 
+    def record_apply_transaction_event(
+        phase: str,
+        operation: whitelist_api.TemplateOperation | None,
+    ) -> None:
+        journal = intended.get("transaction_journal")
+        if not isinstance(journal, dict):
+            raise ClientWhitelistLifecycleError(
+                "Client Whitelist transaction journal disappeared before a Panel mutation"
+            )
+        resource_id = (
+            operation.target.uuid if operation is not None else "singbox-sidecar"
+        )
+        matching = next(
+            (
+                item for item in journal["resources"]
+                if item["uuid"] == resource_id
+            ),
+            None,
+        ) if operation is not None else None
+        if operation is not None and matching is None:
+            raise ClientWhitelistLifecycleError(
+                "Panel mutation target is absent from the durable transaction journal"
+            )
+        event = {
+            "at": _now(),
+            "phase": phase,
+            "resource": resource_id,
+        }
+        if matching is not None:
+            event["before_sha256"] = matching["before_sha256"]
+            event["after_sha256"] = matching["after_sha256"]
+        journal["recovery_evidence"].append(event)
+        if phase.startswith("COMPENSATION"):
+            journal["phase"] = "COMPENSATING"
+        else:
+            journal["phase"] = "APPLYING"
+        intended["updated_at"] = _now()
+        # This write fsyncs the temporary file and containing directory before
+        # the caller may proceed to the next remote side effect.
+        _write_state(state_file, intended)
+
     try:
         result = whitelist_api._apply_plan(
             panel,
@@ -1543,6 +1584,7 @@ def enable_or_update(
             backup_dir=backup_dir,
             api_call_fn=template_api_call_fn,
             before_apply_check=verify_before_patch,
+            transaction_event_fn=record_apply_transaction_event,
         )
         conflicts = _verify_records(
             panel,
@@ -1810,6 +1852,17 @@ def disable(
                     f"{record['format']} template changed immediately before restore"
                 )
             attempted.append(record)
+            journal = disabling["transaction_journal"]
+            journal["recovery_evidence"].append({
+                "at": _now(),
+                "phase": "PATCH_INTENT",
+                "resource": record["format"] + "/" + record["uuid"],
+                "before_sha256": record["managed_sha256"],
+                "after_sha256": record["original_sha256"],
+            })
+            journal["phase"] = "APPLYING"
+            disabling["updated_at"] = _now()
+            _write_state(state_file, disabling)
             body = {"uuid": record["uuid"], **record["original_payload"]}
             whitelist_api._api_call(
                 panel,
@@ -1823,7 +1876,22 @@ def disable(
                 raise ClientWhitelistLifecycleError(
                     f"{record['format']} template restore read-back mismatch"
                 )
+            journal["recovery_evidence"].append({
+                "at": _now(),
+                "phase": "PATCH_VERIFIED",
+                "resource": record["format"] + "/" + record["uuid"],
+                "after_sha256": record["original_sha256"],
+            })
+            disabling["updated_at"] = _now()
+            _write_state(state_file, disabling)
 
+        disabling["transaction_journal"]["recovery_evidence"].append({
+            "at": _now(), "phase": "SIDECAR_RESTORE_INTENT", "resource": "singbox-sidecar",
+            "before_sha256": whitelist_api._sha256(state["managed_sidecar"]),
+            "after_sha256": whitelist_api._sha256(state["baseline_sidecar"]),
+        })
+        disabling["updated_at"] = _now()
+        _write_state(state_file, disabling)
         whitelist_api._restore_sidecar(
             Path(sidecar_file),
             state["baseline_sidecar"],
@@ -1832,6 +1900,12 @@ def disable(
         current_sidecar = whitelist_api.load_singbox_sidecar(Path(sidecar_file))
         if current_sidecar != state["baseline_sidecar"] or Path(sidecar_file).exists() != state["baseline_sidecar_existed"]:
             raise ClientWhitelistLifecycleError("Sing-box ownership sidecar restore read-back mismatch")
+        disabling["transaction_journal"]["recovery_evidence"].append({
+            "at": _now(), "phase": "SIDECAR_RESTORE_VERIFIED", "resource": "singbox-sidecar",
+            "after_sha256": whitelist_api._sha256(state["baseline_sidecar"]),
+        })
+        disabling["updated_at"] = _now()
+        _write_state(state_file, disabling)
     except BaseException as exc:
         rollback_errors: list[str] = []
         for record in reversed(attempted):
@@ -1849,6 +1923,15 @@ def disable(
                         "refusing to overwrite a possible concurrent operator change"
                     )
                     continue
+                disabling["transaction_journal"]["recovery_evidence"].append({
+                    "at": _now(), "phase": "COMPENSATION_INTENT",
+                    "resource": record["format"] + "/" + record["uuid"],
+                    "before_sha256": record["original_sha256"],
+                    "after_sha256": record["managed_sha256"],
+                })
+                disabling["transaction_journal"]["phase"] = "COMPENSATING"
+                disabling["updated_at"] = _now()
+                _write_state(state_file, disabling)
                 whitelist_api._api_call(
                     panel,
                     "PATCH",
@@ -1859,6 +1942,13 @@ def disable(
                 verified = _read_payload(panel, record, api_call_fn=template_api_call_fn)
                 if verified != record["managed_payload"]:
                     raise ClientWhitelistLifecycleError("managed template rollback read-back mismatch")
+                disabling["transaction_journal"]["recovery_evidence"].append({
+                    "at": _now(), "phase": "COMPENSATION_VERIFIED",
+                    "resource": record["format"] + "/" + record["uuid"],
+                    "after_sha256": record["managed_sha256"],
+                })
+                disabling["updated_at"] = _now()
+                _write_state(state_file, disabling)
             except Exception as rollback_exc:
                 rollback_errors.append(f"{record['format']}: {type(rollback_exc).__name__}")
 

@@ -1065,6 +1065,7 @@ def _rollback(
     attempted: list[TemplateOperation],
     *,
     api_call_fn: Callable | None,
+    transaction_event_fn: Callable[[str, TemplateOperation], None] | None = None,
 ) -> list[str]:
     errors: list[str] = []
     for operation in reversed(attempted):
@@ -1101,6 +1102,8 @@ def _rollback(
             continue
 
         try:
+            if transaction_event_fn is not None:
+                transaction_event_fn("COMPENSATION_INTENT", operation)
             _api_call(
                 panel,
                 "PATCH",
@@ -1114,6 +1117,8 @@ def _rollback(
                 for key, value in operation.before_payload.items()
             ):
                 raise WhitelistAPIError("restore read-back did not match the saved original")
+            if transaction_event_fn is not None:
+                transaction_event_fn("COMPENSATION_VERIFIED", operation)
         except Exception as exc:  # noqa: BLE001 - attempt every reverse operation
             errors.append(
                 f"{operation.target.format}/{operation.target.uuid}: "
@@ -1150,6 +1155,7 @@ def _apply_plan(
     backup_dir: str | Path,
     api_call_fn: Callable | None,
     before_apply_check: Callable[[], None] | None = None,
+    transaction_event_fn: Callable[[str, TemplateOperation | None], None] | None = None,
 ) -> dict[str, Any]:
     if not plan.changed and plan.next_sidecar == plan.previous_sidecar:
         return {**plan.summary(), "applied": False, "reason": "already_current"}
@@ -1186,8 +1192,11 @@ def _apply_plan(
                     f"{operation.target.format} template changed after preflight; no stale overwrite was attempted"
                 )
 
-            # Add before PATCH: a timeout may happen after the Panel commits it.
+            # Persist an operation-scoped intent before the remote side effect.
+            # A timeout or SIGKILL after the Panel commits is reconciled from read-back.
             attempted.append(operation)
+            if transaction_event_fn is not None:
+                transaction_event_fn("PATCH_INTENT", operation)
             body = {"uuid": operation.target.uuid, **operation.after_payload}
             _api_call(
                 panel,
@@ -1204,6 +1213,8 @@ def _apply_plan(
                 raise WhitelistAPIError(
                     f"{operation.target.format} template read-back does not match rendered payload"
                 )
+            if transaction_event_fn is not None:
+                transaction_event_fn("PATCH_VERIFIED", operation)
 
         # Refuse to overwrite an ownership file changed by another process
         # while the Panel operations were in flight.
@@ -1215,12 +1226,19 @@ def _apply_plan(
             )
         # Commit sing-box ownership state only after all Panel writes/read-backs.
         if plan.next_sidecar != plan.previous_sidecar:
+            if transaction_event_fn is not None:
+                transaction_event_fn("SIDECAR_INTENT", None)
             _atomic_private_json(sidecar_path, plan.next_sidecar)
+            if load_singbox_sidecar(sidecar_path) != plan.next_sidecar or not sidecar_path.exists():
+                raise WhitelistAPIError("sing-box ownership sidecar publication read-back mismatch")
+            if transaction_event_fn is not None:
+                transaction_event_fn("SIDECAR_VERIFIED", None)
     except Exception as original:  # noqa: BLE001 - every partial update is compensated
         rollback_errors = _rollback(
             panel,
             attempted,
             api_call_fn=api_call_fn,
+            transaction_event_fn=transaction_event_fn,
         )
         sidecar_errors: list[str] = []
         if sidecar_conflict:
