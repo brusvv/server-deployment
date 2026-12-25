@@ -511,3 +511,37 @@ Keep all previously recorded P2 findings (including AUD-04/05/07/08/09/17,
 provider scope, HAProxy parser limits, MTProxyL operator handoff and
 archive/race review) in their existing states. Do not downgrade any existing
 finding during branch cleanup.
+
+---
+
+## Client Whitelist F-02 crash recovery audit — 2026-12-25
+
+**Status: OPEN / PARTIALLY IMPLEMENTED — NOT ACCEPTED.** The recovery implementation and fault-injection coverage are materially stronger, but the complete acceptance matrix and final CI evidence are still required. Do not mark F-02 PASS or MUP READY from the current fixture/CI evidence.
+
+### Root causes addressed in the isolated audit branch
+
+- Recovery preflight validation failures could silently ignore failure to persist the adjacent diagnostic evidence. The lifecycle state was also rewritten after an invalid journal was detected, contradicting the test contract that corrupt transaction bytes remain immutable. Preflight errors now preserve the original lifecycle bytes; inability to persist diagnostic evidence raises an explicit lifecycle error and performs no Panel PATCH.
+- Transaction participants whose exact before-image and after-image are identical were classified as BEFORE because classification returned the first match. A valid COMMIT_INTENT could consequently be rejected. Panel templates and sidecars now classify such no-op resources as BOTH; BOTH is accepted as proof of the after-image only when the exact before/after fingerprints are identical, and is a no-op during compensation.
+- APPLY sidecar preflight compared parsed JSON only and did not compare file existence. A concurrent creation of an empty sidecar with the same parsed payload could be overwritten. Preflight now compares both parsed payload and existence.
+- Private sidecar/state-file validation now rejects wrong owner, non-private parent, hardlinks, symlinks, non-regular files and incorrect mode. Restore of a newly created sidecar uses the same private-file validation before unlink.
+
+### Added / retained evidence
+
+- Subprocess SIGKILL after the public APPLY entrypoint has durably written PATCH_INTENT and the file-backed Panel fixture has committed the PATCH, before the read-back.
+- Subprocess SIGKILL after the public DISABLE entrypoint commits its first file-backed Panel PATCH; restart re-inventories and compensates.
+- Subprocess SIGKILL after a recovery compensation PATCH; fresh process reloads the durable journal and fixture.
+- Recovery after compensation-intent interruption; repeat-preview idempotency; APPLY/DISABLE third-party drift blocking; corrupt-journal evidence handling; Panel outage handling; APPLY and DISABLE COMMIT_INTENT checks including BOTH.
+- Sidecar tests now cover concurrent same-payload creation with existence drift, symlink, hardlink, owner/mode checks, file fsync, directory fsync and atomic-replace failure. The filesystem test matrix is still not the complete lifecycle recovery matrix.
+
+### Remaining F-02 acceptance blockers
+
+1. Raw-byte sidecar provenance is not journalled. Two sidecar files with semantically identical JSON but different original bytes are not distinguished by the current canonical-payload fingerprint. Exact byte provenance and restoration remain open.
+2. Not every APPLY and DISABLE boundary is covered by a real SIGKILL subprocess test. Multiple-template interruption after each individual PATCH, after read-back but before journal update, during sidecar publication/restore, before terminal ACTIVE/OFF write, and after backup creation but before the DISABLE journal still require explicit evidence.
+3. Sidecar fsync/directory-fsync/atomic-replace injections currently exercise the file writer and related error handling, not every end-to-end journal/recovery boundary. Adversarial concurrent modification and all UNKNOWN/THIRD combinations require further coverage.
+4. No disposable Ubuntu 24.04 runtime-acceptance VM was used in this audit. VM acceptance is NOT_RUN; production VPS and live Panel were not touched.
+
+### Separate defect
+
+F-05 remains OPEN. Public Remnawave API documentation exposes Subscription Template GET/PATCH operations but does not establish a server-enforced ETag/If-Match/revision precondition or atomic lock. Local flock and GET/compare/PATCH are not server-side CAS. Do not claim F-05 closed.
+
+The authoritative candidate is the isolated branch `work/client-whitelist-recovery-audit-20261225`. No merge to Canonical Integration, PR #83, or main is authorized by this audit.
