@@ -523,6 +523,7 @@ finding during branch cleanup.
 - Recovery preflight validation failures could silently ignore failure to persist the adjacent diagnostic evidence. The lifecycle state was also rewritten after an invalid journal was detected, contradicting the test contract that corrupt transaction bytes remain immutable. Preflight errors now preserve the original lifecycle bytes; inability to persist diagnostic evidence raises an explicit lifecycle error and performs no Panel PATCH.
 - Transaction participants whose exact before-image and after-image are identical were classified as BEFORE because classification returned the first match. A valid COMMIT_INTENT could consequently be rejected. Panel templates and sidecars now classify such no-op resources as BOTH; BOTH is accepted as proof of the after-image only when the exact before/after fingerprints are identical, and is a no-op during compensation.
 - APPLY sidecar preflight compared parsed JSON only and did not compare file existence. A concurrent creation of an empty sidecar with the same parsed payload could be overwritten. Preflight now compares both parsed payload and existence.
+- DISABLE previously lacked a final complete participant re-read after sidecar restoration and immediately before COMMIT_INTENT. It now re-reads every restored template and sidecar; a late operator edit blocks OFF finalization and remains untouched.
 - Private sidecar/state-file validation now rejects wrong owner, non-private parent, hardlinks, symlinks, non-regular files and incorrect mode. Restore of a newly created sidecar uses the same private-file validation before unlink.
 
 ### Added / retained evidence
@@ -530,7 +531,7 @@ finding during branch cleanup.
 - Subprocess SIGKILL after the public APPLY entrypoint has durably written PATCH_INTENT and the file-backed Panel fixture has committed the PATCH, before the read-back.
 - Subprocess SIGKILL after the public DISABLE entrypoint commits its first file-backed Panel PATCH; restart re-inventories and compensates.
 - Subprocess SIGKILL after a recovery compensation PATCH; fresh process reloads the durable journal and fixture.
-- Recovery after compensation-intent interruption; repeat-preview idempotency; APPLY/DISABLE third-party drift blocking; corrupt-journal evidence handling; Panel outage handling; APPLY and DISABLE COMMIT_INTENT checks including BOTH.
+- Recovery after compensation-intent interruption; repeat-preview idempotency; APPLY/DISABLE third-party drift blocking; corrupt-journal evidence handling; Panel outage handling; APPLY and DISABLE COMMIT_INTENT checks including BOTH; late DISABLE operator edit after sidecar restore.
 - Sidecar tests now cover concurrent same-payload creation with existence drift, symlink, hardlink, owner/mode checks, file fsync, directory fsync and atomic-replace failure. The filesystem test matrix is still not the complete lifecycle recovery matrix.
 
 ### Remaining F-02 acceptance blockers
