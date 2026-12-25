@@ -382,6 +382,51 @@ for state_status, operation in (("APPLYING", "APPLY"), ("DISABLING", "DISABLE"))
         saved = lifecycle._load_state(state)
         assert saved["transaction_journal"]["transaction_id"] == journal["transaction_id"]
 
+# A sidecar whose canonical SHA-256 matches neither journal image is
+# classified THIRD; recovery must preserve its exact bytes and issue no Panel
+# PATCH, even though the Panel resource itself is at the transaction AFTER.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api = api_state(root)
+    panel = FakePanel()
+    sidecar = root / "routing" / "sidecar.json"
+    state_path = root / "routing" / "lifecycle.json"
+    live, before, after, journal = write_interrupted_state(
+        state_path, panel, operation="APPLY", sidecar_path=sidecar,
+    )
+    sidecar.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    sidecar_payload = {
+        "schema_version": 1,
+        "templates": {
+            "550e8400-e29b-41d4-a716-446655440099": [{"tag": "operator-owned"}]
+        },
+    }
+    sidecar.write_text(json.dumps(sidecar_payload), encoding="utf-8")
+    sidecar.chmod(0o600)
+    third_party_sidecar_bytes = sidecar.read_bytes()
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert preview["status"] == "RECOVERY_REQUIRED" and not preview["can_recover"], preview
+    observed_sidecar = next(
+        item for item in preview["resources"]
+        if item["resource"] == "singbox-sidecar"
+    )
+    assert observed_sidecar["classification"] == "THIRD", preview
+    patches_before = len([call for call in panel.calls if call[0] == "PATCH"])
+    result = lifecycle.recover_interrupted_lifecycle(
+        confirmed=True, expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=journal["transaction_id"],
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert result["status"] == "RECOVERY_REQUIRED", result
+    assert len([call for call in panel.calls if call[0] == "PATCH"]) == patches_before
+    assert sidecar.read_bytes() == third_party_sidecar_bytes
+    assert live["templateJson"] == after["templateJson"]
+
+
 # Exact AFTER is compensated to BEFORE. A second recovery preview is a
 # no-op after the prior lifecycle checkpoint has been restored.
 with tempfile.TemporaryDirectory() as temp:
