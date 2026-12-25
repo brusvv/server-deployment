@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
+import hashlib
 import os
 from pathlib import Path
 import signal
@@ -408,6 +409,13 @@ with tempfile.TemporaryDirectory() as temp:
     )
     assert result["status"] == "OFF", result
     assert live["templateJson"] == before["templateJson"]
+    rolled_back_state = lifecycle._load_state(state)
+    assert rolled_back_state["last_transaction"]["result"] == "ROLLED_BACK"
+    archive_path = Path(rolled_back_state["last_transaction"]["journal_file"])
+    assert archive_path.is_file()
+    archive_raw = archive_path.read_bytes()
+    assert hashlib.sha256(archive_raw).hexdigest() == rolled_back_state["last_transaction"]["journal_sha256"]
+    assert json.loads(archive_raw.decode("utf-8"))["phase"] == "ROLLED_BACK"
     assert lifecycle.preview_recovery(
         client_whitelist_state_file=api, sidecar_file=sidecar,
         state_file=state, template_api_call_fn=panel,
@@ -508,7 +516,13 @@ with tempfile.TemporaryDirectory() as temp:
         state_file=state_path, template_api_call_fn=panel,
     )
     assert result["status"] == "OFF", result
-    assert lifecycle._load_state(state_path)["last_transaction"]["result"] == "COMMITTED"
+    final_state = lifecycle._load_state(state_path)
+    assert final_state["last_transaction"]["result"] == "COMMITTED"
+    archive_path = Path(final_state["last_transaction"]["journal_file"])
+    assert archive_path.is_file()
+    archive_raw = archive_path.read_bytes()
+    assert hashlib.sha256(archive_raw).hexdigest() == final_state["last_transaction"]["journal_sha256"]
+    assert json.loads(archive_raw.decode("utf-8"))["phase"] == "COMMITTED"
 
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
