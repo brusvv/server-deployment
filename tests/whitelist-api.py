@@ -71,6 +71,32 @@ def private_file(path: Path, payload: dict) -> None:
     path.chmod(0o600)
 
 
+def write_apply_recovery_backup(root: Path, record: dict, sidecar: dict) -> Path:
+    """Create the exact schema-v2 before-image required by synthetic APPLY journals."""
+    backup = root / "backups" / "client-whitelist-apply-fixture.json"
+    whitelist_api._atomic_private_json(
+        backup,
+        {
+            "schema_version": 2,
+            "kind": "server-deployment-client-whitelist",
+            "created_at": lifecycle._now(),
+            "templates": [{
+                "format": record["format"],
+                "template_type": record["template_type"],
+                "name": record["name"],
+                "uuid": record["uuid"],
+                "payload": record["original_payload"],
+                "sha256": record["original_sha256"],
+            }],
+            "singbox_sidecar": sidecar,
+            "singbox_sidecar_existed": False,
+            "singbox_sidecar_raw_sha256": None,
+            "singbox_sidecar_raw_bytes_b64": None,
+        },
+    )
+    return backup
+
+
 def source_fixture_paths(root: Path) -> tuple[Path, Path]:
     """Return private, absent-by-default operator/provider config paths."""
     fixture_dir = root / "source-config-fixtures"
