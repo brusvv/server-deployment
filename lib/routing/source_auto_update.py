@@ -1896,9 +1896,12 @@ def _restore_promotion_snapshot_under_locks(backup: Path, index: dict) -> None:
         current_hash = _safe_file_hash(target)
         previous_hash = before_hashes[name]
         promoted_hash = after_hashes[name]
-        if current_hash not in {None, previous_hash, promoted_hash}:
+        # Missing is not an implicit previous image. If the file existed
+        # before promotion, an operator deletion is drift, not a rollback
+        # instruction; only the exact before/after fingerprints are accepted.
+        if current_hash not in {previous_hash, promoted_hash}:
             raise UpdateRecoveryRequired(
-                f"active {name} has a third-party fingerprint; refusing automatic recovery"
+                f"active {name} is missing or has a third-party fingerprint; refusing automatic recovery"
             )
         if current_hash == previous_hash:
             continue
