@@ -406,9 +406,17 @@ with tempfile.TemporaryDirectory() as temporary:
     root = Path(temporary)
     os.chmod(root, 0o700)
     lifecycle_file = root / "lifecycle.json"
-    write_private(lifecycle_file, b'{"status":"ACTIVE","state_sha256":"old"}\n')
+    client_whitelist_lifecycle._write_state(lifecycle_file, {
+        "schema_version": client_whitelist_lifecycle.STATE_SCHEMA,
+        "kind": client_whitelist_lifecycle.STATE_KIND,
+        "status": "ACTIVE",
+    })
     observed, _ = client_whitelist_candidate.observe_file("lifecycle.state", lifecycle_file)
-    lifecycle_file.write_bytes(b'{"status":"OFF","state_sha256":"new"}\n')
+    client_whitelist_lifecycle._write_state(lifecycle_file, {
+        "schema_version": client_whitelist_lifecycle.STATE_SCHEMA,
+        "kind": client_whitelist_lifecycle.STATE_KIND,
+        "status": "OFF",
+    })
     raises = client_whitelist_lifecycle.ClientWhitelistLifecycleError
     try:
         client_whitelist_lifecycle.enable_or_update(
@@ -425,7 +433,12 @@ with tempfile.TemporaryDirectory() as temporary:
         assert "lifecycle state changed" in str(exc)
     else:
         raise AssertionError("lifecycle state drift was allowed to re-enable Client Whitelist")
-    assert lifecycle_file.read_bytes() == b'{"status":"OFF","state_sha256":"new"}\n'
+    changed_state = client_whitelist_lifecycle._load_state(lifecycle_file)
+    assert changed_state["status"] == "OFF"
+    assert client_whitelist_lifecycle.whitelist_api._sha256({
+        key: value for key, value in changed_state.items() if key != "state_sha256"
+    }) == changed_state["state_sha256"]
+    assert hashlib.sha256(lifecycle_file.read_bytes()).hexdigest() != observed.sha256
 
 with tempfile.TemporaryDirectory() as temporary:
     root = Path(temporary)
