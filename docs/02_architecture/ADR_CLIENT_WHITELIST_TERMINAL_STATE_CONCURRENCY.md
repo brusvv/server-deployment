@@ -201,3 +201,9 @@ This implementation and threat model were verified by Run #9013 on source/test S
 The P1 decision is CLOSED only for supported writers using the canonical lifecycle state path, service UID, private 0700 directories and public lifecycle API. Host root and same-UID programs intentionally bypassing the protocol remain trusted principals. If host root must be defended against, this application-level guarantee does not apply and P1 stays OPEN.
 
 Runtime Acceptance remains NOT_RUN; F-05 remains OPEN; independent review/approval remains pending.
+
+## Agent 9 pre-publication temp-stage crash proof — 2026-12-26
+
+Commit 466a2d4ea0a616a94bae8d500454ac5c35b5127b adds a child-process SIGKILL precisely after the Sidecar candidate temp file is written and fsynced, before renameat2 publication. The test verifies the Sidecar path remains ABSENT, the temp file equals the journaled exact raw AFTER bytes, the APPLY journal and backup remain durable, and fresh-process recovery restores all Panel before-images and reaches OFF without publishing the staged Sidecar. The orphan stage remains as operator evidence.
+
+Run #9027 (51878923841) passed on that exact SHA: Fast/static job 160393873205 SUCCESS with marker “Agent 9 Sidecar pre-publication temp-stage SIGKILL recovery test passed”; Integration/filesystem job 160393872897 SUCCESS with “Integration/local regression suite passed”. This closes the previously unrun pre-publication temp-stage crash boundary for this fixture.
