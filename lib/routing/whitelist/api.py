@@ -1697,6 +1697,7 @@ def _write_unique_backup(backup_dir: str | Path, document: dict[str, Any]) -> Pa
 
     temporary_name = f".client-whitelist-backup.{uuidlib.uuid4().hex}.tmp"
     descriptor = None
+    temporary_created = False
     try:
         _assert_private_directory_identity(directory, directory_fd, identity)
         descriptor = os.open(
@@ -1706,6 +1707,7 @@ def _write_unique_backup(backup_dir: str | Path, document: dict[str, Any]) -> Pa
             0o600,
             dir_fd=directory_fd,
         )
+        temporary_created = True
         os.fchmod(descriptor, 0o600)
         payload = json.dumps(document, ensure_ascii=False, indent=2).encode("utf-8") + b"\n"
         view = memoryview(payload)
@@ -1733,6 +1735,7 @@ def _write_unique_backup(backup_dir: str | Path, document: dict[str, Any]) -> Pa
             except FileExistsError:
                 continue
             temporary_name = ""
+            temporary_created = False
             os.fsync(directory_fd)
             final_info = os.stat(candidate_name, dir_fd=directory_fd, follow_symlinks=False)
             if (
@@ -1750,7 +1753,7 @@ def _write_unique_backup(backup_dir: str | Path, document: dict[str, Any]) -> Pa
     finally:
         if descriptor is not None:
             os.close(descriptor)
-        if temporary_name:
+        if temporary_created and temporary_name:
             try:
                 os.unlink(temporary_name, dir_fd=directory_fd)
             except FileNotFoundError:
