@@ -356,6 +356,118 @@ class SystemdUnitLifecycle:
             observations.append({"identity": fragment["identity"], "evidence": evidence})
         return observations
 
+    def _reconcile_orphan_temp_hardlink(self, spec: dict[str, Any]) -> None:
+        path = self._path(spec)
+        parent_fd = _open_directory(self.systemd_dir, self.owner_uid)
+        try:
+            directory_info = os.fstat(parent_fd)
+            try:
+                current_directory = self.systemd_dir.stat(follow_symlinks=False)
+            except OSError as exc:
+                raise SystemdLifecycleError(f"cannot revalidate systemd unit directory: {exc}") from exc
+            if (
+                not stat.S_ISDIR(current_directory.st_mode)
+                or (directory_info.st_dev, directory_info.st_ino)
+                != (current_directory.st_dev, current_directory.st_ino)
+            ):
+                raise SystemdLifecycleError("systemd unit directory changed during hardlink reconciliation")
+
+            try:
+                target_info = os.stat(path.name, dir_fd=parent_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                return
+            if (
+                not stat.S_ISREG(target_info.st_mode)
+                or target_info.st_uid != self.owner_uid
+                or stat.S_IMODE(target_info.st_mode) != 0o644
+                or target_info.st_size > MAX_UNIT_BYTES
+            ):
+                raise SystemdLifecycleError(f"published unit is unsafe during recovery: {path}")
+            if target_info.st_nlink == 1:
+                return
+            if target_info.st_nlink != 2:
+                raise SystemdLifecycleError(
+                    f"published unit has unexpected hardlink count {target_info.st_nlink}: {path}"
+                )
+
+            prefix = f".{path.name}."
+            suffix = ".tmp"
+            matches: list[str] = []
+            for name in os.listdir(parent_fd):
+                if not name.startswith(prefix) or not name.endswith(suffix):
+                    continue
+                token = name[len(prefix):-len(suffix)]
+                if len(token) != 24 or any(character not in "0123456789abcdef" for character in token):
+                    continue
+                try:
+                    candidate_info = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if (
+                    stat.S_ISREG(candidate_info.st_mode)
+                    and candidate_info.st_uid == self.owner_uid
+                    and stat.S_IMODE(candidate_info.st_mode) == 0o644
+                    and candidate_info.st_nlink == 2
+                    and (candidate_info.st_dev, candidate_info.st_ino)
+                    == (target_info.st_dev, target_info.st_ino)
+                ):
+                    matches.append(name)
+            if len(matches) != 1:
+                raise SystemdLifecycleError(
+                    f"cannot identify one exact orphaned unit staging hardlink for {path}"
+                )
+
+            fd = os.open(
+                path.name,
+                os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0),
+                dir_fd=parent_fd,
+            )
+            try:
+                opened = os.fstat(fd)
+                if (opened.st_dev, opened.st_ino) != (target_info.st_dev, target_info.st_ino):
+                    raise SystemdLifecycleError(f"published unit changed during recovery: {path}")
+                payload = bytearray()
+                while True:
+                    chunk = os.read(fd, 65536)
+                    if not chunk:
+                        break
+                    payload.extend(chunk)
+                    if len(payload) > MAX_UNIT_BYTES:
+                        raise SystemdLifecycleError(f"published unit exceeds size limit: {path}")
+            finally:
+                os.close(fd)
+            if bytes(payload) != spec["content"].encode("utf-8"):
+                raise SystemdLifecycleError(
+                    f"orphaned unit staging hardlink does not match the recorded unit: {path}"
+                )
+
+            candidate = matches[0]
+            current_candidate = os.stat(candidate, dir_fd=parent_fd, follow_symlinks=False)
+            if (
+                (current_candidate.st_dev, current_candidate.st_ino)
+                != (target_info.st_dev, target_info.st_ino)
+                or current_candidate.st_nlink != 2
+            ):
+                raise SystemdLifecycleError(f"orphaned unit staging link changed during recovery: {candidate}")
+            os.unlink(candidate, dir_fd=parent_fd)
+            os.fsync(parent_fd)
+            final_info = os.stat(path.name, dir_fd=parent_fd, follow_symlinks=False)
+            if (
+                (final_info.st_dev, final_info.st_ino) != (target_info.st_dev, target_info.st_ino)
+                or final_info.st_nlink != 1
+            ):
+                raise SystemdLifecycleError(f"unit hardlink reconciliation did not converge: {path}")
+            current_directory = self.systemd_dir.stat(follow_symlinks=False)
+            if (current_directory.st_dev, current_directory.st_ino) != (
+                directory_info.st_dev, directory_info.st_ino
+            ):
+                raise SystemdLifecycleError("systemd unit directory changed during hardlink reconciliation")
+        except OSError as exc:
+            raise SystemdLifecycleError(f"cannot reconcile interrupted unit publication: {exc}") from exc
+        finally:
+            os.close(parent_fd)
+
     def _publish_create_only(self, spec: dict[str, Any]) -> None:
         path = self._path(spec)
         parent_fd = _open_directory(self.systemd_dir, self.owner_uid)
@@ -377,6 +489,7 @@ class SystemdUnitLifecycle:
             fd = -1
             # link() is create-only: an unexpected existing unit is never overwritten.
             os.link(temp_name, path.name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd, follow_symlinks=False)
+            self.fault_hook("after_unit_link_before_temp_unlink")
             os.unlink(temp_name, dir_fd=parent_fd)
             os.fsync(parent_fd)
         except Exception:
@@ -758,7 +871,12 @@ class SystemdUnitLifecycle:
         try:
             observations_before = self._readback(specs, timer_active=False)
             self._assert_stable_evidence(records, observations_before, require_existing=True)
+            # Durable intent precedes the external config write and systemd
+            # mutation. A SIGKILL from this point is recoverable as DISABLE.
+            self._save_state(records, "RECOVERY_REQUIRED", observations_before)
+            self.fault_hook("after_disable_intent")
             persist_disabled()
+            self.fault_hook("after_disable_config_persisted")
             timer = next(spec for spec in specs if spec["name"].endswith(".timer"))
             self._run("disable", "--now", timer["name"])
             result = self._run(
@@ -829,6 +947,12 @@ class SystemdUnitLifecycle:
             if record["identity"] != expected["identity"]:
                 self._mark_recovery(records)
                 raise SystemdLifecycleError("recorded resource identity no longer matches the recovery plan")
+        # A SIGKILL between link(2) and unlink(2) leaves the published unit
+        # and its exact private staging name as two links to one inode. Reconcile
+        # only that narrow, content-verified publication window before readback.
+        for spec in specs:
+            self._reconcile_orphan_temp_hardlink(spec)
+        for record in records:
             record["lifecycle"] = "PLANNED"
         self.store.save(document, expected_digest=revision)
         return self._activate_locked(
