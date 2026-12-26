@@ -860,6 +860,60 @@ def _atomic_private_json(path: Path, data: dict[str, Any]) -> None:
         os.close(parent_fd)
 
 
+def _create_private_json_exclusive(path: Path, data: dict[str, Any]) -> None:
+    """Create a private JSON file without replacing a concurrent publisher."""
+    target = Path(path).expanduser().absolute()
+    _reject_symlink_components(target)
+    parent = target.parent
+    parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    parent_fd, identity = _open_private_directory_fd(parent)
+    temporary_name = f".{target.name}.{uuidlib.uuid4().hex}.tmp"
+    descriptor: int | None = None
+    temporary_created = False
+    try:
+        _assert_private_directory_identity(parent, parent_fd, identity)
+        if _private_state_target_identity(parent_fd, target.name) is not None:
+            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(target))
+        payload = (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        descriptor = os.open(
+            temporary_name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
+            0o600,
+            dir_fd=parent_fd,
+        )
+        temporary_created = True
+        os.fchmod(descriptor, 0o600)
+        offset = 0
+        while offset < len(payload):
+            written = os.write(descriptor, payload[offset:])
+            if written <= 0:
+                raise OSError("short write while creating private JSON archive")
+            offset += written
+        os.fsync(descriptor)
+        os.close(descriptor)
+        descriptor = None
+        _assert_private_directory_identity(parent, parent_fd, identity)
+        _renameat2_at(parent_fd, temporary_name, target.name, 1)  # RENAME_NOREPLACE
+        temporary_created = False
+        _fsync_directory_fd(parent_fd)
+        _private_state_target_identity(parent_fd, target.name)
+        actual = _read_private_bytes_at(parent_fd, target.name, "published private JSON archive")
+        if actual != payload:
+            raise WhitelistAPIError(f"private JSON archive read-back mismatch: {target}")
+        _assert_private_directory_identity(parent, parent_fd, identity)
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        if temporary_created:
+            try:
+                os.unlink(temporary_name, dir_fd=parent_fd)
+                _fsync_directory_fd(parent_fd)
+            except OSError:
+                pass
+        os.close(parent_fd)
+
+
 def load_template_selectors(
     path: str | Path = DEFAULT_SELECTORS_FILE,
 ) -> dict[str, str | None]:
