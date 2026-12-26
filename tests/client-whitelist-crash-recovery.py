@@ -1750,15 +1750,16 @@ if mode in {
             if mode == "apply-final-active-io-failure":
                 raise OSError(28, "Claude N-3 injected final ACTIVE checkpoint failure")
             if mode == "apply-final-active-data-write-failure":
-                real_dump = api.json.dump
-                def fail_dump_once(*args, **kwargs):
-                    api.json.dump = real_dump
-                    raise OSError(28, "Claude N-3 injected state payload write failure")
-                api.json.dump = fail_dump_once
+                real_write = api.os.write
+                def fail_payload_write_once(fd, payload):
+                    if b'"status": "ACTIVE"' in payload and b'"operation": "APPLY"' in payload:
+                        raise OSError(28, "Claude N-3 injected state payload write failure")
+                    return real_write(fd, payload)
+                api.os.write = fail_payload_write_once
                 try:
                     return real_write_state(path, state)
                 finally:
-                    api.json.dump = real_dump
+                    api.os.write = real_write
             if mode in {"apply-final-active-file-fsync-failure", "apply-final-active-directory-fsync-failure"}:
                 real_fsync = api.os.fsync
                 target_call = 1 if mode == "apply-final-active-file-fsync-failure" else 2
