@@ -2302,7 +2302,7 @@ def _mark_promotion_panel_result(result: dict, sync: dict) -> None:
     )
 
 
-def recover_incomplete_promotions() -> dict:
+def recover_incomplete_promotions(failure_hook=None) -> dict:
     """Recover local crash journals and reconcile exact pending Panel generations.
 
     The caller must hold the updater admission lease. Local recovery is performed
@@ -2330,9 +2330,29 @@ def recover_incomplete_promotions() -> dict:
     )
     for backup in entries:
         index = _read_promotion_index(backup)
+        rollback_journal = _rollback_journal_path(backup)
+        if rollback_journal.is_symlink():
+            raise UpdateRecoveryRequired(f"manual rollback journal is symlinked: {rollback_journal}")
+        if rollback_journal.is_file():
+            old_checkout, new_checkout = _promotion_lock_paths(index)
+            with ordered_lock_lease(_managed_resource_lock_paths(old_checkout, new_checkout)):
+                latest = _read_promotion_index(backup)
+                result = _resume_manual_rollback_under_resource_locks(
+                    backup, latest, failure_hook
+                )
+            if result.get("recovered"):
+                recovered.append({"backup": str(backup), "phase": "ROLLBACK_COMPLETED"})
+            continue
         if index.get("schema_version") != 5:
             continue
         phase = index.get("phase")
+        if phase in {
+            "ROLLBACK_PREPARED", "ROLLBACK_APPLYING",
+            "ROLLBACK_RECOVERY_REQUIRED", "ROLLBACK_COMPLETED",
+        }:
+            raise UpdateRecoveryRequired(
+                f"manual rollback phase has no durable rollback journal; inspect {backup}"
+            )
         if phase in {"COMMITTED", "ROLLED_BACK"}:
             continue
         old_checkout, new_checkout = _promotion_lock_paths(index)
@@ -2783,6 +2803,449 @@ def _checked_backup_path(value: str, provider_id: str, commit: str) -> Path:
     return expected
 
 
+
+
+def _rollback_journal_path(backup: Path) -> Path:
+    return backup / "rollback-journal.json"
+
+
+def _write_rollback_journal(backup: Path, journal: dict) -> None:
+    journal["updated_at"] = datetime.now(timezone.utc).isoformat()
+    _write_promotion_journal(
+        _rollback_journal_path(backup),
+        journal,
+    )
+
+
+def _read_rollback_journal(backup: Path, index: dict) -> dict:
+    journal_path = _rollback_journal_path(backup)
+    if journal_path.is_symlink() or not journal_path.is_file():
+        raise UpdateRecoveryRequired(f"manual rollback journal is missing or unsafe: {journal_path}")
+    try:
+        journal = json.loads(journal_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise UpdateRecoveryRequired(f"cannot read manual rollback journal {journal_path}: {exc}") from exc
+    required = {
+        "schema_version", "kind", "transaction_id", "backup_name",
+        "backup_schema_version", "previous_commit", "new_commit",
+        "previous_checkout", "new_checkout", "previous_checkout_moved",
+        "snapshot_dir", "checkout", "targets", "phase", "created_at",
+    }
+    optional = {"updated_at", "last_error", "completed_at"}
+    if (
+        not isinstance(journal, dict)
+        or not required.issubset(journal)
+        or not set(journal).issubset(required | optional)
+        or journal.get("schema_version") != 1
+        or journal.get("kind") != "source-update-manual-rollback"
+        or not isinstance(journal.get("transaction_id"), str)
+        or not re.fullmatch(r"[0-9a-f]{32}", journal["transaction_id"])
+        or journal.get("backup_name") != backup.name
+        or journal.get("backup_schema_version") != index.get("schema_version")
+        or journal.get("previous_commit") != index.get("previous_commit")
+        or journal.get("new_commit") != index.get("new_commit")
+        or journal.get("previous_checkout") != index.get("previous_checkout")
+        or journal.get("new_checkout") != index.get("new_checkout")
+        or type(journal.get("previous_checkout_moved")) is not bool
+        or journal.get("phase") not in {
+            "ROLLBACK_PREPARED", "ROLLBACK_APPLYING",
+            "ROLLBACK_RECOVERY_REQUIRED", "ROLLBACK_COMPLETED",
+        }
+        or not isinstance(journal.get("targets"), dict)
+        or not isinstance(journal.get("checkout"), dict)
+    ):
+        raise UpdateRecoveryRequired(f"manual rollback journal schema or identity is invalid: {journal_path}")
+
+    targets = _rollback_targets(include_ipv6=index.get("schema_version") in {3, 4, 5})
+    if set(journal["targets"]) != set(targets):
+        raise UpdateRecoveryRequired("manual rollback target inventory does not match the backup schema")
+    snapshot_dir = Path(journal["snapshot_dir"])
+    if (
+        snapshot_dir.is_absolute()
+        or ".." in snapshot_dir.parts
+        or snapshot_dir.parts != (f"rollback-snapshot-{journal['transaction_id']}",)
+    ):
+        raise UpdateRecoveryRequired("manual rollback snapshot directory is unsafe")
+    absolute_snapshot_dir = backup / snapshot_dir
+    if absolute_snapshot_dir.is_symlink() or not absolute_snapshot_dir.is_dir():
+        raise UpdateRecoveryRequired("manual rollback snapshot directory is missing or unsafe")
+
+    for name, target in targets.items():
+        entry = journal["targets"].get(name)
+        if not isinstance(entry, dict) or set(entry) != {
+            "path", "before", "after", "snapshot", "state"
+        }:
+            raise UpdateRecoveryRequired(f"manual rollback target journal is invalid: {name}")
+        if entry["path"] != str(target.expanduser().absolute()):
+            raise UpdateRecoveryRequired(f"manual rollback target path changed: {name}")
+        if entry["state"] not in {"PENDING", "APPLYING", "AFTER"}:
+            raise UpdateRecoveryRequired(f"manual rollback target state is invalid: {name}")
+        for image_name in ("before", "after"):
+            image = entry[image_name]
+            if (
+                not isinstance(image, dict)
+                or set(image) != {"exists", "sha256", "mode"}
+                or type(image["exists"]) is not bool
+                or (image["exists"] and (
+                    not isinstance(image["sha256"], str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", image["sha256"])
+                    or type(image["mode"]) is not int
+                    or image["mode"] < 0
+                    or image["mode"] > 0o777
+                ))
+                or (not image["exists"] and (image["sha256"] is not None or image["mode"] is not None))
+            ):
+                raise UpdateRecoveryRequired(f"manual rollback target image is invalid: {name}/{image_name}")
+        expected_snapshot = str(snapshot_dir / name) if entry["before"]["exists"] else None
+        if entry["snapshot"] != expected_snapshot:
+            raise UpdateRecoveryRequired(f"manual rollback snapshot reference is invalid: {name}")
+        if expected_snapshot is not None:
+            snapshot = backup / expected_snapshot
+            if snapshot.is_symlink() or not snapshot.is_file():
+                raise UpdateRecoveryRequired(f"manual rollback current-generation snapshot is missing: {name}")
+            if file_sha256(snapshot) != entry["before"]["sha256"]:
+                raise UpdateRecoveryRequired(f"manual rollback current-generation snapshot is corrupt: {name}")
+
+    checkout = journal["checkout"]
+    if set(checkout) != {"status", "stage_path", "snapshot_path"}:
+        raise UpdateRecoveryRequired("manual rollback checkout journal is invalid")
+    expected_stage = Path(journal["previous_checkout"]).parent / (
+        "." + Path(journal["previous_checkout"]).name + ".rollback-" + journal["transaction_id"]
+    )
+    if (
+        checkout["status"] not in {"PENDING", "STAGING", "RESTORED", "VERIFIED"}
+        or checkout["stage_path"] != str(expected_stage)
+        or checkout["snapshot_path"] != ("previous-checkout" if journal["previous_checkout_moved"] else None)
+    ):
+        raise UpdateRecoveryRequired("manual rollback checkout identity is invalid")
+    return journal
+
+
+def _rollback_file_image(path: Path) -> dict:
+    if path.is_symlink():
+        return {"state": "UNKNOWN"}
+    try:
+        info = path.stat(follow_symlinks=False)
+    except FileNotFoundError:
+        return {"exists": False, "sha256": None, "mode": None}
+    except OSError:
+        return {"state": "UNKNOWN"}
+    if not stat.S_ISREG(info.st_mode):
+        return {"state": "UNKNOWN"}
+    try:
+        digest = file_sha256(path)
+    except OSError:
+        return {"state": "UNKNOWN"}
+    return {
+        "exists": True,
+        "sha256": digest,
+        "mode": stat.S_IMODE(info.st_mode),
+    }
+
+
+def _rollback_image_matches(actual: dict, expected: dict) -> bool:
+    return actual == expected
+
+
+def _fsync_rollback_directory(path: Path) -> None:
+    fd = os.open(
+        path,
+        os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
+    )
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _fsync_rollback_tree(root: Path) -> None:
+    for current, directories, files in os.walk(root, topdown=False, followlinks=False):
+        current_path = Path(current)
+        for name in files:
+            path = current_path / name
+            if path.is_symlink():
+                continue
+            fd = os.open(
+                path,
+                os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
+            )
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        for name in directories:
+            path = current_path / name
+            if path.is_symlink():
+                continue
+            _fsync_rollback_directory(path)
+        _fsync_rollback_directory(current_path)
+
+
+def _prepare_manual_rollback_journal(
+    backup: Path,
+    index: dict,
+    targets: dict[str, Path],
+    failure_hook=None,
+) -> dict:
+    transaction_id = uuid.uuid4().hex
+    snapshot_dir = backup / f"rollback-snapshot-{transaction_id}"
+    snapshot_dir.mkdir(mode=0o700)
+    _fsync_rollback_directory(backup)
+
+    existed = index["files_existed"]
+    promoted_hashes = index["promoted_sha256"]
+    previous_hashes = index.get("previous_sha256", {})
+    previous_modes = index.get("previous_modes", {})
+    target_journal = {}
+    for name, target in targets.items():
+        before = _rollback_file_image(target)
+        if (
+            before.get("exists") is not True
+            or before.get("sha256") != promoted_hashes.get(name)
+        ):
+            raise UpdateError(f"active {name} changed before durable rollback intent; refusing rollback")
+        snapshot = snapshot_dir / name
+        raw = target.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != before["sha256"]:
+            raise UpdateError(f"active {name} changed while creating rollback snapshot")
+        atomic(snapshot, raw, before["mode"])
+
+        if existed[name]:
+            saved = backup / name
+            if saved.is_symlink() or not saved.is_file():
+                raise UpdateError(f"backup previous snapshot is missing or unsafe: {name}")
+            after_hash = file_sha256(saved)
+            expected_previous_hash = previous_hashes.get(name)
+            if expected_previous_hash is not None and after_hash != expected_previous_hash:
+                raise UpdateError(f"backup previous snapshot fingerprint is invalid: {name}")
+            after_mode = previous_modes.get(name, 0o644 if name in {"ru.zone", "ru6.zone"} else 0o600)
+            if type(after_mode) is not int or after_mode < 0 or after_mode > 0o777:
+                raise UpdateError(f"backup previous mode is invalid: {name}")
+            after = {"exists": True, "sha256": after_hash, "mode": after_mode}
+            snapshot_reference = str(snapshot.relative_to(backup))
+        else:
+            after = {"exists": False, "sha256": None, "mode": None}
+            snapshot_reference = str(snapshot.relative_to(backup))
+
+        target_journal[name] = {
+            "path": str(target.expanduser().absolute()),
+            "before": before,
+            "after": after,
+            "snapshot": snapshot_reference,
+            "state": "PENDING",
+        }
+
+    previous_checkout = Path(index["previous_checkout"]).expanduser().absolute()
+    stage_path = previous_checkout.parent / (
+        "." + previous_checkout.name + ".rollback-" + transaction_id
+    )
+    journal = {
+        "schema_version": 1,
+        "kind": "source-update-manual-rollback",
+        "transaction_id": transaction_id,
+        "backup_name": backup.name,
+        "backup_schema_version": index["schema_version"],
+        "previous_commit": index["previous_commit"],
+        "new_commit": index["new_commit"],
+        "previous_checkout": str(previous_checkout),
+        "new_checkout": str(Path(index["new_checkout"]).expanduser().absolute()),
+        "previous_checkout_moved": index["previous_checkout_moved"],
+        "snapshot_dir": snapshot_dir.name,
+        "checkout": {
+            "status": "PENDING",
+            "stage_path": str(stage_path),
+            "snapshot_path": "previous-checkout" if index["previous_checkout_moved"] else None,
+        },
+        "targets": target_journal,
+        "phase": "ROLLBACK_PREPARED",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    _write_rollback_journal(backup, journal)
+    if index["schema_version"] == 5:
+        _write_index_phase(backup, index, "ROLLBACK_PREPARED")
+    if failure_hook is not None:
+        failure_hook("journal:ROLLBACK_PREPARED", -1)
+    return journal
+
+
+def _resume_manual_rollback_under_resource_locks(
+    backup: Path,
+    index: dict,
+    failure_hook=None,
+) -> dict:
+    journal = _read_rollback_journal(backup, index)
+    if journal["phase"] == "ROLLBACK_COMPLETED":
+        if index.get("schema_version") == 5 and index.get("phase") != "ROLLED_BACK":
+            _write_index_phase(backup, index, "ROLLED_BACK")
+        return {
+            "mode": "ROLLED_BACK",
+            "backup": str(backup),
+            "previous_provider_id": index["previous_provider_id"],
+            "previous_commit": index["previous_commit"],
+            "new_provider_id": index["new_provider_id"],
+            "new_commit": index["new_commit"],
+            "panel_changed": False,
+            "firewall_changed": False,
+            "recovered": False,
+        }
+    if index.get("schema_version") == 5 and index.get("phase") == "ROLLED_BACK":
+        raise UpdateRecoveryRequired("promotion index is terminal but manual rollback journal is incomplete")
+
+    def persist_journal(phase: str, **fields: Any) -> None:
+        journal.update(fields)
+        journal["phase"] = phase
+        _write_rollback_journal(backup, journal)
+        if index.get("schema_version") == 5:
+            latest = _read_promotion_index(backup)
+            _write_index_phase(backup, latest, phase)
+        if failure_hook is not None:
+            failure_hook("journal:" + phase, -1)
+
+    try:
+        persist_journal("ROLLBACK_APPLYING", last_error=None)
+
+        previous_provider_file = backup / "provider.yaml"
+        previous_provider, _ = load_provider_config(previous_provider_file)
+        previous_id = previous_provider["provider_id"] if previous_provider else "v2fly"
+        previous_manifest = load_source_manifest(provider_config_path=previous_provider_file)
+        if previous_id != index["previous_provider_id"] or previous_manifest["dlc"]["commit"] != index["previous_commit"]:
+            raise UpdateRecoveryRequired("manual rollback previous provider snapshot no longer matches its journal")
+
+        previous_checkout = Path(journal["previous_checkout"])
+        checkout = journal["checkout"]
+        if journal["previous_checkout_moved"]:
+            previous_snapshot = backup / checkout["snapshot_path"]
+            if previous_snapshot.is_symlink() or not previous_snapshot.is_dir():
+                raise UpdateRecoveryRequired("manual rollback previous checkout snapshot is missing or unsafe")
+            if previous_checkout.exists() or previous_checkout.is_symlink():
+                if previous_checkout.is_symlink() or not previous_checkout.is_dir():
+                    raise UpdateRecoveryRequired("previous checkout destination is unsafe")
+                verify_dlc_checkout(previous_checkout, previous_manifest)
+                checkout["status"] = "RESTORED"
+            else:
+                stage = Path(checkout["stage_path"])
+                marker = stage / (".rollback-" + journal["transaction_id"] + ".marker")
+                if stage.exists() or stage.is_symlink():
+                    if stage.is_symlink() or not stage.is_dir():
+                        raise UpdateRecoveryRequired("manual rollback checkout staging path is unsafe")
+                    if marker.is_file() and not marker.is_symlink():
+                        if marker.read_text(encoding="utf-8").strip() != journal["transaction_id"]:
+                            raise UpdateRecoveryRequired("manual rollback staging marker is foreign")
+                        shutil.rmtree(stage)
+                    else:
+                        try:
+                            verify_dlc_checkout(stage, previous_manifest)
+                        except Exception as exc:
+                            raise UpdateRecoveryRequired(
+                                "manual rollback checkout staging path is neither owned nor a verified checkout"
+                            ) from exc
+                if not stage.exists():
+                    stage.mkdir(mode=0o700)
+                    atomic(marker, (journal["transaction_id"] + "\n").encode("ascii"), 0o600)
+                    shutil.copytree(previous_snapshot, stage, dirs_exist_ok=True, symlinks=True)
+                    marker.unlink()
+                    _fsync_rollback_tree(stage)
+                    verify_dlc_checkout(stage, previous_manifest)
+                if previous_checkout.exists() or previous_checkout.is_symlink():
+                    raise UpdateRecoveryRequired("previous checkout destination appeared during rollback")
+                os.replace(stage, previous_checkout)
+                _fsync_rollback_directory(previous_checkout.parent)
+                verify_dlc_checkout(previous_checkout, previous_manifest)
+                checkout["status"] = "RESTORED"
+        else:
+            if previous_checkout.is_symlink() or not previous_checkout.is_dir():
+                raise UpdateRecoveryRequired("required previous checkout is missing; refusing partial rollback")
+            verify_dlc_checkout(previous_checkout, previous_manifest)
+            checkout["status"] = "VERIFIED"
+        persist_journal("ROLLBACK_APPLYING")
+
+        for number, (name, entry) in enumerate(journal["targets"].items()):
+            target = Path(entry["path"])
+            current = _rollback_file_image(target)
+            if current.get("state") == "UNKNOWN":
+                raise UpdateRecoveryRequired(f"manual rollback target is UNKNOWN: {name}")
+            before = entry["before"]
+            after = entry["after"]
+            before_match = _rollback_image_matches(current, before)
+            after_match = _rollback_image_matches(current, after)
+            if not before_match and not after_match:
+                raise UpdateRecoveryRequired(f"manual rollback target is THIRD: {name}")
+            if before_match and not after_match:
+                entry["state"] = "APPLYING"
+                persist_journal("ROLLBACK_APPLYING")
+                if after["exists"]:
+                    saved = backup / name
+                    if saved.is_symlink() or not saved.is_file() or file_sha256(saved) != after["sha256"]:
+                        raise UpdateRecoveryRequired(f"manual rollback previous snapshot changed: {name}")
+                    atomic(target, saved.read_bytes(), after["mode"])
+                else:
+                    _durable_unlink(target)
+                current = _rollback_file_image(target)
+                if not _rollback_image_matches(current, after):
+                    raise UpdateRecoveryRequired(f"manual rollback target read-back failed: {name}")
+            entry["state"] = "AFTER"
+            persist_journal("ROLLBACK_APPLYING")
+            if failure_hook is not None:
+                failure_hook("target:" + name, number)
+
+        restored_provider, _ = load_provider_config()
+        restored_id = restored_provider["provider_id"] if restored_provider else "v2fly"
+        restored_manifest = load_source_manifest()
+        if restored_id != previous_id or restored_manifest["dlc"]["commit"] != previous_manifest["dlc"]["commit"]:
+            raise UpdateRecoveryRequired("manual rollback provider manifest did not converge to the previous generation")
+        if previous_checkout.is_symlink() or not previous_checkout.is_dir():
+            raise UpdateRecoveryRequired("manual rollback previous checkout is missing after publication")
+        verify_dlc_checkout(previous_checkout, previous_manifest)
+        for name, entry in journal["targets"].items():
+            if not _rollback_image_matches(_rollback_file_image(Path(entry["path"])), entry["after"]):
+                raise UpdateRecoveryRequired(f"manual rollback final target verification failed: {name}")
+        load_ru_zone(ZONE)
+        if IPV6_ZONE.is_file():
+            load_ru_ipv6_zone(IPV6_ZONE)
+        load_generated_expansion(GENERATED)
+
+        journal["completed_at"] = datetime.now(timezone.utc).isoformat()
+        persist_journal("ROLLBACK_COMPLETED")
+        if index.get("schema_version") == 5:
+            latest = _read_promotion_index(backup)
+            _write_index_phase(backup, latest, "ROLLED_BACK")
+        return {
+            "mode": "ROLLED_BACK",
+            "backup": str(backup),
+            "previous_provider_id": previous_id,
+            "previous_commit": previous_manifest["dlc"]["commit"],
+            "new_provider_id": index["new_provider_id"],
+            "new_commit": index["new_commit"],
+            "panel_changed": False,
+            "firewall_changed": False,
+            "recovered": True,
+        }
+    except UpdateRecoveryRequired as exc:
+        try:
+            persist_journal("ROLLBACK_RECOVERY_REQUIRED", last_error=str(exc))
+        except Exception:
+            pass
+        raise
+    except Exception as exc:
+        try:
+            persist_journal("ROLLBACK_RECOVERY_REQUIRED", last_error=str(exc))
+        except Exception:
+            pass
+        raise UpdateRecoveryRequired(
+            f"manual rollback is incomplete; retry startup recovery and inspect {backup}: {exc}"
+        ) from exc
+
+
+def _rollback_journal_completed(backup: Path) -> bool:
+    journal_path = _rollback_journal_path(backup)
+    if not journal_path.exists() and not journal_path.is_symlink():
+        return False
+    if journal_path.is_symlink():
+        raise UpdateRecoveryRequired("manual rollback journal must not be a symlink")
+    index = _read_promotion_index(backup)
+    return _read_rollback_journal(backup, index).get("phase") == "ROLLBACK_COMPLETED"
+
 def _rollback_backup_under_resource_locks(
     backup: Path,
     failure_hook=None,
@@ -2790,16 +3253,20 @@ def _rollback_backup_under_resource_locks(
     expected_previous_checkout: Path,
     expected_new_checkout: Path,
 ) -> dict:
-    """Restore one verified promotion backup as a local, transactional rollback."""
+    """Restore a verified promotion backup through a durable, resumable rollback journal."""
     if backup.is_symlink() or not backup.is_dir() or backup.parent != BACKUPS:
         raise UpdateError("rollback backup directory is missing or unsafe")
-    index_path = backup / "backup-index.json"
-    if index_path.is_symlink() or not index_path.is_file():
-        raise UpdateError("backup has no safe backup-index.json")
-    try:
-        index = json.loads(index_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise UpdateError(f"cannot read backup index: {exc}") from exc
+    index = _read_promotion_index(backup)
+    rollback_journal = _rollback_journal_path(backup)
+    if rollback_journal.is_symlink():
+        raise UpdateRecoveryRequired("manual rollback journal must not be a symlink")
+    if rollback_journal.is_file():
+        if (
+            Path(index.get("previous_checkout", "")).expanduser().absolute() != expected_previous_checkout
+            or Path(index.get("new_checkout", "")).expanduser().absolute() != expected_new_checkout
+        ):
+            raise UpdateRecoveryRequired("rollback checkout identity changed while acquiring locks")
+        return _resume_manual_rollback_under_resource_locks(backup, index, failure_hook)
 
     required = {
         "schema_version", "created_at", "files_existed", "previous_checkout",
@@ -2837,7 +3304,19 @@ def _rollback_backup_under_resource_locks(
         or (version != 5 and set(index) != expected_fields)
     ):
         raise UpdateError("backup index fields do not match its schema")
+
     targets = _rollback_targets(include_ipv6=version in {3, 4, 5})
+    existed = index["files_existed"]
+    promoted_hashes = index["promoted_sha256"]
+    if not isinstance(existed, dict) or set(existed) != set(targets):
+        raise UpdateError("backup file-existence map is invalid")
+    if any(type(value) is not bool for value in existed.values()):
+        raise UpdateError("backup file-existence map contains invalid values")
+    if not isinstance(promoted_hashes, dict) or set(promoted_hashes) != set(targets):
+        raise UpdateError("backup promoted-hash map is invalid")
+    if type(index["previous_checkout_moved"]) is not bool or type(index["new_checkout_installed"]) is not bool:
+        raise UpdateError("backup checkout flags are invalid")
+
     if version in {4, 5}:
         for key in candidate_fields:
             value = index.get(key)
@@ -2870,20 +3349,10 @@ def _rollback_backup_under_resource_locks(
             )
             if provider_fingerprint.sha256 != candidate_document.get("files", {}).get("provider.yaml"):
                 raise UpdateError("source-update candidate provider snapshot does not match its seal")
-    existed = index["files_existed"]
-    promoted_hashes = index["promoted_sha256"]
-    if not isinstance(existed, dict) or set(existed) != set(targets):
-        raise UpdateError("backup file-existence map is invalid")
-    if any(type(value) is not bool for value in existed.values()):
-        raise UpdateError("backup file-existence map contains invalid values")
-    if not isinstance(promoted_hashes, dict) or set(promoted_hashes) != set(targets):
-        raise UpdateError("backup promoted-hash map is invalid")
-    if type(index["previous_checkout_moved"]) is not bool or type(index["new_checkout_installed"]) is not bool:
-        raise UpdateError("backup checkout flags are invalid")
 
-    # A rollback that would restore an incomplete Extended+ state is refused.
-    required_previous = {"ru.zone", "client-whitelist.txt",
-                         "client-whitelist.txt.manifest.json"}
+    required_previous = {
+        "ru.zone", "client-whitelist.txt", "client-whitelist.txt.manifest.json"
+    }
     if not all(existed.get(name) for name in required_previous):
         raise UpdateError("backup predates a complete Client Whitelist state; refusing partial rollback")
     for name in required_previous:
@@ -2919,13 +3388,13 @@ def _rollback_backup_under_resource_locks(
     if previous_checkout != expected_previous_checkout or new_checkout != expected_new_checkout:
         raise UpdateError("provider/checkout identity changed while acquiring rollback locks")
 
-    # Do not revert over hand edits or a later source refresh.
     for name, target in targets.items():
         if target.is_symlink() or (target.exists() and not target.is_file()):
             raise UpdateError(f"active target is unsafe: {target}")
         current_hash = file_sha256(target) if target.is_file() else None
         if current_hash != promoted_hashes[name]:
             raise UpdateError(f"active {name} has changed since promotion; refusing rollback")
+
     verify_dlc_checkout(new_checkout, active_manifest)
     if git(["rev-parse", "--verify", "HEAD"], cwd=new_checkout) != index["new_commit"]:
         raise UpdateError("active source checkout does not match the recorded promoted commit")
@@ -2934,108 +3403,14 @@ def _rollback_backup_under_resource_locks(
         if old_snapshot.is_symlink() or not old_snapshot.is_dir():
             raise UpdateError("backup previous checkout is missing or unsafe")
         verify_dlc_checkout(old_snapshot, previous_manifest)
+    else:
+        if previous_checkout.is_symlink() or not previous_checkout.is_dir():
+            raise UpdateError("required previous checkout is missing; refusing partial rollback")
+        verify_dlc_checkout(previous_checkout, previous_manifest)
 
-    BACKUPS.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if BACKUPS.is_symlink():
-        raise UpdateError("backup directory must not be a symlink")
-    transaction = Path(tempfile.mkdtemp(prefix=".rollback-", dir=BACKUPS))
-    file_snapshots: dict[str, tuple[Path | None, int]] = {}
-    checkout_moves: list[tuple[Path, Path | None]] = []
-    mutated_checkouts = []
-    if index["new_checkout_installed"]:
-        mutated_checkouts.append(new_checkout)
-    if index["previous_checkout_moved"] and previous_checkout not in mutated_checkouts:
-        mutated_checkouts.append(previous_checkout)
+    journal = _prepare_manual_rollback_journal(backup, index, targets, failure_hook)
+    return _resume_manual_rollback_under_resource_locks(backup, index, failure_hook)
 
-    try:
-        # Snapshot active files and move affected checkouts out of the way.
-        for name, target in targets.items():
-            snapshot = None
-            mode = 0o600
-            if target.is_file():
-                mode = stat.S_IMODE(target.stat().st_mode)
-                snapshot = transaction / ("file-" + name)
-                snapshot.write_bytes(target.read_bytes())
-                os.chmod(snapshot, mode)
-            file_snapshots[name] = (snapshot, mode)
-
-        for number, path in enumerate(mutated_checkouts):
-            if path.is_symlink():
-                raise UpdateError(f"active checkout is symlinked: {path}")
-            saved_path = None
-            if path.exists():
-                if not path.is_dir():
-                    raise UpdateError(f"active checkout is not a directory: {path}")
-                saved_path = transaction / f"checkout-{number}"
-                os.replace(path, saved_path)
-            checkout_moves.append((path, saved_path))
-
-        if index["previous_checkout_moved"]:
-            previous_checkout.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            if previous_checkout.exists():
-                raise UpdateError("previous checkout destination unexpectedly exists")
-            shutil.copytree(backup / "previous-checkout", previous_checkout, symlinks=True)
-
-        for number, (name, target) in enumerate(targets.items()):
-            if existed[name]:
-                atomic(target, (backup / name).read_bytes(),
-                       0o644 if name in {"ru.zone", "ru6.zone"} else 0o600)
-            elif target.exists():
-                target.unlink()
-            if failure_hook is not None:
-                failure_hook(name, number)
-
-        restored_manifest = load_source_manifest()
-        restored_provider, _ = load_provider_config()
-        restored_id = restored_provider["provider_id"] if restored_provider else "v2fly"
-        if restored_id != parsed_previous_id or restored_manifest["dlc"]["commit"] != previous_manifest["dlc"]["commit"]:
-            raise UpdateError("restored provider manifest failed verification")
-        restored_checkout = checkout_path(restored_id, restored_manifest["dlc"]["commit"], state_dir=STATE)
-        if restored_checkout != previous_checkout:
-            raise UpdateError("restored checkout path does not match restored provider manifest")
-        if previous_checkout.exists():
-            verify_dlc_checkout(previous_checkout, restored_manifest)
-        load_ru_zone(ZONE)
-        if IPV6_ZONE.is_file():
-            load_ru_ipv6_zone(IPV6_ZONE)
-        load_generated_expansion(GENERATED)
-    except Exception as exc:
-        try:
-            for path, saved_path in reversed(checkout_moves):
-                if path.exists():
-                    if path.is_symlink():
-                        raise UpdateError(f"unsafe checkout appeared during rollback recovery: {path}")
-                    shutil.rmtree(path)
-                if saved_path is not None and saved_path.exists():
-                    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                    os.replace(saved_path, path)
-            for name, target in targets.items():
-                snapshot, mode = file_snapshots.get(name, (None, 0o600))
-                if snapshot is not None and snapshot.exists():
-                    atomic(target, snapshot.read_bytes(), mode)
-                elif target.exists():
-                    if target.is_symlink() or not target.is_file():
-                        raise UpdateError(f"unsafe target during rollback recovery: {target}")
-                    target.unlink()
-        except Exception as recovery_exc:
-            raise UpdateError(
-                f"manual rollback failed ({exc}); current active state recovery failed ({recovery_exc}); "
-                f"recovery snapshot: {transaction}"
-            ) from exc
-        shutil.rmtree(transaction)
-        raise UpdateError(f"manual rollback failed; current active state was restored: {exc}") from exc
-
-    shutil.rmtree(transaction)
-    return {
-        "mode": "ROLLED_BACK",
-        "backup": str(backup),
-        "previous_provider_id": parsed_previous_id,
-        "previous_commit": previous_manifest["dlc"]["commit"],
-        "new_provider_id": active_id,
-        "new_commit": active_manifest["dlc"]["commit"],
-        "panel_changed": False,
-        "firewall_changed": False,
-    }
 
 
 def rollback_backup(backup: Path, failure_hook=None) -> dict:
@@ -3052,6 +3427,26 @@ def rollback_backup(backup: Path, failure_hook=None) -> dict:
         raise UpdateError(f"cannot read backup index: {exc}") from exc
     if not isinstance(index, dict):
         raise UpdateError("backup index is invalid")
+    rollback_journal = _rollback_journal_path(backup)
+    if rollback_journal.is_symlink():
+        raise UpdateRecoveryRequired("manual rollback journal must not be a symlink")
+    if rollback_journal.is_file():
+        journal = _read_rollback_journal(backup, index)
+        if journal.get("phase") == "ROLLBACK_COMPLETED":
+            raise UpdateError("this promotion backup has already been rolled back")
+        previous_checkout, new_checkout = _promotion_lock_paths(index)
+        with ordered_lock_lease(_managed_resource_lock_paths(previous_checkout, new_checkout)):
+            return _rollback_backup_under_resource_locks(
+                backup,
+                failure_hook,
+                expected_previous_checkout=previous_checkout,
+                expected_new_checkout=new_checkout,
+            )
+    if index.get("phase") in {
+        "ROLLBACK_PREPARED", "ROLLBACK_APPLYING",
+        "ROLLBACK_RECOVERY_REQUIRED", "ROLLBACK_COMPLETED", "ROLLED_BACK",
+    }:
+        raise UpdateRecoveryRequired("manual rollback index phase has no resumable rollback journal")
     previous_provider_file = backup / "provider.yaml"
     previous_provider, _ = load_provider_config(previous_provider_file)
     previous_id = previous_provider["provider_id"] if previous_provider else "v2fly"
@@ -3102,6 +3497,7 @@ def rollback_latest() -> dict:
                 if path.is_dir() and not path.is_symlink()
                 and (path / "backup-index.json").is_file()
                 and not (path / "backup-index.json").is_symlink()
+                and not _rollback_journal_completed(path)
                 and (
                     (json.loads((path / "backup-index.json").read_text(encoding="utf-8")).get("schema_version") != 5)
                     or json.loads((path / "backup-index.json").read_text(encoding="utf-8")).get("phase") == "COMMITTED"
