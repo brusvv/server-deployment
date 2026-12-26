@@ -229,11 +229,15 @@ def ordered_directory_lease(paths: Iterable[str | Path]):
     Locks are acquired in device/inode order, not pathname order, so aliases
     to the same directory inode cannot make two multi-directory callers choose
     opposite lock orders. The opened descriptors pin the inodes for the whole
-    lease. Process death releases locks when its descriptors are closed.
+    lease. Cleanup closes lease-owned descriptors and deliberately never calls
+    LOCK_UN, so a duplicate reference cannot be unlocked by parent cleanup.
 
-    The lease serializes cooperating Client Whitelist writers. Private 0700
-    directories exclude other UIDs. It is not a security boundary against host
-    root or code running as the same trusted service UID that bypasses it.
+    Linux flock is associated with an open file description shared by fork().
+    This process registers an at-fork child hook that terminates the child with
+    exit code 125 whenever lease acquisition or ownership is active. Callers
+    must not bypass Python's at-fork hooks with native fork APIs. Exec-based
+    subprocesses are supported. Host root and same-service-UID code bypassing
+    the lifecycle protocol remain trusted principals.
     """
     global _ACTIVE_DIRECTORY_LEASES
     normalized = tuple(sorted({
@@ -246,7 +250,7 @@ def ordered_directory_lease(paths: Iterable[str | Path]):
     opened: list[tuple[tuple[int, int], Path, int]] = []
     identities: list[tuple[Path, tuple[int, int]]] = []
     opened_inodes: set[tuple[int, int]] = set()
-    locked_fds: list[int] = []
+    lease_fds: list[int] = []
     directory_flags = (
         os.O_RDONLY
         | getattr(os, "O_DIRECTORY", 0)
@@ -265,7 +269,12 @@ def ordered_directory_lease(paths: Iterable[str | Path]):
                     f"cannot open transaction directory without following symlinks: {directory}: {exc}"
                 ) from exc
             try:
-                info = os.fstat(descriptor)
+                try:
+                    info = os.fstat(descriptor)
+                except OSError as exc:
+                    raise CandidateError(
+                        f"cannot fstat transaction directory descriptor: {directory}: {exc}"
+                    ) from exc
                 identity = (info.st_dev, info.st_ino)
                 if not stat.S_ISDIR(info.st_mode):
                     raise CandidateError(f"transaction lock target is not a directory: {directory}")
@@ -277,7 +286,12 @@ def ordered_directory_lease(paths: Iterable[str | Path]):
                     raise CandidateError(
                         f"transaction directory must have exact mode 0700: {directory}"
                     )
-                named = directory.stat(follow_symlinks=False)
+                try:
+                    named = directory.stat(follow_symlinks=False)
+                except OSError as exc:
+                    raise CandidateError(
+                        f"cannot revalidate transaction directory pathname: {directory}: {exc}"
+                    ) from exc
                 if (named.st_dev, named.st_ino) != identity or not stat.S_ISDIR(named.st_mode):
                     raise CandidateError(
                         f"transaction directory pathname changed while opening: {directory}"
@@ -301,14 +315,18 @@ def ordered_directory_lease(paths: Iterable[str | Path]):
         for _identity, directory, descriptor in sorted(
             opened, key=lambda record: record[0]
         ):
+            # Mark the process fork-prohibited before entering the kernel flock
+            # call. This closes the Python signal-interruption window between
+            # lock acquisition and process-state accounting. Failed/aborted
+            # acquisition is balanced in the common finally block below.
+            _ACTIVE_DIRECTORY_LEASES += 1
+            lease_fds.append(descriptor)
             try:
                 fcntl.flock(descriptor, fcntl.LOCK_EX)
             except OSError as exc:
                 raise CandidateError(
                     f"cannot acquire transaction directory lock: {directory}: {exc}"
                 ) from exc
-            locked_fds.append(descriptor)
-            _ACTIVE_DIRECTORY_LEASES += 1
 
         # Revalidate every path after all locks have been acquired. A
         # directory replacement during acquisition blocks the transaction.
@@ -327,7 +345,7 @@ def ordered_directory_lease(paths: Iterable[str | Path]):
         yield
     finally:
         active_exception = sys.exc_info()[0] is not None
-        locked = set(locked_fds)
+        counted = set(lease_fds)
         cleanup_errors: list[OSError] = []
         # Do not issue LOCK_UN: closing the lease-owned descriptors releases
         # their open-file-description locks and cannot accidentally unlock a
@@ -340,7 +358,7 @@ def ordered_directory_lease(paths: Iterable[str | Path]):
             except OSError as exc:
                 cleanup_errors.append(exc)
             else:
-                if descriptor in locked:
+                if descriptor in counted:
                     _ACTIVE_DIRECTORY_LEASES -= 1
         if cleanup_errors and not active_exception:
             raise CandidateError(
