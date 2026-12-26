@@ -4083,7 +4083,7 @@ else:
     @lifecycle._serialized_lifecycle
     def repeat_same_state_after_parent_creation(*, state_file, sidecar_file):
         with mutation_log.open("ab") as output:
-            output.write(b"A-after-parent-created\\n")
+            output.write(b"A-after-parent-created\n")
             output.flush()
             os.fsync(output.fileno())
 
@@ -4092,7 +4092,7 @@ else:
         sidecar_file=sidecar_path,
     )
     assert mutation_log.read_bytes() == (
-        b"A:panel-mutation\\nA-after-parent-created\\n"
+        b"A:panel-mutation\nA-after-parent-created\n"
     )
     assert sidecar_path.parent.is_dir()
 
