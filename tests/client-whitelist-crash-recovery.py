@@ -2584,3 +2584,104 @@ with tempfile.TemporaryDirectory() as temp:
 
 
 print("Client Whitelist crash-recovery contract tests passed.")
+
+# P1 TOCTOU regression: a descriptor snapshot must not combine raw bytes
+# and parsed JSON from different pathname generations.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    sidecar_path = root / "routing" / "sidecar.json"
+    sidecar_path.parent.mkdir(mode=0o700)
+    payload = {"schema_version": 1, "templates": {}}
+    raw_a = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
+    raw_b = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    sidecar_path.write_bytes(raw_a)
+    sidecar_path.chmod(0o600)
+    real_open = os.open
+    path_open_count = {"value": 0}
+    def replace_before_path_recheck(path, flags, *args, **kwargs):
+        if Path(path) == sidecar_path:
+            path_open_count["value"] += 1
+            if path_open_count["value"] == 2:
+                replacement = sidecar_path.with_suffix(".replacement")
+                replacement.write_bytes(raw_b)
+                replacement.chmod(0o600)
+                os.replace(replacement, sidecar_path)
+        return real_open(path, flags, *args, **kwargs)
+    whitelist_api.os.open = replace_before_path_recheck
+    try:
+        try:
+            whitelist_api._read_sidecar_snapshot(sidecar_path)
+        except whitelist_api.WhitelistAPIError:
+            pass
+        else:
+            raise AssertionError("path replacement during snapshot did not fail closed")
+    finally:
+        whitelist_api.os.open = real_open
+
+# In-place content modification of the opened inode is rejected by pre/post
+# fstat comparison; no digest/JSON hybrid is accepted.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    sidecar_path = root / "sidecar.json"
+    raw_a = b'{"schema_version":1,"templates":{}}'
+    raw_b = b'{ "schema_version": 1, "templates": {} }'
+    sidecar_path.write_bytes(raw_a)
+    sidecar_path.chmod(0o600)
+    real_read = os.read
+    changed = {"done": False}
+    def mutate_open_inode(fd, size):
+        result = real_read(fd, size)
+        if result and not changed["done"]:
+            changed["done"] = True
+            with sidecar_path.open("wb") as stream:
+                stream.write(raw_b)
+                stream.flush()
+                os.fsync(stream.fileno())
+        return result
+    whitelist_api.os.read = mutate_open_inode
+    try:
+        try:
+            whitelist_api._read_sidecar_snapshot(sidecar_path)
+        except whitelist_api.WhitelistAPIError:
+            pass
+        else:
+            raise AssertionError("in-place modification during snapshot did not fail closed")
+    finally:
+        whitelist_api.os.read = real_read
+
+# COMMIT_INTENT must revalidate after the initial inventory. A deterministic
+# same-semantic/different-byte drift between preview and recovery is THIRD and
+# must block ACTIVE/OFF terminalization without writing Sidecar bytes.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api_path = api_state(root)
+    panel = FakePanel()
+    sidecar_path = root / "routing" / "sidecar.json"
+    state_path = root / "routing" / "lifecycle.json"
+    target = next(item for item in panel.templates.values() if item["templateType"] == "XRAY_JSON")
+    field = "templateJson"
+    before_payload = {field: copy.deepcopy(target[field])}
+    after_payload = {field: {"routing": {"rules": [{"owner": "toctou-test"}]}}}
+    target[field] = copy.deepcopy(after_payload[field])
+    sidecar_payload = {"schema_version": 1, "templates": {}}
+    raw_before = (json.dumps(sidecar_payload, indent=2) + "\n").encode("utf-8")
+    raw_after = json.dumps(sidecar_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    sidecar_path.parent.mkdir(parents=True, mode=0o700)
+    sidecar_path.parent.chmod(0o700)
+    sidecar_path.write_bytes(raw_after)
+    sidecar_path.chmod(0o600)
+    record = lifecycle_record(target, field, before_payload, after_payload)
+    resource = lifecycle._journal_resource(record, before_payload, after_payload)
+    backup = write_apply_recovery_backup(root, record, sidecar_payload, sidecar_existed=True, sidecar_raw_bytes=raw_before)
+    journal = lifecycle._build_transaction_journal("APPLY", None, [resource], lifecycle._journal_sidecar(sidecar_payload, True, raw_before), sidecar_payload, True, backup=backup, sidecar_after_raw_bytes=raw_after)
+    state = {"schema_version": lifecycle.STATE_SCHEMA, "kind": lifecycle.STATE_KIND, "status": "APPLYING", "created_at": lifecycle._now(), "updated_at": lifecycle._now(), "formats": ["xray"], "templates": [record], "baseline_sidecar": sidecar_payload, "baseline_sidecar_existed": True, "baseline_sidecar_raw_sha256": whitelist_api._raw_sha256(raw_before), "baseline_sidecar_raw_bytes_b64": base64.b64encode(raw_before).decode("ascii"), "managed_sidecar": sidecar_payload, "managed_sidecar_existed": True, "managed_sidecar_raw_sha256": whitelist_api._raw_sha256(raw_after), "managed_sidecar_raw_bytes_b64": base64.b64encode(raw_after).decode("ascii"), "transaction_journal": journal}
+    state["transaction_journal"]["phase"] = "COMMIT_INTENT"
+    lifecycle._write_state(state_path, state)
+    preview = lifecycle.preview_recovery(client_whitelist_state_file=api_path, sidecar_file=sidecar_path, state_file=state_path, template_api_call_fn=panel)
+    assert preview["status"] == "READY", preview
+    sidecar_path.write_bytes(raw_before)
+    sidecar_path.chmod(0o600)
+    result = lifecycle.recover_interrupted_lifecycle(confirmed=True, expected_state_sha256=preview["state_sha256"], expected_transaction_id=journal["transaction_id"], client_whitelist_state_file=api_path, sidecar_file=sidecar_path, state_file=state_path, template_api_call_fn=panel)
+    assert result["status"] == "RECOVERY_REQUIRED", result
+    assert lifecycle._load_state(state_path)["status"] == "RECOVERY_REQUIRED"
+    assert sidecar_path.read_bytes() == raw_before
