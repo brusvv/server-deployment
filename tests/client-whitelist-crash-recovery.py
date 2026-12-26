@@ -4840,3 +4840,137 @@ with tempfile.TemporaryDirectory() as temporary:
     assert len(archives) == 1 and archives[0]["phase"] == "ROLLED_BACK", archives
     assert backup_path.is_file() and backup_path.read_bytes() == backup_raw
 print("Agent 11 C-07 parallel Recovery stale-preview exclusion test passed.")
+
+
+# Agent 11 / C-08 supplemental: an fstat failure while validating the second
+# opened directory must close that just-opened descriptor and every earlier
+# descriptor without acquiring any flock. A fresh process must then acquire
+# the same ordered pair normally.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    first = root / "state"
+    second = root / "sidecar"
+    first.mkdir(mode=0o700)
+    second.mkdir(mode=0o700)
+    first.chmod(0o700)
+    second.chmod(0o700)
+
+    real_open = whitelist_candidate.os.open
+    real_fstat = whitelist_candidate.os.fstat
+    real_flock = whitelist_candidate.fcntl.flock
+    opened_descriptors = []
+    fstat_calls = {"count": 0}
+    flock_calls = {"count": 0}
+
+    def tracked_open(path, flags, *args, **kwargs):
+        descriptor = real_open(path, flags, *args, **kwargs)
+        if flags & getattr(os, "O_DIRECTORY", 0):
+            opened_descriptors.append(descriptor)
+        return descriptor
+
+    def fail_second_directory_fstat(descriptor):
+        if descriptor in opened_descriptors:
+            fstat_calls["count"] += 1
+            if fstat_calls["count"] == 2:
+                raise OSError(5, "injected fstat failure for second directory")
+        return real_fstat(descriptor)
+
+    def track_flock(descriptor, operation):
+        if operation & whitelist_candidate.fcntl.LOCK_EX:
+            flock_calls["count"] += 1
+        return real_flock(descriptor, operation)
+
+    whitelist_candidate.os.open = tracked_open
+    whitelist_candidate.os.fstat = fail_second_directory_fstat
+    whitelist_candidate.fcntl.flock = track_flock
+    try:
+        try:
+            with whitelist_candidate.ordered_directory_lease((first, second)):
+                raise AssertionError("lease body ran after injected second-directory fstat failure")
+        except whitelist_candidate.CandidateError:
+            pass
+        else:
+            raise AssertionError("fstat failure during directory acquisition was not propagated")
+    finally:
+        whitelist_candidate.os.open = real_open
+        whitelist_candidate.os.fstat = real_fstat
+        whitelist_candidate.fcntl.flock = real_flock
+
+    assert fstat_calls["count"] == 2, fstat_calls
+    assert flock_calls["count"] == 0, flock_calls
+    assert len(opened_descriptors) == 2, opened_descriptors
+    for descriptor in opened_descriptors:
+        try:
+            real_fstat(descriptor)
+        except OSError:
+            continue
+        raise AssertionError(f"directory descriptor {descriptor} leaked after fstat failure")
+
+    marker = root / "reacquired-after-fstat-fault"
+    child_code = r"""
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from routing.client_whitelist_candidate import ordered_directory_lease
+first, second, marker = map(Path, sys.argv[2:5])
+with ordered_directory_lease((second, first)):
+    marker.write_text("acquired", encoding="utf-8")
+"""
+    child = subprocess.Popen(
+        [sys.executable, "-c", child_code, str(ROOT / "lib"), str(first), str(second), str(marker)],
+        close_fds=True,
+    )
+    try:
+        assert child.wait(timeout=15) == 0, "fresh process could not acquire after fstat failure"
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait(timeout=5)
+        raise AssertionError("fstat acquisition failure left a directory lock held")
+    assert marker.read_text(encoding="utf-8") == "acquired"
+
+print("Agent 11 C-08 fstat-failure descriptor cleanup test passed.")
+
+
+# Agent 11 / C-12 supplemental: cancellation represented by KeyboardInterrupt
+# after the full lease has been yielded must close every directory descriptor
+# and release the entire lease. A new interpreter must acquire it successfully.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    first = root / "state"
+    second = root / "sidecar"
+    first.mkdir(mode=0o700)
+    second.mkdir(mode=0o700)
+    first.chmod(0o700)
+    second.chmod(0o700)
+
+    try:
+        with whitelist_candidate.ordered_directory_lease((first, second)):
+            raise KeyboardInterrupt("injected cancellation during lifecycle lease")
+    except KeyboardInterrupt as exc:
+        assert "injected cancellation" in str(exc)
+    else:
+        raise AssertionError("injected lease cancellation was not propagated")
+
+    marker = root / "reacquired-after-cancellation"
+    child_code = r"""
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from routing.client_whitelist_candidate import ordered_directory_lease
+first, second, marker = map(Path, sys.argv[2:5])
+with ordered_directory_lease((first, second)):
+    marker.write_text("acquired", encoding="utf-8")
+"""
+    child = subprocess.Popen(
+        [sys.executable, "-c", child_code, str(ROOT / "lib"), str(first), str(second), str(marker)],
+        close_fds=True,
+    )
+    try:
+        assert child.wait(timeout=15) == 0, "fresh process could not acquire after cancellation"
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait(timeout=5)
+        raise AssertionError("cancellation after full acquisition leaked a lease")
+    assert marker.read_text(encoding="utf-8") == "acquired"
+
+print("Agent 11 C-12 cancellation-after-full-acquisition cleanup test passed.")
