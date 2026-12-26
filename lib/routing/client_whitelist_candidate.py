@@ -201,6 +201,110 @@ def ordered_lock_lease(paths: Iterable[str | Path]):
                 os.close(descriptor)
 
 
+
+@contextmanager
+def ordered_directory_lease(paths: Iterable[str | Path]):
+    """Lock the actual private directory inodes containing transaction state.
+
+    The lease is stable across file replacement because flock is attached to
+    the opened directory inode, not to a replaceable lock pathname.
+    Every cooperating Client Whitelist mutator acquires all participating
+    parent directories in one lexicographic path order. Process death releases
+    the kernel locks when the last descriptor is closed.
+
+    This is writer exclusion for processes using this protocol and for other
+    UIDs excluded by the directory's 0700 permissions. It is not a security
+    boundary against host root or a process running as the same trusted service
+    UID that deliberately bypasses the protocol.
+    """
+    normalized = tuple(sorted({
+        Path(os.path.abspath(os.path.normpath(os.fspath(item))))
+        for item in paths
+    }, key=lambda item: os.fspath(item)))
+    if not normalized:
+        raise CandidateError("directory lease requires at least one directory")
+
+    descriptors: list[int] = []
+    identities: list[tuple[Path, tuple[int, int]]] = []
+    held_inodes: set[tuple[int, int]] = set()
+    directory_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
+    try:
+        for directory in normalized:
+            _reject_symlink_components(directory)
+            try:
+                descriptor = os.open(directory, directory_flags)
+            except OSError as exc:
+                raise CandidateError(
+                    f"cannot open transaction directory without following symlinks: {directory}: {exc}"
+                ) from exc
+            try:
+                info = os.fstat(descriptor)
+                identity = (info.st_dev, info.st_ino)
+                if not stat.S_ISDIR(info.st_mode):
+                    raise CandidateError(f"transaction lock target is not a directory: {directory}")
+                if info.st_uid != os.geteuid():
+                    raise CandidateError(
+                        f"transaction directory must be owned by the service user: {directory}"
+                    )
+                mode = stat.S_IMODE(info.st_mode)
+                if mode & 0o077 or mode & 0o700 != 0o700:
+                    raise CandidateError(
+                        f"transaction directory must be private and owner-accessible (0700): {directory}"
+                    )
+                named = directory.stat(follow_symlinks=False)
+                if (named.st_dev, named.st_ino) != identity or not stat.S_ISDIR(named.st_mode):
+                    raise CandidateError(
+                        f"transaction directory pathname changed while opening: {directory}"
+                    )
+                identities.append((directory, identity))
+                if identity in held_inodes:
+                    os.close(descriptor)
+                    continue
+                try:
+                    fcntl.flock(descriptor, fcntl.LOCK_EX)
+                except OSError as exc:
+                    raise CandidateError(
+                        f"cannot acquire transaction directory lock: {directory}: {exc}"
+                    ) from exc
+                descriptors.append(descriptor)
+                held_inodes.add(identity)
+            except BaseException:
+                if descriptor not in descriptors:
+                    try:
+                        os.close(descriptor)
+                    except OSError:
+                        pass
+                raise
+
+        # Revalidate every pathname after all locks have been acquired. This
+        # detects a directory swap that happened while acquiring a multi-dir
+        # lease; no transaction operation begins on a mismatched pathname.
+        for directory, identity in identities:
+            _reject_symlink_components(directory)
+            try:
+                named = directory.stat(follow_symlinks=False)
+            except OSError as exc:
+                raise CandidateError(
+                    f"transaction directory disappeared after lock acquisition: {directory}"
+                ) from exc
+            if (named.st_dev, named.st_ino) != identity or not stat.S_ISDIR(named.st_mode):
+                raise CandidateError(
+                    f"transaction directory identity changed after lock acquisition: {directory}"
+                )
+        yield
+    finally:
+        for descriptor in reversed(descriptors):
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+            finally:
+                os.close(descriptor)
+
+
 def observe_file(
     resource_id: str,
     path: str | Path,
