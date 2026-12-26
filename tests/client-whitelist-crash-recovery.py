@@ -1721,6 +1721,41 @@ elif mode == "disable-before-off-state":
             os.kill(os.getpid(), signal.SIGKILL)
         return real_write_state(path, state)
     life._write_state = kill_before_off_state_write
+elif mode in {"apply-during-active-state", "disable-during-off-state"}:
+    # Kill after the terminal JSON temp file has been fully written/fsynced but
+    # immediately before its atomic replace. The prior transitional state and
+    # journal archive must remain recoverable.
+    real_replace = os.replace
+    terminal_status = "ACTIVE" if mode == "apply-during-active-state" else "OFF"
+    expected_operation = "APPLY" if terminal_status == "ACTIVE" else "DISABLE"
+    def kill_before_terminal_state_replace(source, destination):
+        if Path(destination) == state_path:
+            candidate = json.loads(Path(source).read_text(encoding="utf-8"))
+            if (
+                candidate.get("status") == terminal_status
+                and candidate.get("last_transaction", {}).get("operation") == expected_operation
+                and candidate.get("last_transaction", {}).get("result") == "COMMITTED"
+                and not candidate.get("transaction_journal")
+            ):
+                os.kill(os.getpid(), signal.SIGKILL)
+        return real_replace(source, destination)
+    os.replace = kill_before_terminal_state_replace
+elif mode in {"apply-after-active-state", "disable-after-off-state"}:
+    # Kill immediately after the terminal state file and parent directory have
+    # been fsynced, before the public operation can write its result/cleanup.
+    terminal_status = "ACTIVE" if mode == "apply-after-active-state" else "OFF"
+    expected_operation = "APPLY" if terminal_status == "ACTIVE" else "DISABLE"
+    def persist_terminal_then_kill(path, state):
+        result = real_write_state(path, state)
+        if (
+            state.get("status") == terminal_status
+            and state.get("last_transaction", {}).get("operation") == expected_operation
+            and state.get("last_transaction", {}).get("result") == "COMMITTED"
+            and not state.get("transaction_journal")
+        ):
+            os.kill(os.getpid(), signal.SIGKILL)
+        return result
+    life._write_state = persist_terminal_then_kill
 
 if mode.startswith("apply") or mode == "update":
     current = json.loads(panel_path.read_text(encoding="utf-8"))
