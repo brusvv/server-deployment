@@ -39,14 +39,89 @@ def _canonical_lifecycle_path(value: str | Path) -> Path:
     return Path(os.path.abspath(os.path.normpath(os.fspath(expanded))))
 
 
-def _sidecar_resource_lock_directory(sidecar_path: Path) -> tuple[Path, str]:
-    """Return a stable private directory identity for one canonical Sidecar path.
+def _sidecar_resource_identity(sidecar_path: Path) -> tuple[Path, dict[str, Any]]:
+    """Resolve a Sidecar path to an inode-anchored identity, even when parents are absent.
 
-    The registry root is independent of the Sidecar parent. A registry entry
-    permanently binds that Sidecar path to exactly one lifecycle state path.
-    Different resources use different SHA-256 directory names; the stored
-    canonical path detects even a hypothetical digest collision.
+    The nearest existing private directory is pinned by device/inode. Missing
+    components are retained as a relative suffix, so the identity is unchanged
+    when the Sidecar parent is created. Bind-mounted aliases to the same anchor
+    inode and suffix therefore converge on the same resource identity.
     """
+    whitelist_api._reject_symlink_components(sidecar_path)
+    components = [sidecar_path.name]
+    anchor_path = sidecar_path.parent
+    while True:
+        try:
+            named = anchor_path.stat(follow_symlinks=False)
+        except FileNotFoundError:
+            parent = anchor_path.parent
+            if parent == anchor_path:
+                raise ClientWhitelistLifecycleError(
+                    "cannot find an existing ancestor for the Sidecar resource path"
+                )
+            components.insert(0, anchor_path.name)
+            anchor_path = parent
+            continue
+        except OSError as exc:
+            raise ClientWhitelistLifecycleError(
+                f"cannot inspect Sidecar resource path ancestor {anchor_path}: {exc}"
+            ) from exc
+        break
+
+    if (
+        not stat.S_ISDIR(named.st_mode)
+        or named.st_uid != os.geteuid()
+        or stat.S_IMODE(named.st_mode) != 0o700
+    ):
+        raise ClientWhitelistLifecycleError(
+            "nearest existing Sidecar resource ancestor must be a service-owned private directory (0700)"
+        )
+
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
+    try:
+        descriptor = os.open(anchor_path, flags)
+    except OSError as exc:
+        raise ClientWhitelistLifecycleError(
+            f"cannot pin Sidecar resource ancestor without following symlinks: {exc}"
+        ) from exc
+    try:
+        pinned = os.fstat(descriptor)
+        try:
+            current = anchor_path.stat(follow_symlinks=False)
+        except OSError as exc:
+            raise ClientWhitelistLifecycleError(
+                "Sidecar resource ancestor disappeared during identity acquisition"
+            ) from exc
+        if (
+            not stat.S_ISDIR(pinned.st_mode)
+            or pinned.st_uid != os.geteuid()
+            or stat.S_IMODE(pinned.st_mode) != 0o700
+            or (pinned.st_dev, pinned.st_ino) != (named.st_dev, named.st_ino)
+            or (current.st_dev, current.st_ino) != (pinned.st_dev, pinned.st_ino)
+        ):
+            raise ClientWhitelistLifecycleError(
+                "Sidecar resource ancestor pathname identity changed during acquisition"
+            )
+        identity = {
+            "anchor_device": pinned.st_dev,
+            "anchor_inode": pinned.st_ino,
+            "relative_components": components,
+        }
+    finally:
+        os.close(descriptor)
+    return anchor_path, identity
+
+
+def _sidecar_resource_lock_directory(
+    sidecar_path: Path,
+) -> tuple[Path, str, Path, dict[str, Any]]:
+    """Return a stable lock directory and inode-anchored identity for one Sidecar."""
+    anchor_path, resource_identity = _sidecar_resource_identity(sidecar_path)
     override = os.environ.get("SD_CLIENT_WHITELIST_RESOURCE_LOCK_ROOT")
     if override:
         lock_root = _canonical_lifecycle_path(override)
@@ -73,7 +148,10 @@ def _sidecar_resource_lock_directory(sidecar_path: Path) -> tuple[Path, str]:
             "Sidecar resource-lock root must be a service-owned directory with exact mode 0700"
         )
 
-    resource_sha256 = hashlib.sha256(os.fsencode(str(sidecar_path))).hexdigest()
+    identity_bytes = json.dumps(
+        resource_identity, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    resource_sha256 = hashlib.sha256(identity_bytes).hexdigest()
     lock_directory = lock_root / ("resource-" + resource_sha256)
     whitelist_api._reject_symlink_components(lock_directory)
     try:
@@ -98,8 +176,7 @@ def _sidecar_resource_lock_directory(sidecar_path: Path) -> tuple[Path, str]:
         raise ClientWhitelistLifecycleError(
             "Sidecar resource-lock directory must be service-owned and mode 0700"
         )
-    return lock_directory, resource_sha256
-
+    return lock_directory, resource_sha256, anchor_path, resource_identity
 
 def _read_sidecar_resource_identity(path: Path) -> dict[str, Any]:
     """Read the small registry through a no-follow descriptor and revalidate its name."""
@@ -179,14 +256,16 @@ def _bind_sidecar_state_identity(
     sidecar_path: Path,
     state_path: Path,
     resource_sha256: str,
+    resource_identity: dict[str, Any],
 ) -> None:
-    """Atomically bind one canonical Sidecar resource to one lifecycle state path."""
+    """Atomically bind one inode-identified Sidecar resource to one state path."""
     registry_path = lock_directory / "resource-identity.json"
     whitelist_api._reject_symlink_components(registry_path)
     expected = {
         "schema_version": 1,
         "kind": "server-deployment-client-whitelist-sidecar-resource",
         "resource_sha256": resource_sha256,
+        "resource_identity": resource_identity,
         "sidecar_path": str(sidecar_path),
         "state_file": str(state_path),
     }
@@ -208,14 +287,24 @@ def _bind_sidecar_state_identity(
             if not registry_path.exists():
                 raise
     actual = _read_sidecar_resource_identity(registry_path)
-    if set(actual) != set(expected) or actual != expected:
+    same_resource = (
+        actual.get("schema_version") == expected["schema_version"]
+        and actual.get("kind") == expected["kind"]
+        and actual.get("resource_sha256") == resource_sha256
+        and actual.get("resource_identity") == resource_identity
+    )
+    same_state = actual.get("state_file") == str(state_path)
+    if not same_resource or not same_state:
         bound_state = actual.get("state_file") if isinstance(actual, dict) else None
         raise ClientWhitelistLifecycleError(
             "Sidecar resource is already bound to a different canonical lifecycle "
             f"state_file (bound={bound_state!r}, requested={str(state_path)!r}); "
             "refusing Panel or Sidecar mutations"
         )
-
+    if not isinstance(actual.get("sidecar_path"), str) or set(actual) != set(expected):
+        raise ClientWhitelistLifecycleError(
+            "Sidecar resource identity registry has an unsupported schema or fields"
+        )
 
 def _serialized_lifecycle(function):
     """Serialize a Sidecar resource and its canonical lifecycle state.
@@ -274,8 +363,8 @@ def _serialized_lifecycle(function):
                 f"Sidecar directory must be a service-owned private directory (0700): {sidecar_parent}"
             )
 
-        lock_directory, resource_sha256 = _sidecar_resource_lock_directory(sidecar_path)
-        directories = [parent, lock_directory]
+        lock_directory, resource_sha256, resource_anchor, resource_identity = _sidecar_resource_lock_directory(sidecar_path)
+        directories = [parent, lock_directory, resource_anchor]
         if sidecar_info is not None:
             directories.append(sidecar_parent)
 
@@ -288,8 +377,12 @@ def _serialized_lifecycle(function):
                     sidecar_path,
                     state_path,
                     resource_sha256,
+                    resource_identity,
                 )
-                return function(*args, **kwargs)
+                canonical_kwargs = dict(kwargs)
+                canonical_kwargs["state_file"] = state_path
+                canonical_kwargs["sidecar_file"] = sidecar_path
+                return function(*args, **canonical_kwargs)
         except CandidateError as exc:
             raise ClientWhitelistLifecycleError(
                 f"cannot acquire stable lifecycle/Sidecar resource lease: {exc}"
