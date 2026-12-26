@@ -244,3 +244,30 @@ Final source/test changes after the Agent 7 checkpoint include parent-private va
 Current Branch compare: remediation is 163 ahead / 0 behind Canonical (merge base Canonical), and 19 ahead / 0 behind Authoritative Working. Do not merge the branch wholesale. A minimal F-02 integration slice has not been proven; Integration Diff remains BLOCKED.
 
 Concurrency: fresh Sidecar revalidation exists for both COMMIT_INTENT terminal transitions, but the post-final-check race is reproducible. P1 remains PARTIALLY MITIGATED; Runtime Acceptance NOT_RUN; F-05 OPEN; MUP NOT_READY.
+
+## Agent 9 — Terminal-state Sidecar concurrency gate (2026-12-26)
+
+**Working branch:** work/client-whitelist-terminal-state-race-20261226
+
+**Starting base:** Agent 8 remediation HEAD 58cbc42eb626506b1db8a1e41bf43d1b3c7c26d1
+
+**Source/test SHA:** 88c13a6165a36eb19ffbbd3010416ff88ffa77d4
+
+**Exact GitHub Actions:** Run #9004 / 51876618467
+- Fast/static job 160386317917: SUCCESS
+- Integration/filesystem job 160386317643: SUCCESS
+- Fast/static markers: Client Whitelist API/lifecycle tests; crash-recovery contract; Agent 8 Sidecar adversarial tests; Agent 9 directory-inode concurrency; Agent 9 multi-directory lock ordering and SIGKILL lock-release; immutable candidate regression.
+
+### Implementation
+
+ordered_directory_lease now locks opened service-owned 0700 directory inodes with flock(LOCK_EX), not a replaceable lock-file path. It opens all participating directories first with no-follow flags, validates fstat ownership/mode/type, deduplicates matching inodes, acquires locks in (st_dev, st_ino) order, and revalidates the pathnames after acquisition. Lifecycle mutators, recovery and reconciliation hold this lease until terminal journal and state writes are durable. No second lock was introduced; the existing artifact candidate resource lock is separate and is released before active Panel lifecycle synchronization.
+
+The post-final-check test now starts a second process that tries to publish Sidecar during both APPLY recovery and DISABLE recovery. It cannot acquire the directory lock until ACTIVE/OFF persistence finishes. Additional tests prove lock-file replacement does not replace the directory lock identity, reverse-path multi-directory calls serialize without deadlock, directory symlink/replacement is rejected, and SIGKILL releases the kernel lock. The Agent 8 root-bypass tests remain as explicit evidence of the excluded adversary.
+
+### Trust boundary and residuals
+
+The guarantee applies to supported writers using the same canonical lifecycle state path, service UID, private 0700 state/Sidecar directories and lifecycle API. Unrelated UIDs cannot access the directories. Arbitrary host root, DAC-bypass capabilities and same-service-UID code that intentionally bypasses the protocol can still alter the files; advisory flock does not stop them. Root is the trusted host administrator in this model. A mixed-version deployment is unsupported because older binaries lock the old pathname and do not coordinate with the new directory lock; drain old invocations before rollout.
+
+**P1 disposition:** terminal race closed within this declared trust model; not absolute protection from host root. If arbitrary root is in scope, retain P1 OPEN.
+
+**Runtime Acceptance:** NOT_RUN (no disposable Ubuntu Server 24.04 VM with isolated filesystem and mock Panel). **F-05:** OPEN (separate Panel GET/PATCH conditional-write issue). **Canonical merge:** NOT_EXECUTED. **main merge:** NOT_EXECUTED. **PR #70/#83:** unchanged.
