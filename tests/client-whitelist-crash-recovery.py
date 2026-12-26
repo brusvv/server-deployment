@@ -1617,6 +1617,7 @@ result_path.write_text(json.dumps(result), encoding="utf-8")
 persistent_transaction_child = r"""
 import base64
 import copy
+import fcntl
 import json
 import os
 import signal
