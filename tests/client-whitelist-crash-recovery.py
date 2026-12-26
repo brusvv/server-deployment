@@ -7,6 +7,7 @@ never contacts or mutates a live Panel or host service.
 from __future__ import annotations
 
 import copy
+import fcntl
 import json
 import hashlib
 import base64
