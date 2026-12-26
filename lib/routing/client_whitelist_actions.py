@@ -705,7 +705,7 @@ def _preview_recovery_resolution(
         targets=(
             PlanTarget(
                 "client_whitelist.recovery_resource",
-                resource_id,
+                "managed",
                 observed_sha256,
             ),
         ),
@@ -753,7 +753,7 @@ def _apply_recovery_resolution(
         plan.action_id != "routing.clientwhitelist.resolve-recovery-drift"
         or len(plan.targets) != 1
         or plan.targets[0].resource_id != "client_whitelist.recovery_resource"
-        or plan.targets[0].scope != resource_id
+        or plan.targets[0].ownership != "managed"
         or plan.targets[0].expected_state_sha256 is None
         or plan.confirmation_required is not True
     ):
