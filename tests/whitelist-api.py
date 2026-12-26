@@ -2063,6 +2063,7 @@ with tempfile.TemporaryDirectory() as temp:
         [lifecycle._journal_resource(record, before, after)],
         lifecycle._journal_sidecar({"schema_version": 1, "templates": {}}, False),
         {"schema_version": 1, "templates": {}}, False, backup=apply_backup,
+        sidecar_file=sidecar,
     )
     applying = {
         "schema_version": lifecycle.STATE_SCHEMA, "kind": lifecycle.STATE_KIND,
@@ -2127,6 +2128,7 @@ with tempfile.TemporaryDirectory() as temp:
         [lifecycle._journal_resource(record, before, after)],
         lifecycle._journal_sidecar({"schema_version": 1, "templates": {}}, False),
         {"schema_version": 1, "templates": {}}, False, backup=apply_backup,
+        sidecar_file=sidecar,
     )
     applying = {
         "schema_version": lifecycle.STATE_SCHEMA, "kind": lifecycle.STATE_KIND,
@@ -2186,6 +2188,7 @@ with tempfile.TemporaryDirectory() as temp:
         [lifecycle._journal_resource(record, before, after)],
         lifecycle._journal_sidecar({"schema_version": 1, "templates": {}}, False),
         {"schema_version": 1, "templates": {}}, False, backup=apply_backup,
+        sidecar_file=sidecar,
     )
     applying = {
         "schema_version": lifecycle.STATE_SCHEMA, "kind": lifecycle.STATE_KIND,
@@ -2233,6 +2236,7 @@ with tempfile.TemporaryDirectory() as temp:
         "APPLY", None, [lifecycle._journal_resource(record, before, after)],
         lifecycle._journal_sidecar({"schema_version": 1, "templates": {}}, False),
         {"schema_version": 1, "templates": {}}, False, backup=apply_backup,
+        sidecar_file=sidecar,
     )
     journal["resources"][0]["before_sha256"] = "0" * 64
     applying = {
