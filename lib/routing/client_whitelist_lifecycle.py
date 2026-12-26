@@ -2478,9 +2478,8 @@ def reconcile_managed_state(
             "Sing-box sidecar changed during reconciliation; no state was adopted"
         )
 
-    backup = whitelist_api._backup_path(backup_dir)
-    whitelist_api._atomic_private_json(
-        backup,
+    backup = whitelist_api._write_unique_backup(
+        backup_dir,
         {
             "schema_version": 1,
             "kind": "server-deployment-client-whitelist-reconcile-backup",
@@ -3327,9 +3326,8 @@ def disable(
         if baseline_sidecar_raw is not None else None
     )
 
-    backup = whitelist_api._backup_path(backup_dir)
-    whitelist_api._atomic_private_json(
-        backup,
+    backup = whitelist_api._write_unique_backup(
+        backup_dir,
         {
             "schema_version": 2,
             "kind": "server-deployment-client-whitelist-disable",
