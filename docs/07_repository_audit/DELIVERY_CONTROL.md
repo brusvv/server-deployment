@@ -285,3 +285,13 @@ GitHub Actions Run #9013 / 51877730608 completed SUCCESS on that SHA:
 Fast/static log markers: Client Whitelist API/lifecycle, crash-recovery, Agent 8 adversarial, Agent 9 directory-inode lease, multi-directory ordering/SIGKILL release, terminal-state persistence SIGKILL, Sidecar in-place/rename/unlink/symlink matrix, same-UID bypass trust boundary, and immutable candidate tests. Integration log confirms Integration/local regression suite passed.
 
 Terminal concurrency is closed for supported writers using the canonical state path and shared private directory lease. Root/same-UID code deliberately bypassing flock remains outside the declared trust model. Runtime Acceptance NOT_RUN. F-05 OPEN. Independent acceptance pending. No Canonical/main merge; PR #70/#83 unchanged.
+
+## Agent 9 pre-publication temp-stage SIGKILL exact-head evidence
+
+Commit 466a2d4ea0a616a94bae8d500454ac5c35b5127b adds a real child-process crash after the Sidecar candidate temp file is fully written/fsynced but before renameat2 publication. A fresh interpreter recovers from the durable APPLY journal, restores the file-backed Panel before-images, preserves the live Sidecar ABSENT state, retains the backup and orphan stage evidence, and completes OFF only after verification.
+
+Run #9027 / 51878923841 completed SUCCESS on that SHA:
+- Fast/static job 160393873205 SUCCESS, explicit marker “Agent 9 Sidecar pre-publication temp-stage SIGKILL recovery test passed.”
+- Integration/filesystem job 160393872897 SUCCESS, explicit marker “Integration/local regression suite passed.”
+
+The Agent 9 supported-writer terminal-state model and root/same-UID residual trust boundary are unchanged. Runtime Acceptance remains NOT_RUN; F-05 OPEN.
