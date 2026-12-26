@@ -762,6 +762,7 @@ __all__ = [
     "load_candidate",
     "observe_file",
     "ordered_lock_lease",
+    "ordered_directory_lease",
     "persist_candidate",
     "revalidate_observations",
 ]
