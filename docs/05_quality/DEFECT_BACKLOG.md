@@ -643,3 +643,16 @@ Exact source/test SHA 793c1dfffe38ca7d8bcbe78bd5747dc84de3ae58 passed Run #9013:
 The previously untested SIGKILL interval after Sidecar temp preparation/fsync but before renameat2 publication is now covered. Child process exits via SIGKILL after the staging inode is fully written and fsynced. Fresh-interpreter recovery restores Panel before-images, preserves exact ABSENT live Sidecar state, retains the private backup and orphan stage bytes, and completes OFF only after full read-back. Run #9027 (51878923841) on SHA 466a2d4ea0a616a94bae8d500454ac5c35b5127b passed Fast/static job 160393873205 and Integration/filesystem job 160393872897; the new fast log marker is Agent 9 Sidecar pre-publication temp-stage SIGKILL recovery test passed.
 
 This changes that specific crash row from NOT_RUN to PASS. It does not change the declared root/same-UID bypass trust boundary, the remaining untested pairwise lifecycle orchestration cases, Runtime Acceptance NOT_RUN, or F-05 OPEN.
+
+
+## Agent 11 F-02 remediation checkpoint — 2026-12-26
+
+- A10-01 — RESOLVED IN CODE / EXECUTED PASS: stable Sidecar pathname-derived resource-lock identity, persistent state-path registry, positional/keyword signature binding, and C-09 absent-parent/different-state-path plus ABSENT-to-PRESENT stability proof.
+- A10-02 — RESOLVED IN CODE / EXECUTED PASS: no explicit LOCK_UN, close-only lease cleanup, enforced Python fork-child exit code 125, and C-11 inherited-FD subprocess proof.
+- A10-03 — RESOLVED IN CODE / EXECUTED PASS: C-01…C-14 full subprocess matrix and partial-acquisition/exception/cancellation fault injection.
+- A10-04 — RESOLVED FOR THIS CHECKPOINT: source/test SHA and exact Push Run #9066/job IDs recorded in manifest and linked documents.
+- F-05 — OPEN / OUT OF SCOPE: Panel GET/PATCH remains without proven server-side conditional update/revision CAS.
+- Runtime Acceptance — NOT_RUN: disposable Ubuntu Server 24.04 VM not available; production VPS not used.
+- Independent Agent 12 review — PENDING.
+
+Exact source/test baseline: `197427741621008d0458e21a98da153989c51dc2`; Push Run #9066 (`51899825228`), Fast/static `160460540404` SUCCESS, Integration/filesystem `160460540516` SUCCESS. This status is READY FOR INDEPENDENT RE-AUDIT only, not ACCEPTED.

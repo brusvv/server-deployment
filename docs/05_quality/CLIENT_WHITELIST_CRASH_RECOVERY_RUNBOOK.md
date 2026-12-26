@@ -125,3 +125,14 @@ Runtime Acceptance remains NOT_RUN (no disposable Ubuntu Server 24.04 VM). F-05 
 Run #9027 also tests SIGKILL after the exact Sidecar candidate temp inode has been written and fsynced but before renameat2 publishes it. A new interpreter reloads the durable journal and file-backed Panel, restores the exact Panel before-images, leaves the live Sidecar path ABSENT, retains the backup, and preserves the orphan staged bytes for operator-controlled cleanup. Run #9027 / SHA 466a2d4ea0a616a94bae8d500454ac5c35b5127b passed Fast/static 160393873205 and Integration/filesystem 160393872897. Marker: Agent 9 Sidecar pre-publication temp-stage SIGKILL recovery test passed.
 
 Do not delete the staged orphan automatically during ambiguous recovery. Preserve it until the journal and terminal checkpoint have been independently reviewed.
+
+
+## Agent 11 stable resource lease and process model — 2026-12-26
+
+Before the mutating lifecycle function starts, the implementation now binds one canonical `state_file` to one normalized absolute Sidecar pathname. It derives a persistent per-Sidecar lock directory from SHA-256 of that pathname; this key does not change while the Sidecar parent is absent or after it is created. A private, service-owned registry file makes a conflicting state path fail closed before Panel mutation. Do not remove, rename or recreate the resource-lock root, per-resource directory or registry file during service operation.
+
+The ordered directory lease includes the lifecycle state parent, resource-lock directory, nearest existing private Sidecar ancestor and the Sidecar parent when present. Every participating directory is pinned and revalidated; ownership/mode/symlink checks remain mandatory. If the registry is missing or malformed, the resource path cannot be proven, a state path conflicts, or a lease cannot be acquired, do not continue with Panel mutation.
+
+The directory lease does not call `LOCK_UN`; cleanup closes lease-owned descriptors. A Python fork child during lease acquisition/ownership exits with code 125 before it can continue the copied critical section. Do not use raw native fork APIs, multiprocessing fork start method or `preexec_fn` while a lease is active. An exec-only subprocess without a Python pre-exec callback is supported because it immediately execs and lease descriptors are close-on-exec.
+
+This remains an advisory local-filesystem protocol. Host root, DAC-bypass privileges and same-service-UID code deliberately bypassing the public lifecycle API are trusted principals. Drain old binaries using the historical lock-file protocol before rollout. Network/distributed filesystems and power-loss durability need separate runtime acceptance. F-05 Panel GET/PATCH CAS remains OPEN.

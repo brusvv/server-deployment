@@ -2,10 +2,10 @@
 
 - Date: 2026-12-26
 - Repository: brusvv/server-deployment
-- Working branch: work/client-whitelist-terminal-state-race-20261226
-- Starting base (Agent 8 remediation): 58cbc42eb626506b1db8a1e41bf43d1b3c7c26d1
-- Final source/test SHA: 793c1dfffe38ca7d8bcbe78bd5747dc84de3ae58
-- Exact source/test CI: Run #9013 (51877730608)
+- Working branch: work/f02-state-identity-fork-safe-remediation
+- Starting base (Agent 9 implementation): 2f9486ae57bd919b7af9be4b04500896d7de1d4d
+- Final Agent 11 source/test SHA: 197427741621008d0458e21a98da153989c51dc2
+- Exact source/test CI: Run #9066 (51899825228)
 
 ## A. Executive verdict
 
@@ -13,7 +13,7 @@
 |---|---|
 | Terminal-state race P1 | **CLOSED WITHIN DECLARED TRUST MODEL** |
 | Arbitrary host-root protection | **NOT GUARANTEED**; if root is adversarial, P1 remains OPEN |
-| F-02 | **READY FOR INDEPENDENT REVIEW**, not accepted/released |
+| F-02 | **READY FOR INDEPENDENT RE-AUDIT**, not accepted/released |
 | Runtime Acceptance | **NOT_RUN** |
 | Exact source/test CI | **PASS** |
 | Independent third-party sign-off | **PENDING** |
@@ -270,3 +270,66 @@ Exact GitHub Actions Run #9027 (51878923841) on SHA 466a2d4ea0a616a94bae8d500454
 - Integration/filesystem job 160393872897 SUCCESS; log marker: Integration/local regression suite passed.
 
 The earlier NOT_RUN entry for the SIGKILL-after-stage/before-publication boundary in Section C is superseded by this addendum and should now be read as PASS for this exact tested scenario. Other untested lifecycle pairwise races and disposable VM acceptance remain PARTIAL / NOT_RUN as specified in the main report.
+
+
+## M. Agent 11 remediation and final concurrency matrix — 2026-12-26
+
+This section supersedes the earlier Agent 9 PARTIAL rows for the scenarios now executed by Agent 11. It does not claim independent acceptance or release approval.
+
+### A10 findings
+
+| Finding | Resolution | Exact evidence | Status |
+|---|---|---|---|
+| A10-01 — missing-parent state-path identity | Stable path-derived Sidecar resource-lock directory plus private Sidecar→state_file registry; positional and keyword arguments bound before lifecycle entry; competing state path fails closed before Panel mutation; lock directory path and inode are stable across parent creation | C-09 and marker “Agent 11 A10-01 stable Sidecar identity across parent creation / distinct-state-path regression passed” | RESOLVED IN CODE / EXECUTED PASS |
+| A10-02 — inherited flock after fork | No LOCK_UN in lease cleanup; close-only descriptors; Python at-fork child exits 125 while acquisition/lease is active; exec-only subprocess semantics documented separately | C-11 and marker “Agent 11 A10-02 fork-prohibition / inherited-descriptor regression passed” | RESOLVED IN CODE / EXECUTED PASS |
+| A10-03 — incomplete matrix | Full subprocess matrix C-01…C-14, including successful Reconcile, two concurrent Recovery, cleanup fault injection, DISABLE pre-publication SIGKILL and distinct devices | All Agent 11 C markers in Run #9066 Fast/static log | RESOLVED / EXECUTED PASS |
+| A10-04 — stale metadata | Source/test SHA, run ID and job IDs are synchronized in this report and manifest; branch checkpoint and delivery metadata updated in the documentation commit following this exact tested tree | Run #9066, exact source/test SHA | RESOLVED FOR THIS CHECKPOINT |
+| A10-05 — Panel GET/PATCH concurrency | Not in scope; no Panel conditional update or revision CAS is claimed | Separate defect tracking | OPEN |
+
+### C-01…C-14 result
+
+| ID | Scenario | Evidence | Result |
+|---|---|---|---|
+| C-01 | Recovery vs full APPLY | File-backed Panel, independent processes, IPC barrier, final state/journal/backup/Sidecar assertions | EXECUTED / PASS |
+| C-02 | Recovery vs full UPDATE | Same full lifecycle barrier and exact after-image assertions | EXECUTED / PASS |
+| C-03 | Recovery vs DISABLE | Exact Panel before-images and Sidecar baseline restoration verified | EXECUTED / PASS |
+| C-04 | Recovery vs APPLY rollback | First Panel PATCH succeeds; second PATCH fails; compensation and recovery are serialized | EXECUTED / PASS |
+| C-05 | Recovery vs DISABLE compensation | Compensation failure path and transaction/archive identity are checked; terminalization KeyError fixed | EXECUTED / PASS |
+| C-06 | Recovery vs successful Reconcile | Reconcile adopts only changed Client Whitelist-owned Xray rules, commits a new ACTIVE checkpoint and durable backup while Recovery waits on the resource lease | EXECUTED / PASS |
+| C-07 | Two parallel Recovery processes | Same interrupted preview; one recovery commits ROLLED_BACK/OFF and the other rejects stale preview | EXECUTED / PASS |
+| C-08 | Partial multi-directory acquisition | Second flock failure and second-directory fstat failure injected; descriptors close and a fresh process reacquires; exception/cancellation cleanup also exercised | EXECUTED / PASS |
+| C-09 | Different state paths, same absent Sidecar parent | Second state path is refused before Panel marker; same state path remains accepted after parent creation; resource lock path, hash and inode stay stable | EXECUTED / PASS |
+| C-10 | DISABLE staging fsync then SIGKILL before publication | Exact managed Sidecar remains unchanged before rename; fresh interpreter compensates Panel; journal, backup and orphan stage retained | EXECUTED / PASS |
+| C-11 | Fork child with inherited FD | Child exits 125 before critical-section continuation; third process remains excluded until parent cleanup | EXECUTED / PASS |
+| C-12 | Exception/cancellation after full acquisition | RuntimeError and KeyboardInterrupt both unwind all lease descriptors; new interpreter reacquires | EXECUTED / PASS |
+| C-13 | Pathname replacement before lifecycle entry | Revalidation rejects replacement before decorated operation/Panel marker | EXECUTED / PASS |
+| C-14 | Distinct filesystem devices | Device/inode deterministic ordering tested across runner filesystem and /dev/shm | EXECUTED / PASS |
+
+### Exact-head CI
+
+GitHub Actions Push Run #9066 — `51899825228` — exact SHA `197427741621008d0458e21a98da153989c51dc2`:
+- Fast/static `160460540404`: SUCCESS.
+- Integration/filesystem `160460540516`: SUCCESS.
+
+Fast/static log markers include:
+- Client Whitelist API discovery, preview, apply, rollback and lifecycle tests passed;
+- Client Whitelist crash-recovery contract tests passed;
+- Agent 8 deterministic Sidecar adversarial additions passed;
+- Agent 9 directory-inode concurrency tests passed;
+- Agent 9 multi-directory ordering and SIGKILL lock-release tests passed;
+- Agent 9 terminal-state persistence SIGKILL tests passed;
+- Agent 9 Sidecar in-place/rename/unlink/symlink race matrix passed;
+- Agent 9 same-UID lock-bypass trust-boundary demonstration passed;
+- Agent 9 Sidecar pre-publication temp-stage SIGKILL recovery test passed;
+- Agent 11 A10-01, A10-02 and C-01…C-14 pass markers;
+- Client Whitelist immutable candidate regression tests passed;
+- Fast/static suite passed.
+
+Existing F-01/F-03/F-04 assertions in the Client Whitelist API, transaction and protection suites remain in the exact CI path and were not weakened. Their successful enclosing Fast/static result is CI/fixture evidence, not live Panel acceptance.
+
+### Remaining gates
+
+- `RUNTIME_ACCEPTANCE = NOT_RUN`: no disposable Ubuntu Server 24.04 VM was provisioned. The GitHub runner does not substitute for the required VM acceptance.
+- `F-05 = OPEN`: no Panel-side If-Match/ETag/revision precondition was implemented or inferred from the local lease.
+- Root, DAC-bypass privileges, same-service-UID writers deliberately bypassing lifecycle API, manual Sidecar editors, legacy binaries and unsupported/distributed filesystems remain outside the lease guarantee.
+- Independent Agent 12 security/code re-audit is pending. This implementation report is not an acceptance decision.

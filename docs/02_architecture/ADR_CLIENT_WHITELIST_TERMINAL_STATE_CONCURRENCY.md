@@ -1,10 +1,10 @@
 # ADR-CLW-002 — Client Whitelist Sidecar Terminal-State Concurrency
 
-- Status: Implemented; exact source/test CI passed at 793c1dfffe38ca7d8bcbe78bd5747dc84de3ae58; independent acceptance and disposable VM acceptance pending
+- Status: Agent 11 remediation implemented; exact source/test CI passed at 197427741621008d0458e21a98da153989c51dc2 (Run #9066); independent Agent 12 re-audit pending; disposable VM Runtime Acceptance NOT_RUN
 - Date: 2026-12-26
 - Scope: the lifecycle-owned Sing-box Sidecar at `DEFAULT_SIDECAR_FILE`, Client Whitelist APPLY/UPDATE/DISABLE/RECOVER/RECONCILE
-- Implementation branch: `work/client-whitelist-terminal-state-race-20261226`
-- Starting point: Agent 8 remediation HEAD `58cbc42eb626506b1db8a1e41bf43d1b3c7c26d1`
+- Implementation branch: `work/f02-state-identity-fork-safe-remediation`
+- Starting point: Agent 9 implementation HEAD `2f9486ae57bd919b7af9be4b04500896d7de1d4d`
 
 ## 1. Problem statement
 
@@ -29,17 +29,18 @@ The previous flock was attached to `.client-whitelist-lifecycle.lock`. Another p
 
 ### Implemented sequence
 
-1. Resolve the lifecycle state path and Sidecar path.
-2. Validate their directory paths contain no symlink components.
-3. Open each existing participating parent directory with `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`.
-4. Validate directory type, service ownership and exact mode `0700` using `fstat()`; verify the pathname still identifies the opened device/inode.
-5. Open every participating directory before acquiring any lock. Deduplicate identical directory inodes.
-6. Acquire `flock(LOCK_EX)` on the opened directory descriptors in stable `(st_dev, st_ino)` order.
-7. Revalidate every pathname against its pinned descriptor identity after all locks have been acquired.
-8. Execute the complete lifecycle operation while retaining the directory descriptors and locks.
-9. For COMMIT_INTENT recovery, inventory all Panel resources again and take the final single-descriptor Sidecar snapshot.
-10. Archive the terminal journal and durably publish `ACTIVE`/`OFF` while the directory locks are still held.
-11. Release locks and descriptors on normal return or exception. SIGKILL/process exit closes the descriptors and lets the kernel release the flock when the last inherited descriptor closes.
+1. Bind the actual Python call signature (positional and keyword arguments) and normalize the canonical lifecycle `state_file` and Sidecar path.
+2. Derive a stable per-Sidecar resource key as SHA-256 of the normalized absolute Sidecar pathname. This identity does not depend on whether the Sidecar parent exists.
+3. Resolve the nearest existing Sidecar ancestor, reject symlink components, open it with `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`, and verify owner/mode and pathname identity.
+4. Prepare the persistent private resource-lock root and per-resource directory (service-owned, exact mode `0700`); the directory is independent of the Sidecar parent.
+5. Open all participating directories: lifecycle state parent, per-Sidecar resource-lock directory, nearest existing Sidecar ancestor, and the actual Sidecar parent when present.
+6. Validate directory type, owner, mode and pathname identity; pin the directory inodes and deduplicate inode aliases.
+7. Acquire exclusive directory `flock` in deterministic `(st_dev, st_ino)` order.
+8. Revalidate all pathnames after acquisition, then read/create the private resource registry through a no-follow descriptor. The registry durably binds exactly one canonical Sidecar path to exactly one canonical lifecycle state path.
+9. Reject a different `state_file` for the same Sidecar resource before the wrapped function can issue any Panel mutation.
+10. Execute the complete lifecycle operation while retaining all directory descriptors and locks.
+11. For COMMIT_INTENT recovery, inventory all Panel resources again and take the final descriptor-backed Sidecar snapshot.
+12. Archive the terminal journal and durably publish `ACTIVE`/`OFF` while the resource and directory leases are still held.
 
 The same outer wrapper protects the public lifecycle mutation/recovery entrypoints:
 - `enable_or_update` (therefore UPDATE and install-time `enable_all_formats`);
@@ -116,18 +117,18 @@ Explicitly outside the guarantee:
 
 **This ADR does not claim that Python, flock, mode 0700 or directory descriptors can prevent an arbitrary host-root administrator from changing files.** Root can write the file, rename the parent directory, replace the pathname, or bypass the lock protocol. If arbitrary root is part of the threat model, P1 cannot be closed with an in-process application lock; the host administrator must be moved outside the adversary model or the data must be moved to a separately administered boundary. No claim of absolute root protection is made.
 
-A deployment must use one canonical lifecycle state path for a given lifecycle Sidecar. The default installation co-locates state and Sidecar in the same private routing directory. When custom paths use different existing directories, both are locked. When the Sidecar parent does not yet exist, the lifecycle state directory is still leased; the supported creator creates/publishes it during that same serialized transaction. Independent lifecycle state paths targeting one not-yet-created shared Sidecar parent are not a supported concurrency topology.
+A deployment must use one canonical lifecycle state path for a given lifecycle Sidecar, and this is now enforced by code. A persistent per-Sidecar resource-lock directory is derived from SHA-256 of the normalized absolute Sidecar pathname and exists independently of the Sidecar parent. Its private registry binds that Sidecar path to one canonical lifecycle state path. A second state path for the same Sidecar is rejected under the resource lease before entering the wrapped lifecycle function or making Panel mutations. The lock-directory identity remains the same before and after the Sidecar parent is created; C-09 verifies the path, hash and directory inode across ABSENT-to-PRESENT.
 
 ## 6. Lock ownership and lifetime
 
 - Lock owner is the service UID whose private state/Sidecar directories are opened.
-- Lock object is the directory inode, opened read-only with `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`.
+- Lock objects are the lifecycle state parent, persistent per-Sidecar resource-lock directory, nearest existing Sidecar ancestor, and existing Sidecar parent, each opened read-only with `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`.
 - Opened directory descriptors remain live until the decorated lifecycle operation returns.
-- Both state and Sidecar directories are checked as service-owned and mode 0700. Existing Sidecar parents not meeting the rule fail closed; the code does not silently chmod a separate Sidecar directory.
+- The state parent, resource-lock root/directory and nearest existing Sidecar ancestor are checked as service-owned exact-mode 0700 directories. Existing Sidecar parents not meeting the rule fail closed; the code does not silently chmod a separate Sidecar directory. The private resource registry is a no-follow, single-link regular file owned by the service UID and mode 0600.
 - Directory path components are checked for symlinks before open; `fstat()` validates the opened inode; pathname device/inode is checked immediately after opening and again after all locks have been acquired.
 - Multi-directory locks are acquired in ascending `(st_dev, st_ino)` order after all descriptors are opened; duplicate inode aliases are acquired once.
 - No second Sidecar lock was added. The previous `.client-whitelist-lifecycle.lock` pathname is no longer used for lifecycle serialization and is left untouched; any stale file is inert.
-- Kernel locks are process-wide coordination through `flock`; a process killed by SIGKILL closes its descriptors and releases the lock when no inherited descriptor remains. `O_CLOEXEC` prevents accidental inheritance across exec. A raw fork child that retains the FD can prolong the lock until it closes/exits, which is safe (delayed progress, not early release).
+- No cleanup path calls `LOCK_UN`; lease cleanup closes only the lease-owned descriptors. This avoids an explicit unlock of the shared open-file-description lock through a duplicated/inherited reference. `O_CLOEXEC` prevents lease descriptors from surviving exec. A Python fork during lease acquisition or ownership is explicitly prohibited by an `os.register_at_fork` child hook that exits with code 125 before child user code can continue. Do not use `multiprocessing` with the fork start method, `preexec_fn`, or native fork APIs that bypass Python at-fork hooks while a lease is active. Exec-only subprocess launches without a Python pre-exec callback are safe because the child immediately execs and close-on-exec releases inherited descriptors.
 
 ## 7. Deadlock and lock-order analysis
 
@@ -207,3 +208,30 @@ Runtime Acceptance remains NOT_RUN; F-05 remains OPEN; independent review/approv
 Commit 466a2d4ea0a616a94bae8d500454ac5c35b5127b adds a child-process SIGKILL precisely after the Sidecar candidate temp file is written and fsynced, before renameat2 publication. The test verifies the Sidecar path remains ABSENT, the temp file equals the journaled exact raw AFTER bytes, the APPLY journal and backup remain durable, and fresh-process recovery restores all Panel before-images and reaches OFF without publishing the staged Sidecar. The orphan stage remains as operator evidence.
 
 Run #9027 (51878923841) passed on that exact SHA: Fast/static job 160393873205 SUCCESS with marker “Agent 9 Sidecar pre-publication temp-stage SIGKILL recovery test passed”; Integration/filesystem job 160393872897 SUCCESS with “Integration/local regression suite passed”. This closes the previously unrun pre-publication temp-stage crash boundary for this fixture.
+
+
+## 15. Agent 11 remediation — A10-01 through A10-04 (2026-12-26)
+
+Implementation branch: `work/f02-state-identity-fork-safe-remediation`
+Agent 9 base: `2f9486ae57bd919b7af9be4b04500896d7de1d4d`
+Exact source/test HEAD: `197427741621008d0458e21a98da153989c51dc2`
+
+### Stable Sidecar resource identity
+
+The resource key is SHA-256 of the normalized absolute Sidecar pathname, not the Sidecar parent inode. A private persistent resource directory is created under `SD_CLIENT_WHITELIST_RESOURCE_LOCK_ROOT` (CI) or the service state directory (runtime). The resource directory is stable when the Sidecar parent is absent and after it is created. A private registry file binds `sidecar_path` to one `state_file`; mismatches fail closed before the wrapped lifecycle function can issue any Panel mutation. The nearest existing private Sidecar ancestor is independently pinned and included in the deterministic directory lease. Registry reads use no-follow/nonblocking descriptor semantics, bounded full reads, owner/mode/hardlink checks, duplicate-key rejection and pathname identity revalidation.
+
+The wrapper uses `inspect.signature().bind()` before resolving resources, so positional and keyword `state_file`/`sidecar_file` arguments are subject to the same binding and cannot silently fall back to default paths.
+
+### Fork and descriptor semantics
+
+The directory lease does not call `LOCK_UN`. The process closes only its own lease descriptors. A child created by Python `fork()` while a lease is being acquired or held exits with status 125 from the registered child hook; it cannot continue the copied critical section. `O_CLOEXEC` protects exec-only subprocess launches. Python pre-exec callbacks, multiprocessing fork start method and native fork APIs bypassing Python's at-fork hook are unsupported while the lease is active. Root, DAC-bypass privileges and same-service-UID code deliberately bypassing the lifecycle API remain trusted principals.
+
+### Acceptance evidence
+
+GitHub Actions Push Run #9066 (`51899825228`) on exact source/test SHA `197427741621008d0458e21a98da153989c51dc2`:
+- Fast/static job `160460540404` — SUCCESS.
+- Integration/filesystem job `160460540516` — SUCCESS.
+
+The Fast/static log confirms A10-01 and A10-02, C-01 through C-14 (C-09 is the stable identity/parent-creation regression), Agent 8 Sidecar adversarial tests, Agent 9 directory-inode/SIGKILL tests, candidate tests and the existing Client Whitelist API/transaction/protection regression coverage. C-10 kills DISABLE after staging write/fsync and before Sidecar publication, then verifies fresh-interpreter recovery and retained evidence. C-14 exercised distinct filesystem devices on the runner rather than being skipped.
+
+F-01, F-03 and F-04 regression assertions remain in the existing API, transaction and protection suites and were not weakened. F-05 remains OPEN: the local lease does not provide Panel-side conditional GET/PATCH or revision CAS. Runtime Acceptance remains NOT_RUN; GitHub-hosted CI is not a disposable Ubuntu Server 24.04 VM. Independent Agent 12 review remains pending.

@@ -274,7 +274,7 @@ The local generated artifact/provenance pair client-whitelist.txt + .manifest.js
 
 The lifecycle no longer opens .client-whitelist-lifecycle.lock. It opens the actual state and existing Sidecar parent directories with O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC, validates UID/mode/type, pins device/inode, acquires flock(LOCK_EX) in device/inode order and revalidates path identities before entering the mutating function. The FDs remain open through terminal persistence. The old lock file is left in place but inert.
 
-The new guarantee is conditional on all supported writers sharing one canonical state path and using the lifecycle APIs. Private 0700 directories exclude unrelated UIDs. Root or same-service-UID code that bypasses the lease remains outside the trust boundary. The repository has no active shell/systemd writer for this Sidecar.
+Agent 11 now enforces one canonical state_file per canonical Sidecar pathname through a persistent per-resource private registry under a stable path-derived resource lock. The identity exists before the Sidecar parent and survives parent creation. A competing state path fails closed before Panel mutations. Private 0700 directories exclude unrelated UIDs. Root or same-service-UID code that bypasses the lease remains outside the trust boundary. The repository has no active shell/systemd writer for this Sidecar.
 
 ## Agent 9 final test and trust-boundary evidence — 2026-12-26
 
@@ -290,3 +290,12 @@ The final same-UID bypass test deliberately confirms that a process which writes
 ### Agent 9 pre-publication Sidecar stage crash evidence — 2026-12-26
 
 The Sidecar writer acceptance now additionally exercises the stage-to-publish boundary in APPLY: a child process is killed after the exact temp candidate bytes have been written and fsynced, immediately before renameat2. The live Sidecar remains ABSENT, the temp file's bytes match journaled sidecar_after raw-byte provenance, Panel mutations are compensated by a fresh interpreter, and the backup plus orphan temp inode are retained. Run #9027 / SHA 466a2d4ea0a616a94bae8d500454ac5c35b5127b passed the pre-publication test marker and both CI jobs. This is separate from the after-rename publication SIGKILL test.
+
+
+## 14. Agent 11 state identity, fork policy and concurrency evidence — 2026-12-26
+
+The Agent 9 directory-inode lease is now preceded by a stable Sidecar resource identity. The resource lock directory is keyed by SHA-256 of the normalized absolute Sidecar pathname and is independent of the Sidecar parent. Its durable private registry permits only one canonical lifecycle state_file for that Sidecar. The nearest existing private Sidecar ancestor is separately inode-pinned and included in the ordered lease. Registry ownership/mode, regular-file/single-link type, no-follow open, bounded full read, duplicate JSON keys and pathname identity are validated. A positional call is bound through the original Python function signature before path resolution.
+
+Fork semantics are explicitly constrained. The lease never issues LOCK_UN; it closes its own descriptors. A Python fork child during lease acquisition or ownership exits with code 125 before it can continue the copied critical section. Exec-only subprocesses without a Python preexec callback are allowed because the child immediately execs and lease FDs are close-on-exec. Python preexec callbacks, multiprocessing fork start method and native fork APIs bypassing at-fork hooks are unsupported while a lease is held.
+
+Exact CI evidence: Push Run #9066 (`51899825228`) at `197427741621008d0458e21a98da153989c51dc2`; Fast/static `160460540404` SUCCESS; Integration/filesystem `160460540516` SUCCESS. The exact Fast/static log contains the Agent 11 A10-01/A10-02 and C-01…C-14 pass markers. Runtime Acceptance remains NOT_RUN; F-05 remains OPEN; Agent 12 independent re-audit is pending.

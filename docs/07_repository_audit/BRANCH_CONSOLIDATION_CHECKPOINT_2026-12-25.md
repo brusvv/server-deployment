@@ -259,3 +259,15 @@ The branch HEAD is 466a2d4ea0a616a94bae8d500454ac5c35b5127b. It is 205 commits a
 Commit 466a2d4 was authored by the repository owner and adds a real SIGKILL test after Sidecar temp-stage write/fsync but before renameat2 publication. Run #9027 (51878923841) passed exact-head Fast/static job 160393873205 and Integration/filesystem job 160393872897. Fast log contains “Agent 9 Sidecar pre-publication temp-stage SIGKILL recovery test passed”; Integration log contains “Integration/local regression suite passed”. This supersedes the earlier NOT_RUN row for that exact crash boundary.
 
 The final branch still inherits a large unrelated history and is not suitable for wholesale merge. Canonical and main refs remain unchanged; PR #70 and #83 remain Open/Draft and untouched; all 15 branches are retained. Runtime Acceptance remains NOT_RUN; F-05 remains OPEN; independent review remains pending.
+
+
+## 18. Agent 11 F-02 remediation branch — 2026-12-26
+
+- Remediation branch: `work/f02-state-identity-fork-safe-remediation`
+- Exact source/test HEAD: `197427741621008d0458e21a98da153989c51dc2`
+- Parent: Agent 9 exact HEAD `2f9486ae57bd919b7af9be4b04500896d7de1d4d`
+- Compare: 29 commits ahead / 0 behind Agent 9 base; five paths changed.
+- Changed paths: `lib/routing/client_whitelist_candidate.py`, `lib/routing/client_whitelist_lifecycle.py`, `tests/ci-fast.sh`, `tests/client-whitelist-crash-recovery.py`, `tests/client-whitelist-transaction.py`.
+- Exact source/test Push Run #9066 (`51899825228`): Fast/static `160460540404` SUCCESS; Integration/filesystem `160460540516` SUCCESS.
+- No changes to `main` (`1d32629310802c770547aa352c16e7908cff7378`) or Canonical Integration (`d87d0604994d71f1f21bcc5ab03ce5015a40a248`). PR #70 remains OPEN/Draft at `6e3228cce58895b26492aac6255eb3a950564f23`; PR #83 remains OPEN/Draft at `27c70a1a71adfc961e5f8f02a79163c7557883c2`. No merges, force-pushes, resets, rebases or branch deletions.
+- `config/domains.env` is absent from the changed path set. F-05 remains OPEN. Runtime Acceptance is NOT_RUN.

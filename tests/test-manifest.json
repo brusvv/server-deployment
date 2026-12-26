@@ -2,19 +2,19 @@
   "schema_version": 1,
   "repository": "brusvv/server-deployment",
   "baseline": "feature/mtproxyl-haproxy-nginx-inspector",
-  "candidate_branch": "work/client-whitelist-recovery-audit-20261225",
+  "candidate_branch": "work/f02-state-identity-fork-safe-remediation",
   "run_status": {
-    "result": "F02_P1_CLOSED_WITHIN_DECLARED_TRUST_MODEL_EXACT_HEAD_CI_VERIFIED_INDEPENDENT_ACCEPTANCE_AND_VM_RUNTIME_PENDING",
-    "scope": "Client Whitelist F-02 raw-byte crash recovery and terminal Sidecar concurrency. Agent 9 exact source/test SHA 793c1dfffe38ca7d8bcbe78bd5747dc84de3ae58 passed GitHub Actions Run #9013; terminal P1 is closed only for supported writers within the declared trusted-host-administrator model.",
-    "last_verified_sha": "6289ce7ead0fe42a95efe4973bab751f6ba6150f",
-    "workflow_run_id": 51877730608,
-    "workflow": "Push #8984",
-    "fast_static_job_id": 160389601301,
+    "result": "F02_A10_01_A10_04_REMEDIATED_EXACT_HEAD_CI_VERIFIED_READY_FOR_INDEPENDENT_REAUDIT_RUNTIME_ACCEPTANCE_PENDING",
+    "scope": "Agent 11 F-02 remediation: stable per-Sidecar resource-lock identity and canonical state_file registry; enforced fork child prohibition with close-only flock cleanup; complete C-01..C-14 Linux subprocess concurrency matrix. Exact source/test SHA 197427741621008d0458e21a98da153989c51dc2 passed Push Run #9066. Runtime Acceptance remains NOT_RUN; F-05 remains OPEN.",
+    "last_verified_sha": "197427741621008d0458e21a98da153989c51dc2",
+    "workflow_run_id": 51899825228,
+    "workflow": "Push #9066",
+    "fast_static_job_id": 160460540404,
     "fast_static_conclusion": "success",
-    "integration_filesystem_job_id": 160389601554,
+    "integration_filesystem_job_id": 160460540516,
     "integration_filesystem_conclusion": "success",
-    "completed_at": "2026-12-26T01:31:57Z",
-    "docs_only_followups": "Agent 8 documentation commits are included in the tested branch tree: ADR 8ebb08d4e978cdffe8df3f79112b9975578ff127; Runbook 87442b205464dfd0187f5a79d104b2772a381faa; Defect Backlog 5dd74afb21964099a1be74b9abcf437ed1eb4e0a; Delivery Control b231e5876834c336f5d3c403eeb7673e5b94644f; Branch Checkpoint 22782c7274b7387d9bbf24f8dcbf2877fdf272cf; final manifest 998ed174d3f919a405693f4e221515881c0dd991. These are status/documentation updates; exact source/test acceptance is Run #8984 at 6289ce7.",
+    "completed_at": "2026-12-26T05:00:12Z",
+    "docs_only_followups": "Agent 11 ADR, Writer Path Audit, Acceptance Report, Crash Recovery Runbook, Defect Backlog, Delivery Control and Branch Consolidation Checkpoint are synchronized in the following documentation commit; exact source/test proof remains Run #9066 at 197427741621008d0458e21a98da153989c51dc2. Documentation-head CI is checked separately.",
     "branch_checkpoint_commit": "e5eea45ddc08e3d19f2ad85f26774aeeb51f5fa8",
     "latest_backlog_commit": "5f73e71ea19a3d6b46b8687fe7f8ece9d0fb07bb",
     "latest_delivery_control_commit": "b56613f817f4c2d46c087d9cb3871071c4e2f829",
@@ -102,14 +102,62 @@
       "limit": "The lock is advisory. Host root or same-service-UID code that intentionally bypasses the lifecycle API can alter Sidecar after the final check. That principal is explicitly outside the trust boundary; if root is considered hostile, the P1 cannot be treated as closed.",
       "source_test_conclusion": "SUCCESS"
     },
-    "latest_source_test_sha": "466a2d4ea0a616a94bae8d500454ac5c35b5127b",
+    "latest_source_test_sha": "197427741621008d0458e21a98da153989c51dc2",
     "latest_source_test_run_id": 51878923841,
     "latest_source_test_run_number": 9027,
     "latest_source_test_fast_static_job_id": 160393873205,
     "latest_source_test_integration_job_id": 160393872897,
     "latest_source_test_fast_static_conclusion": "success",
     "latest_source_test_integration_conclusion": "success",
-    "latest_source_test_completed_at": "2026-12-26T01:44:17Z"
+    "latest_source_test_completed_at": "2026-12-26T01:44:17Z",
+    "agent11_f02_remediation": {
+      "branch": "work/f02-state-identity-fork-safe-remediation",
+      "base_agent9_sha": "2f9486ae57bd919b7af9be4b04500896d7de1d4d",
+      "source_test_sha": "197427741621008d0458e21a98da153989c51dc2",
+      "source_test_ci": {
+        "workflow_run_id": 51899825228,
+        "run_number": 9066,
+        "event": "push",
+        "conclusion": "success",
+        "fast_static_job_id": 160460540404,
+        "fast_static_conclusion": "success",
+        "integration_filesystem_job_id": 160460540516,
+        "integration_filesystem_conclusion": "success",
+        "url": "https://github.com/brusvv/server-deployment/actions/runs/51899825228"
+      },
+      "findings": {
+        "A10-01": "RESOLVED_IN_CODE_EXECUTED_PASS: stable normalized-Sidecar-path resource key; persistent private registry binds one state_file; positional and keyword arguments are bound before lifecycle entry; conflicting path fails before Panel mutations; C-09 verifies identity through missing-parent creation.",
+        "A10-02": "RESOLVED_IN_CODE_EXECUTED_PASS: no LOCK_UN in directory lease cleanup; close-only descriptors; Python fork child exits 125 while lease acquisition/ownership is active; exec-only subprocess without preexec_fn remains supported.",
+        "A10-03": "RESOLVED_EXECUTED_PASS: C-01..C-14 full subprocess matrix, including successful Reconcile, parallel Recovery, partial acquisition/fstat failure, exception/cancellation, DISABLE pre-publication SIGKILL, fork and multi-device ordering.",
+        "A10-04": "RESOLVED_FOR_CHECKPOINT: manifest and linked documents synchronized to source/test SHA and exact run/job IDs.",
+        "A10-05": "OUT_OF_SCOPE_OPEN: Panel GET/PATCH server-side conditional update/revision CAS not implemented."
+      },
+      "concurrency_matrix": {
+        "C-01": "EXECUTED_PASS",
+        "C-02": "EXECUTED_PASS",
+        "C-03": "EXECUTED_PASS",
+        "C-04": "EXECUTED_PASS",
+        "C-05": "EXECUTED_PASS",
+        "C-06": "EXECUTED_PASS",
+        "C-07": "EXECUTED_PASS",
+        "C-08": "EXECUTED_PASS",
+        "C-09": "EXECUTED_PASS",
+        "C-10": "EXECUTED_PASS",
+        "C-11": "EXECUTED_PASS",
+        "C-12": "EXECUTED_PASS",
+        "C-13": "EXECUTED_PASS",
+        "C-14": "EXECUTED_PASS"
+      },
+      "regressions": {
+        "F01": "PASS_EXISTING_ASSERTIONS_RETAINED",
+        "F03": "PASS_EXISTING_ASSERTIONS_RETAINED",
+        "F04": "PASS_EXISTING_ASSERTIONS_RETAINED",
+        "F05": "OPEN"
+      },
+      "runtime_acceptance": "NOT_RUN",
+      "independent_review": "PENDING_AGENT_12",
+      "trust_boundary": "Host root, DAC-bypass privileges, same-service-UID code that bypasses the supported lifecycle API, manual Sidecar writers, old binaries using the previous lock-file protocol, and unsupported/distributed filesystem semantics remain outside the guarantee. Drain old binaries before rollout. This is not root-hardening or Panel CAS."
+    }
   },
   "tests": [
     {
@@ -1742,5 +1790,6 @@
       "evidence_level": "disposable_vm",
       "description": "Resolve every selected Compose image for the target platform, rewrite/render all image references as repository@sha256 digest before pull/up, reject unlisted images, and verify post-install container Image IDs against locked RepoDigests."
     }
-  ]
+  ],
+  "latest_verified_sha": "197427741621008d0458e21a98da153989c51dc2"
 }

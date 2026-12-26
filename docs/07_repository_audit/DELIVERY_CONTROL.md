@@ -295,3 +295,16 @@ Run #9027 / 51878923841 completed SUCCESS on that SHA:
 - Integration/filesystem job 160393872897 SUCCESS, explicit marker “Integration/local regression suite passed.”
 
 The Agent 9 supported-writer terminal-state model and root/same-UID residual trust boundary are unchanged. Runtime Acceptance remains NOT_RUN; F-05 OPEN.
+
+
+## Agent 11 F-02 remediation delivery — 2026-12-26
+
+- Remediation branch: `work/f02-state-identity-fork-safe-remediation`
+- Agent 9 base: `2f9486ae57bd919b7af9be4b04500896d7de1d4d`
+- Exact source/test HEAD: `197427741621008d0458e21a98da153989c51dc2`
+- Exact Push CI: Run #9066 (`51899825228`), Fast/static job `160460540404` SUCCESS, Integration/filesystem job `160460540516` SUCCESS.
+- Scope: A10-01 stable Sidecar resource identity/state-path enforcement; A10-02 enforced fork child prohibition/no-LOCK_UN cleanup; A10-03 C-01…C-14 subprocess concurrency matrix; A10-04 synchronized metadata.
+- Diff versus Agent 9 base: 29 commits ahead / 0 behind, 5 changed source/test files (before this documentation checkpoint): `client_whitelist_candidate.py` +71/-16; `client_whitelist_lifecycle.py` +303/-33; `tests/ci-fast.sh` +10/-0; `tests/client-whitelist-crash-recovery.py` +1271/-23; `tests/client-whitelist-transaction.py` +1/-0.
+- `RUNTIME_ACCEPTANCE = NOT_RUN`; no disposable Ubuntu Server 24.04 VM was run and no production VPS was used.
+- `F-05 = OPEN`; no Panel-side conditional update/CAS is claimed.
+- Independent Agent 12 re-audit pending. No merge or PR retarget was performed.
