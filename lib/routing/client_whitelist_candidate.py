@@ -19,6 +19,7 @@ from pathlib import Path
 import re
 import secrets
 import stat
+import sys
 from typing import Any, Iterable, Mapping
 
 
@@ -33,6 +34,25 @@ _OPERATION_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 
 class CandidateError(RuntimeError):
     """Candidate is malformed, stale, or cannot be safely persisted."""
+
+
+# Linux flock locks are associated with open file descriptions shared by fork().
+# We reject fork in the child while any directory lease is held. Exiting from
+# the at-fork child hook prevents user code from continuing the inherited
+# critical section; closing the child's descriptor references leaves the
+# parent's independent process reference and lock intact.
+_ACTIVE_DIRECTORY_LEASES = 0
+_FORK_DURING_LEASE_EXIT_CODE = 125
+
+
+def _abort_fork_child_with_active_directory_lease() -> None:
+    if _ACTIVE_DIRECTORY_LEASES:
+        os._exit(_FORK_DURING_LEASE_EXIT_CODE)
+
+
+if not hasattr(os, "register_at_fork"):
+    raise RuntimeError("Client Whitelist directory leases require os.register_at_fork")
+os.register_at_fork(after_in_child=_abort_fork_child_with_active_directory_lease)
 
 
 def _canonical(value: Any) -> bytes:
@@ -287,6 +307,7 @@ def ordered_directory_lease(paths: Iterable[str | Path]):
                     f"cannot acquire transaction directory lock: {directory}: {exc}"
                 ) from exc
             locked_fds.append(descriptor)
+            _ACTIVE_DIRECTORY_LEASES += 1
 
         # Revalidate every path after all locks have been acquired. A
         # directory replacement during acquisition blocks the transaction.
@@ -304,15 +325,26 @@ def ordered_directory_lease(paths: Iterable[str | Path]):
                 )
         yield
     finally:
+        active_exception = sys.exc_info()[0] is not None
         locked = set(locked_fds)
-        for descriptor in reversed(locked_fds):
+        cleanup_errors: list[OSError] = []
+        # Do not issue LOCK_UN: closing the lease-owned descriptors releases
+        # their open-file-description locks and cannot accidentally unlock a
+        # duplicated reference. Every descriptor is attempted even if one
+        # close reports an error, so partial acquisition cannot strand later
+        # descriptors merely because cleanup itself encountered an error.
+        for _identity, _directory, descriptor in reversed(opened):
             try:
-                fcntl.flock(descriptor, fcntl.LOCK_UN)
-            finally:
                 os.close(descriptor)
-        for _identity, _directory, descriptor in opened:
-            if descriptor not in locked:
-                os.close(descriptor)
+            except OSError as exc:
+                cleanup_errors.append(exc)
+            else:
+                if descriptor in locked:
+                    _ACTIVE_DIRECTORY_LEASES -= 1
+        if cleanup_errors and not active_exception:
+            raise CandidateError(
+                f"failed to close {len(cleanup_errors)} transaction directory descriptor(s)"
+            ) from cleanup_errors[0]
 
 
 def observe_file(
