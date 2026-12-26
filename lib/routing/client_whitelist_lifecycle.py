@@ -68,6 +68,7 @@ def _serialized_lifecycle(function):
         if stat.S_IMODE(parent_info.st_mode) != 0o700:
             os.chmod(parent, 0o700)
             parent_info = parent.stat(follow_symlinks=False)
+            sidecar_info = sidecar_parent.stat(follow_symlinks=False)
         if (
             not stat.S_ISDIR(sidecar_info.st_mode)
             or sidecar_info.st_uid != os.geteuid()
