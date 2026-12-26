@@ -4769,7 +4769,7 @@ with tempfile.TemporaryDirectory() as temporary:
     backup_dir = root / "routing" / "backups"
     original_panel = copy.deepcopy(panel.templates)
     live, before, after, journal = write_interrupted_state(
-        root, state_path, panel, operation="APPLY", sidecar_path=sidecar_path
+        state_path, panel, operation="APPLY", sidecar_path=sidecar_path
     )
     panel_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     panel_path.chmod(0o700)
