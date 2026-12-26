@@ -16,6 +16,7 @@ import os
 import select
 from pathlib import Path
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
