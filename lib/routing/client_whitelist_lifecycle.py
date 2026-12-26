@@ -3051,17 +3051,18 @@ def disable(
                 )
                 disabling["recovery_details"] = rollback_errors
             else:
+                completed_transaction_id = disabling["transaction_journal"]["transaction_id"]
                 disabling["status"] = "ACTIVE"
                 disabling.pop("transaction_journal", None)
                 disabling["last_recovery"] = {
-                    "transaction_id": state["transaction_journal"]["transaction_id"],
+                    "transaction_id": completed_transaction_id,
                     "operation": "DISABLE",
                     "completed_at": _now(),
                     "result": "COMPENSATED_TO_BEFORE",
                     **archived,
                 }
                 disabling["last_transaction"] = {
-                    "transaction_id": state["transaction_journal"]["transaction_id"],
+                    "transaction_id": completed_transaction_id,
                     "operation": "DISABLE",
                     "result": "ROLLED_BACK",
                     **archived,

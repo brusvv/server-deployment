@@ -4643,6 +4643,13 @@ def _agent11_run_operation_recovery_pair(name, operation_mode, *, active, with_s
         assert len(archives) == 1, (name, archives)
         expected_phase = "ROLLED_BACK" if operation_failure else "COMMITTED"
         assert archives[0]["phase"] == expected_phase, (name, archives[0])
+        assert terminal["last_transaction"]["transaction_id"] == archives[0]["transaction_id"], (
+            name, terminal["last_transaction"], archives[0]["transaction_id"]
+        )
+        if operation_failure:
+            assert terminal["last_recovery"]["transaction_id"] == archives[0]["transaction_id"], (
+                name, terminal["last_recovery"], archives[0]["transaction_id"]
+            )
         backup = Path(archives[0]["backup"])
         assert backup.is_file(), f"{name}: durable recovery backup was not retained"
         backup_raw = backup.read_bytes()
