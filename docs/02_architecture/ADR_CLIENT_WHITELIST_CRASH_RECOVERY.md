@@ -120,3 +120,26 @@ Because the Panel exposes no confirmed conditional PATCH primitive, another exte
 ## Security / durability requirements
 
 Journal and backup are private (directory 0700, files 0600), checksum-validated, no symlink paths, and no credentials. Keep operation identity and diagnostic records. Recovery never deletes provenance when classification is ambiguous. Evidence contains hashes and bounded errors, not tokens or authorization headers.
+
+## P1 Sidecar TOCTOU review — 2026-12-26
+
+Recovery classification uses one opened Sidecar file descriptor. Raw bytes,
+raw SHA-256, parsed JSON and semantic SHA-256 are derived from the same buffer.
+The snapshot helper validates no-follow path traversal, regular-file type,
+owner, mode, link count, private parent, pre/post fstat metadata and pathname
+identity against the opened descriptor. Acquisition-time inconsistency is
+UNKNOWN and fails closed.
+
+COMMIT_INTENT recovery repeats the full Panel participant inventory and
+takes a fresh Sidecar snapshot immediately before terminal journal archival
+and ACTIVE/OFF checkpoint publication. THIRD/UNKNOWN blocks terminalization.
+
+Concurrency limitation: the lifecycle flock protects cooperating Server
+Deployment writers only. A privileged independent writer may still mutate
+or replace the file after the final check and before terminal state publication.
+fstat and pathname checks are detection, not a filesystem CAS. A strict global
+guarantee requires every supported writer to use the same enforced lock or a
+storage primitive with kernel-enforced conditional update semantics.
+
+Status on this checkpoint: PARTIALLY MITIGATED pending exact-head CI and
+independent concurrency/security review.
