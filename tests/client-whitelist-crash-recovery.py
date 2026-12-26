@@ -4281,6 +4281,114 @@ os.close(fd)
 print("Agent 11 A10-02 fork-prohibition / inherited-descriptor regression passed.")
 
 
+# Claude R7c supplemental: after the fork hook rejects the inherited child,
+# killing the parent must release its remaining lease. A third process probes
+# the same directory on a descriptor opened before parent death.
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    directory = root / "routing"
+    directory.mkdir(mode=0o700)
+    directory.chmod(0o700)
+    marker = root / "child-must-not-continue"
+
+    holder_ready_read, holder_ready_write = os.pipe()
+    holder_wait_read, holder_wait_write = os.pipe()
+    probe_attempt_read, probe_attempt_write = os.pipe()
+    probe_command_read, probe_command_write = os.pipe()
+    probe_status_read, probe_status_write = os.pipe()
+
+    holder_code = r"""
+import os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from routing.client_whitelist_candidate import ordered_directory_lease, _FORK_DURING_LEASE_EXIT_CODE
+directory = Path(sys.argv[2])
+ready_fd, wait_fd = map(int, sys.argv[3:5])
+with ordered_directory_lease((directory,)):
+    child = os.fork()
+    if child == 0:
+        Path(sys.argv[5]).write_text("continued", encoding="utf-8")
+        os._exit(91)
+    waited, status = os.waitpid(child, 0)
+    assert waited == child
+    assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == _FORK_DURING_LEASE_EXIT_CODE
+    os.write(ready_fd, b"H")
+    if os.read(wait_fd, 1) != b"X":
+        raise SystemExit(101)
+"""
+    probe_code = r"""
+import fcntl, os, sys
+from pathlib import Path
+directory = Path(sys.argv[1])
+attempt_fd, command_fd, status_fd = map(int, sys.argv[2:5])
+fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0))
+os.write(attempt_fd, b"T")
+if os.read(command_fd, 1) != b"G":
+    raise SystemExit(102)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    os.write(status_fd, b"B")
+else:
+    os.write(status_fd, b"U")
+    raise SystemExit(103)
+if os.read(command_fd, 1) != b"R":
+    raise SystemExit(104)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    os.write(status_fd, b"S")
+    raise SystemExit(105)
+else:
+    os.write(status_fd, b"L")
+    fcntl.flock(fd, fcntl.LOCK_UN)
+os.close(fd)
+"""
+    holder = subprocess.Popen(
+        [
+            sys.executable, "-c", holder_code, str(ROOT / "lib"), str(directory),
+            str(holder_ready_write), str(holder_wait_read), str(marker),
+        ],
+        pass_fds=(holder_ready_write, holder_wait_read),
+        close_fds=True,
+    )
+    os.close(holder_ready_write)
+    os.close(holder_wait_read)
+    assert os.read(holder_ready_read, 1) == b"H", "holder did not reject its fork child under lease"
+
+    probe = subprocess.Popen(
+        [
+            sys.executable, "-c", probe_code, str(directory),
+            str(probe_attempt_write), str(probe_command_read), str(probe_status_write),
+        ],
+        pass_fds=(probe_attempt_write, probe_command_read, probe_status_write),
+        close_fds=True,
+    )
+    os.close(probe_attempt_write)
+    os.close(probe_command_read)
+    os.close(probe_status_write)
+    assert os.read(probe_attempt_read, 1) == b"T"
+    os.write(probe_command_write, b"G")
+    assert os.read(probe_status_read, 1) == b"B", (
+        "third process entered before the lease-owning parent was killed"
+    )
+    assert not marker.exists(), "rejected fork child continued its critical section"
+    os.kill(holder.pid, signal.SIGKILL)
+    assert holder.wait(timeout=15) == -signal.SIGKILL
+    os.write(probe_command_write, b"R")
+    assert os.read(probe_status_read, 1) == b"L", (
+        "third process could not acquire after SIGKILL closed the parent's lease descriptors"
+    )
+    assert probe.wait(timeout=15) == 0
+    for fd in (
+        holder_ready_read, holder_wait_write, probe_attempt_read,
+        probe_command_write, probe_status_read,
+    ):
+        os.close(fd)
+print("Claude R7c parent SIGKILL after enforced child fork rejection releases the lease.")
+
+
+
 # Agent 11 / C-08: partial multi-directory acquisition failure closes every
 # descriptor and releases every earlier lock. A fresh process must acquire the
 # same complete ordered set after the injected second-flock failure.
