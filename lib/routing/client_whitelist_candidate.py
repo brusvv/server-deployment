@@ -203,19 +203,18 @@ def ordered_lock_lease(paths: Iterable[str | Path]):
 
 
 @contextmanager
+@contextmanager
 def ordered_directory_lease(paths: Iterable[str | Path]):
     """Lock the actual private directory inodes containing transaction state.
 
-    The lease is stable across file replacement because flock is attached to
-    the opened directory inode, not to a replaceable lock pathname.
-    Every cooperating Client Whitelist mutator acquires all participating
-    parent directories in one lexicographic path order. Process death releases
-    the kernel locks when the last descriptor is closed.
+    Locks are acquired in device/inode order, not pathname order, so aliases
+    to the same directory inode cannot make two multi-directory callers choose
+    opposite lock orders. The opened descriptors pin the inodes for the whole
+    lease. Process death releases locks when its descriptors are closed.
 
-    This is writer exclusion for processes using this protocol and for other
-    UIDs excluded by the directory's 0700 permissions. It is not a security
-    boundary against host root or a process running as the same trusted service
-    UID that deliberately bypasses the protocol.
+    The lease serializes cooperating Client Whitelist writers. Private 0700
+    directories exclude other UIDs. It is not a security boundary against host
+    root or code running as the same trusted service UID that bypasses it.
     """
     normalized = tuple(sorted({
         Path(os.path.abspath(os.path.normpath(os.fspath(item))))
@@ -224,9 +223,10 @@ def ordered_directory_lease(paths: Iterable[str | Path]):
     if not normalized:
         raise CandidateError("directory lease requires at least one directory")
 
-    descriptors: list[int] = []
+    opened: list[tuple[tuple[int, int], Path, int]] = []
     identities: list[tuple[Path, tuple[int, int]]] = []
-    held_inodes: set[tuple[int, int]] = set()
+    opened_inodes: set[tuple[int, int]] = set()
+    locked_fds: list[int] = []
     directory_flags = (
         os.O_RDONLY
         | getattr(os, "O_DIRECTORY", 0)
@@ -234,6 +234,8 @@ def ordered_directory_lease(paths: Iterable[str | Path]):
         | getattr(os, "O_NOFOLLOW", 0)
     )
     try:
+        # Open and validate every participating inode before taking any lock.
+        # This lets all processes derive one lock order from stable fstat data.
         for directory in normalized:
             _reject_symlink_components(directory)
             try:
@@ -251,10 +253,9 @@ def ordered_directory_lease(paths: Iterable[str | Path]):
                     raise CandidateError(
                         f"transaction directory must be owned by the service user: {directory}"
                     )
-                mode = stat.S_IMODE(info.st_mode)
-                if mode & 0o077 or mode & 0o700 != 0o700:
+                if stat.S_IMODE(info.st_mode) != 0o700:
                     raise CandidateError(
-                        f"transaction directory must be private and owner-accessible (0700): {directory}"
+                        f"transaction directory must have exact mode 0700: {directory}"
                     )
                 named = directory.stat(follow_symlinks=False)
                 if (named.st_dev, named.st_ino) != identity or not stat.S_ISDIR(named.st_mode):
@@ -262,28 +263,34 @@ def ordered_directory_lease(paths: Iterable[str | Path]):
                         f"transaction directory pathname changed while opening: {directory}"
                     )
                 identities.append((directory, identity))
-                if identity in held_inodes:
+                if identity in opened_inodes:
                     os.close(descriptor)
-                    continue
-                try:
-                    fcntl.flock(descriptor, fcntl.LOCK_EX)
-                except OSError as exc:
-                    raise CandidateError(
-                        f"cannot acquire transaction directory lock: {directory}: {exc}"
-                    ) from exc
-                descriptors.append(descriptor)
-                held_inodes.add(identity)
+                else:
+                    opened.append((identity, directory, descriptor))
+                    opened_inodes.add(identity)
             except BaseException:
-                if descriptor not in descriptors:
+                if all(record[2] != descriptor for record in opened):
                     try:
                         os.close(descriptor)
                     except OSError:
                         pass
                 raise
 
-        # Revalidate every pathname after all locks have been acquired. This
-        # detects a directory swap that happened while acquiring a multi-dir
-        # lease; no transaction operation begins on a mismatched pathname.
+        # Device/inode is stable while each directory FD is held and gives
+        # every process the same total ordering for multi-directory locks.
+        for _identity, directory, descriptor in sorted(
+            opened, key=lambda record: record[0]
+        ):
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX)
+            except OSError as exc:
+                raise CandidateError(
+                    f"cannot acquire transaction directory lock: {directory}: {exc}"
+                ) from exc
+            locked_fds.append(descriptor)
+
+        # Revalidate every path after all locks have been acquired. A
+        # directory replacement during acquisition blocks the transaction.
         for directory, identity in identities:
             _reject_symlink_components(directory)
             try:
@@ -298,10 +305,14 @@ def ordered_directory_lease(paths: Iterable[str | Path]):
                 )
         yield
     finally:
-        for descriptor in reversed(descriptors):
+        locked = set(locked_fds)
+        for descriptor in reversed(locked_fds):
             try:
                 fcntl.flock(descriptor, fcntl.LOCK_UN)
             finally:
+                os.close(descriptor)
+        for _identity, _directory, descriptor in opened:
+            if descriptor not in locked:
                 os.close(descriptor)
 
 
