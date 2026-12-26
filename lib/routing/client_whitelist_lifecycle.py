@@ -1153,7 +1153,7 @@ def _classify_sidecar(path, before, after):
     try:
         snapshot = whitelist_api._read_sidecar_snapshot(path)
     except Exception as exc:
-        return "UNKNOWN", f"sidecar snapshot failed: {type(exc).__name__}"
+        return "UNKNOWN", f"sidecar snapshot failed: {type(exc).__name__}", None
     exists = snapshot["exists"]
     current = snapshot["payload"]
     digest = snapshot["semantic_sha256"]
@@ -1161,12 +1161,12 @@ def _classify_sidecar(path, before, after):
     matches_before = (exists == before["existed"] and current == before["payload"] and digest == before["sha256"] and raw_digest == before["raw_sha256"])
     matches_after = (exists == after["existed"] and current == after["payload"] and digest == after["sha256"] and raw_digest == after["raw_sha256"])
     if matches_before and matches_after:
-        return "BOTH", None
+        return "BOTH", None, raw_digest
     if matches_before:
-        return "BEFORE", None
+        return "BEFORE", None, raw_digest
     if matches_after:
-        return "AFTER", None
-    return "THIRD", "Sidecar snapshot raw-byte or payload fingerprint matches neither transaction image"
+        return "AFTER", None, raw_digest
+    return "THIRD", "Sidecar snapshot raw-byte or payload fingerprint matches neither transaction image", raw_digest
 
 def _recovery_inventory(state, panel, sidecar_file, api_call_fn):
     journal = _validate_transaction_journal(state.get("transaction_journal"), state["status"])
@@ -1278,13 +1278,13 @@ def _recovery_inventory(state, panel, sidecar_file, api_call_fn):
                 "current_sha256": None,
                 "error": type(exc).__name__,
             })
-    sidecar_class, sidecar_error = _classify_sidecar(
+    sidecar_class, sidecar_error, sidecar_current_sha256 = _classify_sidecar(
         sidecar_file, journal["sidecar_before"], journal["sidecar_after"]
     )
     observations.append({
         "resource": "singbox-sidecar",
         "classification": sidecar_class,
-        "current_sha256": None,
+        "current_sha256": sidecar_current_sha256,
         "error": sidecar_error,
     })
     return journal, observations
@@ -1454,8 +1454,8 @@ def recover_interrupted_lifecycle(
                 fresh_observations.append({"resource": resource["format"] + "/" + resource["uuid"], "classification": classification, "current_sha256": whitelist_api._sha256(current), "error": None})
             except Exception as exc:
                 fresh_observations.append({"resource": resource["format"] + "/" + resource["uuid"], "classification": "UNKNOWN", "current_sha256": None, "error": type(exc).__name__})
-        fresh_sidecar_class, fresh_sidecar_error = _classify_sidecar(sidecar_file, journal["sidecar_before"], journal["sidecar_after"])
-        fresh_observations.append({"resource": "singbox-sidecar", "classification": fresh_sidecar_class, "current_sha256": None, "error": fresh_sidecar_error})
+        fresh_sidecar_class, fresh_sidecar_error, fresh_sidecar_sha256 = _classify_sidecar(sidecar_file, journal["sidecar_before"], journal["sidecar_after"])
+        fresh_observations.append({"resource": "singbox-sidecar", "classification": fresh_sidecar_class, "current_sha256": fresh_sidecar_sha256, "error": fresh_sidecar_error})
         observations = fresh_observations
         if any(item["classification"] not in {"AFTER", "BOTH"} for item in observations):
             state["status"] = "RECOVERY_REQUIRED"
@@ -1581,7 +1581,7 @@ def recover_interrupted_lifecycle(
         state["updated_at"] = _now()
         _write_state(state_file, state)
 
-    sidecar_class, sidecar_error = _classify_sidecar(
+    sidecar_class, sidecar_error, _sidecar_current_sha256 = _classify_sidecar(
         sidecar_file, journal["sidecar_before"], journal["sidecar_after"]
     )
     sidecar_path = Path(sidecar_file)
