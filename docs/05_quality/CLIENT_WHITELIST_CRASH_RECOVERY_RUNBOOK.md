@@ -83,3 +83,27 @@ The final acquisition guard includes O_NONBLOCK and a FIFO fail-closed regressio
 Exact source/test SHA 6289ce7ead0fe42a95efe4973bab751f6ba6150f passed Run #8984 (51872939164): Fast/static job 160374553305 SUCCESS and Integration/filesystem job 160374553842 SUCCESS. The Fast log includes both the Client Whitelist crash-recovery and Agent 8 deterministic adversarial pass markers.
 
 Do not interpret CI success as proof of the terminal concurrency contract: the post-final-check root-writer race remains reproducible for ACTIVE and OFF. Keep P1 PARTIALLY MITIGATED and follow the operational no-out-of-band-writer assumption until a kernel-enforced terminal CAS/lease exists.
+
+## Agent 9 — terminal-state directory-inode lease (2026-12-26)
+
+**The active lifecycle serialization primitive is now the Sidecar/state parent directory inode, not .client-whitelist-lifecycle.lock.** Public enable_or_update (including UPDATE and install-time enable_all_formats), disable, recover_interrupted_lifecycle and reconcile_managed_state acquire an exclusive flock(LOCK_EX) on open directory descriptors. The lifecycle state parent and an existing distinct Sidecar parent are acquired in one device/inode order. The lease remains held until journal archive and terminal state persistence finish.
+
+The descriptors are opened with O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC; the helper validates service ownership and exact mode 0700, checks the opened inode with fstat(), checks the pathname's device/inode before and after acquisition, deduplicates identical inode aliases and holds the FDs until function return. It does not create a second Sidecar lock. The old .client-whitelist-lifecycle.lock file is inert and deliberately left untouched.
+
+**Concurrency guarantee:** a supported in-repository lifecycle writer using the same lifecycle state path and API cannot replace, truncate, unlink or recreate the Sidecar between final recovery revalidation and ACTIVE/OFF persistence, because it blocks on the same directory inode. This does not claim protection against host root or a same-service-UID program that deliberately bypasses the protocol. Such a process can bypass advisory flock, write the file or replace the directory. Host root is the trusted machine administrator in this model; if root is an adversary, P1 remains OPEN and this application-level change is insufficient.
+
+The generated client-whitelist.txt.manifest.json provenance sidecar is a separate artifact-pair resource with its own journal in routing/whitelist/dlc.py; it is not the lifecycle-owned Sing-box Sidecar. The active lifecycle writers are _apply_plan → _atomic_private_bytes, APPLY compensation, DISABLE restore and recovery restore → _restore_sidecar_bytes; their public call graph enters through the decorated lifecycle methods. The legacy _restore_sidecar has no active call site and is not an allowed lifecycle writer.
+
+### Upgrade and operator rules
+
+- Drain old-version Server Deployment lifecycle invocations before deploying this implementation. Old binaries use the replaceable lock-file protocol and do not coordinate with new directory-inode locks; do not run old and new binaries concurrently.
+- Keep one canonical lifecycle state path for a given Sidecar. If state and Sidecar are in different existing directories, both are locked. The default installation co-locates them.
+- Use the Action Registry / supported lifecycle APIs for all changes. Do not edit the Sidecar or parent directory manually during APPLY/UPDATE/DISABLE/RECOVER.
+- A lock/path/owner/mode failure is a hard failure before mutation; there is no non-locking fallback. A THIRD/UNKNOWN Sidecar remains RECOVERY_REQUIRED and its bytes, backup and journal are preserved.
+- SIGKILL closes the lock descriptors and the kernel releases the lock when the last descriptor is gone. Journal/backup recovery is then performed by a fresh process.
+
+### Evidence
+
+Source/test SHA 88c13a6165a36eb19ffbbd3010416ff88ffa77d4 passed Run #9004 (51876618467): Fast/static job 160386317917 SUCCESS; Integration/filesystem job 160386317643 SUCCESS. The Fast/static log explicitly reports the Client Whitelist crash-recovery, Agent 8 Sidecar adversarial, Agent 9 directory-inode concurrency and Agent 9 multi-directory/SIGKILL lock-release markers. This is GitHub Linux CI evidence, not disposable Ubuntu Server 24.04 Runtime Acceptance.
+
+**Runtime Acceptance = NOT_RUN. F-05 remains OPEN** for the separate Remnawave Panel GET/PATCH concurrency limitation.
