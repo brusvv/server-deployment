@@ -604,3 +604,11 @@ Normal APPLY/UPDATE/DISABLE and compensation paths still include some separate r
 - **Runtime Acceptance:** NOT_RUN; no disposable Ubuntu Server 24.04 VM used.
 - **Integration:** BLOCKED pending a clean minimal diff; the remediation branch contains unrelated ancestors.
 - **MUP:** NOT READY.
+
+## Agent 8 final source/test gate update — 2026-12-26
+
+The final source/test SHA is 6289ce7ead0fe42a95efe4973bab751f6ba6150f. Run #8984 (51872939164) passed exact-head Fast/static job 160374553305 and Integration/filesystem job 160374553842. The final change adds O_NONBLOCK to the snapshot descriptor flags and a FIFO non-blocking fail-closed regression. Agent 8's acquisition checks also cover parser-time pathname replacement, missing Sidecar under a non-private parent, expected-PRESENT but missing file, corrupt JSON, symlink, hardlink, owner/mode, non-regular objects and duplicate JSON keys.
+
+Run #8974 remains the recorded pre-fix reproduction; #8975 and #8976 verified intermediate fixes. The final #8984 result is the exact current source/test acceptance.
+
+P1 remains PARTIALLY MITIGATED: a privileged writer can replace Sidecar after terminal revalidation and before journal archive/state publication, allowing APPLY recovery to publish ACTIVE and DISABLE recovery to publish OFF against changed bytes. The deterministic test reproduces both. Do not mark the terminal gates PASS.
