@@ -481,6 +481,10 @@ def prepare_rollback_fixture(root: Path, *, previous_provider_present=True):
     auto.ZONE.write_text("new-zone", encoding="utf-8")
     auto.GENERATED.write_text("new-generated", encoding="utf-8")
     Path(str(auto.GENERATED) + ".manifest.json").write_text("new-sidecar", encoding="utf-8")
+    auto.DEFAULT_PROVIDER_FILE.chmod(0o600)
+    auto.ZONE.chmod(0o644)
+    auto.GENERATED.chmod(0o600)
+    Path(str(auto.GENERATED) + ".manifest.json").chmod(0o600)
 
     backup = auto.BACKUPS / "20261207T090000.000001Z"
     backup.mkdir()
@@ -605,17 +609,24 @@ with tempfile.TemporaryDirectory() as temp:
 
     try:
         auto.rollback_backup(backup, failure_hook=inject_rollback_failure)
-    except auto.UpdateError as exc:
-        assert "current active state was restored" in str(exc)
+    except auto.UpdateRecoveryRequired as exc:
+        assert "manual rollback is incomplete" in str(exc)
     else:
         raise AssertionError("fault-injected rollback unexpectedly succeeded")
-    assert targets["provider.yaml"].read_text(encoding="utf-8") == "new-provider"
-    assert targets["ru.zone"].read_text(encoding="utf-8") == "new-zone"
-    assert targets["client-whitelist.txt"].read_text(encoding="utf-8") == "new-generated"
+    rollback_journal = json.loads((backup / "rollback-journal.json").read_text(encoding="utf-8"))
+    assert rollback_journal["phase"] == "ROLLBACK_RECOVERY_REQUIRED"
+    assert old_checkout.is_dir()
     assert new_checkout.is_dir() and (new_checkout / ".git").read_text(encoding="utf-8") == "2" * 40
-    assert not old_checkout.exists()
     assert previous_checkout.is_dir()
     assert not list(auto.BACKUPS.glob(".rollback-*"))
+    recovered = auto.recover_incomplete_promotions()
+    assert any(item["backup"] == str(backup) for item in recovered["recovered"]), recovered
+    assert targets["provider.yaml"].read_text(encoding="utf-8") == "old-provider"
+    assert targets["ru.zone"].read_text(encoding="utf-8") == "old-zone"
+    assert targets["client-whitelist.txt"].read_text(encoding="utf-8") == "old-generated"
+    assert Path(str(targets["client-whitelist.txt"]) + ".manifest.json").read_text(encoding="utf-8") == "old-sidecar"
+    assert old_checkout.is_dir() and (old_checkout / ".git").read_text(encoding="utf-8") == "1" * 40
+    assert not new_checkout.exists()
 
 print("Source auto-update rollback and fail-closed tests passed.")
 
@@ -1901,6 +1912,7 @@ with tempfile.TemporaryDirectory() as temp:
             assert auto.GENERATED.read_bytes() == b"old-artifact"
             assert Path(str(auto.GENERATED) + ".manifest.json").read_bytes() == b"old-sidecar"
             assert old_checkout.is_dir()
+            assert not new_checkout.exists()
             rollback_journal = json.loads(
                 (backup / "rollback-journal.json").read_text(encoding="utf-8")
             )
