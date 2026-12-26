@@ -12,7 +12,7 @@
 ## Prerequisites
 - Ubuntu Server 24.04 LTS, amd64.
 - Python 3.12.x from the OS package manager; record python3 --version and python3 -VV.
-- Git, Bash, coreutils, util-linux, iproute2, procps, curl, jq, build-essential, python3-venv, python3-dev.
+- Git, Bash, coreutils, util-linux, iproute2, procps, curl, jq, ShellCheck and Python 3.12 venv support. PyYAML is the only third-party Python import required by the repository's current test suite.
 - Access to a disposable VM console and a verified snapshot/rebuild procedure.
 - Clean checkout pinned to the F-05 branch HEAD under test.
 - At least 2 vCPU and 2 GiB RAM recommended for this test harness; not a product minimum.
@@ -37,7 +37,7 @@ test -z "$(git status --porcelain)"
 git checkout --detach <F05_TEST_SHA>
 python3 -m venv .venv-runtime-acceptance
 . .venv-runtime-acceptance/bin/activate
-python -m pip install -r requirements.txt
+python -m pip install PyYAML
 python -m pip check
 export PYTHONPATH="$PWD/lib"
 export F05_RUNTIME_TMPDIR="$(mktemp -d /var/tmp/server-deployment-f05.XXXXXX)"
