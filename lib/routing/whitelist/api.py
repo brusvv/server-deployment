@@ -674,6 +674,7 @@ def _atomic_private_json(path: Path, data: dict[str, Any]) -> None:
     parent_fd, identity = _open_private_directory_fd(parent)
     temporary_name = f".{target.name}.{uuidlib.uuid4().hex}.tmp"
     descriptor: int | None = None
+    temporary_created = False
     try:
         _assert_private_directory_identity(parent, parent_fd, identity)
         before = _private_state_target_identity(parent_fd, target.name)
@@ -685,6 +686,7 @@ def _atomic_private_json(path: Path, data: dict[str, Any]) -> None:
             0o600,
             dir_fd=parent_fd,
         )
+        temporary_created = True
         os.fchmod(descriptor, 0o600)
         offset = 0
         while offset < len(payload):
@@ -705,10 +707,27 @@ def _atomic_private_json(path: Path, data: dict[str, Any]) -> None:
             src_dir_fd=parent_fd,
             dst_dir_fd=parent_fd,
         )
+        temporary_created = False
         _fsync_directory_fd(parent_fd)
         after = _private_state_target_identity(parent_fd, target.name)
         if after is None:
             raise WhitelistAPIError(f"private state destination disappeared after publication: {target}")
+        read_fd = os.open(
+            target.name,
+            os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
+            dir_fd=parent_fd,
+        )
+        try:
+            actual = bytearray()
+            while True:
+                chunk = os.read(read_fd, 1024 * 1024)
+                if not chunk:
+                    break
+                actual.extend(chunk)
+        finally:
+            os.close(read_fd)
+        if bytes(actual) != payload:
+            raise WhitelistAPIError(f"private state read-back mismatch after publication: {target}")
         _assert_private_directory_identity(parent, parent_fd, identity)
     except WhitelistAPIError:
         raise
@@ -717,12 +736,14 @@ def _atomic_private_json(path: Path, data: dict[str, Any]) -> None:
     finally:
         if descriptor is not None:
             os.close(descriptor)
-        try:
-            os.unlink(temporary_name, dir_fd=parent_fd)
-        except FileNotFoundError:
-            pass
-        except OSError:
-            pass
+        if temporary_created:
+            try:
+                os.unlink(temporary_name, dir_fd=parent_fd)
+                _fsync_directory_fd(parent_fd)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                pass
         os.close(parent_fd)
 
 
