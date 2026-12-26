@@ -2054,6 +2054,50 @@ with tempfile.TemporaryDirectory() as temp:
     for name, value in old_globals.items():
         setattr(auto, name, value)
 
+# TR-5b: concurrent callers reserve distinct backup directory names even
+# when the clock returns the same microsecond timestamp.
+with tempfile.TemporaryDirectory() as tr5_temp:
+    old_backups = auto.BACKUPS
+    auto.BACKUPS = Path(tr5_temp) / "backups"
+    timestamp = "20261227T010000.000001Z"
+    start_read, start_write = os.pipe()
+    result_read, result_write = os.pipe()
+    children = []
+    try:
+        for _ in range(2):
+            pid = os.fork()
+            if pid == 0:
+                os.close(start_write)
+                os.close(result_read)
+                try:
+                    os.read(start_read, 1)
+                    reserved = auto._reserve_backup_directory(timestamp)
+                    os.write(result_write, (reserved.name + "\n").encode("utf-8"))
+                    os._exit(0)
+                except BaseException as exc:
+                    os.write(result_write, ("ERROR:" + repr(exc) + "\n").encode("utf-8"))
+                    os._exit(1)
+            children.append(pid)
+        os.close(start_read)
+        os.close(result_write)
+        os.write(start_write, b"xx")
+        os.close(start_write)
+        output = bytearray()
+        while True:
+            chunk = os.read(result_read, 4096)
+            if not chunk:
+                break
+            output.extend(chunk)
+        os.close(result_read)
+        statuses = [os.waitpid(pid, 0)[1] for pid in children]
+        names = output.decode("utf-8").splitlines()
+        assert all(os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0 for status in statuses), statuses
+        assert len(names) == 2 and len(set(names)) == 2, names
+        assert all(not name.startswith("ERROR:") for name in names), names
+        assert all((auto.BACKUPS / name).is_dir() for name in names), names
+    finally:
+        auto.BACKUPS = old_backups
+
 # A source-update journal is not considered committed until the Panel result
 # is durably attached to the same backup/candidate fingerprints.
 with tempfile.TemporaryDirectory() as temp:
