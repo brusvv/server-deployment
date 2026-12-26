@@ -4638,6 +4638,94 @@ with tempfile.TemporaryDirectory() as temporary:
 print("Claude N-2 terminal archive retry evidence-prefix/idempotence passed.")
 
 
+# Claude N-2 / R2 end-to-end: Recovery is interrupted after the ROLLED_BACK
+# terminal archive is durable but before OFF state publication. A second
+# Recovery must accept monotonic evidence growth and complete the same tx.
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    state_path = root / "routing" / "lifecycle.json"
+    sidecar_path = root / "routing" / "sidecar.json"
+    panel = FakePanel()
+    live, before, after, journal = write_interrupted_state(
+        state_path, panel, operation="APPLY", sidecar_path=sidecar_path
+    )
+    api_path = api_state(root)
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api_path,
+        sidecar_file=sidecar_path,
+        state_file=state_path,
+        template_api_call_fn=panel,
+    )
+    assert preview["status"] == "READY", preview
+
+    real_write_state = lifecycle._write_state
+    class RecoveryTerminalCrash(BaseException):
+        pass
+    def crash_before_off_terminal(path, state):
+        if state.get("status") == "OFF" and "transaction_journal" not in state:
+            raise RecoveryTerminalCrash("injected crash after ROLLED_BACK archive")
+        return real_write_state(path, state)
+    lifecycle._write_state = crash_before_off_terminal
+    try:
+        try:
+            lifecycle.recover_interrupted_lifecycle(
+                confirmed=True,
+                expected_state_sha256=preview["state_sha256"],
+                expected_transaction_id=journal["transaction_id"],
+                client_whitelist_state_file=api_path,
+                sidecar_file=sidecar_path,
+                state_file=state_path,
+                template_api_call_fn=panel,
+            )
+        except RecoveryTerminalCrash:
+            pass
+        else:
+            raise AssertionError("N-2 recovery did not stop between archive and terminal state")
+    finally:
+        lifecycle._write_state = real_write_state
+
+    interrupted = lifecycle._load_state(state_path)
+    assert interrupted["status"] == "APPLYING" and "transaction_journal" in interrupted
+    archive_files = list(Path(str(state_path) + ".transactions").glob("*.json"))
+    assert len(archive_files) == 1
+    archive_path = archive_files[0]
+    archive = json.loads(archive_path.read_text(encoding="utf-8"))
+    assert archive["phase"] == "ROLLED_BACK"
+    assert archive["transaction_id"] == journal["transaction_id"]
+    archived_raw = archive_path.read_bytes()
+
+    repeated_preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api_path,
+        sidecar_file=sidecar_path,
+        state_file=state_path,
+        template_api_call_fn=panel,
+    )
+    assert repeated_preview["status"] == "READY", repeated_preview
+    repeated = lifecycle.recover_interrupted_lifecycle(
+        confirmed=True,
+        expected_state_sha256=repeated_preview["state_sha256"],
+        expected_transaction_id=journal["transaction_id"],
+        client_whitelist_state_file=api_path,
+        sidecar_file=sidecar_path,
+        state_file=state_path,
+        template_api_call_fn=panel,
+    )
+    assert repeated["status"] == "OFF", repeated
+    terminal = lifecycle._load_state(state_path)
+    assert terminal["status"] == "OFF" and "transaction_journal" not in terminal
+    assert terminal["last_transaction"]["transaction_id"] == journal["transaction_id"]
+    assert archive_path.read_bytes() == archived_raw, "idempotent recovery rewrote terminal archive"
+    final_preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api_path,
+        sidecar_file=sidecar_path,
+        state_file=state_path,
+        template_api_call_fn=panel,
+    )
+    assert final_preview["status"] == "NOT_REQUIRED"
+print("Claude N-2 Recovery after durable ROLLED_BACK archive and before terminal state passed.")
+
+
+
 # Claude N-3: one-off failures before the final ACTIVE checkpoint write, while
 # writing its JSON payload, during file fsync, during atomic replacement, and
 # during parent-directory fsync after replacement must all leave a recoverable
@@ -4907,6 +4995,64 @@ with tempfile.TemporaryDirectory() as temporary:
         raise AssertionError("N-4 silently repaired a corrupt reverse resource registry")
     assert not marker.exists()
 print("Claude N-4 corrupt state-to-Sidecar registry fails closed.")
+
+
+# N-4 legacy migration: a schema-v2 interrupted journal may be resumed only
+# when the pre-existing Agent 11 Sidecar -> state registry proves its exact
+# path. Without that historical binding, Recovery fails closed.
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    state_parent = root / "routing"
+    state_parent.mkdir(mode=0o700)
+    state_parent.chmod(0o700)
+    state_path = state_parent / "lifecycle.json"
+    sidecar_path = state_parent / "sidecar.json"
+    marker = root / "legacy-migration-marker"
+
+    @lifecycle._serialized_lifecycle
+    def register_pair(state_file, sidecar_file):
+        marker.write_text("registered", encoding="utf-8")
+
+    register_pair(state_path, sidecar_path)
+    panel = FakePanel()
+    globals()["root"] = root
+    live, before, after, journal = write_interrupted_state(
+        state_path, panel, operation="APPLY", sidecar_path=sidecar_path
+    )
+    interrupted = lifecycle._load_state(state_path)
+    interrupted["transaction_journal"]["schema_version"] = 2
+    interrupted["transaction_journal"].pop("sidecar_path", None)
+    lifecycle._write_state(state_path, interrupted)
+
+    state_lock_directory, _state_hash = lifecycle._state_resource_lock_directory(state_path)
+    state_registry = state_lock_directory / "state-identity.json"
+    state_registry.unlink()
+    marker.unlink()
+
+    # The historical Sidecar -> state registry is sufficient to migrate an
+    # already interrupted legacy journal to the new reverse registry.
+    register_pair(state_path, sidecar_path)
+    assert marker.read_text(encoding="utf-8") == "registered"
+    assert state_registry.is_file()
+
+    # Removing both canonical registries simulates a pre-Agent-11 legacy
+    # interrupted journal with no defensible Sidecar identity.
+    state_registry.unlink()
+    sidecar_lock_directory, _resource_sha, _anchor = (
+        lifecycle._sidecar_resource_lock_directory(sidecar_path)
+    )
+    sidecar_registry = sidecar_lock_directory / "resource-identity.json"
+    sidecar_registry.unlink()
+    marker.unlink()
+    try:
+        register_pair(state_path, sidecar_path)
+    except lifecycle.ClientWhitelistLifecycleError as exc:
+        assert "no prior canonical Sidecar binding" in str(exc), str(exc)
+    else:
+        raise AssertionError("N-4 accepted a legacy interrupted state with no canonical Sidecar registry")
+    assert not marker.exists()
+print("Claude N-4 legacy one-way registry migration and unbound legacy fail-closed passed.")
+
 
 
 # Claude N-7 / historical R8: replacing the state/Sidecar parent after a
