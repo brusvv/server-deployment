@@ -46,7 +46,7 @@ class FakePanel:
         self.unavailable = False
         for fmt, kind, field in (
             ("xray", "XRAY_JSON", "templateJson"),
-            ("singbox", "SINGBOX", "encodedTemplateYaml"),
+            ("singbox", "SINGBOX", "templateJson"),
             ("mihomo", "MIHOMO", "encodedTemplateYaml"),
             ("stash", "STASH", "encodedTemplateYaml"),
             ("clash", "CLASH", "encodedTemplateYaml"),
@@ -61,7 +61,16 @@ class FakePanel:
                 }
             elif fmt == "singbox":
                 payload = {
-                    "encodedTemplateYaml": "b3V0Ym91bmRzOgogIC0gdHlwZTogdmxlc3MKICAgIHRhZzogIuKGkiBSZW1uYXdhdmUiCiAgICBzZXJ2ZXI6IHByb3h5LmV4YW1wbGUKICAgIHNlcnZlcl9wb3J0OiA0NDMKICAgIHV1aWQ6IDAwMDAwMDAwLTAwMDAtMDAwMC0wMDAwLTAwMDAwMDAwMDAwMAo="
+                    "templateJson": {
+                        "outbounds": [{
+                            "type": "vless",
+                            "tag": "→ Remnawave",
+                            "server": "proxy.example",
+                            "server_port": 443,
+                            "uuid": "00000000-0000-0000-0000-000000000000",
+                        }],
+                        "route": {"rules": []},
+                    }
                 }
             else:
                 payload = {
