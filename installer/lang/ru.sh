@@ -139,6 +139,7 @@ declare -gA MENU_TEXT=(
   [manage_client_whitelist_disable_preview]="Предпросмотр отключения и восстановления шаблонов"
   [manage_client_whitelist_disable]="Отключить Whitelist и восстановить исходные шаблоны"
   [manage_client_whitelist_reconcile]="Согласовать состояние Whitelist с текущими шаблонами"
+  [manage_client_whitelist_preserve_third]="Зафиксировать явное сохранение стороннего значения Panel/Sidecar"
   [manage_client_rules_status]="Посмотреть Response Rules (только чтение)"
   [manage_client_rules_configure]="Управление Response Rules, HWID и параметрами выдачи подписки"
   [manage_client_hwid]="Настройки лимита устройств HWID"
