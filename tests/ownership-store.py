@@ -1061,7 +1061,7 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
 
             lifecycle.fault_hook = lambda _stage: None
             lifecycle._publish_create_only(specs[1])
-            timer_orphan = f".{timer_path.name}.{uuid.uuid4().hex}.tmp"
+            timer_orphan = f".{timer_path.name}.{uuid.uuid4().hex[:24]}.tmp"
             os.link(timer_path, systemd_dir / timer_orphan)
             self.assertEqual(service_path.stat().st_nlink, 2)
             self.assertEqual(timer_path.stat().st_nlink, 2)
