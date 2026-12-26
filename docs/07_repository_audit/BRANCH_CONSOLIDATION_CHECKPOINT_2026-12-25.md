@@ -163,3 +163,41 @@ F-02 implementation is fixture/CI verified. Independent Code Review and Security
 8. Keep F-05, Runtime Acceptance, independent review and MUP as separate open gates.
 
 **No unique code or requirements were deleted or overwritten in this consolidation. No branch cleanup operation has been executed.** This statement is limited to the four recovery branches and the commit/ADR/workstream comparisons documented above; it is not a claim that every one of the 13 branches has been exhaustively audited for every line of unique code.
+
+## 12. Agent 8 branch and P1 checkpoint — 2026-12-26
+
+Fresh branch inventory: 14 refs. Canonical Integration remains d87d0604994d71f1f21bcc5ab03ce5015a40a248; Authoritative Working remains 06c1097234f1bf99844ca49312d8eaadc5b4d687; remediation is 4557e78eb4c7a8c59e8691ab0dd7c4ed2cf7d63d at this checkpoint. The remediation branch is 155 commits ahead / 0 behind Canonical (merge base exactly Canonical) and 11 commits ahead / 0 behind Authoritative Working after the Agent 8 test-only follow-up. It must not be merged as a whole.
+
+| Branch | HEAD | Ahead / behind Canonical | Disposition |
+|---|---|---:|---|
+| main | 1d32629310802c770547aa352c16e7908cff7378 | +3 / -4491 | KEEP — default branch |
+| audit/pr83-self-review-20261225 | c605f66a0985e8d0dc4f3e9799c97d7e3c9df5ba | +10 / 0 | KEEP — audit baseline |
+| feature/client-whitelist-crash-recovery-20261225 | 000599778e6a9ad66c1b4278ac7488692f061f79 | +63 / 0 | KEEP — unique history; archive candidate only after line-by-line transfer verification |
+| feature/client-whitelist-crash-recovery-agent2-20261225 | 19fd7d4c43628955a9ff9f920913155274706c35 | +11 / 0 | KEEP — unique history/ADR provenance; no deletion |
+| feature/client-whitelist-transaction-lifecycle | 70001aa2c78b5e1c5f068c7b11e2f828e2c29e0e | +243 / -443 | KEEP — heavily diverged historical workstream |
+| feature/mtproxyl-haproxy-nginx-inspector | d87d0604994d71f1f21bcc5ab03ce5015a40a248 | 0 / 0 | KEEP — Canonical Integration |
+| feature/ownership-provenance-lifecycle | e23648d84669f5d8c71e49361be7281d0cafbd5d | +278 / -443 | KEEP — separate Ownership stream |
+| feature/remnawave-user-migration | bad7de27ce085e9801e98989b2767b5654ca0ddc | +88 / -2902 | KEEP — unrelated migration stream |
+| fix/warp-local-panel-api | 0fd628cc594d556ff102be17ba08f5c6ed1a745c | +22 / -4159 | KEEP — separate API fix |
+| reconcile/ownership-whitelist-lifecycle-2026-12-22 | 6e3228cce58895b26492aac6255eb3a950564f23 | +599 / -190 | KEEP — PR #70 head; untouched |
+| reconcile/pr70-into-current-canonical-20261224 | 27c70a1a71adfc961e5f8f02a79163c7557883c2 | +6 / 0 | KEEP — PR #83 head; untouched |
+| work/client-whitelist-recovery-audit-20261225 | 06c1097234f1bf99844ca49312d8eaadc5b4d687 | +144 / 0 | KEEP — Authoritative Working |
+| work/client-whitelist-sidecar-toctou-20261226 | 4557e78eb4c7a8c59e8691ab0dd7c4ed2cf7d63d | +155 / 0 | KEEP — current isolated P1 remediation |
+| work/ownership-vm-harness-repin-20261224 | e2e6be273dded15046f5dee283ec108a3ff7d73b | +589 / -190 | KEEP — separate VM harness workstream |
+
+PR #70 remains OPEN / Draft / mergeable=false (64 changed files); PR #83 remains OPEN / Draft / mergeable=true (63 changed files). Both still target Canonical; neither was closed, retargeted or merged. No branch was deleted.
+
+### Agent 8 evidence and disposition
+
+- Agent 8 added deterministic adversarial checks for same-JSON/different-raw bytes, parser-time path replacement, missing Sidecar/private parent, expected-PRESENT missing Sidecar, corruption, symlink, hardlink, wrong owner/mode, non-regular object, duplicate JSON keys, stale recovery inventory, repeated blocked recovery and the post-final-check terminal race for both ACTIVE and OFF.
+- Run #8974 (51872270380) on 173cf8d708d3e3069187a730adac47648034008c failed exactly on the missing Sidecar under mode 0755; this reproduced an implementation gap.
+- Run #8975 (51872376249) on 6dd619417dd33cf5107a502da6fea693e8089081: Fast/static 160372651124 SUCCESS; Integration/filesystem 160372650875 SUCCESS. The Fast log includes the Agent 8 adversarial pass marker.
+- The additional expected-PRESENT/missing-path case is on 4557e78eb4c7a8c59e8691ab0dd7c4ed2cf7d63d; Run #8976 remains the required exact-head check for this latest test addition.
+
+The post-final-revalidation race is a confirmed concurrency gap: an independent writer can change the Sidecar after the final snapshot and before terminal journal archival/state write, allowing ACTIVE/OFF to be published while current Sidecar bytes are third-party. The lifecycle flock serializes only cooperating writers on the same state-file path. renameat2 CAS covers Sidecar publish/remove, not compound Panel + Sidecar + journal terminalization.
+
+### Integration preparation
+
+Do not transfer 155 commits from remediation or 144 commits from Working as a single unit. Canonical lacks the typed Client Whitelist Action Registry, immutable candidate module, and the F-02 crash-recovery suite; those are dependencies of the lifecycle implementation, alongside the modifications to the existing lifecycle/API/Response Rules integration, action/menu bindings and CI/manifest registration. Prepare a clean F-02-only integration branch from Canonical with the minimum dependency slice after a fresh dependency/path audit. Explicitly exclude Ownership, Updater, Installer, unrelated Source Provider, Backup/Restore and VM harness workstreams. PR #70/#83 are separate reconciliation candidates, not an F-02 minimal diff.
+
+**Current decision:** F-02 P1 PARTIALLY MITIGATED; no Canonical merge; Runtime Acceptance NOT_RUN; F-05 OPEN; MUP NOT_READY.
