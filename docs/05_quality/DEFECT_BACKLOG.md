@@ -637,3 +637,9 @@ Run #9004 (51876618467) passed exact source/test SHA 88c13a6165a36eb19ffbbd30104
 Exact source/test SHA 793c1dfffe38ca7d8bcbe78bd5747dc84de3ae58 passed Run #9013: Fast/static job 160389601301 SUCCESS and Integration/filesystem job 160389601554 SUCCESS. Fast log contains all Agent 9 directory, terminal-state SIGKILL, file operation matrix and lock-bypass markers.
 
 **F-02:** READY FOR INDEPENDENT REVIEW, not accepted/released. **Runtime Acceptance:** NOT_RUN. **F-05:** OPEN.
+
+## Agent 9 additional pre-publication crash boundary — 2026-12-26
+
+The previously untested SIGKILL interval after Sidecar temp preparation/fsync but before renameat2 publication is now covered. Child process exits via SIGKILL after the staging inode is fully written and fsynced. Fresh-interpreter recovery restores Panel before-images, preserves exact ABSENT live Sidecar state, retains the private backup and orphan stage bytes, and completes OFF only after full read-back. Run #9027 (51878923841) on SHA 466a2d4ea0a616a94bae8d500454ac5c35b5127b passed Fast/static job 160393873205 and Integration/filesystem job 160393872897; the new fast log marker is Agent 9 Sidecar pre-publication temp-stage SIGKILL recovery test passed.
+
+This changes that specific crash row from NOT_RUN to PASS. It does not change the declared root/same-UID bypass trust boundary, the remaining untested pairwise lifecycle orchestration cases, Runtime Acceptance NOT_RUN, or F-05 OPEN.
