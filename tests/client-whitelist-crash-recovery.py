@@ -1632,6 +1632,8 @@ mode = sys.argv[11]
 crash_at = int(sys.argv[12])
 ready_fd = int(sys.argv[13]) if len(sys.argv) > 13 else -1
 release_fd = int(sys.argv[14]) if len(sys.argv) > 14 else -1
+reconcile_expected_state_sha256 = sys.argv[15] if len(sys.argv) > 15 else None
+reconcile_expected_sha256 = sys.argv[16] if len(sys.argv) > 16 else None
 panel_credentials = {"url": "http://127.0.0.1:3000", "token": "fixture-token"}
 patches = {"count": 0}
 faults = {"raised_once": False, "paused_once": False}
@@ -1939,16 +1941,21 @@ elif mode == "reconcile-race":
     real_snapshot = life._reconcile_snapshot
     def pause_reconcile_snapshot(**kwargs):
         snapshot = real_snapshot(**kwargs)
-        os.write(ready_fd, b"C")
-        if os.read(release_fd, 1) != b"R":
-            raise SystemExit(85)
+        if not faults["paused_once"]:
+            faults["paused_once"] = True
+            os.write(ready_fd, b"C")
+            if os.read(release_fd, 1) != b"R":
+                raise SystemExit(85)
         return snapshot
     life._reconcile_snapshot = pause_reconcile_snapshot
     try:
         result = life.reconcile_managed_state(
             confirmed=True,
+            expected_state_sha256=reconcile_expected_state_sha256,
+            expected_reconcile_sha256=reconcile_expected_sha256,
             client_whitelist_state_file=api_path,
             sidecar_file=sidecar_path,
+            backup_dir=backup_dir,
             state_file=state_path,
             template_api_call_fn=panel_call,
         )
@@ -4707,36 +4714,108 @@ _agent11_run_operation_recovery_pair(
 )
 
 
-# C-06: Recovery vs Reconcile. Reconcile performs its full file-backed Panel
-# inventory while holding the same resource lease. The fixture intentionally
-# contains non-reconcilable legacy ownership content, so Reconcile must fail
-# closed without writing lifecycle state; Recovery then sees no interrupted
-# transaction and returns NOT_REQUIRED.
+# C-06: Recovery vs a successful, full Reconcile transaction. The fixture
+# changes only Xray Client Whitelist-owned rules; ordinary operator settings
+# remain byte-equivalent after ownership stripping. Reconcile adopts the
+# changed managed payload, writes a durable backup and state checkpoint, while
+# a concurrent Recovery process waits on the same Sidecar resource lease.
 with tempfile.TemporaryDirectory() as temporary:
     root = Path(temporary)
-    bundle = _agent11_make_lifecycle_fixture(root, active=True, with_sidecar=True)
-    state_before = bundle["state_path"].read_bytes()
-    panel_before = bundle["panel_path"].read_bytes()
-    sidecar_before = bundle["sidecar_path"].read_bytes()
+    bundle = _agent11_make_lifecycle_fixture(root, active=True, with_sidecar=False)
+    state_path = bundle["state_path"]
+    panel_path = bundle["panel_path"]
+    sidecar_path = bundle["sidecar_path"]
+    state = lifecycle._load_state(state_path)
+    panel_data = json.loads(panel_path.read_text(encoding="utf-8"))
+
+    xray_record = next(item for item in state["templates"] if item["format"] == "xray")
+    xray_uuid = xray_record["uuid"]
+    xray_field = xray_record["field"]
+    previous_payload = {
+        xray_field: {
+            "routing": {
+                "rules": [
+                    {
+                        "ruleTag": "server-deployment:client-whitelist:v1:managed-old",
+                        "outboundTag": "proxy",
+                    },
+                    {"ruleTag": "operator:keep-this-rule", "outboundTag": "direct"},
+                ]
+            },
+            "remnawave": {"addVirtualHostAsOutbound": True},
+        }
+    }
+    current_payload = copy.deepcopy(previous_payload)
+    current_payload[xray_field]["routing"]["rules"].insert(
+        1,
+        {
+            "ruleTag": "server-deployment:client-whitelist:v1:managed-new",
+            "outboundTag": "direct",
+        },
+    )
+    xray_record["managed_payload"] = previous_payload
+    xray_record["managed_sha256"] = whitelist_api._sha256(previous_payload)
+    state["formats"] = ["xray"]
+    state["templates"] = [xray_record]
+    state["managed_sidecar"] = {"schema_version": 1, "templates": {}}
+    state["managed_sidecar_existed"] = False
+    panel_data[xray_uuid][xray_field] = copy.deepcopy(current_payload[xray_field])
+    panel_path.write_text(json.dumps(panel_data, ensure_ascii=False), encoding="utf-8")
+    panel_path.chmod(0o600)
+    lifecycle._write_state(state_path, state)
+
+    def c06_file_backed_panel(_panel, method, path, body=None):
+        data = json.loads(panel_path.read_text(encoding="utf-8"))
+        if method == "GET" and path == whitelist_api.TEMPLATE_LIST_PATH:
+            return {
+                "total": len(data),
+                "templates": [
+                    {
+                        "uuid": item["uuid"],
+                        "name": item["name"],
+                        "templateType": item["templateType"],
+                        "viewPosition": index,
+                    }
+                    for index, item in enumerate(data.values())
+                ],
+            }
+        if method == "GET" and path.startswith(whitelist_api.TEMPLATE_LIST_PATH + "/"):
+            return copy.deepcopy(data[path.rsplit("/", 1)[1]])
+        raise AssertionError((method, path))
+
+    preview = lifecycle.preview_managed_state_reconcile(
+        client_whitelist_state_file=bundle["api_path"],
+        sidecar_file=sidecar_path,
+        state_file=state_path,
+        template_api_call_fn=c06_file_backed_panel,
+    )
+    assert preview["status"] == "READY" and preview["can_reconcile"], preview
+    state_before = state_path.read_bytes()
+    panel_before = panel_path.read_bytes()
+    assert not sidecar_path.exists()
+
     ready_read, ready_write = os.pipe()
     release_read, release_write = os.pipe()
     reconcile_args, reconcile_result = _agent11_child_args(
         bundle, "reconcile-race", ready_write, release_read, "reconcile-result.json"
     )
+    reconcile_args.extend((preview["state_sha256"], preview["reconcile_sha256"]))
     reconcile_process = subprocess.Popen(
         reconcile_args, pass_fds=(ready_write, release_read), close_fds=True
     )
     os.close(ready_write)
     os.close(release_read)
-    assert os.read(ready_read, 1) == b"C", "Reconcile did not reach its in-lease Panel snapshot barrier"
+    assert os.read(ready_read, 1) == b"C", (
+        "Reconcile did not reach its in-lease successful snapshot barrier"
+    )
 
     recovery, recovery_result = _agent11_run_recovery_contender(bundle)
     assert reconcile_process.poll() is None
-    _agent11_assert_resource_lease_held(bundle["sidecar_path"])
+    _agent11_assert_resource_lease_held(sidecar_path)
     os.write(release_write, b"R")
     os.close(release_write)
     try:
-        assert reconcile_process.wait(timeout=45) == 0, "Reconcile child did not return its fail-closed result"
+        assert reconcile_process.wait(timeout=45) == 0, "Reconcile child did not commit its state checkpoint"
         assert recovery.wait(timeout=45) == 0, "Recovery contender did not complete"
     except subprocess.TimeoutExpired:
         reconcile_process.kill()
@@ -4745,15 +4824,29 @@ with tempfile.TemporaryDirectory() as temporary:
         recovery.wait(timeout=5)
         raise AssertionError("C-06 Reconcile/Recovery processes did not terminate")
     os.close(ready_read)
+
     reconcile_outcome = json.loads(reconcile_result.read_text(encoding="utf-8"))
     recovery_outcome = json.loads(recovery_result.read_text(encoding="utf-8"))
-    assert reconcile_outcome["status"] in {"BLOCKED", "NO_CHANGE"}, reconcile_outcome
+    assert reconcile_outcome["mode"] == "CLIENT_WHITELIST_LIFECYCLE_RECONCILED", reconcile_outcome
+    assert reconcile_outcome["status"] == "ACTIVE", reconcile_outcome
     assert recovery_outcome["status"] == "NOT_REQUIRED", recovery_outcome
-    assert bundle["state_path"].read_bytes() == state_before, "C-06 changed lifecycle state despite blocked/no-op Reconcile"
-    assert bundle["panel_path"].read_bytes() == panel_before, "C-06 changed Panel file bytes"
-    assert bundle["sidecar_path"].read_bytes() == sidecar_before, "C-06 changed Sidecar raw bytes"
-    assert lifecycle._load_state(bundle["state_path"])["status"] == "ACTIVE"
-print("Agent 11 C-06 Recovery-vs-Reconcile end-to-end subprocess test passed.")
+
+    terminal = lifecycle._load_state(state_path)
+    assert terminal["status"] == "ACTIVE"
+    assert terminal["last_reconciliation"]["reconcile_sha256"] == preview["reconcile_sha256"]
+    assert terminal["last_reconciliation"]["previous_state_sha256"] == preview["state_sha256"]
+    assert state_path.read_bytes() != state_before, "successful Reconcile did not publish a new lifecycle checkpoint"
+    assert panel_path.read_bytes() == panel_before, "Reconcile unexpectedly mutated Panel state"
+    assert not sidecar_path.exists(), "Reconcile unexpectedly published a Sidecar"
+    reconcile_backup = Path(terminal["last_reconciliation"]["backup"])
+    assert reconcile_backup.is_file(), "Reconcile did not retain its durable before-image backup"
+    backup_raw = reconcile_backup.read_bytes()
+    backup = whitelist_api._read_private_json(
+        reconcile_backup, "Client Whitelist Reconcile concurrency test backup"
+    )
+    assert backup["previous_lifecycle_state"]["state_sha256"] == preview["state_sha256"]
+    assert backup_raw == reconcile_backup.read_bytes()
+print("Agent 11 C-06 Recovery-vs-successful-Reconcile end-to-end subprocess test passed.")
 
 
 # C-07: two independent Recovery interpreters preview the same interrupted
