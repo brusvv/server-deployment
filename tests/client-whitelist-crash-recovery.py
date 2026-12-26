@@ -4755,6 +4755,7 @@ with tempfile.TemporaryDirectory() as temporary:
     sidecar_path = root / "routing" / "sidecar.json"
     panel_path = root / "routing" / "fake-panel.json"
     backup_dir = root / "routing" / "backups"
+    original_panel = copy.deepcopy(panel.templates)
     live, before, after, journal = write_interrupted_state(
         root, state_path, panel, operation="APPLY", sidecar_path=sidecar_path
     )
@@ -4763,7 +4764,6 @@ with tempfile.TemporaryDirectory() as temporary:
     panel_path.write_text(json.dumps(panel.templates), encoding="utf-8")
     panel_path.chmod(0o600)
     artifact_path, overrides_path, provider_path = recovery_artifact_fixture(root)
-    original_panel = copy.deepcopy(panel.templates)
     original_raw = panel_path.read_bytes()
     expected_panel_raw = json.dumps(original_panel, ensure_ascii=False).encode("utf-8")
     backup_path = Path(journal["backup"])
