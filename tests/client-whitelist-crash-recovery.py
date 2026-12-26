@@ -3859,3 +3859,113 @@ with tempfile.TemporaryDirectory() as temp:
     assert stage_path.is_file() and stage_path.read_bytes() == expected_stage
 
 print("Agent 9 Sidecar pre-publication temp-stage SIGKILL recovery test passed.")
+
+
+# Agent 11 / C-09: two independent lifecycle state paths cannot address one
+# Sidecar resource, even while the Sidecar parent is absent. The process that
+# wins the stable resource lease binds the registry; the second process is
+# rejected before its decorated lifecycle body (the Panel-mutation point).
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state_a = root / "state-a"
+    state_b = root / "state-b"
+    state_a.mkdir(mode=0o700)
+    state_b.mkdir(mode=0o700)
+    state_a.chmod(0o700)
+    state_b.chmod(0o700)
+    sidecar_path = root / "not-created-yet" / "sidecar.json"
+    assert not sidecar_path.parent.exists()
+
+    mutation_log = root / "panel-mutations.log"
+    a_ready_read, a_ready_write = os.pipe()
+    a_release_read, a_release_write = os.pipe()
+    b_attempt_read, b_attempt_write = os.pipe()
+    result_b = root / "process-b-result.txt"
+
+    process_a_code = r"""
+import os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from routing import client_whitelist_lifecycle as life
+state, sidecar, marker = map(Path, sys.argv[2:5])
+ready_fd, release_fd = map(int, sys.argv[5:7])
+@life._serialized_lifecycle
+def operation(*, state_file, sidecar_file):
+    with marker.open("ab") as output:
+        output.write(b"A:panel-mutation\n")
+        output.flush()
+        os.fsync(output.fileno())
+    os.write(ready_fd, b"R")
+    if os.read(release_fd, 1) != b"X":
+        raise SystemExit(51)
+operation(state_file=state, sidecar_file=sidecar)
+"""
+    process_b_code = r"""
+import os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from routing import client_whitelist_lifecycle as life
+state, sidecar, marker, result = map(Path, sys.argv[2:6])
+attempt_fd = int(sys.argv[6])
+os.write(attempt_fd, b"T")
+@life._serialized_lifecycle
+def operation(*, state_file, sidecar_file):
+    with marker.open("ab") as output:
+        output.write(b"B:panel-mutation\n")
+        output.flush()
+        os.fsync(output.fileno())
+try:
+    operation(state_file=state, sidecar_file=sidecar)
+except life.ClientWhitelistLifecycleError as exc:
+    result.write_text(str(exc), encoding="utf-8")
+else:
+    raise SystemExit(52)
+"""
+    process_a = subprocess.Popen(
+        [
+            sys.executable, "-c", process_a_code, str(ROOT / "lib"),
+            str(state_a / "lifecycle.json"), str(sidecar_path), str(mutation_log),
+            str(a_ready_write), str(a_release_read),
+        ],
+        pass_fds=(a_ready_write, a_release_read),
+        close_fds=True,
+    )
+    os.close(a_ready_write)
+    os.close(a_release_read)
+    assert os.read(a_ready_read, 1) == b"R", "process A did not enter the protected lifecycle body"
+
+    process_b = subprocess.Popen(
+        [
+            sys.executable, "-c", process_b_code, str(ROOT / "lib"),
+            str(state_b / "lifecycle.json"), str(sidecar_path), str(mutation_log),
+            str(result_b), str(b_attempt_write),
+        ],
+        pass_fds=(b_attempt_write,),
+        close_fds=True,
+    )
+    os.close(b_attempt_write)
+    assert os.read(b_attempt_read, 1) == b"T", "process B did not reach its lifecycle attempt"
+    os.write(a_release_write, b"X")
+    assert process_a.wait(timeout=15) == 0, "process A failed while releasing the resource lease"
+    assert process_b.wait(timeout=15) == 0, "process B was not rejected by the resource identity registry"
+    os.close(a_ready_read)
+    os.close(a_release_write)
+    os.close(b_attempt_read)
+
+    assert mutation_log.read_bytes() == b"A:panel-mutation\n", (
+        "process B reached the Panel-mutation point with a different state path"
+    )
+    assert result_b.is_file()
+    assert "already bound to a different canonical lifecycle state_file" in result_b.read_text(encoding="utf-8")
+    assert not sidecar_path.parent.exists(), "a rejected competing process created the absent Sidecar parent"
+
+    canonical_sidecar = Path(os.path.abspath(os.path.normpath(os.fspath(sidecar_path))))
+    resource_sha256 = hashlib.sha256(os.fsencode(str(canonical_sidecar))).hexdigest()
+    lock_root = Path(os.environ["SD_CLIENT_WHITELIST_RESOURCE_LOCK_ROOT"])
+    registry = lock_root / ("resource-" + resource_sha256) / "resource-identity.json"
+    identity = json.loads(registry.read_text(encoding="utf-8"))
+    assert identity["sidecar_path"] == str(canonical_sidecar)
+    assert identity["state_file"] == str((state_a / "lifecycle.json").absolute())
+    assert identity["resource_sha256"] == resource_sha256
+
+print("Agent 11 A10-01 stable Sidecar identity / distinct-state-path regression passed.")

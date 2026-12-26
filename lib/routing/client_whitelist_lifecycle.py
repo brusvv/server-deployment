@@ -34,42 +34,220 @@ class ClientWhitelistLifecycleError(RuntimeError):
     """Client Whitelist lifecycle operation cannot proceed safely."""
 
 
-def _serialized_lifecycle(function):
-    """Serialize lifecycle and Sidecar writers on their containing directories.
+def _canonical_lifecycle_path(value: str | Path) -> Path:
+    expanded = Path(value).expanduser()
+    return Path(os.path.abspath(os.path.normpath(os.fspath(expanded))))
 
-    Directory-inode flock is held from the first lifecycle read through the
-    final terminal-state fsync. The default lifecycle state and Sidecar share
-    one directory; existing custom directories are acquired in device/inode
-    order. A missing Sidecar directory is protected by the lifecycle directory
-    until the transaction creates and publishes its Sidecar. Host root and
-    same-service-UID code that deliberately bypasses this protocol remain
-    outside the trust boundary.
+
+def _sidecar_resource_lock_directory(sidecar_path: Path) -> tuple[Path, str]:
+    """Return a stable private directory identity for one canonical Sidecar path.
+
+    The registry root is independent of the Sidecar parent. A registry entry
+    permanently binds that Sidecar path to exactly one lifecycle state path.
+    Different resources use different SHA-256 directory names; the stored
+    canonical path detects even a hypothetical digest collision.
+    """
+    override = os.environ.get("SD_CLIENT_WHITELIST_RESOURCE_LOCK_ROOT")
+    if override:
+        lock_root = _canonical_lifecycle_path(override)
+    else:
+        lock_root = (
+            remnawave_api.DEFAULT_STATE_DIR.expanduser().absolute()
+            / ".client-whitelist-resource-locks"
+        )
+
+    whitelist_api._reject_symlink_components(lock_root)
+    try:
+        lock_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        root_info = lock_root.stat(follow_symlinks=False)
+    except OSError as exc:
+        raise ClientWhitelistLifecycleError(
+            f"cannot prepare the private Sidecar resource-lock root: {exc}"
+        ) from exc
+    if (
+        not stat.S_ISDIR(root_info.st_mode)
+        or root_info.st_uid != os.geteuid()
+        or stat.S_IMODE(root_info.st_mode) != 0o700
+    ):
+        raise ClientWhitelistLifecycleError(
+            "Sidecar resource-lock root must be a service-owned directory with exact mode 0700"
+        )
+
+    resource_sha256 = hashlib.sha256(os.fsencode(str(sidecar_path))).hexdigest()
+    lock_directory = lock_root / ("resource-" + resource_sha256)
+    whitelist_api._reject_symlink_components(lock_directory)
+    try:
+        lock_directory.mkdir(mode=0o700)
+    except FileExistsError:
+        pass
+    except OSError as exc:
+        raise ClientWhitelistLifecycleError(
+            f"cannot create the Sidecar resource-lock directory: {exc}"
+        ) from exc
+    try:
+        lock_info = lock_directory.stat(follow_symlinks=False)
+    except OSError as exc:
+        raise ClientWhitelistLifecycleError(
+            f"cannot inspect the Sidecar resource-lock directory: {exc}"
+        ) from exc
+    if (
+        not stat.S_ISDIR(lock_info.st_mode)
+        or lock_info.st_uid != os.geteuid()
+        or stat.S_IMODE(lock_info.st_mode) != 0o700
+    ):
+        raise ClientWhitelistLifecycleError(
+            "Sidecar resource-lock directory must be service-owned and mode 0700"
+        )
+    return lock_directory, resource_sha256
+
+
+def _read_sidecar_resource_identity(path: Path) -> dict[str, Any]:
+    """Read the small registry through a no-follow descriptor and revalidate its name."""
+    whitelist_api._reject_symlink_components(path)
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as exc:
+        raise ClientWhitelistLifecycleError(
+            f"cannot open Sidecar resource identity without following links: {exc}"
+        ) from exc
+    try:
+        before = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or before.st_uid != os.geteuid()
+            or stat.S_IMODE(before.st_mode) != 0o600
+            or before.st_nlink != 1
+            or before.st_size > 8192
+        ):
+            raise ClientWhitelistLifecycleError(
+                "Sidecar resource identity must be a private single-link regular file"
+            )
+        raw = os.read(descriptor, 8193)
+        after = os.fstat(descriptor)
+        try:
+            named = path.stat(follow_symlinks=False)
+        except OSError as exc:
+            raise ClientWhitelistLifecycleError(
+                "Sidecar resource identity pathname disappeared during read"
+            ) from exc
+        identity = (before.st_dev, before.st_ino)
+        if (
+            (after.st_dev, after.st_ino) != identity
+            or (named.st_dev, named.st_ino) != identity
+            or len(raw) != before.st_size
+            or after.st_size != before.st_size
+            or len(raw) > 8192
+        ):
+            raise ClientWhitelistLifecycleError(
+                "Sidecar resource identity changed while being read"
+            )
+    finally:
+        os.close(descriptor)
+
+    try:
+        document = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=whitelist_api._json_pairs,
+        )
+    except (UnicodeError, json.JSONDecodeError, whitelist_api.WhitelistAPIError) as exc:
+        raise ClientWhitelistLifecycleError(
+            "Sidecar resource identity is corrupt or has duplicate JSON keys"
+        ) from exc
+    if not isinstance(document, dict):
+        raise ClientWhitelistLifecycleError("Sidecar resource identity is not a JSON object")
+    return document
+
+
+def _bind_sidecar_state_identity(
+    lock_directory: Path,
+    sidecar_path: Path,
+    state_path: Path,
+    resource_sha256: str,
+) -> None:
+    """Atomically bind one canonical Sidecar resource to one lifecycle state path."""
+    registry_path = lock_directory / "resource-identity.json"
+    whitelist_api._reject_symlink_components(registry_path)
+    expected = {
+        "schema_version": 1,
+        "kind": "server-deployment-client-whitelist-sidecar-resource",
+        "resource_sha256": resource_sha256,
+        "sidecar_path": str(sidecar_path),
+        "state_file": str(state_path),
+    }
+    encoded = (
+        json.dumps(expected, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        + "\n"
+    ).encode("utf-8")
+    if not registry_path.exists():
+        try:
+            whitelist_api._atomic_private_bytes(
+                registry_path,
+                encoded,
+                expected_current_exists=False,
+                expected_current_sha256=None,
+            )
+        except whitelist_api.WhitelistAPIError:
+            # A concurrent creator may have won RENAME_NOREPLACE. Only accept
+            # that outcome after reading and validating the published record.
+            if not registry_path.exists():
+                raise
+    actual = _read_sidecar_resource_identity(registry_path)
+    if set(actual) != set(expected) or actual != expected:
+        bound_state = actual.get("state_file") if isinstance(actual, dict) else None
+        raise ClientWhitelistLifecycleError(
+            "Sidecar resource is already bound to a different canonical lifecycle "
+            f"state_file (bound={bound_state!r}, requested={str(state_path)!r}); "
+            "refusing Panel or Sidecar mutations"
+        )
+
+
+def _serialized_lifecycle(function):
+    """Serialize a Sidecar resource and its canonical lifecycle state.
+
+    A private resource directory, keyed by the normalized absolute Sidecar
+    pathname, exists independently of the Sidecar parent. Its durable registry
+    binds that Sidecar to one state_file before the wrapped lifecycle body can
+    perform any Panel mutation. The directory-inode lease also includes the
+    state directory and, when present, the Sidecar parent. Directory descriptors
+    are ordered by (st_dev, st_ino) and held through terminal journal/state fsync.
+
+    The resource registry and lock directories are persistent coordination
+    metadata: do not unlink or recreate them during service operation. Root,
+    DAC-bypass privileges and same-service-UID code deliberately bypassing this
+    protocol remain trusted principals.
     """
     @functools.wraps(function)
     def wrapper(*args, **kwargs):
-        state_path = Path(kwargs.get("state_file", DEFAULT_STATE_FILE)).expanduser().absolute()
-        sidecar_path = Path(
+        state_path = _canonical_lifecycle_path(
+            kwargs.get("state_file", DEFAULT_STATE_FILE)
+        )
+        sidecar_path = _canonical_lifecycle_path(
             kwargs.get("sidecar_file") or whitelist_api.DEFAULT_SIDECAR_FILE
-        ).expanduser().absolute()
+        )
         parent = state_path.parent
         sidecar_parent = sidecar_path.parent
         whitelist_api._reject_symlink_components(parent)
-        whitelist_api._reject_symlink_components(sidecar_parent)
+        whitelist_api._reject_symlink_components(sidecar_path)
+
+        # The state parent is part of every lifecycle transaction's lock set.
         try:
             parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             parent_info = parent.stat(follow_symlinks=False)
             try:
                 sidecar_info = sidecar_parent.stat(follow_symlinks=False)
             except FileNotFoundError:
-                # A missing Sidecar directory has no inode to lease. With the
-                # normal deployment layout it is the just-created state parent;
-                # a custom/absent Sidecar path is created only by the owning
-                # lifecycle transaction while its state-directory lease is held.
                 sidecar_info = None
         except OSError as exc:
             raise ClientWhitelistLifecycleError(
                 f"cannot inspect private lifecycle/Sidecar directories: {exc}"
             ) from exc
+
         if not stat.S_ISDIR(parent_info.st_mode) or parent_info.st_uid != os.geteuid():
             raise ClientWhitelistLifecycleError(
                 f"lifecycle state directory must be owned by the service user: {parent}"
@@ -77,10 +255,6 @@ def _serialized_lifecycle(function):
         if stat.S_IMODE(parent_info.st_mode) != 0o700:
             os.chmod(parent, 0o700)
             parent_info = parent.stat(follow_symlinks=False)
-            if sidecar_info is not None and (sidecar_parent == parent or (
-                sidecar_info.st_dev, sidecar_info.st_ino
-            ) == (parent_info.st_dev, parent_info.st_ino)):
-                sidecar_info = parent_info
         if sidecar_info is not None and (
             not stat.S_ISDIR(sidecar_info.st_mode)
             or sidecar_info.st_uid != os.geteuid()
@@ -89,21 +263,28 @@ def _serialized_lifecycle(function):
             raise ClientWhitelistLifecycleError(
                 f"Sidecar directory must be a service-owned private directory (0700): {sidecar_parent}"
             )
-        if sidecar_info is None or (
-            parent_info.st_dev, parent_info.st_ino
-        ) == (sidecar_info.st_dev, sidecar_info.st_ino):
-            directories = (parent,)
-        else:
-            directories = (parent, sidecar_parent)
+
+        lock_directory, resource_sha256 = _sidecar_resource_lock_directory(sidecar_path)
+        directories = [parent, lock_directory]
+        if sidecar_info is not None:
+            directories.append(sidecar_parent)
+
         try:
             with ordered_directory_lease(directories):
+                # Registry validation is inside the stable Sidecar lease and
+                # precedes the wrapped function (including all Panel calls).
+                _bind_sidecar_state_identity(
+                    lock_directory,
+                    sidecar_path,
+                    state_path,
+                    resource_sha256,
+                )
                 return function(*args, **kwargs)
         except CandidateError as exc:
             raise ClientWhitelistLifecycleError(
-                f"cannot acquire stable lifecycle/Sidecar directory lease: {exc}"
+                f"cannot acquire stable lifecycle/Sidecar resource lease: {exc}"
             ) from exc
     return wrapper
-
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
