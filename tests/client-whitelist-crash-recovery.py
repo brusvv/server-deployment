@@ -1508,13 +1508,6 @@ def panel_call(_panel, method, path, body=None):
     if method == "GET" and path.startswith(api.TEMPLATE_LIST_PATH + "/"):
         return data[path.rsplit("/", 1)[1]]
     if method == "PATCH" and path == api.TEMPLATE_LIST_PATH:
-        if (
-            mode in {"apply-rollback-race", "disable-compensation-race"}
-            and patches["count"] == 1
-            and not faults["raised_once"]
-        ):
-            faults["raised_once"] = True
-            raise RuntimeError("Agent 11 injected second-PATCH failure for compensation race")
         data[body["uuid"]].update({
             key: value for key, value in body.items() if key != "uuid"
         })
@@ -1655,6 +1648,13 @@ def panel_call(_panel, method, path, body=None):
     if method == "GET" and path.startswith(api.TEMPLATE_LIST_PATH + "/"):
         return copy.deepcopy(data[path.rsplit("/", 1)[1]])
     if method == "PATCH" and path == api.TEMPLATE_LIST_PATH:
+        if (
+            mode in {"apply-rollback-race", "disable-compensation-race"}
+            and patches["count"] == 1
+            and not faults["raised_once"]
+        ):
+            faults["raised_once"] = True
+            raise RuntimeError("Agent 11 injected second-PATCH failure for compensation race")
         data[body["uuid"]].update({
             key: copy.deepcopy(value) for key, value in body.items() if key != "uuid"
         })
