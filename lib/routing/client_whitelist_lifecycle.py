@@ -56,7 +56,14 @@ def _serialized_lifecycle(function):
         try:
             parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             parent_info = parent.stat(follow_symlinks=False)
-            sidecar_info = sidecar_parent.stat(follow_symlinks=False)
+            try:
+                sidecar_info = sidecar_parent.stat(follow_symlinks=False)
+            except FileNotFoundError:
+                # A missing Sidecar directory has no inode to lease. With the
+                # normal deployment layout it is the just-created state parent;
+                # a custom/absent Sidecar path is created only by the owning
+                # lifecycle transaction while its state-directory lease is held.
+                sidecar_info = None
         except OSError as exc:
             raise ClientWhitelistLifecycleError(
                 f"cannot inspect private lifecycle/Sidecar directories: {exc}"
@@ -68,8 +75,11 @@ def _serialized_lifecycle(function):
         if stat.S_IMODE(parent_info.st_mode) != 0o700:
             os.chmod(parent, 0o700)
             parent_info = parent.stat(follow_symlinks=False)
-            sidecar_info = sidecar_parent.stat(follow_symlinks=False)
-        if (
+            if sidecar_info is not None and (sidecar_parent == parent or (
+                sidecar_info.st_dev, sidecar_info.st_ino
+            ) == (parent_info.st_dev, parent_info.st_ino)):
+                sidecar_info = parent_info
+        if sidecar_info is not None and (
             not stat.S_ISDIR(sidecar_info.st_mode)
             or sidecar_info.st_uid != os.geteuid()
             or stat.S_IMODE(sidecar_info.st_mode) != 0o700
@@ -77,7 +87,9 @@ def _serialized_lifecycle(function):
             raise ClientWhitelistLifecycleError(
                 f"Sidecar directory must be a service-owned private directory (0700): {sidecar_parent}"
             )
-        if (parent_info.st_dev, parent_info.st_ino) == (sidecar_info.st_dev, sidecar_info.st_ino):
+        if sidecar_info is None or (
+            parent_info.st_dev, parent_info.st_ino
+        ) == (sidecar_info.st_dev, sidecar_info.st_ino):
             directories = (parent,)
         else:
             directories = (parent, sidecar_parent)
