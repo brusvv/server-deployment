@@ -4056,3 +4056,258 @@ os.close(fd)
     os.close(command_write)
 
 print("Agent 11 A10-02 fork-prohibition / inherited-descriptor regression passed.")
+
+
+# Agent 11 / C-08: partial multi-directory acquisition failure closes every
+# descriptor and releases every earlier lock. A fresh process must acquire the
+# same complete ordered set after the injected second-flock failure.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    first = root / "state"
+    second = root / "sidecar"
+    first.mkdir(mode=0o700)
+    second.mkdir(mode=0o700)
+    first.chmod(0o700)
+    second.chmod(0o700)
+
+    real_open = whitelist_candidate.os.open
+    real_flock = whitelist_candidate.fcntl.flock
+    opened_descriptors = []
+    flock_attempts = {"exclusive": 0}
+
+    def tracked_open(path, flags, *args, **kwargs):
+        descriptor = real_open(path, flags, *args, **kwargs)
+        if flags & getattr(os, "O_DIRECTORY", 0):
+            opened_descriptors.append(descriptor)
+        return descriptor
+
+    def fail_second_exclusive_flock(descriptor, operation):
+        if operation & whitelist_candidate.fcntl.LOCK_EX:
+            flock_attempts["exclusive"] += 1
+            if flock_attempts["exclusive"] == 2:
+                raise OSError(5, "injected second-directory flock failure")
+        return real_flock(descriptor, operation)
+
+    whitelist_candidate.os.open = tracked_open
+    whitelist_candidate.fcntl.flock = fail_second_exclusive_flock
+    try:
+        try:
+            with whitelist_candidate.ordered_directory_lease((first, second)):
+                raise AssertionError("lease body ran after injected partial-acquisition failure")
+        except whitelist_candidate.CandidateError:
+            pass
+        else:
+            raise AssertionError("partial multi-directory acquisition failure was not propagated")
+    finally:
+        whitelist_candidate.os.open = real_open
+        whitelist_candidate.fcntl.flock = real_flock
+
+    assert flock_attempts["exclusive"] == 2, flock_attempts
+    assert len(opened_descriptors) == 2, opened_descriptors
+    for descriptor in opened_descriptors:
+        try:
+            os.fstat(descriptor)
+        except OSError:
+            continue
+        raise AssertionError(f"directory descriptor {descriptor} leaked after partial acquisition")
+
+    marker = root / "reacquired-after-fault"
+    child_code = r"""
+import os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from routing.client_whitelist_candidate import ordered_directory_lease
+first, second, marker = map(Path, sys.argv[2:5])
+with ordered_directory_lease((second, first)):
+    marker.write_text("acquired", encoding="utf-8")
+"""
+    child = subprocess.Popen(
+        [sys.executable, "-c", child_code, str(ROOT / "lib"), str(first), str(second), str(marker)],
+        close_fds=True,
+    )
+    try:
+        assert child.wait(timeout=15) == 0, "fresh process could not acquire after partial failure"
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait(timeout=5)
+        raise AssertionError("partial acquisition failure left a lock held by a live or leaked descriptor")
+    assert marker.read_text(encoding="utf-8") == "acquired"
+
+print("Agent 11 C-08 partial multi-directory acquisition cleanup test passed.")
+
+
+# Agent 11 / C-12: an exception after the complete lifecycle lock set has been
+# acquired must release all lease descriptors. A fresh interpreter using the
+# same Sidecar/state identity must enter the lifecycle body successfully.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state_parent = root / "state"
+    sidecar_parent = root / "sidecar"
+    state_parent.mkdir(mode=0o700)
+    sidecar_parent.mkdir(mode=0o700)
+    state_parent.chmod(0o700)
+    sidecar_parent.chmod(0o700)
+    state_path = state_parent / "lifecycle.json"
+    sidecar_path = sidecar_parent / "sidecar.json"
+    marker = root / "after-exception"
+
+    @lifecycle._serialized_lifecycle
+    def fail_inside_lease(*, state_file, sidecar_file):
+        raise RuntimeError("injected exception after full lease acquisition")
+
+    try:
+        fail_inside_lease(state_file=state_path, sidecar_file=sidecar_path)
+    except RuntimeError as exc:
+        assert "injected exception" in str(exc)
+    else:
+        raise AssertionError("injected lifecycle exception was not propagated")
+
+    child_code = r"""
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from routing import client_whitelist_lifecycle as life
+state, sidecar, marker = map(Path, sys.argv[2:5])
+@life._serialized_lifecycle
+def operation(*, state_file, sidecar_file):
+    marker.write_text("entered", encoding="utf-8")
+operation(state_file=state, sidecar_file=sidecar)
+"""
+    child = subprocess.Popen(
+        [
+            sys.executable, "-c", child_code, str(ROOT / "lib"),
+            str(state_path), str(sidecar_path), str(marker),
+        ],
+        close_fds=True,
+    )
+    try:
+        assert child.wait(timeout=15) == 0, "fresh interpreter could not enter after lifecycle exception"
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait(timeout=5)
+        raise AssertionError("exception after full acquisition leaked a lifecycle lease")
+    assert marker.read_text(encoding="utf-8") == "entered"
+
+print("Agent 11 C-12 exception-after-full-acquisition cleanup test passed.")
+
+
+# Agent 11 / C-13: replace a participating directory pathname after the last
+# kernel lock acquisition but before ordered_directory_lease yields. The
+# lifecycle wrapper must fail closed before the decorated body can mutate
+# Panel state, and all pinned descriptors must be cleaned up.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state_parent = root / "state"
+    sidecar_parent = root / "sidecar"
+    state_parent.mkdir(mode=0o700)
+    sidecar_parent.mkdir(mode=0o700)
+    state_parent.chmod(0o700)
+    sidecar_parent.chmod(0o700)
+    state_path = state_parent / "lifecycle.json"
+    sidecar_path = sidecar_parent / "sidecar.json"
+    retired_parent = root / "state-retired"
+    marker = root / "must-not-enter"
+    original_state_identity = (state_parent.stat().st_dev, state_parent.stat().st_ino)
+
+    real_flock = whitelist_candidate.fcntl.flock
+    exclusive_acquisitions = {"count": 0}
+    replaced = {"done": False}
+
+    def replace_state_parent_after_last_lock(descriptor, operation):
+        result = real_flock(descriptor, operation)
+        if operation & whitelist_candidate.fcntl.LOCK_EX:
+            exclusive_acquisitions["count"] += 1
+            if exclusive_acquisitions["count"] == 3 and not replaced["done"]:
+                state_parent.rename(retired_parent)
+                state_parent.mkdir(mode=0o700)
+                state_parent.chmod(0o700)
+                replaced["done"] = True
+        return result
+
+    @lifecycle._serialized_lifecycle
+    def operation(*, state_file, sidecar_file):
+        marker.write_text("entered", encoding="utf-8")
+
+    whitelist_candidate.fcntl.flock = replace_state_parent_after_last_lock
+    try:
+        try:
+            operation(state_file=state_path, sidecar_file=sidecar_path)
+        except lifecycle.ClientWhitelistLifecycleError as exc:
+            assert "identity changed" in str(exc) or "pathname changed" in str(exc), str(exc)
+        else:
+            raise AssertionError("lifecycle entered after state directory pathname replacement")
+    finally:
+        whitelist_candidate.fcntl.flock = real_flock
+
+    assert exclusive_acquisitions["count"] == 3, exclusive_acquisitions
+    assert replaced["done"] is True
+    assert not marker.exists(), "Panel-mutation point ran after pathname identity replacement"
+    new_state_identity = (state_parent.stat().st_dev, state_parent.stat().st_ino)
+    assert new_state_identity != original_state_identity
+    assert retired_parent.is_dir()
+
+print("Agent 11 C-13 pathname replacement before lifecycle entry test passed.")
+
+
+# Agent 11 / C-14: exercise deterministic directory ordering across distinct
+# filesystem devices when the runner exposes one (normally /dev/shm vs the
+# runner temporary filesystem). Skip only when the environment has no second
+# writable device; do not infer multi-device coverage in that case.
+with tempfile.TemporaryDirectory() as temp:
+    disk_parent = Path(temp) / "disk"
+    disk_parent.mkdir(mode=0o700)
+    disk_parent.chmod(0o700)
+    shm_root = Path("/dev/shm")
+    if not shm_root.is_dir() or os.stat(shm_root).st_dev == os.stat(disk_parent).st_dev:
+        print("Agent 11 C-14 multi-device lock ordering NOT APPLICABLE: no distinct writable /dev/shm device")
+    else:
+        shm_parent = Path(tempfile.mkdtemp(prefix="server-deployment-f02-", dir=str(shm_root)))
+        shm_parent.chmod(0o700)
+        assert os.stat(shm_parent).st_dev != os.stat(disk_parent).st_dev
+
+        ready_read, ready_write = os.pipe()
+        status_read, status_write = os.pipe()
+        command_read, command_write = os.pipe()
+        allow_read, allow_write = os.pipe()
+        child_code = r"""
+import os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from routing.client_whitelist_candidate import ordered_directory_lease
+disk, shm = Path(sys.argv[2]), Path(sys.argv[3])
+ready_fd, status_fd, command_fd, allow_fd = map(int, sys.argv[4:8])
+os.write(ready_fd, b"R")
+if os.read(command_fd, 1) != b"G":
+    raise SystemExit(71)
+os.write(status_fd, b"T")
+with ordered_directory_lease((shm, disk)):
+    os.write(status_fd, b"E")
+    if os.read(allow_fd, 1) != b"X":
+        raise SystemExit(72)
+"""
+        child = subprocess.Popen(
+            [
+                sys.executable, "-c", child_code, str(ROOT / "lib"),
+                str(disk_parent), str(shm_parent),
+                str(ready_write), str(status_write), str(command_read), str(allow_read),
+            ],
+            pass_fds=(ready_write, status_write, command_read, allow_read),
+            close_fds=True,
+        )
+        os.close(ready_write)
+        os.close(status_write)
+        os.close(command_read)
+        os.close(allow_read)
+        assert os.read(ready_read, 1) == b"R"
+        with whitelist_candidate.ordered_directory_lease((disk_parent, shm_parent)):
+            os.write(command_write, b"G")
+            assert os.read(status_read, 1) == b"T", "reverse-order process did not attempt multi-device acquisition"
+        assert os.read(status_read, 1) == b"E", "reverse-order process did not enter after lease release"
+        os.write(allow_write, b"X")
+        assert child.wait(timeout=15) == 0
+        os.close(ready_read)
+        os.close(status_read)
+        os.close(command_write)
+        os.close(allow_write)
+        shm_parent.rmdir()
+        print("Agent 11 C-14 distinct-device deterministic lock-order test passed.")
