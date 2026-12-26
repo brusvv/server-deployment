@@ -24,6 +24,7 @@ esac
 [[ "$WORKSPACE" == /var/tmp/server-deployment-f05.* ]] || fail "workspace outside approved prefix"
 [[ -d "$WORKSPACE" && ! -L "$WORKSPACE" ]] || fail "workspace must be a real directory"
 [[ "$(stat -c %a "$WORKSPACE")" == 700 ]] || fail "workspace mode must be 0700"
+# shellcheck disable=SC1091
 . /etc/os-release
 [[ "${ID:-}" == ubuntu && "${VERSION_ID:-}" == 24.04 ]] || fail "requires Ubuntu 24.04"
 [[ "$(dpkg --print-architecture)" == amd64 ]] || fail "requires amd64"
