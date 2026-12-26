@@ -75,3 +75,11 @@ The test-only run #8974 reproduced the ABSENT-parent defect; the fix followed in
 **Important concurrency limit:** the lifecycle flock serializes only cooperative writers using the same state file and lock path. It does not stop an independent privileged process from replacing the Sidecar. The final Sidecar revalidation occurs before terminal archive/state publication, not atomically with it. A deterministic test for both APPLY → ACTIVE and DISABLE → OFF replaces the Sidecar after the final classifier returns; current code can then finalize the lifecycle while the Sidecar contains third-party bytes. Preserve this as a residual P1. Do not manually edit the Sidecar or run independent writers during APPLY/UPDATE/DISABLE/RECOVER. If a third-party Sidecar value is observed, keep the journal/evidence and do not force a terminal state.
 
 The limited guarantee is conditional on all supported writers honoring the same lock and service ownership boundary. Sidecar renameat2 raw-byte compare/exchange protects its own publication/removal operation; it does not make Panel state, Sidecar and lifecycle journal one atomic transaction. Disposable Ubuntu 24.04 Runtime Acceptance remains NOT_RUN; F-05 Panel-side conditional PATCH remains OPEN.
+
+## Final Agent 8 verified source/test checkpoint — 2026-12-26
+
+The final acquisition guard includes O_NONBLOCK and a FIFO fail-closed regression in addition to private-parent validation for PRESENT/ABSENT and post-parse pathname identity revalidation.
+
+Exact source/test SHA 6289ce7ead0fe42a95efe4973bab751f6ba6150f passed Run #8984 (51872939164): Fast/static job 160374553305 SUCCESS and Integration/filesystem job 160374553842 SUCCESS. The Fast log includes both the Client Whitelist crash-recovery and Agent 8 deterministic adversarial pass markers.
+
+Do not interpret CI success as proof of the terminal concurrency contract: the post-final-check root-writer race remains reproducible for ACTIVE and OFF. Keep P1 PARTIALLY MITIGATED and follow the operational no-out-of-band-writer assumption until a kernel-enforced terminal CAS/lease exists.
