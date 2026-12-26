@@ -235,9 +235,11 @@ def ordered_directory_lease(paths: Iterable[str | Path]):
     Linux flock is associated with an open file description shared by fork().
     This process registers an at-fork child hook that terminates the child with
     exit code 125 whenever lease acquisition or ownership is active. Callers
-    must not bypass Python's at-fork hooks with native fork APIs. Exec-based
-    subprocesses are supported. Host root and same-service-UID code bypassing
-    the lifecycle protocol remain trusted principals.
+    must not bypass Python's at-fork hooks with native fork APIs. Do not start
+    subprocess.Popen or another fork-based launcher while a lease is active:
+    the child exits before exec. Spawn subprocesses before acquiring the lease
+    or after releasing it. Host root and same-service-UID code bypassing the
+    lifecycle protocol remain trusted principals.
     """
     global _ACTIVE_DIRECTORY_LEASES
     normalized = tuple(sorted({

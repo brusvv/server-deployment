@@ -4071,12 +4071,23 @@ else:
     # transaction. The per-resource lock-directory identity must remain exactly
     # the same, and the same canonical state_file must continue to be accepted.
     lock_directory_before_parent = lock_directory
+    lock_info_before_parent = lock_directory_before_parent.stat(follow_symlinks=False)
+    lock_identity_before_parent = (
+        lock_info_before_parent.st_dev,
+        lock_info_before_parent.st_ino,
+    )
     sidecar_path.parent.mkdir(mode=0o700)
     sidecar_path.parent.chmod(0o700)
     lock_directory_after_parent, hash_after_parent, anchor_after_parent = (
         lifecycle._sidecar_resource_lock_directory(canonical_sidecar)
     )
+    lock_info_after_parent = lock_directory_after_parent.stat(follow_symlinks=False)
+    lock_identity_after_parent = (
+        lock_info_after_parent.st_dev,
+        lock_info_after_parent.st_ino,
+    )
     assert lock_directory_after_parent == lock_directory_before_parent
+    assert lock_identity_after_parent == lock_identity_before_parent
     assert hash_after_parent == resource_sha256
     assert anchor_after_parent == sidecar_path.parent
 
