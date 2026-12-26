@@ -575,53 +575,155 @@ def _read_private_json(path: Path, label: str) -> dict[str, Any]:
     return data
 
 
-def _atomic_private_json(path: Path, data: dict[str, Any]) -> None:
+def _open_private_directory_fd(path: Path) -> tuple[int, tuple[int, int]]:
     _reject_symlink_components(path)
-    parent = path.parent
+    try:
+        fd = os.open(
+            path,
+            os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+            | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
+        )
+    except OSError as exc:
+        raise WhitelistAPIError(f"cannot pin private state directory {path}: {exc}") from exc
+    info = os.fstat(fd)
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != os.geteuid()
+        or stat.S_IMODE(info.st_mode) != 0o700
+    ):
+        os.close(fd)
+        raise WhitelistAPIError(
+            f"private state directory must be service-owned and mode 0700: {path}"
+        )
+    return fd, (info.st_dev, info.st_ino)
+
+
+def _assert_private_directory_identity(path: Path, fd: int, identity: tuple[int, int]) -> None:
+    try:
+        opened = os.fstat(fd)
+        current = path.stat(follow_symlinks=False)
+    except OSError as exc:
+        raise WhitelistAPIError(f"cannot revalidate private state directory {path}: {exc}") from exc
+    if (
+        not stat.S_ISDIR(current.st_mode)
+        or (opened.st_dev, opened.st_ino) != identity
+        or (current.st_dev, current.st_ino) != identity
+    ):
+        raise WhitelistAPIError(f"private state parent changed during operation: {path}")
+
+
+def _private_state_target_identity(parent_fd: int, name: str) -> tuple[int, ...] | None:
+    try:
+        info = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_uid != os.geteuid()
+        or info.st_nlink != 1
+        or stat.S_IMODE(info.st_mode) != 0o600
+    ):
+        raise WhitelistAPIError(f"protected state destination is unsafe: {name}")
+    return (
+        info.st_dev, info.st_ino, info.st_uid, info.st_mode, info.st_nlink,
+        info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+    )
+
+
+def _fsync_directory_fd(directory_fd: int) -> None:
+    os.fsync(directory_fd)
+
+
+def _unlink_private_file(path: Path) -> bool:
+    target = Path(path).expanduser().absolute()
+    _reject_symlink_components(target)
+    parent_fd, identity = _open_private_directory_fd(target.parent)
+    try:
+        _assert_private_directory_identity(target.parent, parent_fd, identity)
+        try:
+            info = os.stat(target.name, dir_fd=parent_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.geteuid()
+            or info.st_nlink != 1
+            or stat.S_IMODE(info.st_mode) != 0o600
+        ):
+            raise WhitelistAPIError(f"protected state file is unsafe to remove: {target}")
+        _assert_private_directory_identity(target.parent, parent_fd, identity)
+        os.unlink(target.name, dir_fd=parent_fd)
+        _fsync_directory_fd(parent_fd)
+        _assert_private_directory_identity(target.parent, parent_fd, identity)
+        return True
+    except OSError as exc:
+        raise WhitelistAPIError(f"cannot durably remove private state file {target}: {exc}") from exc
+    finally:
+        os.close(parent_fd)
+
+
+def _atomic_private_json(path: Path, data: dict[str, Any]) -> None:
+    target = Path(path).expanduser().absolute()
+    _reject_symlink_components(target)
+    parent = target.parent
     try:
         parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        parent_info = parent.stat(follow_symlinks=False)
-        if (
-            not stat.S_ISDIR(parent_info.st_mode)
-            or parent_info.st_uid != os.geteuid()
-            or stat.S_IMODE(parent_info.st_mode) != 0o700
-        ):
-            raise WhitelistAPIError(
-                f"private state directory must already be service-owned and mode 0700: {parent}"
-            )
-        if path.exists():
-            existing = path.lstat()
-            if not stat.S_ISREG(existing.st_mode):
-                raise WhitelistAPIError(f"protected state destination is not a regular file: {path}")
-            if existing.st_uid != os.geteuid():
-                raise WhitelistAPIError(f"protected state destination has the wrong owner: {path}")
-            if existing.st_nlink != 1:
-                raise WhitelistAPIError(f"protected state destination must have exactly one hard link: {path}")
-            if stat.S_IMODE(existing.st_mode) != 0o600:
-                raise WhitelistAPIError(f"protected state destination must have mode 0600: {path}")
     except OSError as exc:
         raise WhitelistAPIError(f"cannot create private state directory {parent}: {exc}") from exc
-    descriptor, temporary = tempfile.mkstemp(prefix="." + path.name + ".", dir=str(parent))
+
+    parent_fd, identity = _open_private_directory_fd(parent)
+    temporary_name = f".{target.name}.{uuidlib.uuid4().hex}.tmp"
+    descriptor: int | None = None
     try:
+        _assert_private_directory_identity(parent, parent_fd, identity)
+        before = _private_state_target_identity(parent_fd, target.name)
+        payload = (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        descriptor = os.open(
+            temporary_name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
+            0o600,
+            dir_fd=parent_fd,
+        )
         os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-            json.dump(data, output, ensure_ascii=False, indent=2)
-            output.write("\n")
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(temporary, path)
-        os.chmod(path, 0o600)
-        directory_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        offset = 0
+        while offset < len(payload):
+            written = os.write(descriptor, payload[offset:])
+            if written <= 0:
+                raise OSError("short write while publishing private state JSON")
+            offset += written
+        os.fsync(descriptor)
+        os.close(descriptor)
+        descriptor = None
+
+        _assert_private_directory_identity(parent, parent_fd, identity)
+        if _private_state_target_identity(parent_fd, target.name) != before:
+            raise WhitelistAPIError(f"protected state destination changed during atomic write: {target}")
+        os.replace(
+            temporary_name,
+            target.name,
+            src_dir_fd=parent_fd,
+            dst_dir_fd=parent_fd,
+        )
+        _fsync_directory_fd(parent_fd)
+        after = _private_state_target_identity(parent_fd, target.name)
+        if after is None:
+            raise WhitelistAPIError(f"private state destination disappeared after publication: {target}")
+        _assert_private_directory_identity(parent, parent_fd, identity)
+    except WhitelistAPIError:
+        raise
+    except OSError as exc:
+        raise WhitelistAPIError(f"cannot atomically publish private state JSON {target}: {exc}") from exc
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
         try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
-    except Exception:
-        try:
-            os.unlink(temporary)
+            os.unlink(temporary_name, dir_fd=parent_fd)
+        except FileNotFoundError:
+            pass
         except OSError:
             pass
-        raise
+        os.close(parent_fd)
 
 
 def load_template_selectors(
