@@ -1561,13 +1561,13 @@ def panel_call(_panel, method, path, body=None):
     raise AssertionError((method, path))
 
 if mode == "kill-after-exchange":
-    real_renameat2 = api._renameat2
-    def rename_then_kill(source, destination, flags):
-        result = real_renameat2(source, destination, flags)
-        if flags == 2 and Path(destination) == sidecar_path:
+    real_renameat2_at = api._renameat2_at
+    def rename_then_kill(directory_fd, source, destination, flags):
+        result = real_renameat2_at(directory_fd, source, destination, flags)
+        if flags == 2 and destination == sidecar_path.name:
             os.kill(os.getpid(), signal.SIGKILL)
         return result
-    api._renameat2 = rename_then_kill
+    api._renameat2_at = rename_then_kill
 
 state = life._load_state(state_path)
 preview = life.preview_recovery(
@@ -1966,10 +1966,10 @@ if mode.startswith("apply") or mode == "update":
                 operations[0].target.uuid: [{"tag": "server-deployment:fixture", "remark": "stage-crash"}]
             },
         }
-        real_renameat2 = api._renameat2
-        def kill_before_sidecar_publish(source, destination, flags):
-            if flags == 1 and Path(destination) == sidecar_path:
-                stage_path = Path(source)
+        real_renameat2_at = api._renameat2_at
+        def kill_before_sidecar_publish(directory_fd, source, destination, flags):
+            if flags == 1 and destination == sidecar_path.name:
+                stage_path = sidecar_path.parent / source
                 assert stage_path.is_file()
                 marker_path = state_path.parent / "sidecar-stage-ready"
                 marker_fd = os.open(marker_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -1979,8 +1979,8 @@ if mode.startswith("apply") or mode == "update":
                 finally:
                     os.close(marker_fd)
                 os.kill(os.getpid(), signal.SIGKILL)
-            return real_renameat2(source, destination, flags)
-        api._renameat2 = kill_before_sidecar_publish
+            return real_renameat2_at(directory_fd, source, destination, flags)
+        api._renameat2_at = kill_before_sidecar_publish
     elif mode == "apply-sidecar-publish-kill":
         next_sidecar = {
             "schema_version": 1,
@@ -1988,13 +1988,13 @@ if mode.startswith("apply") or mode == "update":
                 operations[0].target.uuid: [{"tag": "server-deployment:fixture", "remark": "publish-crash"}]
             },
         }
-        real_renameat2 = api._renameat2
-        def exchange_then_kill(source, destination, flags):
-            result = real_renameat2(source, destination, flags)
-            if flags == 1 and Path(destination) == sidecar_path:
+        real_renameat2_at = api._renameat2_at
+        def exchange_then_kill(directory_fd, source, destination, flags):
+            result = real_renameat2_at(directory_fd, source, destination, flags)
+            if flags == 1 and destination == sidecar_path.name:
                 os.kill(os.getpid(), signal.SIGKILL)
             return result
-        api._renameat2 = exchange_then_kill
+        api._renameat2_at = exchange_then_kill
     plan = api.WhitelistPlan(tuple(operations), empty_sidecar, next_sidecar)
     life._panel_and_plan = lambda *_args, **_kwargs: (panel_credentials, plan)
     result = life.enable_all_formats(
@@ -2012,22 +2012,22 @@ if mode.startswith("apply") or mode == "update":
 elif mode.startswith("disable"):
     state = life._load_state(state_path)
     if mode == "disable-sidecar-restore-kill":
-        real_renameat2 = api._renameat2
-        def exchange_then_kill(source, destination, flags):
-            result = real_renameat2(source, destination, flags)
-            if flags == 2 and Path(destination) == sidecar_path:
+        real_renameat2_at = api._renameat2_at
+        def exchange_then_kill(directory_fd, source, destination, flags):
+            result = real_renameat2_at(directory_fd, source, destination, flags)
+            if flags == 2 and destination == sidecar_path.name:
                 os.kill(os.getpid(), signal.SIGKILL)
             return result
-        api._renameat2 = exchange_then_kill
+        api._renameat2_at = exchange_then_kill
     elif mode == "disable-sidecar-restore-timeout":
-        real_renameat2 = api._renameat2
-        def exchange_then_timeout(source, destination, flags):
-            result = real_renameat2(source, destination, flags)
-            if flags == 2 and Path(destination) == sidecar_path and not faults["raised_once"]:
+        real_renameat2_at = api._renameat2_at
+        def exchange_then_timeout(directory_fd, source, destination, flags):
+            result = real_renameat2_at(directory_fd, source, destination, flags)
+            if flags == 2 and destination == sidecar_path.name and not faults["raised_once"]:
                 faults["raised_once"] = True
                 raise RuntimeError("Claude N-1 injected timeout after committed Sidecar restore exchange")
             return result
-        api._renameat2 = exchange_then_timeout
+        api._renameat2_at = exchange_then_timeout
     result = life.disable(
         confirmed=True,
         expected_state_sha256=state["state_sha256"],
@@ -4046,7 +4046,7 @@ with tempfile.TemporaryDirectory() as temp:
     child_args = [
         sys.executable, "-c", persistent_transaction_child.replace(
             'if mode == "apply-sidecar-publish-kill":',
-            "if mode == \"apply-sidecar-stage-kill\":\n        next_sidecar = {\n            \"schema_version\": 1,\n            \"templates\": {\n                operations[0].target.uuid: [{\"tag\": \"server-deployment:fixture\", \"remark\": \"stage-crash\"}]\n            },\n        }\n        real_renameat2 = api._renameat2\n        def kill_before_sidecar_publish(source, destination, flags):\n            if flags == 1 and Path(destination) == sidecar_path:\n                stage_path = Path(source)\n                assert stage_path.is_file()\n                marker_path = state_path.parent / \"sidecar-stage-ready\"\n                marker_fd = os.open(marker_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)\n                try:\n                    os.write(marker_fd, os.fsencode(stage_path))\n                    os.fsync(marker_fd)\n                finally:\n                    os.close(marker_fd)\n                os.kill(os.getpid(), signal.SIGKILL)\n            return real_renameat2(source, destination, flags)\n        api._renameat2 = kill_before_sidecar_publish\n    elif mode == \"apply-sidecar-publish-kill\":"
+            "if mode == \"apply-sidecar-stage-kill\":\n        next_sidecar = {\n            \"schema_version\": 1,\n            \"templates\": {\n                operations[0].target.uuid: [{\"tag\": \"server-deployment:fixture\", \"remark\": \"stage-crash\"}]\n            },\n        }\n        real_renameat2_at = api._renameat2_at\n        def kill_before_sidecar_publish(directory_fd, source, destination, flags):\n            if flags == 1 and destination == sidecar_path.name:\n                stage_path = sidecar_path.parent / source\n                assert stage_path.is_file()\n                marker_path = state_path.parent / \"sidecar-stage-ready\"\n                marker_fd = os.open(marker_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)\n                try:\n                    os.write(marker_fd, os.fsencode(stage_path))\n                    os.fsync(marker_fd)\n                finally:\n                    os.close(marker_fd)\n                os.kill(os.getpid(), signal.SIGKILL)\n            return real_renameat2_at(directory_fd, source, destination, flags)\n        api._renameat2_at = kill_before_sidecar_publish\n    elif mode == \"apply-sidecar-publish-kill\":"
         ), str(ROOT / "lib"), str(api_path), str(state_path), str(panel_path),
         str(sidecar_path), str(backup_dir), str(artifact_path), str(overrides_path),
         str(provider_path), str(result_path),
@@ -5560,10 +5560,10 @@ with tempfile.TemporaryDirectory() as temp:
         'if mode == "disable-sidecar-restore-kill":',
         (
             'if mode == "disable-sidecar-stage-kill":\n'
-            '        real_renameat2 = api._renameat2\n'
-            '        def kill_before_sidecar_publish(source, destination, flags):\n'
-            '            if flags == 2 and Path(destination) == sidecar_path:\n'
-            '                stage_path = Path(source)\n'
+            '        real_renameat2_at = api._renameat2_at\n'
+            '        def kill_before_sidecar_publish(directory_fd, source, destination, flags):\n'
+            '            if flags == 2 and destination == sidecar_path.name:\n'
+            '                stage_path = sidecar_path.parent / source\n'
             '                assert stage_path.is_file() and not stage_path.is_symlink()\n'
             '                stage_fd = os.open(state_path.parent / "disable-sidecar-stage-ready", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)\n'
             '                try:\n'
@@ -5572,8 +5572,8 @@ with tempfile.TemporaryDirectory() as temp:
             '                finally:\n'
             '                    os.close(stage_fd)\n'
             '                os.kill(os.getpid(), signal.SIGKILL)\n'
-            '            return real_renameat2(source, destination, flags)\n'
-            '        api._renameat2 = kill_before_sidecar_publish\n'
+            '            return real_renameat2_at(directory_fd, source, destination, flags)\n'
+            '        api._renameat2_at = kill_before_sidecar_publish\n'
             '    elif mode == "disable-sidecar-restore-kill":'
         ),
     )
