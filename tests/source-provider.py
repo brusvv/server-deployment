@@ -1926,6 +1926,49 @@ with tempfile.TemporaryDirectory() as temp:
             else:
                 raise AssertionError("second manual rollback was not rejected")
             time.sleep(1.1)
+
+    # N1: the production schema-v5 rollback allowlist must accept the lifecycle
+    # baseline field emitted by promote(), then complete and reject a repeat.
+    if not new_candidate_checkout.exists():
+        new_candidate_checkout.mkdir()
+        (new_candidate_checkout / ".git").mkdir()
+    with (
+        patch.object(auto, "git", side_effect=fake_auto_git),
+        patch.object(auto, "checkout_path", side_effect=fake_checkout_path),
+        patch.object(auto, "load_source_manifest", side_effect=fake_manifest),
+        patch.object(auto, "load_provider_config", side_effect=fake_load_provider),
+        patch.object(auto, "verify_dlc_checkout"),
+        patch.object(auto, "load_ru_zone", return_value=object()),
+        patch.object(auto, "load_ru_ipv6_zone", return_value=object()),
+        patch.object(auto, "load_generated_expansion", return_value=object()),
+        patch.object(lifecycle_module, "status", return_value={"status": "OFF"}),
+    ):
+        committed = auto.promote(candidate)
+        committed_index = auto._read_promotion_index(Path(committed["backup"]))
+        assert "panel_lifecycle_baseline_sha256" in committed_index
+        committed["panel_binding"] = committed_index.get("panel_binding")
+        auto._mark_promotion_panel_result(
+            committed,
+            {"mode": "SKIPPED_INACTIVE", "status": "OFF", "panel_changed": False},
+        )
+        backup = Path(committed["backup"])
+        rolled_back = auto.rollback_backup(backup)
+        assert rolled_back["mode"] == "ROLLED_BACK", rolled_back
+        terminal_index = auto._read_promotion_index(backup)
+        assert terminal_index["phase"] == "ROLLED_BACK"
+        assert auto.DEFAULT_PROVIDER_FILE.read_text(encoding="utf-8") == yaml.safe_dump(old_provider)
+        assert auto.ZONE.read_bytes() == b"old-ipv4-zone"
+        assert auto.IPV6_ZONE.read_bytes() == b"old-ipv6-zone"
+        assert auto.GENERATED.read_bytes() == b"old-artifact"
+        assert Path(str(auto.GENERATED) + ".manifest.json").read_bytes() == b"old-sidecar"
+        assert old_checkout.is_dir()
+        assert not new_checkout.exists()
+        try:
+            auto.rollback_backup(backup)
+        except auto.UpdateError:
+            pass
+        else:
+            raise AssertionError("schema-v5 manual rollback was not repeat-safe")
     for name, value in old_globals.items():
         setattr(auto, name, value)
 
@@ -2052,6 +2095,7 @@ with tempfile.TemporaryDirectory() as temp:
             "promoted_sha256": {},
             **candidate_hashes,
             "panel_binding": panel_binding,
+            "panel_lifecycle_baseline_sha256": None,
             "candidate_directory": str(root / "candidate"),
             "published_targets": [],
         }
