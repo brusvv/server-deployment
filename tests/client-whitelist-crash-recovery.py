@@ -52,7 +52,7 @@ class FakePanel:
             ("clash", "CLASH", "encodedTemplateYaml"),
         ):
             template_uuid = str(uuid.uuid5(uuid.NAMESPACE_URL, "client-whitelist-crash/" + fmt))
-            payload = {"templateJson": {"routing": {"rules": [{"owner": "operator"}]}}} if field == "templateJson" else {"encodedTemplateYaml": "b3BlcmF0b3I="}
+            payload = {"templateJson": {"outbounds": [{"tag": "proxy", "protocol": "vless", "settings": {}}], "routing": {"rules": [{"owner": "operator"}]}}} if field == "templateJson" else {"encodedTemplateYaml": "b3BlcmF0b3I="}
             self.templates[template_uuid] = {
                 "uuid": template_uuid, "name": "Fixture " + fmt,
                 "templateType": kind, **payload,
