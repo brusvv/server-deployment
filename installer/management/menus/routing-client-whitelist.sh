@@ -27,7 +27,8 @@ manage_client_whitelist_menu() {
       RECOVERY_REQUIRED)
         _menu_option '1.' "$(_menu_t manage_client_whitelist_status)"
         _menu_option '2.' "$(_menu_t manage_client_whitelist_disable_preview)"
-        _menu_option '3.' "$(_menu_t manage_routing_setup_whitelist_api)"
+        _menu_option '3.' "$(_menu_t manage_client_whitelist_preserve_third)"
+        _menu_option '4.' "$(_menu_t manage_routing_setup_whitelist_api)"
         ;;
       *)
         _menu_option '1.' "$(_menu_t manage_client_whitelist_status)"
@@ -46,6 +47,8 @@ manage_client_whitelist_menu() {
       ACTIVE:4) manage_run "$(_menu_t manage_client_whitelist_disable)" python3 "$ROOT_DIR/lib/routing/client_protection.py" disable ;;
       ACTIVE:5|OFF:4|RECOVERY_REQUIRED:3|UNKNOWN:2) manage_run "$(_menu_t manage_routing_setup_whitelist_api)" python3 "$ROOT_DIR/lib/remnawave_api.py" configure-client-whitelist ;;
       ACTIVE:6) manage_run "$(_menu_t manage_client_whitelist_reconcile)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-reconcile-state ;;
+      RECOVERY_REQUIRED:3) manage_run "$(_menu_t manage_client_whitelist_preserve_third)" python3 "$ROOT_DIR/lib/routing/protection_manager.py" client-recovery-resolve ;;
+      RECOVERY_REQUIRED:4) manage_run "$(_menu_t manage_routing_setup_whitelist_api)" python3 "$ROOT_DIR/lib/remnawave_api.py" configure-client-whitelist ;;
       *:0) return 0 ;;
       *) _menu_warn "$(_menu_t manage_invalid)" ;;
     esac
