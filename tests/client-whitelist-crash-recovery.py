@@ -683,9 +683,13 @@ with tempfile.TemporaryDirectory() as temp:
     assert len([call for call in panel.calls if call[0] == "PATCH"]) == patches_before
     saved = lifecycle._load_state(state_path)
     assert saved["status"] == "RECOVERY_REQUIRED"
+    refreshed = lifecycle.preview_recovery(
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
     repeated = lifecycle.resolve_recovery_drift(
         confirmed=True,
-        expected_state_sha256=preview["state_sha256"],
+        expected_state_sha256=refreshed["state_sha256"],
         expected_transaction_id=journal["transaction_id"],
         resource_id="singbox-sidecar",
         expected_current_sha256=observation["current_sha256"],
@@ -696,10 +700,6 @@ with tempfile.TemporaryDirectory() as temp:
     )
     assert repeated["status"] == "PRESERVED"
     assert repeated["resolution_file"] == resolution["resolution_file"]
-    refreshed = lifecycle.preview_recovery(
-        client_whitelist_state_file=api, sidecar_file=sidecar,
-        state_file=state_path, template_api_call_fn=panel,
-    )
     refreshed_sidecar = next(item for item in refreshed["resources"] if item["resource"] == "singbox-sidecar")
     assert refreshed_sidecar["operator_resolution_status"] == "CURRENT"
     assert refreshed_sidecar["operator_resolution"]["action"] == "PRESERVE_THIRD"
