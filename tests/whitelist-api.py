@@ -710,14 +710,26 @@ with tempfile.TemporaryDirectory() as temp:
 
     # PRESENT -> ABSENT is a compare/exchange removal; ABSENT -> PRESENT uses
     # no-replace semantics and restores the exact original bytes.
-    whitelist_api._restore_sidecar_bytes(
-        sidecar,
-        None,
-        existed_before=False,
-        expected_current_exists=True,
-        expected_current_sha256=whitelist_api._raw_sha256(raw_before),
-    )
+    original_directory_fsync = whitelist_api._fsync_directory_fd
+    directory_fsyncs = []
+    def record_directory_fsync(directory_fd):
+        info = os.fstat(directory_fd)
+        assert stat.S_ISDIR(info.st_mode)
+        directory_fsyncs.append((info.st_dev, info.st_ino))
+        original_directory_fsync(directory_fd)
+    whitelist_api._fsync_directory_fd = record_directory_fsync
+    try:
+        whitelist_api._restore_sidecar_bytes(
+            sidecar,
+            None,
+            existed_before=False,
+            expected_current_exists=True,
+            expected_current_sha256=whitelist_api._raw_sha256(raw_before),
+        )
+    finally:
+        whitelist_api._fsync_directory_fd = original_directory_fsync
     assert not sidecar.exists()
+    assert len(directory_fsyncs) == 2, directory_fsyncs
     whitelist_api._restore_sidecar_bytes(
         sidecar,
         raw_before,
