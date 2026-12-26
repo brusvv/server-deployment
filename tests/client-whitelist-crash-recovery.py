@@ -3685,3 +3685,89 @@ with ordered_directory_lease((directory,)):
 
 
 print("Agent 9 Sidecar in-place/rename/unlink/symlink race matrix passed.")
+
+
+# Trust-boundary demonstration: a same-service-UID process that deliberately
+# bypasses the supported lifecycle API and ignores flock can still mutate a
+# private directory while another process holds its advisory directory lease.
+# This is an explicit excluded principal, not a supported-writer guarantee.
+# The terminal recovery therefore must not be described as root-proof.
+for _operation, _terminal in (("APPLY", "ACTIVE"), ("DISABLE", "OFF")):
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        api_path = api_state(root)
+        panel = FakePanel()
+        sidecar_path = root / "routing" / "sidecar.json"
+        state_path = root / "routing" / "lifecycle.json"
+        sidecar_path.parent.mkdir(mode=0o700)
+        sidecar_path.parent.chmod(0o700)
+        _live, _before, _after, journal = write_interrupted_state(
+            state_path, panel, operation=_operation, sidecar_path=sidecar_path,
+        )
+        state = lifecycle._load_state(state_path)
+        state["transaction_journal"]["phase"] = "COMMIT_INTENT"
+        lifecycle._write_state(state_path, state)
+        preview = lifecycle.preview_recovery(
+            client_whitelist_state_file=api_path, sidecar_file=sidecar_path,
+            state_file=state_path, template_api_call_fn=panel,
+        )
+        assert preview["status"] == "READY", preview
+
+        third_raw = b'{"schema_version":1,"templates":{"outside-lock":"same-uid-bypass"}}'
+        writer_code = r"""
+import os
+import sys
+from pathlib import Path
+sidecar = Path(sys.argv[1])
+raw = bytes.fromhex(sys.argv[2])
+with sidecar.open("wb") as stream:
+    stream.write(raw)
+    stream.flush()
+    os.fsync(stream.fileno())
+sidecar.chmod(0o600)
+directory_fd = os.open(sidecar.parent, os.O_RDONLY | os.O_DIRECTORY)
+try:
+    os.fsync(directory_fd)
+finally:
+    os.close(directory_fd)
+"""
+        original_classify = lifecycle._classify_sidecar
+        classify_calls = {"count": 0}
+        def classify_then_run_noncooperating_writer(path, before, after):
+            result = original_classify(path, before, after)
+            classify_calls["count"] += 1
+            if classify_calls["count"] == 2:
+                completed = subprocess.run(
+                    [sys.executable, "-c", writer_code, str(path), third_raw.hex()],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                assert completed.returncode == 0, completed.stderr
+            return result
+        lifecycle._classify_sidecar = classify_then_run_noncooperating_writer
+        try:
+            result = lifecycle.recover_interrupted_lifecycle(
+                confirmed=True,
+                expected_state_sha256=preview["state_sha256"],
+                expected_transaction_id=journal["transaction_id"],
+                client_whitelist_state_file=api_path,
+                sidecar_file=sidecar_path,
+                state_file=state_path,
+                template_api_call_fn=panel,
+            )
+        finally:
+            lifecycle._classify_sidecar = original_classify
+        assert classify_calls["count"] == 2
+        # The writer intentionally ignores flock. The test records the
+        # documented exception in the trust model rather than calling it PASS.
+        assert result["status"] == _terminal, result
+        assert lifecycle._load_state(state_path)["status"] == _terminal
+        assert sidecar_path.read_bytes() == third_raw
+        archives = list(Path(str(state_path) + ".transactions").glob("*.json"))
+        assert archives
+        archive = json.loads(archives[-1].read_text(encoding="utf-8"))
+        assert archive["transaction_id"] == journal["transaction_id"]
+        assert archive["phase"] == "COMMITTED"
+
+print("Agent 9 same-UID lock-bypass trust-boundary demonstration passed.")
