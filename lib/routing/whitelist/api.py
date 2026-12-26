@@ -267,7 +267,7 @@ def _read_sidecar_snapshot(path: str | Path) -> dict[str, Any]:
         return parent.st_dev, parent.st_ino
 
     parent_identity = private_parent_identity()
-    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(target, flags)
     except FileNotFoundError:
