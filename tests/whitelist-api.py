@@ -619,10 +619,10 @@ with tempfile.TemporaryDirectory() as temp:
     before_replace = sidecar.read_bytes()
     real_replace = os.replace
 
-    def fail_replace(source, destination):
+    def fail_replace(source, destination, *args, **kwargs):
         if Path(destination) == sidecar:
             raise OSError("injected atomic replace failure")
-        return real_replace(source, destination)
+        return real_replace(source, destination, *args, **kwargs)
 
     os.replace = fail_replace
     try:
