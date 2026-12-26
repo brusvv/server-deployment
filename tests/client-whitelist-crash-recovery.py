@@ -635,6 +635,118 @@ with tempfile.TemporaryDirectory() as temp:
     assert live["templateJson"] == after["templateJson"]
 
 
+# SR-04: operator preservation is explicit, digest-bound, immutable, and
+# does not mutate the third-party Sidecar or falsely transition lifecycle state.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api = api_state(root)
+    panel = FakePanel()
+    sidecar = root / "routing" / "sidecar.json"
+    state_path = root / "routing" / "lifecycle.json"
+    live, before, after, journal = write_interrupted_state(
+        state_path, panel, operation="APPLY", sidecar_path=sidecar,
+    )
+    sidecar.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    sidecar_payload = {
+        "schema_version": 1,
+        "templates": {
+            "550e8400-e29b-41d4-a716-446655440099": [{"tag": "operator-owned"}]
+        },
+    }
+    sidecar.write_text(json.dumps(sidecar_payload), encoding="utf-8")
+    sidecar.chmod(0o600)
+    third_party_bytes = sidecar.read_bytes()
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    observation = next(item for item in preview["resources"] if item["resource"] == "singbox-sidecar")
+    assert observation["classification"] == "THIRD"
+    assert isinstance(observation["current_sha256"], str) and len(observation["current_sha256"]) == 64
+    patches_before = len([call for call in panel.calls if call[0] == "PATCH"])
+    resolution = lifecycle.resolve_recovery_drift(
+        confirmed=True,
+        expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=journal["transaction_id"],
+        resource_id="singbox-sidecar",
+        expected_current_sha256=observation["current_sha256"],
+        action="PRESERVE_THIRD",
+        reason="Preserve the operator-owned Sidecar bytes; do not overwrite them.",
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert resolution["status"] == "PRESERVED", resolution
+    assert resolution["lifecycle_status"] == "RECOVERY_REQUIRED"
+    assert resolution["can_recover"] is False
+    assert resolution["panel_changed"] is False
+    assert sidecar.read_bytes() == third_party_bytes
+    assert len([call for call in panel.calls if call[0] == "PATCH"]) == patches_before
+    saved = lifecycle._load_state(state_path)
+    assert saved["status"] == "RECOVERY_REQUIRED"
+    repeated = lifecycle.resolve_recovery_drift(
+        confirmed=True,
+        expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=journal["transaction_id"],
+        resource_id="singbox-sidecar",
+        expected_current_sha256=observation["current_sha256"],
+        action="PRESERVE_THIRD",
+        reason="Preserve the operator-owned Sidecar bytes; do not overwrite them.",
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert repeated["status"] == "PRESERVED"
+    assert repeated["resolution_file"] == resolution["resolution_file"]
+    refreshed = lifecycle.preview_recovery(
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    refreshed_sidecar = next(item for item in refreshed["resources"] if item["resource"] == "singbox-sidecar")
+    assert refreshed_sidecar["operator_resolution_status"] == "CURRENT"
+    assert refreshed_sidecar["operator_resolution"]["action"] == "PRESERVE_THIRD"
+    blocked = lifecycle.recover_interrupted_lifecycle(
+        confirmed=True,
+        expected_state_sha256=refreshed["state_sha256"],
+        expected_transaction_id=journal["transaction_id"],
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert blocked["status"] == "RECOVERY_REQUIRED"
+    assert sidecar.read_bytes() == third_party_bytes
+    assert len([call for call in panel.calls if call[0] == "PATCH"]) == patches_before
+
+# The same operator API supports a third-party Panel template by exact
+# FORMAT/UUID identity and canonical payload digest.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api = api_state(root)
+    panel = FakePanel()
+    sidecar = root / "routing" / "sidecar.json"
+    state_path = root / "routing" / "lifecycle.json"
+    live, before, after, journal = write_interrupted_state(
+        state_path, panel, operation="APPLY", sidecar_path=sidecar, third_party=True,
+    )
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    resource_id = "xray/" + live["uuid"]
+    observation = next(item for item in preview["resources"] if item["resource"] == resource_id)
+    assert observation["classification"] == "THIRD"
+    result = lifecycle.resolve_recovery_drift(
+        confirmed=True,
+        expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=journal["transaction_id"],
+        resource_id=resource_id,
+        expected_current_sha256=observation["current_sha256"],
+        action="PRESERVE_THIRD",
+        reason="Preserve the operator-edited Panel template pending separate remediation.",
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert result["status"] == "PRESERVED", result
+    assert result["lifecycle_status"] == "RECOVERY_REQUIRED"
+    assert live["templateJson"] == {"operator": "third-party"}
+
 # Exact AFTER is compensated to BEFORE. A second recovery preview is a
 # no-op after the prior lifecycle checkpoint has been restored.
 with tempfile.TemporaryDirectory() as temp:
