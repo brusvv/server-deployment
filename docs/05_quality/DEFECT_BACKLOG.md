@@ -612,3 +612,20 @@ The final source/test SHA is 6289ce7ead0fe42a95efe4973bab751f6ba6150f. Run #8984
 Run #8974 remains the recorded pre-fix reproduction; #8975 and #8976 verified intermediate fixes. The final #8984 result is the exact current source/test acceptance.
 
 P1 remains PARTIALLY MITIGATED: a privileged writer can replace Sidecar after terminal revalidation and before journal archive/state publication, allowing APPLY recovery to publish ACTIVE and DISABLE recovery to publish OFF against changed bytes. The deterministic test reproduces both. Do not mark the terminal gates PASS.
+
+## 2026-12-26 — Agent 9 terminal-state Sidecar concurrency
+
+**Disposition: terminal-state P1 is closed only within the declared supported-writer trust model; it remains unprotected against arbitrary host root or same-service-UID code deliberately bypassing the protocol.** The previous replaceable .client-whitelist-lifecycle.lock file was not a sufficient terminal barrier. New code uses exclusive flock on pinned private directory inodes containing lifecycle state and the lifecycle Sidecar. The lease is held from before lifecycle work through the final journal archive and ACTIVE/OFF fsync.
+
+All supported in-repository Sidecar writers are routed through enable_or_update, disable, recover_interrupted_lifecycle or their Action Registry wrappers. Low-level Sidecar writers _atomic_private_bytes, _remove_private_file_expected, _restore_sidecar_bytes and _apply_plan are internal helpers in these paths. The old _restore_sidecar helper has no active call site. The generated artifact .manifest.json writer in whitelist/dlc.py is a distinct, journaled provenance pair, not the lifecycle Sidecar.
+
+The lease opens all participating directories first, validates service UID and exact mode 0700, pins their device/inode identity, acquires locks in device/inode order, revalidates the pathnames, and retains descriptors through terminal publication. This avoids stale lock-file inode replacement and avoids lock-order deadlock when callers provide multiple directories in different path orders. Process death releases the lock when the last descriptor closes. The old lock-file pathname is left inert.
+
+**Trust boundary:** unrelated non-root UIDs are excluded by the 0700 directories; supported application writers must use the same service identity, same lifecycle state path and public lifecycle protocol. Root/capability-equivalent administrators and same-UID programs that intentionally bypass the API remain trusted principals. flock is advisory and does not stop them. No claim of absolute root protection is made. If the deployment requires protection from hostile host root, P1 remains OPEN and requires a stronger external administration boundary; no Python filesystem check can remove that capability.
+
+Run #9004 (51876618467) passed exact source/test SHA 88c13a6165a36eb19ffbbd3010416ff88ffa77d4: Fast/static 160386317917 SUCCESS; Integration/filesystem 160386317643 SUCCESS. Fast log contains crash-recovery, Agent 8 adversarial, Agent 9 directory-inode, and Agent 9 multi-directory/SIGKILL lock-release pass markers. Earlier Agent 9 intermediate CI failures were fixed before this accepted SHA: the duplicate decorator was removed, and test fixtures with a custom temporary lifecycle state and absent default Sidecar directory no longer try to inspect a nonexistent system path.
+
+- **F-01/F-03/F-04:** existing rollback/operator-drift/raw-byte drift assertions remain enabled and passed as part of the Fast/static suite.
+- **Runtime Acceptance:** NOT_RUN (no disposable Ubuntu Server 24.04 VM with isolated filesystem and mock Panel).
+- **F-05:** OPEN; Panel conditional PATCH/ETag remains a separate issue.
+- **Canonical/main:** untouched; no merge; PR #70/#83 untouched.
