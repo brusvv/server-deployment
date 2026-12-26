@@ -645,6 +645,182 @@ def _preview_recovery(*, _manager_module: Any = None, **kwargs: Any) -> dict[str
     )
 
 
+def _preview_recovery_resolution(
+    *,
+    _manager_module: Any = None,
+    resource_id: str,
+    reason: str,
+    action: str = "PRESERVE_THIRD",
+    **kwargs: Any,
+) -> dict[str, Any]:
+    from routing import client_whitelist_lifecycle
+
+    if action != "PRESERVE_THIRD":
+        return {
+            "mode": "READ_ONLY_CLIENT_WHITELIST_OPERATOR_RESOLUTION_PREVIEW",
+            "status": "BLOCKED",
+            "error": "Only PRESERVE_THIRD is currently supported.",
+            "panel_changed": False,
+        }
+    if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 512:
+        return {
+            "mode": "READ_ONLY_CLIENT_WHITELIST_OPERATOR_RESOLUTION_PREVIEW",
+            "status": "BLOCKED",
+            "error": "A reason of 1-512 characters is required.",
+            "panel_changed": False,
+        }
+    report = client_whitelist_lifecycle.preview_recovery(**kwargs)
+    if not isinstance(report.get("state_sha256"), str) or not isinstance(report.get("transaction_id"), str):
+        return {
+            **report,
+            "mode": "READ_ONLY_CLIENT_WHITELIST_OPERATOR_RESOLUTION_PREVIEW",
+            "status": "BLOCKED",
+            "error": "Recovery preview has no valid lifecycle or transaction identity.",
+            "panel_changed": False,
+        }
+    observation = next(
+        (item for item in report.get("resources", []) if item.get("resource") == resource_id),
+        None,
+    )
+    if observation is None or observation.get("classification") != "THIRD":
+        return {
+            **report,
+            "mode": "READ_ONLY_CLIENT_WHITELIST_OPERATOR_RESOLUTION_PREVIEW",
+            "status": "BLOCKED",
+            "error": "The selected resource is not currently classified as THIRD.",
+            "panel_changed": False,
+        }
+    observed_sha256 = observation.get("current_sha256")
+    if not isinstance(observed_sha256, str) or len(observed_sha256) != 64:
+        return {
+            **report,
+            "mode": "READ_ONLY_CLIENT_WHITELIST_OPERATOR_RESOLUTION_PREVIEW",
+            "status": "BLOCKED",
+            "error": "The selected resource has no exact observed digest.",
+            "panel_changed": False,
+        }
+    reason_sha256 = hashlib.sha256(reason.strip().encode("utf-8")).hexdigest()
+    plan = ActionPlan.build(
+        "routing.clientwhitelist.resolve-recovery-drift",
+        targets=(
+            PlanTarget(
+                "client_whitelist.recovery_resource",
+                resource_id,
+                observed_sha256,
+            ),
+        ),
+        preconditions=(
+            f"lifecycle_state_sha256:{report['state_sha256']}",
+            f"transaction_id:{report['transaction_id']}",
+            f"resource_id:{resource_id}",
+            f"observed_sha256:{observed_sha256}",
+            "action:PRESERVE_THIRD",
+            f"reason_sha256:{reason_sha256}",
+        ),
+        expected_effects=(
+            "Persist an immutable operator decision to preserve this exact THIRD resource image.",
+            "Do not mutate Panel or Sidecar and keep lifecycle status RECOVERY_REQUIRED.",
+        ),
+        confirmation_required=True,
+    )
+    return {
+        **report,
+        "mode": "READ_ONLY_CLIENT_WHITELIST_OPERATOR_RESOLUTION_PREVIEW",
+        "status": "READY",
+        "action": "PRESERVE_THIRD",
+        "resource_id": resource_id,
+        "observed_sha256": observed_sha256,
+        "reason_sha256": reason_sha256,
+        "action_plan": plan.to_dict(),
+        "operation_id": plan.operation_id,
+        "plan_sha256": plan.plan_sha256,
+        "panel_changed": False,
+    }
+
+
+def _apply_recovery_resolution(
+    *,
+    _manager_module: Any = None,
+    action_plan: dict[str, Any],
+    resource_id: str,
+    reason: str,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    from routing import client_whitelist_lifecycle
+
+    plan = action_plan_from_dict(action_plan)
+    if (
+        plan.action_id != "routing.clientwhitelist.resolve-recovery-drift"
+        or len(plan.targets) != 1
+        or plan.targets[0].resource_id != "client_whitelist.recovery_resource"
+        or plan.targets[0].scope != resource_id
+        or plan.targets[0].expected_state_sha256 is None
+        or plan.confirmation_required is not True
+    ):
+        raise ClientWhitelistDispatchError("operator recovery ActionPlan has an invalid resource binding")
+
+    def precondition(prefix: str) -> str:
+        matches = [
+            item[len(prefix):] for item in plan.preconditions if item.startswith(prefix)
+        ]
+        if len(matches) != 1:
+            raise ClientWhitelistDispatchError(f"operator recovery ActionPlan has invalid {prefix} binding")
+        return matches[0]
+
+    expected_transaction_id = precondition("transaction_id:")
+    expected_resource_id = precondition("resource_id:")
+    expected_digest = precondition("observed_sha256:")
+    reason_digest = hashlib.sha256(reason.strip().encode("utf-8")).hexdigest()
+    if (
+        expected_resource_id != resource_id
+        or precondition("action:") != "PRESERVE_THIRD"
+        or precondition("reason_sha256:") != reason_digest
+        or plan.targets[0].expected_state_sha256 != expected_digest
+    ):
+        raise ClientWhitelistDispatchError("operator recovery reason, resource, action or digest changed after preview")
+
+    kwargs.pop("confirmed", None)
+    kwargs.pop("expected_plan_sha256", None)
+    result = client_whitelist_lifecycle.resolve_recovery_drift(
+        confirmed=True,
+        expected_state_sha256=precondition("lifecycle_state_sha256:"),
+        expected_transaction_id=expected_transaction_id,
+        resource_id=resource_id,
+        expected_current_sha256=expected_digest,
+        action="PRESERVE_THIRD",
+        reason=reason,
+        **kwargs,
+    )
+    verified = result.get("status") == "PRESERVED"
+    typed = ActionResult.build(
+        plan,
+        ActionStatus.VERIFIED if verified else ActionStatus.RECOVERY_REQUIRED,
+        message_code=(
+            "CLIENT_WHITELIST_DRIFT_PRESERVED"
+            if verified else "CLIENT_WHITELIST_DRIFT_RESOLUTION_STALE"
+        ),
+        message=(
+            "The exact third-party resource image was recorded for preservation; lifecycle remains RECOVERY_REQUIRED."
+            if verified else
+            "The resource changed while recording the preservation decision; lifecycle remains RECOVERY_REQUIRED."
+        ),
+        changed=True,
+        verified_checks=(
+            "transaction_and_resource_identity_revalidated",
+            "exact_current_digest_revalidated",
+            "immutable_operator_resolution_record_created",
+            "panel_and_sidecar_content_left_unchanged",
+            "lifecycle_status_not_promoted",
+        ) if verified else (),
+    ).to_dict()
+    return {
+        **result,
+        "operation_id": plan.operation_id,
+        "action_id": plan.action_id,
+        "action_result": typed,
+    }
+
+
 def _apply_recovery(
     *,
     _manager_module: Any = None,
@@ -770,6 +946,12 @@ _REGISTRY = (
         aliases=("client-recover-interrupted",),
         preview=_preview_recovery,
         apply=_apply_recovery,
+    ),
+    RegisteredClientWhitelistAction(
+        action_id="routing.clientwhitelist.resolve-recovery-drift",
+        aliases=("client-preserve-third-party",),
+        preview=_preview_recovery_resolution,
+        apply=_apply_recovery_resolution,
     ),
 )
 
