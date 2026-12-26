@@ -629,3 +629,11 @@ Run #9004 (51876618467) passed exact source/test SHA 88c13a6165a36eb19ffbbd30104
 - **Runtime Acceptance:** NOT_RUN (no disposable Ubuntu Server 24.04 VM with isolated filesystem and mock Panel).
 - **F-05:** OPEN; Panel conditional PATCH/ETag remains a separate issue.
 - **Canonical/main:** untouched; no merge; PR #70/#83 untouched.
+
+## Final Agent 9 P1 disposition — 2026-12-26
+
+**Terminal-state P1: CLOSED WITHIN THE DECLARED TRUST MODEL.** The supported-writer race is closed by a pinned directory-inode flock spanning the final Sidecar snapshot through terminal journal archive and ACTIVE/OFF state fsync. Both terminal paths are included in deterministic two-process contention tests. The test suite also demonstrates that a same-service-UID writer which intentionally bypasses flock can still mutate the file. That principal is explicitly outside the trust boundary; if root/same-UID bypass is adversarial, P1 remains OPEN.
+
+Exact source/test SHA 793c1dfffe38ca7d8bcbe78bd5747dc84de3ae58 passed Run #9013: Fast/static job 160389601301 SUCCESS and Integration/filesystem job 160389601554 SUCCESS. Fast log contains all Agent 9 directory, terminal-state SIGKILL, file operation matrix and lock-bypass markers.
+
+**F-02:** READY FOR INDEPENDENT REVIEW, not accepted/released. **Runtime Acceptance:** NOT_RUN. **F-05:** OPEN.
