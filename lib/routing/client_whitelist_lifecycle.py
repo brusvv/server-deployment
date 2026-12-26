@@ -596,36 +596,23 @@ def _verify_apply_backup(journal):
 
 
 def _classify_sidecar(path, before, after):
-    target = Path(path)
     try:
-        exists, raw_bytes = whitelist_api._read_sidecar_raw(target)
-        current = whitelist_api.load_singbox_sidecar(target)
-        digest = whitelist_api._sha256(current)
-        raw_digest = whitelist_api._raw_sha256(raw_bytes) if raw_bytes is not None else None
+        snapshot = whitelist_api._read_sidecar_snapshot(path)
     except Exception as exc:
-        return "UNKNOWN", f"sidecar read failed: {type(exc).__name__}"
-    matches_before = (
-        exists == before["existed"]
-        and current == before["payload"]
-        and digest == before["sha256"]
-        and raw_digest == before["raw_sha256"]
-    )
-    matches_after = (
-        exists == after["existed"]
-        and current == after["payload"]
-        and digest == after["sha256"]
-        and raw_digest == after["raw_sha256"]
-    )
-    # BOTH now requires exact raw-byte identity as well as payload/existence.
-    # Formatting-only or key-order changes classify THIRD, never BEFORE/AFTER.
+        return "UNKNOWN", f"sidecar snapshot failed: {type(exc).__name__}"
+    exists = snapshot["exists"]
+    current = snapshot["payload"]
+    digest = snapshot["semantic_sha256"]
+    raw_digest = snapshot["raw_sha256"]
+    matches_before = (exists == before["existed"] and current == before["payload"] and digest == before["sha256"] and raw_digest == before["raw_sha256"])
+    matches_after = (exists == after["existed"] and current == after["payload"] and digest == after["sha256"] and raw_digest == after["raw_sha256"])
     if matches_before and matches_after:
         return "BOTH", None
     if matches_before:
         return "BEFORE", None
     if matches_after:
         return "AFTER", None
-    return "THIRD", "sidecar raw-byte or payload fingerprint matches neither transaction image"
-
+    return "THIRD", "Sidecar snapshot raw-byte or payload fingerprint matches neither transaction image"
 
 def _recovery_inventory(state, panel, sidecar_file, api_call_fn):
     journal = _validate_transaction_journal(state.get("transaction_journal"), state["status"])
@@ -878,6 +865,21 @@ def recover_interrupted_lifecycle(
     # is also valid because BOTH proves that the complete after-image is present.
     # It never infers success from PATCH status.
     if journal["phase"] == "COMMIT_INTENT":
+        # The original inventory/preview is not terminal authority. Re-read all
+        # Panel participants and take a fresh raw-byte Sidecar snapshot before
+        # archiving the terminal journal or publishing ACTIVE/OFF.
+        fresh_observations = []
+        for resource in journal["resources"]:
+            record = {key: resource[key] for key in ("format", "template_type", "name", "uuid", "field")}
+            try:
+                current = _read_payload(panel, record, api_call_fn=template_api_call_fn)
+                classification = _classify_resource(current, {"payload": resource["before_payload"], "sha256": resource["before_sha256"]}, {"payload": resource["after_payload"], "sha256": resource["after_sha256"]})
+                fresh_observations.append({"resource": resource["format"] + "/" + resource["uuid"], "classification": classification, "current_sha256": whitelist_api._sha256(current), "error": None})
+            except Exception as exc:
+                fresh_observations.append({"resource": resource["format"] + "/" + resource["uuid"], "classification": "UNKNOWN", "current_sha256": None, "error": type(exc).__name__})
+        fresh_sidecar_class, fresh_sidecar_error = _classify_sidecar(sidecar_file, journal["sidecar_before"], journal["sidecar_after"])
+        fresh_observations.append({"resource": "singbox-sidecar", "classification": fresh_sidecar_class, "current_sha256": None, "error": fresh_sidecar_error})
+        observations = fresh_observations
         if any(item["classification"] not in {"AFTER", "BOTH"} for item in observations):
             state["status"] = "RECOVERY_REQUIRED"
             state["recovery_details"] = [
