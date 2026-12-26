@@ -241,6 +241,80 @@ def _read_sidecar_raw(path: str | Path) -> tuple[bool, bytes | None]:
         raise WhitelistAPIError(f"cannot read raw sing-box sidecar bytes {target}: {exc}") from exc
 
 
+def _read_sidecar_snapshot(path: str | Path) -> dict[str, Any]:
+    """Return raw and semantic identity from one opened file descriptor.
+
+    The opened object and pathname are checked before returning. These checks
+    detect replacement and in-place mutation during acquisition; they do not
+    provide a kernel CAS against writes after the final check.
+    """
+    target = Path(path)
+    _reject_symlink_components(target)
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(target, flags)
+    except FileNotFoundError:
+        _reject_symlink_components(target)
+        empty = {"schema_version": 1, "templates": {}}
+        return {"exists": False, "raw_bytes": None, "raw_sha256": None, "payload": empty, "semantic_sha256": _sha256(empty), "identity": None}
+    except OSError as exc:
+        raise WhitelistAPIError(f"cannot open Sidecar snapshot: {exc}") from exc
+    try:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode):
+            raise WhitelistAPIError("Sidecar snapshot must be a regular file")
+        if before.st_uid != os.geteuid() or before.st_nlink != 1 or stat.S_IMODE(before.st_mode) != 0o600:
+            raise WhitelistAPIError("Sidecar snapshot violates owner/mode/hardlink policy")
+        parent = target.parent.stat(follow_symlinks=False)
+        if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != os.geteuid() or stat.S_IMODE(parent.st_mode) & 0o077:
+            raise WhitelistAPIError("Sidecar parent must be an operator-owned private directory")
+        chunks = []
+        while True:
+            chunk = os.read(fd, 1024 * 1024)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        raw = b"".join(chunks)
+        after = os.fstat(fd)
+        fields = ("st_dev", "st_ino", "st_mode", "st_uid", "st_gid", "st_nlink", "st_size", "st_mtime_ns", "st_ctime_ns")
+        if any(getattr(before, field) != getattr(after, field) for field in fields):
+            raise WhitelistAPIError("Sidecar inode changed while being read")
+        if len(raw) != after.st_size:
+            raise WhitelistAPIError("Sidecar byte count differs from opened file size")
+        try:
+            path_fd = os.open(target, flags)
+        except OSError as exc:
+            raise WhitelistAPIError("Sidecar pathname changed during snapshot read") from exc
+        try:
+            path_info = os.fstat(path_fd)
+            if (path_info.st_dev, path_info.st_ino) != (after.st_dev, after.st_ino):
+                raise WhitelistAPIError("Sidecar pathname now identifies a different file")
+        finally:
+            os.close(path_fd)
+        try:
+            payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_pairs)
+        except (UnicodeError, json.JSONDecodeError, WhitelistAPIError) as exc:
+            raise WhitelistAPIError("Sidecar snapshot is not valid unambiguous UTF-8 JSON") from exc
+        if not isinstance(payload, dict) or set(payload) != {"schema_version", "templates"}:
+            raise WhitelistAPIError("Sidecar snapshot schema is invalid")
+        if type(payload["schema_version"]) is not int or payload["schema_version"] != 1:
+            raise WhitelistAPIError("Sidecar snapshot schema_version is unsupported")
+        if not isinstance(payload["templates"], dict):
+            raise WhitelistAPIError("Sidecar snapshot templates is not an object")
+        for template_uuid, rules in payload["templates"].items():
+            if not isinstance(template_uuid, str) or not _UUID_RE.fullmatch(template_uuid):
+                raise WhitelistAPIError("Sidecar snapshot contains an invalid UUID")
+            if str(uuidlib.UUID(template_uuid)) != template_uuid.lower():
+                raise WhitelistAPIError("Sidecar snapshot UUID is not canonical")
+            if not isinstance(rules, list) or any(not isinstance(rule, dict) for rule in rules):
+                raise WhitelistAPIError("Sidecar snapshot contains invalid managed rules")
+        final_info = os.fstat(fd)
+        if any(getattr(after, field) != getattr(final_info, field) for field in fields):
+            raise WhitelistAPIError("Sidecar inode changed during snapshot validation")
+        return {"exists": True, "raw_bytes": raw, "raw_sha256": _raw_sha256(raw), "payload": payload, "semantic_sha256": _sha256(payload), "identity": (after.st_dev, after.st_ino)}
+    finally:
+        os.close(fd)
+
 def _atomic_private_bytes(
     path: str | Path,
     raw_bytes: bytes,
