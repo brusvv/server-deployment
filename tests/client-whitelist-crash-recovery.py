@@ -4412,7 +4412,7 @@ with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     fixture = build_active_subprocess_fixture(root, with_sidecar=True)
     result_path = root / "disable-sidecar-stage-result.json"
-    stage_marker = root / "disable-sidecar-stage-ready"
+    stage_marker = fixture["state_path"].parent / "disable-sidecar-stage-ready"
     injected_child = persistent_transaction_child.replace(
         'if mode == "disable-sidecar-restore-kill":',
         (
