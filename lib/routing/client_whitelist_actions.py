@@ -701,7 +701,7 @@ def _preview_recovery_resolution(
         }
     reason_sha256 = hashlib.sha256(reason.strip().encode("utf-8")).hexdigest()
     plan = ActionPlan.build(
-        "routing.clientwhitelist.resolve-recovery-drift",
+        "routing.clientwhitelist.preservethirdparty",
         targets=(
             PlanTarget(
                 "client_whitelist.recovery_resource",
@@ -750,7 +750,7 @@ def _apply_recovery_resolution(
 
     plan = action_plan_from_dict(action_plan)
     if (
-        plan.action_id != "routing.clientwhitelist.resolve-recovery-drift"
+        plan.action_id != "routing.clientwhitelist.preservethirdparty"
         or len(plan.targets) != 1
         or plan.targets[0].resource_id != "client_whitelist.recovery_resource"
         or plan.targets[0].ownership != "managed"
@@ -948,7 +948,7 @@ _REGISTRY = (
         apply=_apply_recovery,
     ),
     RegisteredClientWhitelistAction(
-        action_id="routing.clientwhitelist.resolve-recovery-drift",
+        action_id="routing.clientwhitelist.preservethirdparty",
         aliases=("client-preserve-third-party",),
         preview=_preview_recovery_resolution,
         apply=_apply_recovery_resolution,
