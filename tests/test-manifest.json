@@ -17,7 +17,19 @@
     "docs_only_followups": "The canonical ADR and runbook were updated for schema-v2 raw-byte backups and renameat2 compare/exchange after source/test validation. Branch consolidation checkpoint BRANCH_CONSOLIDATION_CHECKPOINT_2026-12-25.md was added at commit e5eea45ddc08e3d19f2ad85f26774aeeb51f5fa8. Defect backlog update 5f73e71ea19a3d6b46b8687fe7f8ece9d0fb07bb and Delivery Control update b56613f817f4c2d46c087d9cb3871071c4e2f829 are documentation-only. The exact source/test SHA remains f7d306d1dbf6140cc0bc0d5e4fe3b7b28b040475, verified by Push #8957; subsequent branch/consolidation documentation does not change that tested source/test tree. Their GitHub Push workflows are checked separately; do not infer source changes or Runtime Acceptance from docs-only runs.",
     "branch_checkpoint_commit": "e5eea45ddc08e3d19f2ad85f26774aeeb51f5fa8",
     "latest_backlog_commit": "5f73e71ea19a3d6b46b8687fe7f8ece9d0fb07bb",
-    "latest_delivery_control_commit": "b56613f817f4c2d46c087d9cb3871071c4e2f829"
+    "latest_delivery_control_commit": "b56613f817f4c2d46c087d9cb3871071c4e2f829",
+    "p1_sidecar_toctou": {
+      "status": "PARTIALLY_MITIGATED_CI_PENDING",
+      "branch": "work/client-whitelist-sidecar-toctou-20261226",
+      "base_source_test_sha": "f7d306d1dbf6140cc0bc0d5e4fe3b7b28b040475",
+      "source_test_commit_set": [
+        "24fafae29f6cb830fccf3b5d5185e6cac8f16ad1",
+        "7f85696caa7ed256c653d835d1e8578ded4490ef",
+        "e4c2010d6ca3fe398f9ac858c307376cd1598b6b"
+      ],
+      "description": "Descriptor-backed Sidecar single snapshot + terminal COMMIT_INTENT full participant revalidation. New deterministic tests are registered in the existing crash-recovery suite. Exact-head CI not yet run.",
+      "concurrency_limit": "A privileged non-cooperating Sidecar writer can still race after final revalidation and before terminal checkpoint publication. Cooperative lifecycle flock is not a global CAS."
+    }
   },
   "tests": [
     {
@@ -1506,7 +1518,7 @@
         "subprocess",
         "signal"
       ],
-      "notes": "Exercises schema-v2 APPLY/DISABLE raw-byte journal and backup verification; APPLYING/DISABLING classification including BOTH only for byte-identical images; third-party raw sidecar drift (including same parsed JSON but different bytes) preservation; Panel outage; corrupt journal/backup evidence retention and evidence-write failure; repeated recovery; COMMIT_INTENT finalization; final complete DISABLE inventory; late operator-edit preservation; and terminal journal archive retention. Independent subprocess SIGKILL with file-backed Panel covers every ordinal of the five APPLY and five DISABLE template PATCHes, UPDATE from ACTIVE, after PATCH before read-back, after read-back before PATCH_VERIFIED, APPLY sidecar publication, raw sidecar recovery exchange, DISABLE sidecar restore, after DISABLE backup before journal, after durable DISABLING/PREPARED journal before first PATCH, immediately before COMMIT_INTENT, before ACTIVE/OFF checkpoint writes, and recovery after partial compensation. Recovery starts in a fresh interpreter from persisted journal and fixture files. No live Panel or host service is mutated."
+      "notes": "Exercises schema-v2 APPLY/DISABLE raw-byte journal and backup verification; APPLYING/DISABLING classification including BOTH only for byte-identical images; third-party raw sidecar drift (including same parsed JSON but different bytes) preservation; Panel outage; corrupt journal/backup evidence retention and evidence-write failure; repeated recovery; COMMIT_INTENT finalization; final complete DISABLE inventory; late operator-edit preservation; and terminal journal archive retention. Independent subprocess SIGKILL with file-backed Panel covers every ordinal of the five APPLY and five DISABLE template PATCHes, UPDATE from ACTIVE, after PATCH before read-back, after read-back before PATCH_VERIFIED, APPLY sidecar publication, raw sidecar recovery exchange, DISABLE sidecar restore, after DISABLE backup before journal, after durable DISABLING/PREPARED journal before first PATCH, immediately before COMMIT_INTENT, before ACTIVE/OFF checkpoint writes, and recovery after partial compensation. Recovery starts in a fresh interpreter from persisted journal and fixture files. No live Panel or host service is mutated. P1 TOCTOU follow-up adds descriptor-backed single-snapshot classification, deterministic pathname replacement and in-place mutation tests, and stale Sidecar drift between preview and COMMIT_INTENT terminalization. This source/test follow-up is pending exact-head CI on its own SHA; it does not claim protection against privileged non-cooperating writers after final revalidation."
     }
   ],
   "required_coverage": [
