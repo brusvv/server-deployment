@@ -793,6 +793,44 @@ with tempfile.TemporaryDirectory() as temp:
     assert sidecar.read_bytes() == third_raw
 
 
+# TR-1: swapping the pathname after the directory is opened must not redirect
+# Sidecar publication into the replacement directory.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    parent = root / "state"
+    moved_parent = root / "state-original"
+    swapped_parent = root / "state-swapped"
+    parent.mkdir(mode=0o700)
+    swapped_parent.mkdir(mode=0o700)
+    sidecar = parent / "sidecar.json"
+    payload = b'{"schema_version":1,"templates":{}}\n'
+    real_renameat2_at = whitelist_api._renameat2_at
+    swapped = {"done": False}
+
+    def swap_parent_before_rename(directory_fd, source, destination, flags):
+        if not swapped["done"]:
+            os.rename(parent, moved_parent)
+            os.symlink(swapped_parent, parent)
+            swapped["done"] = True
+        return real_renameat2_at(directory_fd, source, destination, flags)
+
+    whitelist_api._renameat2_at = swap_parent_before_rename
+    try:
+        raises(
+            WhitelistAPIError,
+            whitelist_api._atomic_private_bytes,
+            sidecar,
+            payload,
+            expected_current_exists=False,
+            expected_current_sha256=None,
+        )
+    finally:
+        whitelist_api._renameat2_at = real_renameat2_at
+    assert swapped["done"]
+    assert (moved_parent / "sidecar.json").read_bytes() == payload
+    assert not (swapped_parent / "sidecar.json").exists()
+print("TR-1 descriptor-pinned Sidecar publication survives parent pathname substitution.")
+
 # Raw-byte writer durability failures: file fsync must fail before publication;
 # directory fsync may fail after atomic publication, which remains classifiable
 # from the durable journal intent. Missing renameat2 must never fall back to
