@@ -983,5 +983,106 @@ class SystemdOwnershipLifecycleTests(unittest.TestCase):
             )
 
 
+    def test_disable_intent_survives_sigkill_after_config_persist(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            base = Path(tmp)
+            config_path = base / "routing-config.json"
+
+            def kill_after_config_persist(stage):
+                if stage == "after_disable_config_persisted":
+                    os.kill(os.getpid(), 9)
+
+            lifecycle, store, _systemd_dir, state = self.make_lifecycle(
+                base, fault_hook=kill_after_config_persist
+            )
+            specs = self.make_specs()
+            lifecycle.activate(
+                specs,
+                persist_enabled=lambda: config_path.write_text("enabled=true", encoding="utf-8"),
+            )
+            self.assertTrue(state["active"])
+
+            pid = os.fork()
+            if pid == 0:
+                lifecycle.disable(
+                    specs,
+                    persist_disabled=lambda: config_path.write_text("enabled=false", encoding="utf-8"),
+                )
+                os._exit(0)
+            _pid, status = os.waitpid(pid, 0)
+            self.assertTrue(os.WIFSIGNALED(status))
+            self.assertEqual(os.WTERMSIG(status), 9)
+            self.assertEqual(config_path.read_text(encoding="utf-8"), "enabled=false")
+            self.assertTrue(state["active"])
+            self.assertEqual(
+                {record["lifecycle"] for record in store.load()[0]["resources"]},
+                {"RECOVERY_REQUIRED"},
+            )
+
+            lifecycle.fault_hook = lambda _stage: None
+            result = lifecycle.recover_disable(
+                specs,
+                persist_disabled=lambda: config_path.write_text("enabled=false", encoding="utf-8"),
+                confirmation="RECOVER server-deployment-routing-sources.timer DISABLE",
+            )
+            self.assertEqual(result["status"], "DISABLED")
+            self.assertFalse(state["active"])
+            self.assertEqual(config_path.read_text(encoding="utf-8"), "enabled=false")
+            self.assertEqual(
+                {record["lifecycle"] for record in store.load()[0]["resources"]},
+                {"ACTIVE"},
+            )
+
+    def test_recovery_reconciles_exact_orphaned_systemd_unit_hardlinks(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            base = Path(tmp)
+
+            def kill_after_link(stage):
+                if stage == "after_unit_link_before_temp_unlink":
+                    os.kill(os.getpid(), 9)
+
+            lifecycle, store, systemd_dir, state = self.make_lifecycle(
+                base, fault_hook=kill_after_link
+            )
+            specs = self.make_specs()
+            pid = os.fork()
+            if pid == 0:
+                lifecycle.activate(specs, persist_enabled=lambda: None)
+                os._exit(0)
+            _pid, status = os.waitpid(pid, 0)
+            self.assertTrue(os.WIFSIGNALED(status))
+            self.assertEqual(os.WTERMSIG(status), 9)
+
+            service_path = systemd_dir / specs[0]["name"]
+            timer_path = systemd_dir / specs[1]["name"]
+            self.assertTrue(service_path.is_file())
+            self.assertEqual(service_path.stat().st_nlink, 2)
+            self.assertFalse(timer_path.exists())
+
+            lifecycle.fault_hook = lambda _stage: None
+            lifecycle._publish_create_only(specs[1])
+            timer_orphan = f".{timer_path.name}.{uuid.uuid4().hex}.tmp"
+            os.link(timer_path, systemd_dir / timer_orphan)
+            self.assertEqual(service_path.stat().st_nlink, 2)
+            self.assertEqual(timer_path.stat().st_nlink, 2)
+
+            result = lifecycle.recover(
+                specs,
+                persist_enabled=lambda: None,
+                confirmation="RECOVER server-deployment-routing-sources.timer ENABLE",
+            )
+            self.assertEqual(result["status"], "ACTIVE")
+            self.assertTrue(state["active"])
+            for spec in specs:
+                unit_path = systemd_dir / spec["name"]
+                self.assertEqual(unit_path.stat().st_nlink, 1)
+                self.assertEqual(unit_path.read_text(encoding="utf-8"), spec["content"])
+                self.assertFalse(list(systemd_dir.glob(f".{unit_path.name}.*.tmp")))
+            self.assertEqual(
+                {record["lifecycle"] for record in store.load()[0]["resources"]},
+                {"ACTIVE"},
+            )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
