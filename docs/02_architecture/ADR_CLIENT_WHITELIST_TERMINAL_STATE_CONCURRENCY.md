@@ -1,6 +1,6 @@
 # ADR-CLW-002 — Client Whitelist Sidecar Terminal-State Concurrency
 
-- Status: Implemented on an isolated branch; exact-head CI and independent acceptance pending
+- Status: Implemented; exact source/test CI passed at 793c1dfffe38ca7d8bcbe78bd5747dc84de3ae58; independent acceptance and disposable VM acceptance pending
 - Date: 2026-12-26
 - Scope: the lifecycle-owned Sing-box Sidecar at `DEFAULT_SIDECAR_FILE`, Client Whitelist APPLY/UPDATE/DISABLE/RECOVER/RECONCILE
 - Implementation branch: `work/client-whitelist-terminal-state-race-20261226`
