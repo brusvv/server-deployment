@@ -4419,7 +4419,7 @@ with tempfile.TemporaryDirectory() as temp:
             '            if flags == 2 and Path(destination) == sidecar_path:\n'
             '                stage_path = Path(source)\n'
             '                assert stage_path.is_file() and not stage_path.is_symlink()\n'
-            '                stage_fd = os.open(stage_marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)\n'
+            '                stage_fd = os.open(state_path.parent / "disable-sidecar-stage-ready", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)\n'
             '                try:\n'
             '                    os.write(stage_fd, os.fsencode(stage_path))\n'
             '                    os.fsync(stage_fd)\n'
@@ -4765,6 +4765,7 @@ with tempfile.TemporaryDirectory() as temporary:
     artifact_path, overrides_path, provider_path = recovery_artifact_fixture(root)
     original_panel = copy.deepcopy(panel.templates)
     original_raw = panel_path.read_bytes()
+    expected_panel_raw = json.dumps(original_panel, ensure_ascii=False).encode("utf-8")
     backup_path = Path(journal["backup"])
     backup_raw = backup_path.read_bytes()
 
@@ -4818,7 +4819,7 @@ with tempfile.TemporaryDirectory() as temporary:
     terminal = lifecycle._load_state(state_path)
     assert terminal["status"] == "OFF" and "transaction_journal" not in terminal
     assert json.loads(panel_path.read_text(encoding="utf-8")) == original_panel
-    assert panel_path.read_bytes() != original_raw or json.loads(panel_path.read_bytes()) == original_panel
+    assert panel_path.read_bytes() == expected_panel_raw, "parallel Recovery did not restore exact file-backed Panel bytes"
     assert not sidecar_path.exists(), "parallel Recovery published an uncommitted Sidecar"
     archives = [
         json.loads(path.read_text(encoding="utf-8"))
