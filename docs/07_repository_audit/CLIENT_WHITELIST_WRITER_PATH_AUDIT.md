@@ -274,7 +274,7 @@ The local generated artifact/provenance pair client-whitelist.txt + .manifest.js
 
 The lifecycle no longer opens .client-whitelist-lifecycle.lock. It opens the actual state and existing Sidecar parent directories with O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC, validates UID/mode/type, pins device/inode, acquires flock(LOCK_EX) in device/inode order and revalidates path identities before entering the mutating function. The FDs remain open through terminal persistence. The old lock file is left in place but inert.
 
-Agent 11 now enforces one canonical state_file per canonical Sidecar pathname through a persistent per-resource private registry under a stable path-derived resource lock. The identity exists before the Sidecar parent and survives parent creation. A competing state path fails closed before Panel mutations. Private 0700 directories exclude unrelated UIDs. Root or same-service-UID code that bypasses the lease remains outside the trust boundary. The repository has no active shell/systemd writer for this Sidecar.
+Agent 11 enforces a bidirectional canonical identity: one Sidecar path per state_file and one state_file per Sidecar path, using separate stable Sidecar/state resource locks and private registries. The identity exists before the Sidecar parent and survives parent creation. A competing state path fails closed before Panel mutations. Private 0700 directories exclude unrelated UIDs. Root or same-service-UID code that bypasses the lease remains outside the trust boundary. The repository has no active shell/systemd writer for this Sidecar.
 
 ## Agent 9 final test and trust-boundary evidence — 2026-12-26
 
@@ -299,3 +299,17 @@ The Agent 9 directory-inode lease is now preceded by a stable Sidecar resource i
 Fork semantics are explicitly constrained. The lease never issues LOCK_UN; it closes its own descriptors. A Python fork child during lease acquisition or ownership exits with code 125 before it can continue the copied critical section. Exec-only subprocesses without a Python preexec callback are allowed because the child immediately execs and lease FDs are close-on-exec. Python preexec callbacks, multiprocessing fork start method and native fork APIs bypassing at-fork hooks are unsupported while a lease is held.
 
 Exact CI evidence: Push Run #9066 (`51899825228`) at `197427741621008d0458e21a98da153989c51dc2`; Fast/static `160460540404` SUCCESS; Integration/filesystem `160460540516` SUCCESS. The exact Fast/static log contains the Agent 11 A10-01/A10-02 and C-01…C-14 pass markers. Runtime Acceptance remains NOT_RUN; F-05 remains OPEN; Agent 12 independent re-audit is pending.
+
+## 15. Final Claude audit remediation and writer-path evidence — 2026-12-26
+
+Final source/test SHA 662fe050d98c3ea7c5f445baae428bf3f18e302a passed Run #9081 (51905195675): Fast/static 160477793002 SUCCESS and Integration/filesystem 160477792532 SUCCESS.
+
+The lifecycle call path now binds the actual Python signature before resolving resources. A persistent Sidecar-path lock plus a persistent state-path lock are both included in deterministic device/inode ordering. The Sidecar registry binds the normalized Sidecar path to one normalized state_file; the reverse state registry prevents one lifecycle state from being reused for a different Sidecar. Registration is serialized under the state-resource lock. Existing one-way Agent 11 registries can be upgraded only after validating their canonical path, hash, owner, mode and JSON identity. Corrupt registries fail closed.
+
+New transaction journal schema v3 records the normalized absolute Sidecar path. Preview and Recovery compare the requested path before Panel calls; schema-v2 interrupted journals can be recovered only where a pre-existing one-way Sidecar registry proves the exact path. The Sidecar payload/raw-byte representation itself is unchanged.
+
+N-1 through N-7 were reproduced by the current GitHub Fast/static subprocess suite. N-1 covers each committed Panel PATCH and the Sidecar exchange; N-2 archive retries compare immutable images while allowing append-only evidence; N-3 covers payload write, file fsync, replace and parent fsync failures; N-4 covers bidirectional/concurrent identity registration and legacy migration; N-5 exact journal path; N-6 non-mutating directory permissions; N-7 C-13/R8 pathname replacement and bounded trust model.
+
+Fork semantics: active Python fork child exit 125, idle-fork PID reset, PID ownership guard on lease entry, close-only descriptor cleanup and no LOCK_UN. Exec-only subprocess without a Python pre-exec callback is supported; bypassing native fork APIs or unsupported process launchers remain outside the guarantee.
+
+The same-UID direct-writer trust boundary remains explicit. A same-UID process that bypasses the supported lifecycle APIs can bypass advisory flock; it is not misreported as a supported-writer pass. F-05 Panel GET/PATCH server-side revision/ETag precondition remains OPEN. Runtime Acceptance remains NOT_RUN.

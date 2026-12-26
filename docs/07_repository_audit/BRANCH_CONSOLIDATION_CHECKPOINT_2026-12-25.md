@@ -271,3 +271,59 @@ The final branch still inherits a large unrelated history and is not suitable fo
 - Exact source/test Push Run #9066 (`51899825228`): Fast/static `160460540404` SUCCESS; Integration/filesystem `160460540516` SUCCESS.
 - No changes to `main` (`1d32629310802c770547aa352c16e7908cff7378`) or Canonical Integration (`d87d0604994d71f1f21bcc5ab03ce5015a40a248`). PR #70 remains OPEN/Draft at `6e3228cce58895b26492aac6255eb3a950564f23`; PR #83 remains OPEN/Draft at `27c70a1a71adfc961e5f8f02a79163c7557883c2`. No merges, force-pushes, resets, rebases or branch deletions.
 - `config/domains.env` is absent from the changed path set. F-05 remains OPEN. Runtime Acceptance is NOT_RUN.
+
+## 19. Final Agent 11 / Claude F-02 checkpoint and branch inventory — 2026-12-26
+
+### Exact source/test evidence
+
+Remediation branch: work/f02-state-identity-fork-safe-remediation
+Source/test SHA: 662fe050d98c3ea7c5f445baae428bf3f18e302a
+Agent 9 base: 2f9486ae57bd919b7af9be4b04500896d7de1d4d
+Compare to Agent 9: 44 commits ahead / 0 behind; 15 paths changed (7 implementation/test paths plus the 8 documentation/manifest paths).
+
+Run #9081 (51905195675) on exact source/test SHA:
+- Fast/static 160477793002: SUCCESS.
+- Integration/filesystem 160477792532: SUCCESS.
+- URL: https://github.com/brusvv/server-deployment/actions/runs/51905195675
+
+Fast/static confirms C-01…C-14, N-1…N-7 current reproductions, A10-01/A10-02 including PID-owner checks, Agent 8/9 adversarial/SIGKILL suites and the existing F-01/F-03/F-04 regression suites.
+
+### Branch inventory snapshot at source/test HEAD 662fe050d98c3ea7c5f445baae428bf3f18e302a
+
+"Unique commits" is the branch-only ahead_by count from GitHub compare final-remediation...branch; "files" is the count of unique paths reported by that comparison. "Agent 9 relation" is branch...Agent9-base expressed as branch ahead / behind Agent 9. These counts are not a recommendation to merge or delete.
+
+| Branch | HEAD SHA | Last commit (UTC) | Unique commits vs remediation / files | Relation to Agent 9 (ahead/behind) | Related PRs | Recommendation |
+|---|---|---|---:|---:|---|---|
+| audit/pr83-self-review-20261225 | c605f66a0985e8d0dc4f3e9799c97d7e3c9df5ba | 2026-12-25 01:08 | 0 / 0 | 0 / 203 | none on this ref | KEEP UNTIL AUDIT — retained review evidence/ancestor |
+| feature/client-whitelist-crash-recovery-20261225 | 000599778e6a9ad66c1b4278ac7488692f061f79 | 2026-12-25 08:52 | 5 / 8 | 5 / 155 | no current PR ref | DO NOT DELETE — unique lifecycle/test/docs commits |
+| feature/client-whitelist-crash-recovery-agent2-20261225 | 19fd7d4c43628955a9ff9f920913155274706c35 | 2026-12-25 07:32 | 1 / 9 | 1 / 203 | no current PR ref | DO NOT DELETE — unique ADR/action/lifecycle/CI commit |
+| feature/client-whitelist-transaction-lifecycle | 70001aa2c78b5e1c5f068c7b11e2f828e2c29e0e | 2026-12-21 23:56 | 243 / 34 | 243 / 656 | #36 and #38 CLOSED, unmerged | DO NOT DELETE — substantial unique unmerged work |
+| feature/mtproxyl-haproxy-nginx-inspector | d87d0604994d71f1f21bcc5ab03ce5015a40a248 | 2026-12-24 13:30 | 0 / 0 | 0 / 213 | #18 historical/closed, unmerged, different head | KEEP — Canonical Integration |
+| feature/ownership-provenance-lifecycle | e23648d84669f5d8c71e49361be7281d0cafbd5d | 2026-12-21 23:47 | 278 / 31 | 278 / 656 | #35 CLOSED/unmerged; #37 merged at an earlier head | DO NOT DELETE — unique ownership/systemd/VM work remains |
+| feature/remnawave-user-migration | bad7de27ce085e9801e98989b2767b5654ca0ddc | 2026-12-16 23:47 | 88 / 8 | 88 / 3115 | no current PR ref | DO NOT DELETE — separate unique migration workstream |
+| fix/warp-local-panel-api | 0fd628cc594d556ff102be17ba08f5c6ed1a745c | 2026-11-27 | 22 / 15 | 22 / 4372 | no current PR ref | DO NOT DELETE — unique WARP/Panel changes |
+| main | 1d32629310802c770547aa352c16e7908cff7378 | 2026-12-16 | 3 / 3 | 3 / 4704 | default branch | KEEP — protected primary branch |
+| reconcile/ownership-whitelist-lifecycle-2026-12-22 | 6e3228cce58895b26492aac6255eb3a950564f23 | 2026-12-24 13:23 | 599 / 64 | 599 / 403 | #70 OPEN / Draft | KEEP — open PR head |
+| reconcile/pr70-into-current-canonical-20261224 | 27c70a1a71adfc961e5f8f02a79163c7557883c2 | 2026-12-24 15:07 | 0 / 0 | 0 / 207 | #83 OPEN / Draft | KEEP — open PR head |
+| work/client-whitelist-recovery-audit-20261225 | 06c1097234f1bf99844ca49312d8eaadc5b4d687 | 2026-12-25 12:41 | 0 / 0 | 0 / 69 | none | KEEP UNTIL AUDIT — recovery review evidence |
+| work/client-whitelist-sidecar-toctou-20261226 | 58cbc42eb626506b1db8a1e41bf43d1b3c7c26d1 | 2026-12-26 00:51 | 0 / 0 | 0 / 43 | none | KEEP UNTIL AUDIT — Agent 8 source/evidence base |
+| work/client-whitelist-terminal-state-race-20261226 | 2f9486ae57bd919b7af9be4b04500896d7de1d4d | 2026-12-26 01:46 | 0 / 0 | 0 / 0 | none | KEEP UNTIL AUDIT — Agent 9 starting point |
+| work/f02-state-path-fork-concurrency-remediation-20261226 | 2f9486ae57bd919b7af9be4b04500896d7de1d4d | 2026-12-26 01:46 | 0 / 0 | 0 / 0 | none | SAFE TO DELETE AFTER APPROVAL — exact duplicate of Agent 9 branch HEAD; no unique commits/files |
+| work/ownership-vm-harness-repin-20261224 | e2e6be273dded15046f5dee283ec108a3ff7d73b | 2026-12-24 13:11 | 589 / 63 | 589 / 403 | no current PR ref | DO NOT DELETE — separate unique VM/ownership harness work |
+| work/f02-state-identity-fork-safe-remediation | 662fe050d98c3ea7c5f445baae428bf3f18e302a | 2026-12-26 05:49 | 0 / 0 | 44 / 0 | no PR created | KEEP — final F-02 remediation/evidence branch |
+
+### Related PR refs not present in the current branch list
+
+The complete pull request inventory also contained closed, unmerged head refs that are not among the 17 current branches: PR #39 (integration/workstreams-candidate-wl-reconciled), #44 (feature/aud06-common-lock-producer), #64 (fix/nftables-legacy-disable-restore-preflight-2026-12-22) and #66 (reconcile/config-profile-numbered-picker-2026-12-22). Their current branch refs are absent; no deletion action was taken. PR #70 and #83 remain the two open/draft heads listed above. PR #35/#36/#38 are closed/unmerged and their unique branch work is retained.
+
+### Branch protection confirmation
+
+At the inventory snapshot:
+- main remained at 1d32629310802c770547aa352c16e7908cff7378.
+- Canonical Integration remained at d87d0604994d71f1f21bcc5ab03ce5015a40a248.
+- PR #70 remained OPEN/Draft at 6e3228cce58895b26492aac6255eb3a950564f23.
+- PR #83 remained OPEN/Draft at 27c70a1a71adfc961e5f8f02a79163c7557883c2.
+- No branch was deleted, merged, force-pushed, reset or rebased.
+- config/domains.env is not present in the 15 changed paths relative to Agent 9.
+
+**Deletion proposal:** only work/f02-state-path-fork-concurrency-remediation-20261226 is proposed as SAFE TO DELETE AFTER APPROVAL. It points to the exact same SHA as the preserved Agent 9 branch and has zero unique commits/files relative to remediation. No deletion has been attempted.

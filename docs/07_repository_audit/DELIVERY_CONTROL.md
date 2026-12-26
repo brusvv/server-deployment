@@ -308,3 +308,19 @@ The Agent 9 supported-writer terminal-state model and root/same-UID residual tru
 - `RUNTIME_ACCEPTANCE = NOT_RUN`; no disposable Ubuntu Server 24.04 VM was run and no production VPS was used.
 - `F-05 = OPEN`; no Panel-side conditional update/CAS is claimed.
 - Independent Agent 12 re-audit pending. No merge or PR retarget was performed.
+
+## Final Claude F-02 remediation delivery — 2026-12-26
+
+- Remediation branch: work/f02-state-identity-fork-safe-remediation
+- Exact source/test HEAD: 662fe050d98c3ea7c5f445baae428bf3f18e302a
+- Agent 9 base: 2f9486ae57bd919b7af9be4b04500896d7de1d4d
+- Agent 9 compare: 44 commits ahead / 0 behind; 15 changed paths relative to Agent 9 base. These comprise 7 source/test paths and the 8 documentation/manifest paths in the prior checkpoint.
+- Exact source/test Push Run #9081 (51905195675): Fast/static 160477793002 SUCCESS; Integration/filesystem 160477792532 SUCCESS.
+- Claude N-1…N-7: executed/pass as described in the Acceptance Report; N-7 retains the same-UID bypass trust boundary.
+- A10-01/A10-02/A10-03 and PID-owner refinement: executed/pass.
+- C-01…C-14: EXECUTED / PASS.
+- F-01/F-03/F-04: existing regression suites passed.
+- F-05: OPEN. Runtime Acceptance: NOT_RUN.
+- Uploaded archive scripts were inspected; original scripts were not directly run on Agent 9 source. Their historical captured output was reviewed and current equivalent regressions were run on the remediation branch.
+- Branch inventory contains 17 branches. No branch was deleted. One duplicate F-02 state-path branch is proposed for deletion only after explicit user approval; all unique branches and open-PR branches remain preserved.
+- No merge, force-push, reset, rebase or production operation was performed.

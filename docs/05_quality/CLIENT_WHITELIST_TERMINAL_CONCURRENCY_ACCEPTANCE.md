@@ -333,3 +333,75 @@ Existing F-01/F-03/F-04 assertions in the Client Whitelist API, transaction and 
 - `F-05 = OPEN`: no Panel-side If-Match/ETag/revision precondition was implemented or inferred from the local lease.
 - Root, DAC-bypass privileges, same-service-UID writers deliberately bypassing lifecycle API, manual Sidecar editors, legacy binaries and unsupported/distributed filesystems remain outside the lease guarantee.
 - Independent Agent 12 security/code re-audit is pending. This implementation report is not an acceptance decision.
+
+## N. Final Claude archive findings and exact-head acceptance — 2026-12-26
+
+This section supersedes earlier Agent 11 A10-only evidence rows and the earlier source/test SHA #9066 for final remediation status.
+
+### N-1…N-7 findings
+
+| Finding | Current resolution | Execution evidence | Status |
+|---|---|---|---|
+| N-1 DISABLE compensation KeyError / timeout-after-commit | Transaction ID captured before journal removal; terminal state and archive must share exact ID. | Timeout after each of five committed Panel PATCHes and after committed Sidecar exchange; exact Panel/Sidecar before-image, ACTIVE terminal, ROLLED_BACK archive and repeat Recovery NOT_REQUIRED. | EXECUTED / PASS |
+| N-2 terminal archive retry conflict | Archive immutable fields/images remain exact; retry accepts only append-only recovery_evidence prefix semantics. | Unit retry/idempotence test plus R2 end-to-end crash after durable ROLLED_BACK archive and before terminal state; second Recovery succeeds, archive raw bytes unchanged. | EXECUTED / PASS |
+| N-3 RECOVERY_REQUIRED without journal | COMMIT_INTENT retained; terminal ACTIVE state built from copy; failures retain RECOVERY_REQUIRED + journal. | Pre-write, payload write, file fsync, atomic replace and post-replace directory fsync fault points; fresh Recovery completes ACTIVE, repeated Recovery NOT_REQUIRED. | EXECUTED / PASS |
+| N-4 canonical lifecycle identity | Bidirectional Sidecar→state and state→Sidecar registries, state lock serialization, strict canonical validation and one-way-registry migration. | Concurrent one-winner registration, corruption fail-closed, legacy migration with prior binding and unbound legacy refusal. | EXECUTED / PASS |
+| N-5 Recovery Sidecar path | Schema-v3 journal contains exact normalized Sidecar path; mismatch rejected before Panel API. | Alternate-path preview and Recovery with zero Panel calls. | EXECUTED / PASS |
+| N-6 arbitrary directory chmod | Existing state, generic JSON and backup directories retain mode; only newly created directories receive 0700. | Existing 0755 negative fixtures for each path. | EXECUTED / PASS |
+| N-7 path replacement | Supported second writer remains serialized across rename/recreate by stable resource lock; pre-entry replacement rejected. Direct same-UID bypass remains outside trust model. | C-13, historical R8 supported-writer contention, plus explicit same-UID bypass trust-boundary regression. | EXECUTED / PASS WITH DECLARED TRUST LIMIT |
+
+### A10 findings
+
+| Finding | Final status | Evidence |
+|---|---|---|
+| A10-01 stable Sidecar resource identity / one state_file | RESOLVED / EXECUTED PASS | C-09 absent-parent identity; path/hash/inode unchanged after parent creation; bidirectional N-4 registry and positional-call binding. |
+| A10-02 fork semantics | RESOLVED FOR SUPPORTED PYTHON FORK ENTRYPOINTS / EXECUTED PASS | C-11/R7c active fork child exit 125; parent SIGKILL lease release; idle-fork PID reset and inherited-PID fail-closed guard. |
+| A10-03 incomplete concurrency matrix | RESOLVED / EXECUTED PASS | C-01…C-14 exact-head Fast/static logs. |
+| A10-04 stale docs/manifest | Updated in the documentation commit following source/test Run #9081; exact-head docs CI is tracked separately. | Final combined documentation HEAD and its run are recorded after the documentation push. |
+
+### C-01…C-14
+
+All cases are EXECUTED / PASS on source/test SHA 662fe050d98c3ea7c5f445baae428bf3f18e302a, Run #9081:
+
+| ID | Scenario | Status |
+|---|---|---|
+| C-01 | Recovery vs full APPLY | EXECUTED / PASS |
+| C-02 | Recovery vs UPDATE | EXECUTED / PASS |
+| C-03 | Recovery vs DISABLE | EXECUTED / PASS |
+| C-04 | Recovery vs APPLY rollback | EXECUTED / PASS |
+| C-05 | Recovery vs DISABLE compensation | EXECUTED / PASS |
+| C-06 | Recovery vs successful Reconcile | EXECUTED / PASS |
+| C-07 | Parallel Recovery | EXECUTED / PASS |
+| C-08 | Partial multi-directory/flock/fstat acquisition | EXECUTED / PASS |
+| C-09 | Different state paths, same absent Sidecar parent; stable ABSENT-to-PRESENT identity | EXECUTED / PASS |
+| C-10 | DISABLE staging write/fsync and SIGKILL before publication | EXECUTED / PASS |
+| C-11 | Fork child with inherited descriptor | EXECUTED / PASS |
+| C-12 | Exception and cancellation after acquisition | EXECUTED / PASS |
+| C-13 | Pathname replacement before lifecycle entry | EXECUTED / PASS |
+| C-14 | Distinct filesystem devices and deterministic lock order | EXECUTED / PASS |
+
+Fast/static also confirms:
+- Claude N-1…N-7 markers, including R2, R7c and R8;
+- Agent 8 descriptor/snapshot adversarial suite;
+- Agent 9 directory-inode, multi-directory, SIGKILL, Sidecar rename/unlink/symlink race and pre-publication staging tests;
+- Client Whitelist API/candidate/transaction/protection tests and existing F-01/F-03/F-04 coverage.
+
+### Exact source/test CI
+
+GitHub Actions Push Run #9081:
+- SHA: 662fe050d98c3ea7c5f445baae428bf3f18e302a
+- Run ID: 51905195675
+- Fast/static job 160477793002: SUCCESS.
+- Integration/filesystem job 160477792532: SUCCESS.
+- URL: https://github.com/brusvv/server-deployment/actions/runs/51905195675
+
+### Historical Claude reproduction archive
+
+The uploaded f02_audit_repro.zip was inspected, including h.py, r1.py, r2.py, r3.py and their captured .out outputs. The outputs preserve the historical baseline failures. The individual original scripts were not executed directly against Agent 9 HEAD in this GitHub-only workflow; Agent 9 branches were not modified and no local clone was used. The current equivalent fault-injection/end-to-end regressions for N-1…N-7 were executed by Run #9081. This distinction is intentional.
+
+### Remaining release gates
+
+- RUNTIME_ACCEPTANCE = NOT_RUN: no disposable Ubuntu Server 24.04 VM; GitHub runner is not a substitute.
+- F-05 = OPEN: no Panel-side conditional GET/PATCH, ETag or revision CAS is claimed.
+- Host root, DAC-bypass, manual writers, old binaries, same-UID code bypassing public lifecycle API, native fork entrypoints bypassing Python hooks and unsupported/distributed filesystems remain outside the stated guarantee.
+- Independent Agent 12 acceptance is pending. Agent 11 does not self-accept.

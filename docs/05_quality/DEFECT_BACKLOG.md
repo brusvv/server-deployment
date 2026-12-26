@@ -656,3 +656,19 @@ This changes that specific crash row from NOT_RUN to PASS. It does not change th
 - Independent Agent 12 review — PENDING.
 
 Exact source/test baseline: `197427741621008d0458e21a98da153989c51dc2`; Push Run #9066 (`51899825228`), Fast/static `160460540404` SUCCESS, Integration/filesystem `160460540516` SUCCESS. This status is READY FOR INDEPENDENT RE-AUDIT only, not ACCEPTED.
+
+## 2026-12-26 — Claude F-02 findings N-1…N-7 and final Agent 11 verification
+
+Exact source/test SHA: 662fe050d98c3ea7c5f445baae428bf3f18e302a. Push Run #9081 (51905195675): Fast/static 160477793002 SUCCESS; Integration/filesystem 160477792532 SUCCESS.
+
+| Finding | Resolution | Evidence | Disposition |
+|---|---|---|---|
+| N-1 DISABLE timeout after Panel/Sidecar commit | Preserve tx ID before journal removal; terminal state and archive share exact ID. | Timeout after each of five committed Panel PATCHes and after committed Sidecar exchange; exact before-images restored; repeat Recovery NOT_REQUIRED. | CLOSED / PASS |
+| N-2 terminal archive retry | Immutable transaction/image/backup comparison with append-only recovery-evidence prefix semantics. | Unit retry/idempotence test and R2 end-to-end crash after durable archive; repeat Recovery succeeds without rewriting archive bytes. | CLOSED / PASS |
+| N-3 terminal APPLY state persistence | Build ACTIVE terminal state from copy; keep COMMIT_INTENT journal until terminal persistence; failures retain RECOVERY_REQUIRED + journal. | Pre-write, payload write, file fsync, atomic replace and post-replace directory fsync fault injection; fresh Recovery completes ACTIVE. | CLOSED / PASS |
+| N-4 canonical identity | Bidirectional Sidecar→state and state→Sidecar registries, state lock serialization, strict canonical validation and one-way-registry migration. | Concurrent one-winner registration, corruption fail-closed, legacy migration with prior binding and unbound legacy refusal. | CLOSED / PASS |
+| N-5 Recovery Sidecar path | Schema-v3 journal contains exact normalized Sidecar path; mismatch rejected before Panel API. | Alternate-path preview and Recovery with zero Panel calls. | CLOSED / PASS |
+| N-6 arbitrary directory chmod | Existing state, generic JSON and backup directories retain mode; only newly created directories receive 0700. | Existing 0755 negative fixtures for each path. | CLOSED / PASS |
+| N-7 path replacement | Supported second writer remains serialized across rename/recreate by stable resource lock; pre-entry replacement rejected. Direct same-UID bypass remains outside trust model. | C-13, historical R8 supported-writer contention and explicit same-UID bypass trust-boundary regression. | EXECUTED / PASS WITH DECLARED TRUST LIMIT |
+
+A10-01…A10-04 and C-01…C-14 are executed/pass on the same SHA. F-01/F-03/F-04 existing assertions remain enabled. F-05 remains OPEN. Runtime Acceptance remains NOT_RUN. Independent Agent 12 review pending.

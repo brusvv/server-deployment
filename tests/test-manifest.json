@@ -4,17 +4,17 @@
   "baseline": "feature/mtproxyl-haproxy-nginx-inspector",
   "candidate_branch": "work/f02-state-identity-fork-safe-remediation",
   "run_status": {
-    "result": "F02_A10_01_A10_04_REMEDIATED_EXACT_HEAD_CI_VERIFIED_READY_FOR_INDEPENDENT_REAUDIT_RUNTIME_ACCEPTANCE_PENDING",
-    "scope": "Agent 11 F-02 remediation: stable per-Sidecar resource-lock identity and canonical state_file registry; enforced fork child prohibition with close-only flock cleanup; complete C-01..C-14 Linux subprocess concurrency matrix. Exact source/test SHA 197427741621008d0458e21a98da153989c51dc2 passed Push Run #9066. Runtime Acceptance remains NOT_RUN; F-05 remains OPEN.",
-    "last_verified_sha": "197427741621008d0458e21a98da153989c51dc2",
-    "workflow_run_id": 51899825228,
-    "workflow": "Push #9066",
-    "fast_static_job_id": 160460540404,
+    "result": "F02_CLAUDE_N1_N7_A10_01_A10_04_C01_C14_EXACT_HEAD_CI_VERIFIED_READY_FOR_INDEPENDENT_REAUDIT_RUNTIME_ACCEPTANCE_PENDING",
+    "scope": "Final Agent 11 F-02 remediation including Claude N-1..N-7, A10-01/A10-02 PID and resource identity refinements, bidirectional resource registries, schema-v3 Sidecar path-bound journals, non-mutating existing directory permission handling and C-01..C-14 Linux subprocess matrix.",
+    "last_verified_sha": "662fe050d98c3ea7c5f445baae428bf3f18e302a",
+    "workflow_run_id": 51905195675,
+    "workflow": "Push #9081",
+    "fast_static_job_id": 160477793002,
     "fast_static_conclusion": "success",
-    "integration_filesystem_job_id": 160460540516,
+    "integration_filesystem_job_id": 160477792532,
     "integration_filesystem_conclusion": "success",
-    "completed_at": "2026-12-26T05:00:12Z",
-    "docs_only_followups": "Agent 11 ADR, Writer Path Audit, Acceptance Report, Crash Recovery Runbook, Defect Backlog, Delivery Control and Branch Consolidation Checkpoint are synchronized in the following documentation commit; exact source/test proof remains Run #9066 at 197427741621008d0458e21a98da153989c51dc2. Documentation-head CI is checked separately.",
+    "completed_at": "2026-12-26T05:52:11Z",
+    "docs_only_followups": "The seven required F-02 documents and this manifest are synchronized in the current documentation commit. The resulting documentation HEAD receives its own exact-head Fast/static and Integration/filesystem CI; its SHA/run will be recorded in the final handoff. Source/test proof is Push Run #9081 at 662fe050d98c3ea7c5f445baae428bf3f18e302a.",
     "branch_checkpoint_commit": "e5eea45ddc08e3d19f2ad85f26774aeeb51f5fa8",
     "latest_backlog_commit": "5f73e71ea19a3d6b46b8687fe7f8ece9d0fb07bb",
     "latest_delivery_control_commit": "b56613f817f4c2d46c087d9cb3871071c4e2f829",
@@ -58,10 +58,10 @@
       ],
       "residual": "Advisory flock does not stop host root or a same-service-UID process deliberately bypassing the lifecycle API. Old and new binaries must not run concurrently; drain old lifecycle operations before rollout. Runtime Acceptance is NOT_RUN; F-05 remains OPEN."
     },
-    "latest_verified_sha": "793c1dfffe38ca7d8bcbe78bd5747dc84de3ae58",
-    "workflow_run_number": 9013,
+    "latest_verified_sha": "662fe050d98c3ea7c5f445baae428bf3f18e302a",
+    "workflow_run_number": 9081,
     "runtime_acceptance": "NOT_RUN",
-    "independent_acceptance": "PENDING",
+    "independent_acceptance": "PENDING_AGENT_12",
     "f05": "OPEN",
     "agent9_terminal_concurrency": {
       "status": "CLOSED_WITHIN_DECLARED_TRUST_MODEL",
@@ -102,35 +102,42 @@
       "limit": "The lock is advisory. Host root or same-service-UID code that intentionally bypasses the lifecycle API can alter Sidecar after the final check. That principal is explicitly outside the trust boundary; if root is considered hostile, the P1 cannot be treated as closed.",
       "source_test_conclusion": "SUCCESS"
     },
-    "latest_source_test_sha": "197427741621008d0458e21a98da153989c51dc2",
-    "latest_source_test_run_id": 51878923841,
-    "latest_source_test_run_number": 9027,
-    "latest_source_test_fast_static_job_id": 160393873205,
-    "latest_source_test_integration_job_id": 160393872897,
+    "latest_source_test_sha": "662fe050d98c3ea7c5f445baae428bf3f18e302a",
+    "latest_source_test_run_id": 51905195675,
+    "latest_source_test_run_number": 9081,
+    "latest_source_test_fast_static_job_id": 160477793002,
+    "latest_source_test_integration_job_id": 160477792532,
     "latest_source_test_fast_static_conclusion": "success",
     "latest_source_test_integration_conclusion": "success",
-    "latest_source_test_completed_at": "2026-12-26T01:44:17Z",
+    "latest_source_test_completed_at": "2026-12-26T05:52:11Z",
     "agent11_f02_remediation": {
       "branch": "work/f02-state-identity-fork-safe-remediation",
       "base_agent9_sha": "2f9486ae57bd919b7af9be4b04500896d7de1d4d",
-      "source_test_sha": "197427741621008d0458e21a98da153989c51dc2",
+      "source_test_sha": "662fe050d98c3ea7c5f445baae428bf3f18e302a",
       "source_test_ci": {
-        "workflow_run_id": 51899825228,
-        "run_number": 9066,
+        "workflow_run_id": 51905195675,
+        "run_number": 9081,
+        "head_sha": "662fe050d98c3ea7c5f445baae428bf3f18e302a",
         "event": "push",
         "conclusion": "success",
-        "fast_static_job_id": 160460540404,
+        "fast_static_job_id": 160477793002,
         "fast_static_conclusion": "success",
-        "integration_filesystem_job_id": 160460540516,
+        "integration_filesystem_job_id": 160477792532,
         "integration_filesystem_conclusion": "success",
-        "url": "https://github.com/brusvv/server-deployment/actions/runs/51899825228"
+        "url": "https://github.com/brusvv/server-deployment/actions/runs/51905195675"
       },
       "findings": {
-        "A10-01": "RESOLVED_IN_CODE_EXECUTED_PASS: stable normalized-Sidecar-path resource key; persistent private registry binds one state_file; positional and keyword arguments are bound before lifecycle entry; conflicting path fails before Panel mutations; C-09 verifies identity through missing-parent creation.",
-        "A10-02": "RESOLVED_IN_CODE_EXECUTED_PASS: no LOCK_UN in directory lease cleanup; close-only descriptors; Python fork child exits 125 while lease acquisition/ownership is active; exec-only subprocess without preexec_fn remains supported.",
-        "A10-03": "RESOLVED_EXECUTED_PASS: C-01..C-14 full subprocess matrix, including successful Reconcile, parallel Recovery, partial acquisition/fstat failure, exception/cancellation, DISABLE pre-publication SIGKILL, fork and multi-device ordering.",
-        "A10-04": "RESOLVED_FOR_CHECKPOINT: manifest and linked documents synchronized to source/test SHA and exact run/job IDs.",
-        "A10-05": "OUT_OF_SCOPE_OPEN: Panel GET/PATCH server-side conditional update/revision CAS not implemented."
+        "A10-01": "RESOLVED_EXECUTED_PASS: stable normalized Sidecar pathname resource key; bidirectional Sidecar->state_file and state_file->Sidecar registries; state/Sidecar resource locks serialize registration; positional and keyword arguments bound before lifecycle entry; path identity stable across absent-parent creation.",
+        "A10-02": "RESOLVED_FOR_SUPPORTED_PYTHON_FORK_ENTRYPOINTS_EXECUTED_PASS: active fork child exits 125; idle fork child resets PID owner; every lease acquisition checks PID; inherited PID state fails closed; close-only cleanup, no LOCK_UN, O_CLOEXEC.",
+        "A10-03": "RESOLVED_EXECUTED_PASS: C-01..C-14 end-to-end Linux subprocess concurrency matrix on exact-head Fast/static.",
+        "A10-04": "DOCUMENTATION_AND_MANIFEST_SYNCHRONIZED_IN_THIS_DOCS_COMMIT; exact-head documentation CI is checked separately.",
+        "N-1": "EXECUTED_PASS: timeout after each of five committed Panel PATCHes and after Sidecar RENAME_EXCHANGE; compensation restores ACTIVE before-images, archive/terminal transaction IDs match and repeat Recovery is NOT_REQUIRED.",
+        "N-2": "EXECUTED_PASS: terminal archive retry accepts only append-only recovery_evidence prefix; immutable identity and BEFORE/AFTER images are checked; R2 end-to-end recovery after durable archive preserves archive bytes.",
+        "N-3": "EXECUTED_PASS: COMMIT_INTENT journal remains through terminal state failure; injected pre-write, payload-write, file fsync, atomic replace and post-replace directory fsync failures recover to ACTIVE with repeat Recovery NOT_REQUIRED.",
+        "N-4": "EXECUTED_PASS: bidirectional Sidecar/state identity, concurrent one-winner registration, registry corruption fail-closed, one-way migration with prior binding and unbound schema-v2 fail-closed.",
+        "N-5": "EXECUTED_PASS: schema-v3 canonical journal Sidecar path exact match; alternate/absent path rejected before Panel calls.",
+        "N-6": "EXECUTED_PASS: existing directory permissions unchanged by preview, generic JSON writer and backup preparation; only application-created directories receive 0700.",
+        "N-7": "EXECUTED_PASS_WITH_TRUST_LIMIT: C-13 pre-entry path replacement rejected; R8 rename/recreate still serializes supported writer; same-UID direct bypass remains outside trust boundary."
       },
       "concurrency_matrix": {
         "C-01": "EXECUTED_PASS",
@@ -156,7 +163,72 @@
       },
       "runtime_acceptance": "NOT_RUN",
       "independent_review": "PENDING_AGENT_12",
-      "trust_boundary": "Host root, DAC-bypass privileges, same-service-UID code that bypasses the supported lifecycle API, manual Sidecar writers, old binaries using the previous lock-file protocol, and unsupported/distributed filesystem semantics remain outside the guarantee. Drain old binaries before rollout. This is not root-hardening or Panel CAS."
+      "reproduction_archive": {
+        "inspected": [
+          "h.py",
+          "r1.py",
+          "r2.py",
+          "r3.py",
+          "r1.out",
+          "r2.out",
+          "r3.out"
+        ],
+        "captured_historical_baseline_failures": "REVIEWED",
+        "original_scripts_executed_directly_on_agent9_baseline": "NOT_RUN",
+        "equivalent_current_reproductions": "EXECUTED_PASS_IN_RUN_9081"
+      },
+      "trust_boundary": "Host root, DAC-bypass, manual Sidecar writers, old binaries, unsupported/distributed filesystems, native fork APIs bypassing Python at-fork hooks and same-UID code deliberately bypassing supported lifecycle APIs remain outside the stated guarantee. Drain old binaries before rollout. This is not root-hardening or Panel GET/PATCH CAS."
+    },
+    "agent11": {
+      "branch": "work/f02-state-identity-fork-safe-remediation",
+      "source_test_sha": "662fe050d98c3ea7c5f445baae428bf3f18e302a",
+      "exact_head_run_id": 51905195675,
+      "exact_head_run_number": 9081,
+      "fast_static_job_id": 160477793002,
+      "integration_filesystem_job_id": 160477792532,
+      "findings": {
+        "A10-01": "RESOLVED_EXECUTED_PASS: stable normalized Sidecar pathname resource key; bidirectional Sidecar->state_file and state_file->Sidecar registries; state/Sidecar resource locks serialize registration; positional and keyword arguments bound before lifecycle entry; path identity stable across absent-parent creation.",
+        "A10-02": "RESOLVED_FOR_SUPPORTED_PYTHON_FORK_ENTRYPOINTS_EXECUTED_PASS: active fork child exits 125; idle fork child resets PID owner; every lease acquisition checks PID; inherited PID state fails closed; close-only cleanup, no LOCK_UN, O_CLOEXEC.",
+        "A10-03": "RESOLVED_EXECUTED_PASS: C-01..C-14 end-to-end Linux subprocess concurrency matrix on exact-head Fast/static.",
+        "A10-04": "DOCUMENTATION_AND_MANIFEST_SYNCHRONIZED_IN_THIS_DOCS_COMMIT; exact-head documentation CI is checked separately.",
+        "N-1": "EXECUTED_PASS: timeout after each of five committed Panel PATCHes and after Sidecar RENAME_EXCHANGE; compensation restores ACTIVE before-images, archive/terminal transaction IDs match and repeat Recovery is NOT_REQUIRED.",
+        "N-2": "EXECUTED_PASS: terminal archive retry accepts only append-only recovery_evidence prefix; immutable identity and BEFORE/AFTER images are checked; R2 end-to-end recovery after durable archive preserves archive bytes.",
+        "N-3": "EXECUTED_PASS: COMMIT_INTENT journal remains through terminal state failure; injected pre-write, payload-write, file fsync, atomic replace and post-replace directory fsync failures recover to ACTIVE with repeat Recovery NOT_REQUIRED.",
+        "N-4": "EXECUTED_PASS: bidirectional Sidecar/state identity, concurrent one-winner registration, registry corruption fail-closed, one-way migration with prior binding and unbound schema-v2 fail-closed.",
+        "N-5": "EXECUTED_PASS: schema-v3 canonical journal Sidecar path exact match; alternate/absent path rejected before Panel calls.",
+        "N-6": "EXECUTED_PASS: existing directory permissions unchanged by preview, generic JSON writer and backup preparation; only application-created directories receive 0700.",
+        "N-7": "EXECUTED_PASS_WITH_TRUST_LIMIT: C-13 pre-entry path replacement rejected; R8 rename/recreate still serializes supported writer; same-UID direct bypass remains outside trust boundary."
+      },
+      "concurrency_matrix": {
+        "C-01": "EXECUTED_PASS",
+        "C-02": "EXECUTED_PASS",
+        "C-03": "EXECUTED_PASS",
+        "C-04": "EXECUTED_PASS",
+        "C-05": "EXECUTED_PASS",
+        "C-06": "EXECUTED_PASS",
+        "C-07": "EXECUTED_PASS",
+        "C-08": "EXECUTED_PASS",
+        "C-09": "EXECUTED_PASS",
+        "C-10": "EXECUTED_PASS",
+        "C-11": "EXECUTED_PASS",
+        "C-12": "EXECUTED_PASS",
+        "C-13": "EXECUTED_PASS",
+        "C-14": "EXECUTED_PASS"
+      },
+      "runtime_acceptance": "NOT_RUN",
+      "f05": "OPEN",
+      "independent_review": "PENDING_AGENT_12"
+    },
+    "branch_inventory_snapshot": {
+      "snapshot_source_test_sha": "662fe050d98c3ea7c5f445baae428bf3f18e302a",
+      "branches_count": 17,
+      "duplicate_branch_candidate": "work/f02-state-path-fork-concurrency-remediation-20261226",
+      "duplicate_branch_sha": "2f9486ae57bd919b7af9be4b04500896d7de1d4d",
+      "duplicate_of": "work/client-whitelist-terminal-state-race-20261226",
+      "deletion_status": "NOT_DELETED_AWAITING_EXPLICIT_USER_APPROVAL",
+      "other_unique_branches": "Preserved; no deletion proposed due unique/unmerged work or open PR references.",
+      "pr70": "OPEN_DRAFT",
+      "pr83": "OPEN_DRAFT"
     }
   },
   "tests": [
@@ -1380,7 +1452,7 @@
         "subprocess",
         "signal"
       ],
-      "notes": "Mocks shared Remnawave API auth and all five Subscription Template types. Covers discovery, preview, apply/read-back, idempotence, optimistic concurrency, ambiguous timeout, reverse rollback, schema-v2 raw-byte APPLY/DISABLE backup validation, BEFORE/AFTER/BOTH/THIRD/UNKNOWN classification, third-party Panel/sidecar preservation and recovery idempotence. Sidecar filesystem checks include exact raw bytes across whitespace/key order/newline/UTF-8 variants, PRESENT/ABSENT, corrupt backup, concurrent existing-file replacement and create, symlink, hardlink, owner/mode, file/directory fsync, atomic replace and renameat2 unavailable fail-closed. No live Panel or host service is mutated."
+      "notes": "Mocks shared Remnawave API auth and all five Subscription Template types. Covers discovery, preview, apply/read-back, idempotence, optimistic concurrency, ambiguous timeout, reverse rollback, schema-v2 raw-byte APPLY/DISABLE backup validation, BEFORE/AFTER/BOTH/THIRD/UNKNOWN classification, third-party Panel/sidecar preservation and recovery idempotence. Sidecar filesystem checks include exact raw bytes across whitespace/key order/newline/UTF-8 variants, PRESENT/ABSENT, corrupt backup, concurrent existing-file replacement and create, symlink, hardlink, owner/mode, file/directory fsync, atomic replace and renameat2 unavailable fail-closed. No live Panel or host service is mutated. Final F-02 exact-head Run #9081 passes. New lifecycle journal schema v3 binds canonical Sidecar path; schema-v2 legacy interrupted recovery requires prior registry binding. Existing state/backup directory permissions are validated without chmod of pre-existing paths. N-6 is covered by the crash-recovery suite."
     },
     {
       "id": "routing-whitelist-renderers",
@@ -1646,7 +1718,7 @@
         "subprocess",
         "signal"
       ],
-      "notes": "Exercises schema-v2 APPLY/DISABLE raw-byte journal and backup verification; APPLYING/DISABLING classification including BOTH only for byte-identical images; third-party raw sidecar drift (including same parsed JSON but different bytes) preservation; Panel outage; corrupt journal/backup evidence retention and evidence-write failure; repeated recovery; COMMIT_INTENT finalization; final complete DISABLE inventory; late operator-edit preservation; and terminal journal archive retention. Independent subprocess SIGKILL with file-backed Panel covers every ordinal of the five APPLY and five DISABLE template PATCHes, UPDATE from ACTIVE, after PATCH before read-back, after read-back before PATCH_VERIFIED, APPLY sidecar publication, raw sidecar recovery exchange, DISABLE sidecar restore, after DISABLE backup before journal, after durable DISABLING/PREPARED journal before first PATCH, immediately before COMMIT_INTENT, before ACTIVE/OFF checkpoint writes, and recovery after partial compensation. Recovery starts in a fresh interpreter from persisted journal and fixture files. No live Panel or host service is mutated. P1 TOCTOU follow-up adds descriptor-backed single-snapshot classification, deterministic pathname replacement and in-place mutation tests, and stale Sidecar drift between preview and COMMIT_INTENT terminalization. This source/test follow-up is pending exact-head CI on its own SHA; it does not claim protection against privileged non-cooperating writers after final revalidation. Agent 8 follow-up adds parser-time path replacement detection, ABSENT parent privacy, expected-PRESENT/missing Sidecar classification, corruption, symlink, hardlink, wrong owner/mode, non-regular target, duplicate-key rejection and deterministic post-final-revalidation race reproductions for both ACTIVE and OFF. Run #8974 is recorded as the pre-fix reproduction; Run #8975 passed the acquisition fix; Run #8976 is the exact-head CI for the final test addition. The post-final-check privileged-writer race remains a known P1 limit, not a pass. Final Agent 8 exact-head SHA 6289ce7ead0fe42a95efe4973bab751f6ba6150f passed Run #8984 (51872939164): Fast/static 160374553305 SUCCESS; Integration/filesystem 160374553842 SUCCESS. Final snapshot open uses O_NONBLOCK and FIFO is rejected without blocking. Terminal post-final-check privileged-writer races for ACTIVE/OFF are deliberately retained as known P1 reproductions; this does not prove a global CAS. Agent 9 terminal-state concurrency implementation holds flock on pinned private directory inodes from before lifecycle work through journal archive and ACTIVE/OFF state fsync. Exact source/test SHA 793c1dfffe38ca7d8bcbe78bd5747dc84de3ae58 passed Run #9013 (51877730608): Fast/static job 160389601301 SUCCESS; Integration/filesystem job 160389601554 SUCCESS. The Fast/static log explicitly reports Agent 9 directory-inode, multi-directory/SIGKILL, terminal-state persistence SIGKILL, Sidecar in-place/rename/unlink/symlink race matrix and same-UID bypass trust-boundary markers. P1 is closed only for supported writers using the canonical lifecycle API and shared service UID/0700 directories; root and same-UID bypass remain trusted principals. Runtime Acceptance is NOT_RUN; F-05 remains OPEN. Additional exact-head Run #9027 (51878923841) passed source/test SHA 466a2d4ea0a616a94bae8d500454ac5c35b5127b: Fast/static job 160393873205 SUCCESS; Integration/filesystem job 160393872897 SUCCESS. Added pre-publication staging crash test kills APPLY after the exact temporary Sidecar candidate has been written/fsynced but before renameat2; a fresh interpreter compensates Panel state, retains backup and orphan stage bytes, and keeps Sidecar ABSENT. Fast log marker: Agent 9 Sidecar pre-publication temp-stage SIGKILL recovery test passed."
+      "notes": "Final exact-head Run #9081 at 662fe050d98c3ea7c5f445baae428bf3f18e302a passed. Covers Agent 8 descriptor snapshot/Sidecar adversarial matrix; Agent 9 directory-inode, deterministic multi-directory, SIGKILL terminal persistence and pre-publication staging; Agent 11 C-01..C-14; Claude N-1..N-7 including every DISABLE committed Panel PATCH timeout, Sidecar exchange timeout, idempotent terminal archive retry/R2 repeated Recovery, APPLY terminal write/fsync/replace fault injection, bidirectional state/Sidecar registry and legacy migration, exact journal Sidecar path, non-mutating existing directory permissions, R7c fork child exit/PID ownership and R8 supported-writer rename/recreate serialization. Uses GitHub Linux subprocess/file-backed Panel fixtures; no live Panel/VPS acceptance."
     }
   ],
   "required_coverage": [
@@ -1791,5 +1863,5 @@
       "description": "Resolve every selected Compose image for the target platform, rewrite/render all image references as repository@sha256 digest before pull/up, reject unlisted images, and verify post-install container Image IDs against locked RepoDigests."
     }
   ],
-  "latest_verified_sha": "197427741621008d0458e21a98da153989c51dc2"
+  "latest_verified_sha": "662fe050d98c3ea7c5f445baae428bf3f18e302a"
 }

@@ -97,7 +97,7 @@ The generated client-whitelist.txt.manifest.json provenance sidecar is a separat
 ### Upgrade and operator rules
 
 - Drain old-version Server Deployment lifecycle invocations before deploying this implementation. Old binaries use the replaceable lock-file protocol and do not coordinate with new directory-inode locks; do not run old and new binaries concurrently.
-- Keep one canonical lifecycle state path for a given Sidecar. If state and Sidecar are in different existing directories, both are locked. The default installation co-locates them.
+- Keep one canonical lifecycle state path for a given Sidecar. This is enforced by a path-derived Sidecar resource registry and a reverse state-path registry; a different state path or alternate Sidecar is rejected before Panel mutation. New journals use schema v3 with the exact canonical Sidecar path. Schema-v2 interrupted journals require a pre-existing historical Sidecar registry binding.
 - Use the Action Registry / supported lifecycle APIs for all changes. Do not edit the Sidecar or parent directory manually during APPLY/UPDATE/DISABLE/RECOVER.
 - A lock/path/owner/mode failure is a hard failure before mutation; there is no non-locking fallback. A THIRD/UNKNOWN Sidecar remains RECOVERY_REQUIRED and its bytes, backup and journal are preserved.
 - SIGKILL closes the lock descriptors and the kernel releases the lock when the last descriptor is gone. Journal/backup recovery is then performed by a fresh process.
@@ -136,3 +136,29 @@ The ordered directory lease includes the lifecycle state parent, resource-lock d
 The directory lease does not call `LOCK_UN`; cleanup closes lease-owned descriptors. A Python fork child during lease acquisition/ownership exits with code 125 before it can continue the copied critical section. Do not use raw native fork APIs, multiprocessing fork start method or `preexec_fn` while a lease is active. An exec-only subprocess without a Python pre-exec callback is supported because it immediately execs and lease descriptors are close-on-exec.
 
 This remains an advisory local-filesystem protocol. Host root, DAC-bypass privileges and same-service-UID code deliberately bypassing the public lifecycle API are trusted principals. Drain old binaries using the historical lock-file protocol before rollout. Network/distributed filesystems and power-loss durability need separate runtime acceptance. F-05 Panel GET/PATCH CAS remains OPEN.
+
+## 16. Final F-02 recovery and identity protocol — 2026-12-26
+
+Before the mutating lifecycle function starts, the implementation binds the actual call signature (positional and keyword forms), then resolves the normalized absolute state_file and Sidecar path. It acquires a persistent per-Sidecar resource lock and a persistent per-state resource lock, plus the nearest existing private Sidecar ancestor and lifecycle state parent. The stable Sidecar lock key is SHA-256 of the normalized absolute Sidecar pathname; it does not change while the Sidecar parent is absent or after creation.
+
+Two private registries enforce both directions:
+- Sidecar registry: one canonical Sidecar path → one canonical state_file.
+- State registry: one canonical state_file → one canonical Sidecar path.
+
+Concurrent registration is serialized by the state-resource lock. Corrupt registries, duplicate keys, wrong mode/owner, noncanonical paths and identity conflicts fail closed. New transaction journals are schema v3 and contain sidecar_path. Recovery/preview reject a mismatched or absent requested Sidecar path before Panel API calls. Schema-v2 interrupted journals can be recovered only where a pre-existing one-way Sidecar registry proves the exact path; unbound historical state fails closed.
+
+### Archive and terminal-state recovery
+
+A terminal archive is immutable for transaction ID, phase, backup identity and BEFORE/AFTER images. Retry is idempotent only where previously archived recovery evidence is an exact prefix of the new evidence (append-only evidence growth). If archive publication succeeded but terminal ACTIVE/OFF state persistence failed, the transitional journal remains available with recovery evidence; do not remove it or manually delete the archive. Run Recovery with the exact state SHA, transaction ID and Sidecar path, then verify archive, backup, Panel and Sidecar before accepting ACTIVE/OFF.
+
+New schema-v3 journals must be path-bound. Do not copy a journal to a different Sidecar path or edit the registry manually. For schema-v2 legacy interrupted journals, do not infer a Sidecar path if the original canonical registry is absent.
+
+### Directory permissions
+
+Existing state/resource/backup directories must already be service-owned exact-mode 0700. Preview, generic JSON state writes and backup preparation do not chmod existing directories. Only application-created missing path components may receive the private mode. A permission mismatch is a hard failure; correct the directory under a controlled administrative procedure, then retry after verifying no lifecycle operation is active.
+
+### Fork and process ownership
+
+The lease never issues LOCK_UN; it closes lease-owned descriptors. A Python fork child during lease acquisition/ownership exits with code 125. A Python fork outside an active lease resets the child module's PID owner; every subsequent lease entry checks PID ownership and fails closed if inherited coordination state is detected. Exec-only subprocesses without a Python pre-exec callback are supported by O_CLOEXEC. Native fork mechanisms that bypass Python at-fork hooks, preexec_fn, multiprocessing fork during an active lease and same-UID code that deliberately bypasses the supported API are outside the guarantee.
+
+Exact source/test CI: Run #9081 (51905195675), SHA 662fe050d98c3ea7c5f445baae428bf3f18e302a, Fast/static 160477793002 SUCCESS, Integration/filesystem 160477792532 SUCCESS. Runtime Acceptance remains NOT_RUN; F-05 remains OPEN.

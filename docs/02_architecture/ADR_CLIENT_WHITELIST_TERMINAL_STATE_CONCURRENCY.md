@@ -163,7 +163,7 @@ The directory lease is blocking by design. A queued process proceeds only after 
 
 ## 11. Compatibility and migration
 
-- No Sidecar schema or raw-byte journal format change is introduced.
+- No Sidecar content schema or raw-byte format change is introduced. New lifecycle journals use schema v3 with a canonical sidecar_path; schema-v2 journals remain readable only where an existing one-way Sidecar registry proves the exact historical binding, otherwise ambiguous legacy recovery fails closed.
 - Existing APPLY/DISABLE backups, lifecycle journals and sidecar bytes remain readable.
 - The old lock-file path is left in place but is no longer the authoritative lifecycle lock. It must not be deleted as a migration step; stale contents are harmless.
 - A safe rollout must drain/stop old Server Deployment lifecycle invocations before starting the new code. Old and new processes do not coordinate because the old version locks the lock-file inode while the new version locks the directory inode. Do not mix versions concurrently.
@@ -218,7 +218,7 @@ Exact source/test HEAD: `197427741621008d0458e21a98da153989c51dc2`
 
 ### Stable Sidecar resource identity
 
-The resource key is SHA-256 of the normalized absolute Sidecar pathname, not the Sidecar parent inode. A private persistent resource directory is created under `SD_CLIENT_WHITELIST_RESOURCE_LOCK_ROOT` (CI) or the service state directory (runtime). The resource directory is stable when the Sidecar parent is absent and after it is created. A private registry file binds `sidecar_path` to one `state_file`; mismatches fail closed before the wrapped lifecycle function can issue any Panel mutation. The nearest existing private Sidecar ancestor is independently pinned and included in the deterministic directory lease. Registry reads use no-follow/nonblocking descriptor semantics, bounded full reads, owner/mode/hardlink checks, duplicate-key rejection and pathname identity revalidation.
+The resource key is SHA-256 of the normalized absolute Sidecar pathname, not the Sidecar parent inode. A private persistent resource directory is created under `SD_CLIENT_WHITELIST_RESOURCE_LOCK_ROOT` (CI) or the service state directory (runtime). The resource directory is stable when the Sidecar parent is absent and after it is created. A pair of private registries binds sidecar_path to one state_file and, in reverse, one state_file to one sidecar_path; mismatches fail closed before the wrapped lifecycle function can issue any Panel mutation. The nearest existing private Sidecar ancestor is independently pinned and included in the deterministic directory lease. Registry reads use no-follow/nonblocking descriptor semantics, bounded full reads, owner/mode/hardlink checks, duplicate-key rejection and pathname identity revalidation.
 
 The wrapper uses `inspect.signature().bind()` before resolving resources, so positional and keyword `state_file`/`sidecar_file` arguments are subject to the same binding and cannot silently fall back to default paths.
 
@@ -235,3 +235,49 @@ GitHub Actions Push Run #9066 (`51899825228`) on exact source/test SHA `19742774
 The Fast/static log confirms A10-01 and A10-02, C-01 through C-14 (C-09 is the stable identity/parent-creation regression), Agent 8 Sidecar adversarial tests, Agent 9 directory-inode/SIGKILL tests, candidate tests and the existing Client Whitelist API/transaction/protection regression coverage. C-10 kills DISABLE after staging write/fsync and before Sidecar publication, then verifies fresh-interpreter recovery and retained evidence. C-14 exercised distinct filesystem devices on the runner rather than being skipped.
 
 F-01, F-03 and F-04 regression assertions remain in the existing API, transaction and protection suites and were not weakened. F-05 remains OPEN: the local lease does not provide Panel-side conditional GET/PATCH or revision CAS. Runtime Acceptance remains NOT_RUN; GitHub-hosted CI is not a disposable Ubuntu Server 24.04 VM. Independent Agent 12 review remains pending.
+
+## 16. Agent 11 final Claude N-1…N-7 remediation — 2026-12-26
+
+This is the final implementation checkpoint for the Claude F-02 reproduction archive and supersedes the earlier Agent 11 A10-only source/test evidence above.
+
+Exact source/test SHA: 662fe050d98c3ea7c5f445baae428bf3f18e302a
+Exact Actions: Push Run #9081 (51905195675)
+Fast/static: 160477793002 SUCCESS
+Integration/filesystem: 160477792532 SUCCESS
+Run URL: https://github.com/brusvv/server-deployment/actions/runs/51905195675
+
+### N-1 — DISABLE compensation after committed Panel/Sidecar operations
+
+DISABLE preserves the transaction ID before removing the journal. Both last_transaction and last_recovery use that same ID as the ROLLED_BACK archive. GitHub subprocess regressions inject a lost response after each of the five file-backed Panel PATCH commits and after the actual Sidecar RENAME_EXCHANGE. Each case verifies ACTIVE terminal state, exact managed Panel/Sidecar restoration, matching transaction/archive identity and repeat Recovery = NOT_REQUIRED.
+
+### N-2 — Terminal archive retry
+
+_archive_transaction_journal() compares transaction ID, phase, immutable BEFORE/AFTER images, backup references and all non-evidence fields. Retry accepts only append-only recovery_evidence growth for which the existing archived list is an exact prefix of the current list. It does not rewrite the durable archive. An end-to-end R2 test crashes Recovery after durable ROLLED_BACK archive publication and before OFF state persistence, then repeats Recovery and verifies identical archive bytes and terminal OFF. Mutated immutable images are rejected.
+
+### N-3 — RECOVERY_REQUIRED and terminal APPLY persistence
+
+APPLY creates a terminal ACTIVE candidate from a deep copy and does not remove the durable COMMIT_INTENT journal from the retained in-memory state before terminal persistence succeeds. The exception path leaves RECOVERY_REQUIRED with the journal when terminal state persistence fails after a COMMITTED archive. Five one-shot fault points are executed: pre-write exception, JSON payload write, state-file fsync, atomic replace, and parent-directory fsync after replacement. A fresh interpreter recovers to ACTIVE and a subsequent Recovery is NOT_REQUIRED.
+
+### N-4 — Bidirectional canonical resource identity
+
+A persistent Sidecar resource lock is keyed by SHA-256 of the normalized absolute Sidecar path and exists independently of Sidecar parent creation. A separate state resource lock serializes the reverse state identity. The two private registries enforce both Sidecar → state_file and state_file → Sidecar. Concurrent registration of two Sidecar paths for one state path has exactly one winner. Corrupt or duplicate-key registry data fails closed. Migration from an existing Agent 11 one-way registry is permitted only when that record proves the exact path; an unbound schema-v2 interrupted journal without a prior canonical registry fails closed.
+
+### N-5 — Recovery bound to the exact Sidecar path
+
+New journals use schema v3 and record the normalized absolute sidecar_path. Preview and Recovery reject absent/alternate Sidecar paths before Panel GET/PATCH. The shared recovery inventory revalidates the same exact path. Schema-v2 interrupted journals require a pre-existing, unambiguous canonical registry binding.
+
+### N-6 — Existing directory permissions are immutable
+
+Read-only preview, generic private JSON writing and backup preparation do not chmod an existing parent directory. Existing directory owner/mode must already satisfy the private service-owned 0700 requirement; otherwise the operation fails closed without changing permissions. Only application-created missing directory components may receive the private mode. Tests cover an existing 0755 state parent, generic JSON destination parent and backup directory.
+
+### N-7 — Path replacement and declared trust boundary
+
+C-13 proves replacement between directory acquisition and lifecycle entry is rejected before the decorated body. Historical R8 proves that, after one supported writer enters and the original parent is renamed/recreated, a second supported writer using the same canonical resource still blocks on the stable resource lock and enters only after the first lease ends. A same-UID process that bypasses the lifecycle API and directly mutates/replaces filesystem paths after entry remains outside the advisory-lock trust model; no stronger claim is made.
+
+### A10-02 final process model
+
+The lease uses close-only cleanup and does not call LOCK_UN. The process module tracks _LEASE_PROCESS_PID. A supported Python fork child while acquisition/lease ownership is active exits with code 125. A fork outside an active lease resets the module owner PID in the child; the next lease validates PID ownership and rejects stale/inherited coordination state. Exec-only subprocesses without a Python pre-exec callback remain supported through O_CLOEXEC. Native fork mechanisms bypassing Python at-fork hooks, preexec_fn and multiprocessing fork while a lease is active remain unsupported.
+
+### Acceptance boundary
+
+A10-01, A10-02, A10-03 and metadata synchronization are evidenced on this final source/test SHA. C-01…C-14 all executed and passed. Existing F-01, F-03 and F-04 assertions remain enabled. F-05 remains OPEN. Runtime Acceptance remains NOT_RUN because no disposable Ubuntu Server 24.04 VM was used.
