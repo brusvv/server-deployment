@@ -311,33 +311,161 @@ class UpdatePartialRequired(UpdateError):
     """Local source promotion is complete, but Panel synchronization is pending."""
 
 
-def atomic(path: Path, data: bytes, mode: int = 0o600) -> None:
-    path = path.absolute()
-    if path.is_symlink() or path.parent.is_symlink():
-        raise UpdateError(f"refusing symlink target: {path}")
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700 if mode == 0o600 else 0o755)
-    if mode == 0o600:
-        os.chmod(path.parent, 0o700)
-    fd, temp = tempfile.mkstemp(prefix="." + path.name + ".", dir=str(path.parent))
+def _open_update_directory(path: Path, *, private: bool = False) -> tuple[int, tuple[int, int]]:
+    directory = Path(path).expanduser().absolute()
+    for component in (directory, *directory.parents):
+        try:
+            info = component.lstat()
+        except OSError as exc:
+            raise UpdateError(f"cannot inspect update directory component {component}: {exc}") from exc
+        if stat.S_ISLNK(info.st_mode):
+            raise UpdateError(f"refusing symlink update directory component: {component}")
     try:
-        os.fchmod(fd, mode)
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temp, path)
-        os.chmod(path, mode)
-        directory_fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        fd = os.open(
+            directory,
+            os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+            | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
+        )
+    except OSError as exc:
+        raise UpdateError(f"cannot pin update directory {directory}: {exc}") from exc
+    info = os.fstat(fd)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+        os.close(fd)
+        raise UpdateError(f"update directory must be a real directory owned by the service UID: {directory}")
+    if private:
+        if stat.S_IMODE(info.st_mode) != 0o700:
+            # Tighten only after verifying ownership; never chmod an unowned path.
+            os.fchmod(fd, 0o700)
+            os.fsync(fd)
+            info = os.fstat(fd)
+    elif stat.S_IMODE(info.st_mode) & 0o022:
+        os.close(fd)
+        raise UpdateError(f"update directory must not be group/world writable: {directory}")
+    return fd, (info.st_dev, info.st_ino)
+
+
+def _assert_update_directory_identity(
+    path: Path, directory_fd: int, identity: tuple[int, int], *, private: bool = False
+) -> None:
+    try:
+        opened = os.fstat(directory_fd)
+        current = Path(path).stat(follow_symlinks=False)
+    except OSError as exc:
+        raise UpdateError(f"cannot revalidate update directory {path}: {exc}") from exc
+    if (
+        not stat.S_ISDIR(current.st_mode)
+        or current.st_uid != os.geteuid()
+        or (opened.st_dev, opened.st_ino) != identity
+        or (current.st_dev, current.st_ino) != identity
+    ):
+        raise UpdateError(f"update directory changed during filesystem operation: {path}")
+    if private:
+        if stat.S_IMODE(current.st_mode) != 0o700:
+            raise UpdateError(f"private update directory mode changed during operation: {path}")
+    elif stat.S_IMODE(current.st_mode) & 0o022:
+        raise UpdateError(f"update directory became group/world writable: {path}")
+
+
+def _update_file_identity(directory_fd: int, name: str) -> tuple[int, ...] | None:
+    try:
+        info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_uid != os.geteuid()
+        or info.st_nlink != 1
+    ):
+        raise UpdateError(f"managed update target is not a service-owned single-link regular file: {name}")
+    return (
+        info.st_dev, info.st_ino, info.st_uid, info.st_mode, info.st_nlink,
+        info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+    )
+
+
+def atomic(path: Path, data: bytes, mode: int = 0o600) -> None:
+    """Atomically publish a managed file through one pinned parent inode."""
+    target = Path(path).expanduser().absolute()
+    if not isinstance(data, bytes):
+        raise UpdateError("atomic update publication requires bytes")
+    if type(mode) is not int or mode < 0 or mode > 0o777:
+        raise UpdateError("atomic update publication mode is invalid")
+    parent = target.parent
+    parent.mkdir(parents=True, exist_ok=True, mode=0o700 if mode == 0o600 else 0o755)
+    parent_fd, parent_identity = _open_update_directory(parent, private=(mode == 0o600))
+    temporary_name = f".{target.name}.{uuid.uuid4().hex}.tmp"
+    descriptor: int | None = None
+    temporary_created = False
+    try:
+        _assert_update_directory_identity(
+            parent, parent_fd, parent_identity, private=(mode == 0o600)
+        )
+        before = _update_file_identity(parent_fd, target.name)
+        descriptor = os.open(
+            temporary_name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
+            mode,
+            dir_fd=parent_fd,
+        )
+        temporary_created = True
+        os.fchmod(descriptor, mode)
+        offset = 0
+        while offset < len(data):
+            written = os.write(descriptor, data[offset:])
+            if written <= 0:
+                raise OSError("short write while publishing managed update file")
+            offset += written
+        os.fsync(descriptor)
+        os.close(descriptor)
+        descriptor = None
+
+        _assert_update_directory_identity(
+            parent, parent_fd, parent_identity, private=(mode == 0o600)
+        )
+        if _update_file_identity(parent_fd, target.name) != before:
+            raise UpdateError(f"managed update target changed during atomic publication: {target}")
+        os.replace(
+            temporary_name,
+            target.name,
+            src_dir_fd=parent_fd,
+            dst_dir_fd=parent_fd,
+        )
+        temporary_created = False
+        os.fsync(parent_fd)
+        after = _update_file_identity(parent_fd, target.name)
+        if after is None or stat.S_IMODE(after[3]) != mode:
+            raise UpdateError(f"managed update target failed mode/identity verification: {target}")
+        read_fd = os.open(
+            target.name,
+            os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
+            | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
+            dir_fd=parent_fd,
+        )
         try:
-            os.fsync(directory_fd)
+            observed = bytearray()
+            while True:
+                chunk = os.read(read_fd, 1024 * 1024)
+                if not chunk:
+                    break
+                observed.extend(chunk)
         finally:
-            os.close(directory_fd)
-    except Exception:
-        try:
-            os.unlink(temp)
-        except OSError:
-            pass
-        raise
+            os.close(read_fd)
+        if bytes(observed) != data:
+            raise UpdateError(f"managed update target read-back mismatch: {target}")
+        _assert_update_directory_identity(
+            parent, parent_fd, parent_identity, private=(mode == 0o600)
+        )
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        if temporary_created:
+            try:
+                os.unlink(temporary_name, dir_fd=parent_fd)
+                os.fsync(parent_fd)
+            except OSError:
+                pass
+        os.close(parent_fd)
 
 
 def read_config() -> dict:
