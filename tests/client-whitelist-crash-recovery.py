@@ -288,6 +288,7 @@ def write_interrupted_state(state_path, panel, status="APPLYING", operation="APP
     journal = lifecycle._build_transaction_journal(
         operation, previous, [resource], sidecar_before, empty_sidecar, False,
         backup=backup,
+        sidecar_file=sidecar_path or (Path(state_path).parent / "sidecar.json"),
     )
     state = {
         "schema_version": lifecycle.STATE_SCHEMA,
@@ -1677,6 +1678,13 @@ def panel_call(_panel, method, path, body=None):
             os.close(directory_fd)
         patches["count"] += 1
         if (
+            mode == "disable-timeout-after-commit"
+            and patches["count"] == 1
+            and not faults["raised_once"]
+        ):
+            faults["raised_once"] = True
+            raise RuntimeError("Claude N-1 injected timeout after committed Panel PATCH")
+        if (
             mode in {"apply", "update", "disable"}
             and patches["count"] == 1
             and ready_fd >= 0
@@ -1692,7 +1700,19 @@ def panel_call(_panel, method, path, body=None):
     raise AssertionError((method, path))
 
 real_write_state = life._write_state
-if mode == "apply-rollback-race":
+if mode == "apply-final-active-io-failure":
+    def fail_final_active_checkpoint_once(path, state):
+        if (
+            state.get("status") == "ACTIVE"
+            and not state.get("transaction_journal")
+            and state.get("last_transaction", {}).get("operation") == "APPLY"
+            and not faults["raised_once"]
+        ):
+            faults["raised_once"] = True
+            raise OSError(28, "Claude N-3 injected final ACTIVE checkpoint failure")
+        return real_write_state(path, state)
+    life._write_state = fail_final_active_checkpoint_once
+elif mode == "apply-rollback-race":
     real_rollback = api._rollback
     def pause_apply_rollback(*args, **kwargs):
         os.write(ready_fd, b"A")
@@ -4356,7 +4376,7 @@ with tempfile.TemporaryDirectory() as temp:
         result = real_flock(descriptor, operation)
         if operation & whitelist_candidate.fcntl.LOCK_EX:
             exclusive_acquisitions["count"] += 1
-            if exclusive_acquisitions["count"] == 3 and not replaced["done"]:
+            if exclusive_acquisitions["count"] == 4 and not replaced["done"]:
                 state_parent.rename(retired_parent)
                 state_parent.mkdir(mode=0o700)
                 state_parent.chmod(0o700)
@@ -4378,7 +4398,7 @@ with tempfile.TemporaryDirectory() as temp:
     finally:
         whitelist_candidate.fcntl.flock = real_flock
 
-    assert exclusive_acquisitions["count"] == 3, exclusive_acquisitions
+    assert exclusive_acquisitions["count"] == 4, exclusive_acquisitions
     assert replaced["done"] is True
     assert not marker.exists(), "Panel-mutation point ran after pathname identity replacement"
     new_state_identity = (state_parent.stat().st_dev, state_parent.stat().st_ino)
@@ -4450,6 +4470,226 @@ with ordered_directory_lease((shm, disk)):
         os.close(allow_write)
         shm_parent.rmdir()
         print("Agent 11 C-14 distinct-device deterministic lock-order test passed.")
+
+
+# Claude N-1: DISABLE receives a timeout after the fake Panel has committed
+# the first PATCH. In-process compensation must restore ACTIVE without losing
+# the transaction ID, and a repeated Recovery preview must be NOT_REQUIRED.
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    bundle = _agent11_make_lifecycle_fixture(root, active=True, with_sidecar=True)
+    child_args, _ = _agent11_child_args(
+        bundle, "disable-timeout-after-commit", result_name="n1-child-result.json"
+    )
+    child = subprocess.Popen(child_args, close_fds=True)
+    child_status = child.wait(timeout=45)
+    assert child_status != 0, "N-1 injected Panel timeout was not surfaced by DISABLE"
+    terminal = lifecycle._load_state(bundle["state_path"])
+    assert terminal["status"] == "ACTIVE" and "transaction_journal" not in terminal, terminal
+    archive_files = list(Path(str(bundle["state_path"]) + ".transactions").glob("*.json"))
+    assert len(archive_files) == 1
+    archive = json.loads(archive_files[0].read_text(encoding="utf-8"))
+    assert archive["phase"] == "ROLLED_BACK"
+    transaction_id = archive["transaction_id"]
+    assert terminal["last_transaction"]["transaction_id"] == transaction_id
+    assert terminal["last_recovery"]["transaction_id"] == transaction_id
+    assert json.loads(bundle["panel_path"].read_text(encoding="utf-8")) == bundle["managed_panel"]
+    assert bundle["sidecar_path"].read_bytes() == bundle["managed_raw"]
+    recovery_args, recovery_result = _agent11_child_args(
+        bundle, "recover", result_name="n1-repeat-recovery.json"
+    )
+    repeat = subprocess.Popen(recovery_args, close_fds=True)
+    assert repeat.wait(timeout=45) == 0
+    assert json.loads(recovery_result.read_text(encoding="utf-8"))["status"] == "NOT_REQUIRED"
+print("Claude N-1 DISABLE timeout-after-commit compensation and repeated Recovery passed.")
+
+
+# Claude N-2: a second terminal archive call may carry only an append-only
+# recovery_evidence extension. The original archive remains immutable and
+# raw-byte identical; changing a BEFORE/AFTER image must still fail closed.
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    state_path = root / "routing" / "lifecycle.json"
+    state_path.parent.mkdir(mode=0o700)
+    state_path.parent.chmod(0o700)
+    empty = {}
+    journal = {
+        "schema_version": 2,
+        "transaction_id": uuid.uuid4().hex,
+        "operation": "APPLY",
+        "phase": "COMPENSATING",
+        "started_at": lifecycle._now(),
+        "previous_lifecycle_state": None,
+        "resources": [],
+        "sidecar_before": lifecycle._journal_sidecar(empty, False),
+        "sidecar_after": lifecycle._journal_sidecar(empty, False),
+        "backup": None,
+        "backup_sha256": None,
+        "recovery_evidence": [{"at": "t1", "phase": "COMPENSATION_VERIFIED"}],
+    }
+    first = lifecycle._archive_transaction_journal(state_path, journal, "ROLLED_BACK")
+    archive_path = Path(first["journal_file"])
+    archived_bytes = archive_path.read_bytes()
+    retry = copy.deepcopy(journal)
+    retry["recovery_evidence"].append({"at": "t2", "phase": "TERMINAL_STATE_RETRY"})
+    second = lifecycle._archive_transaction_journal(state_path, retry, "ROLLED_BACK")
+    assert second["journal_sha256"] == first["journal_sha256"]
+    assert archive_path.read_bytes() == archived_bytes
+    changed = copy.deepcopy(retry)
+    changed["sidecar_after"]["payload"] = {"operator": "foreign"}
+    changed["sidecar_after"]["sha256"] = whitelist_api._sha256(changed["sidecar_after"]["payload"])
+    try:
+        lifecycle._archive_transaction_journal(state_path, changed, "ROLLED_BACK")
+    except lifecycle.ClientWhitelistLifecycleError:
+        pass
+    else:
+        raise AssertionError("N-2 accepted a changed immutable terminal Sidecar image")
+print("Claude N-2 terminal archive retry evidence-prefix/idempotence passed.")
+
+
+# Claude N-3: one-off ENOSPC after COMMITTED archive but before ACTIVE
+# checkpoint replacement must leave a durable COMMIT_INTENT journal. A fresh
+# interpreter finalizes ACTIVE and repeated Recovery becomes NOT_REQUIRED.
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    bundle = _agent11_make_lifecycle_fixture(root, active=False, with_sidecar=False)
+    apply_args, _apply_result = _agent11_child_args(
+        bundle, "apply-final-active-io-failure", result_name="n3-apply-result.json"
+    )
+    apply_process = subprocess.Popen(apply_args, close_fds=True)
+    assert apply_process.wait(timeout=45) != 0, "N-3 final ACTIVE write failure was not injected"
+    interrupted = lifecycle._load_state(bundle["state_path"])
+    assert interrupted["status"] == "RECOVERY_REQUIRED", interrupted
+    assert "transaction_journal" in interrupted, (
+        "N-3 lost the COMMIT_INTENT journal after the final ACTIVE checkpoint failed"
+    )
+    assert interrupted["transaction_journal"]["phase"] == "COMMIT_INTENT"
+    archives = list(Path(str(bundle["state_path"]) + ".transactions").glob("*.json"))
+    assert len(archives) == 1 and json.loads(archives[0].read_text())["phase"] == "COMMITTED"
+    recovery_args, recovery_result = _agent11_child_args(
+        bundle, "recover", result_name="n3-recovery-result.json"
+    )
+    recovery_process = subprocess.Popen(recovery_args, close_fds=True)
+    assert recovery_process.wait(timeout=45) == 0
+    assert json.loads(recovery_result.read_text(encoding="utf-8"))["status"] == "ACTIVE"
+    terminal = lifecycle._load_state(bundle["state_path"])
+    assert terminal["status"] == "ACTIVE" and "transaction_journal" not in terminal
+    repeated_args, repeated_result = _agent11_child_args(
+        bundle, "recover", result_name="n3-repeated-recovery-result.json"
+    )
+    repeated = subprocess.Popen(repeated_args, close_fds=True)
+    assert repeated.wait(timeout=45) == 0
+    assert json.loads(repeated_result.read_text(encoding="utf-8"))["status"] == "NOT_REQUIRED"
+print("Claude N-3 terminal ACTIVE persistence failure retains journal and recovers passed.")
+
+
+# Claude N-4: one lifecycle state path cannot be bound to two Sidecar paths.
+# This is the reverse direction of the existing C-09 Sidecar -> state test.
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    state_parent = root / "state"
+    sidecar_a_parent = root / "sidecar-a"
+    sidecar_b_parent = root / "sidecar-b"
+    for directory in (state_parent, sidecar_a_parent, sidecar_b_parent):
+        directory.mkdir(mode=0o700)
+        directory.chmod(0o700)
+    state_path = state_parent / "lifecycle.json"
+    sidecar_a = sidecar_a_parent / "sidecar.json"
+    sidecar_b = sidecar_b_parent / "sidecar.json"
+    marker = root / "panel-mutation-marker"
+
+    @lifecycle._serialized_lifecycle
+    def operation(state_file, sidecar_file, marker_value):
+        with marker_value.open("a", encoding="utf-8") as stream:
+            stream.write(str(sidecar_file) + "\n")
+
+    operation(state_path, sidecar_a, marker)
+    try:
+        operation(state_path, sidecar_b, marker)
+    except lifecycle.ClientWhitelistLifecycleError as exc:
+        assert "already bound" in str(exc) or "different canonical Sidecar" in str(exc), str(exc)
+    else:
+        raise AssertionError("N-4 allowed one lifecycle state_file to bind to two Sidecar paths")
+    assert marker.read_text(encoding="utf-8") == str(sidecar_a) + "\n"
+print("Claude N-4 reverse state_file-to-Sidecar identity binding passed.")
+
+
+# Claude N-5: new interrupted journals record the exact normalized Sidecar
+# path. A different or absent Sidecar path is refused before Panel GET/PATCH.
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    state_path = root / "routing" / "lifecycle.json"
+    sidecar_path = root / "routing" / "sidecar.json"
+    alternate_sidecar = root / "routing" / "typo-sidecar.json"
+    panel = FakePanel()
+    live, before, after, journal = write_interrupted_state(
+        state_path, panel, operation="APPLY", sidecar_path=sidecar_path
+    )
+    assert journal["schema_version"] == 3
+    assert journal["sidecar_path"] == str(sidecar_path.absolute())
+    api_path = api_state(root)
+    calls = {"count": 0}
+    def unexpected_panel(*args, **kwargs):
+        calls["count"] += 1
+        raise AssertionError("alternate Sidecar Recovery reached Panel API")
+    for recover_preview in (True, False):
+        try:
+            if recover_preview:
+                lifecycle.preview_recovery(
+                    client_whitelist_state_file=api_path, sidecar_file=alternate_sidecar,
+                    state_file=state_path, template_api_call_fn=unexpected_panel,
+                )
+            else:
+                lifecycle.recover_interrupted_lifecycle(
+                    confirmed=True,
+                    expected_state_sha256=lifecycle._load_state(state_path)["state_sha256"],
+                    expected_transaction_id=journal["transaction_id"],
+                    client_whitelist_state_file=api_path,
+                    sidecar_file=alternate_sidecar,
+                    state_file=state_path,
+                    template_api_call_fn=unexpected_panel,
+                )
+        except lifecycle.ClientWhitelistLifecycleError as exc:
+            assert "Sidecar path" in str(exc) or "canonical Sidecar" in str(exc), str(exc)
+        else:
+            raise AssertionError("N-5 Recovery accepted an alternate Sidecar path")
+    assert calls["count"] == 0, calls
+    assert lifecycle._load_state(state_path)["status"] == "APPLYING"
+print("Claude N-5 Recovery bound to the exact journal Sidecar path passed.")
+
+
+# Claude N-6: read-only preview with an existing 0755 state parent must fail
+# closed without mutating that parent's mode.
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    shared = root / "shared"
+    shared.mkdir(mode=0o755)
+    shared.chmod(0o755)
+    state_path = shared / "lifecycle.json"
+    api_path = api_state(root)
+    sidecar_path = root / "sidecar" / "sidecar.json"
+    try:
+        lifecycle.preview_recovery(
+            client_whitelist_state_file=api_path,
+            sidecar_file=sidecar_path,
+            state_file=state_path,
+            template_api_call_fn=FakePanel(),
+        )
+    except lifecycle.ClientWhitelistLifecycleError:
+        pass
+    else:
+        raise AssertionError("N-6 accepted a non-private existing state parent")
+    assert stat.S_IMODE(shared.stat().st_mode) == 0o755, (
+        "read-only preview changed an existing directory permission"
+    )
+print("Claude N-6 read-only preview preserves pre-existing directory permissions passed.")
+
+
+# Claude N-7 / R8: bounded trust-model statement. Directory pathname identity
+# is validated after acquisition and before lifecycle entry; a hostile same-UID
+# actor renaming/replacing it after yield bypasses advisory flock. Such actors
+# remain trusted, rather than being misrepresented as serialized by this lease.
+print("Claude N-7 post-entry same-UID pathname replacement remains an explicit trust-boundary limitation.")
 
 
 # Agent 11 / C-10: DISABLE is SIGKILLed after the baseline Sidecar candidate

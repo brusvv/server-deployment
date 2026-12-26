@@ -110,11 +110,7 @@ def _sidecar_resource_anchor(sidecar_path: Path) -> Path:
     return anchor_path
 
 
-def _sidecar_resource_lock_directory(
-    sidecar_path: Path,
-) -> tuple[Path, str, Path]:
-    """Return a path-stable lock identity and the nearest existing private ancestor."""
-    anchor_path = _sidecar_resource_anchor(sidecar_path)
+def _resource_lock_root() -> Path:
     override = os.environ.get("SD_CLIENT_WHITELIST_RESOURCE_LOCK_ROOT")
     if override:
         lock_root = _canonical_lifecycle_path(override)
@@ -123,14 +119,13 @@ def _sidecar_resource_lock_directory(
             remnawave_api.DEFAULT_STATE_DIR.expanduser().absolute()
             / ".client-whitelist-resource-locks"
         )
-
     whitelist_api._reject_symlink_components(lock_root)
     try:
         lock_root.mkdir(parents=True, exist_ok=True, mode=0o700)
         root_info = lock_root.stat(follow_symlinks=False)
     except OSError as exc:
         raise ClientWhitelistLifecycleError(
-            f"cannot prepare the private Sidecar resource-lock root: {exc}"
+            f"cannot prepare the private resource-lock root: {exc}"
         ) from exc
     if (
         not stat.S_ISDIR(root_info.st_mode)
@@ -138,13 +133,12 @@ def _sidecar_resource_lock_directory(
         or stat.S_IMODE(root_info.st_mode) != 0o700
     ):
         raise ClientWhitelistLifecycleError(
-            "Sidecar resource-lock root must be a service-owned directory with exact mode 0700"
+            "resource-lock root must be a service-owned directory with exact mode 0700"
         )
+    return lock_root
 
-    # The normalized, symlink-free absolute path is stable while a Sidecar
-    # parent is absent or created and across lifecycle process restarts.
-    resource_sha256 = hashlib.sha256(os.fsencode(str(sidecar_path))).hexdigest()
-    lock_directory = lock_root / ("resource-" + resource_sha256)
+
+def _ensure_resource_lock_directory(lock_directory: Path, label: str) -> None:
     whitelist_api._reject_symlink_components(lock_directory)
     try:
         lock_directory.mkdir(mode=0o700)
@@ -152,13 +146,13 @@ def _sidecar_resource_lock_directory(
         pass
     except OSError as exc:
         raise ClientWhitelistLifecycleError(
-            f"cannot create the Sidecar resource-lock directory: {exc}"
+            f"cannot create {label} directory: {exc}"
         ) from exc
     try:
         lock_info = lock_directory.stat(follow_symlinks=False)
     except OSError as exc:
         raise ClientWhitelistLifecycleError(
-            f"cannot inspect the Sidecar resource-lock directory: {exc}"
+            f"cannot inspect {label} directory: {exc}"
         ) from exc
     if (
         not stat.S_ISDIR(lock_info.st_mode)
@@ -166,10 +160,29 @@ def _sidecar_resource_lock_directory(
         or stat.S_IMODE(lock_info.st_mode) != 0o700
     ):
         raise ClientWhitelistLifecycleError(
-            "Sidecar resource-lock directory must be service-owned and mode 0700"
+            f"{label} directory must be service-owned and mode 0700"
         )
+
+
+def _sidecar_resource_lock_directory(
+    sidecar_path: Path,
+) -> tuple[Path, str, Path]:
+    """Return a path-stable Sidecar lock identity and its nearest private ancestor."""
+    anchor_path = _sidecar_resource_anchor(sidecar_path)
+    lock_root = _resource_lock_root()
+    resource_sha256 = hashlib.sha256(os.fsencode(str(sidecar_path))).hexdigest()
+    lock_directory = lock_root / ("resource-" + resource_sha256)
+    _ensure_resource_lock_directory(lock_directory, "Sidecar resource-lock")
     return lock_directory, resource_sha256, anchor_path
 
+
+def _state_resource_lock_directory(state_path: Path) -> tuple[Path, str]:
+    """Return the stable reverse-identity lock for one lifecycle state path."""
+    lock_root = _resource_lock_root()
+    state_sha256 = hashlib.sha256(os.fsencode(str(state_path))).hexdigest()
+    lock_directory = lock_root / ("state-" + state_sha256)
+    _ensure_resource_lock_directory(lock_directory, "lifecycle state resource-lock")
+    return lock_directory, state_sha256
 def _read_sidecar_resource_identity(path: Path) -> dict[str, Any]:
     """Read the small registry through a no-follow descriptor and revalidate its name."""
     whitelist_api._reject_symlink_components(path)
@@ -243,46 +256,245 @@ def _read_sidecar_resource_identity(path: Path) -> dict[str, Any]:
     return document
 
 
+def _publish_identity_registry(path: Path, expected: dict[str, Any], label: str) -> dict[str, Any]:
+    whitelist_api._reject_symlink_components(path)
+    encoded = (
+        json.dumps(expected, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        + "\n"
+    ).encode("utf-8")
+    if not path.exists():
+        try:
+            whitelist_api._atomic_private_bytes(
+                path,
+                encoded,
+                expected_current_exists=False,
+                expected_current_sha256=None,
+            )
+        except whitelist_api.WhitelistAPIError:
+            # A concurrent publisher may have won the create-only rename.
+            if not path.exists():
+                raise
+    actual = _read_sidecar_resource_identity(path)
+    if set(actual) != set(expected) or actual != expected:
+        raise ClientWhitelistLifecycleError(
+            f"{label} registry is corrupt or conflicts with the canonical resource identity"
+        )
+    return actual
+
+
+def _find_existing_sidecar_binding_for_state(
+    lock_root: Path,
+    state_path: Path,
+    requested_sidecar_path: Path,
+) -> bool:
+    """Inspect Agent 11 one-way registries before bootstrapping the reverse binding."""
+    found = False
+    try:
+        entries = sorted(lock_root.iterdir(), key=lambda item: item.name)
+    except OSError as exc:
+        raise ClientWhitelistLifecycleError(
+            f"cannot enumerate private Sidecar resource registries: {exc}"
+        ) from exc
+    for directory in entries:
+        if not directory.name.startswith("resource-"):
+            continue
+        suffix = directory.name.removeprefix("resource-")
+        if not re.fullmatch(r"[0-9a-f]{64}", suffix):
+            raise ClientWhitelistLifecycleError(
+                "private Sidecar resource-lock directory has an invalid identity name"
+            )
+        try:
+            info = directory.stat(follow_symlinks=False)
+        except OSError as exc:
+            raise ClientWhitelistLifecycleError(
+                f"cannot inspect Sidecar resource-lock directory {directory}: {exc}"
+            ) from exc
+        if (
+            not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != os.geteuid()
+            or stat.S_IMODE(info.st_mode) != 0o700
+        ):
+            raise ClientWhitelistLifecycleError(
+                "Sidecar resource-lock directory failed owner/mode validation"
+            )
+        registry_path = directory / "resource-identity.json"
+        try:
+            registry_info = registry_path.stat(follow_symlinks=False)
+        except FileNotFoundError:
+            # A directory created before registry publication is not a binding.
+            continue
+        except OSError as exc:
+            raise ClientWhitelistLifecycleError(
+                f"cannot inspect Sidecar resource registry {registry_path}: {exc}"
+            ) from exc
+        if not stat.S_ISREG(registry_info.st_mode):
+            raise ClientWhitelistLifecycleError(
+                "Sidecar resource registry is not a regular file"
+            )
+        actual = _read_sidecar_resource_identity(registry_path)
+        expected_keys = {
+            "schema_version", "kind", "resource_sha256", "sidecar_path", "state_file"
+        }
+        stored_sidecar = actual.get("sidecar_path")
+        if (
+            set(actual) != expected_keys
+            or actual.get("schema_version") != 1
+            or actual.get("kind") != "server-deployment-client-whitelist-sidecar-resource"
+            or actual.get("resource_sha256") != suffix
+            or not isinstance(stored_sidecar, str)
+            or not Path(stored_sidecar).is_absolute()
+            or hashlib.sha256(os.fsencode(stored_sidecar)).hexdigest() != suffix
+        ):
+            raise ClientWhitelistLifecycleError(
+                "Sidecar resource registry identity does not match its directory name"
+            )
+        if actual.get("state_file") == str(state_path):
+            if stored_sidecar != str(requested_sidecar_path):
+                raise ClientWhitelistLifecycleError(
+                    "lifecycle state_file is already bound to a different canonical Sidecar path; "
+                    "refusing Panel and Sidecar mutations"
+                )
+            found = True
+    return found
+
+
 def _bind_sidecar_state_identity(
     lock_directory: Path,
+    state_lock_directory: Path,
     sidecar_path: Path,
     state_path: Path,
     resource_sha256: str,
+    state_sha256: str,
 ) -> None:
-    """Atomically bind one canonical Sidecar pathname to one lifecycle state path."""
-    registry_path = lock_directory / "resource-identity.json"
-    whitelist_api._reject_symlink_components(registry_path)
-    expected = {
+    """Bind canonical Sidecar/state paths in both directions under both resource leases."""
+    sidecar_registry = lock_directory / "resource-identity.json"
+    state_registry = state_lock_directory / "state-identity.json"
+    sidecar_expected = {
         "schema_version": 1,
         "kind": "server-deployment-client-whitelist-sidecar-resource",
         "resource_sha256": resource_sha256,
         "sidecar_path": str(sidecar_path),
         "state_file": str(state_path),
     }
-    encoded = (
-        json.dumps(expected, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-        + "\n"
-    ).encode("utf-8")
-    if not registry_path.exists():
-        try:
-            whitelist_api._atomic_private_bytes(
-                registry_path,
-                encoded,
-                expected_current_exists=False,
-                expected_current_sha256=None,
+    state_expected = {
+        "schema_version": 1,
+        "kind": "server-deployment-client-whitelist-state-resource",
+        "state_sha256": state_sha256,
+        "state_file": str(state_path),
+        "sidecar_path": str(sidecar_path),
+        "resource_sha256": resource_sha256,
+    }
+
+    state_registry_exists = state_registry.exists()
+    sidecar_registry_exists = sidecar_registry.exists()
+    if state_registry_exists:
+        actual_state = _read_sidecar_resource_identity(state_registry)
+        if set(actual_state) != set(state_expected) or actual_state != state_expected:
+            raise ClientWhitelistLifecycleError(
+                "lifecycle state_file is already bound to a different canonical Sidecar path"
             )
-        except whitelist_api.WhitelistAPIError:
-            # A concurrent creator may have won RENAME_NOREPLACE. Only accept
-            # that outcome after reading and validating the published record.
-            if not registry_path.exists():
-                raise
-    actual = _read_sidecar_resource_identity(registry_path)
-    if set(actual) != set(expected) or actual != expected:
-        bound_state = actual.get("state_file") if isinstance(actual, dict) else None
+        if not sidecar_registry_exists:
+            raise ClientWhitelistLifecycleError(
+                "Sidecar resource registry is missing while the reverse lifecycle binding exists"
+            )
+        _publish_identity_registry(sidecar_registry, sidecar_expected, "Sidecar resource")
+        return
+
+    # Upgrade legacy Agent 11 installations which have only Sidecar -> state
+    # registries. This scan occurs under the state-resource lock, so another
+    # new lifecycle process cannot claim the same state_file for a second Sidecar.
+    previously_bound = _find_existing_sidecar_binding_for_state(
+        lock_directory.parent,
+        state_path,
+        sidecar_path,
+    )
+
+    current_state = _load_state(state_path)
+    journal = current_state.get("transaction_journal") if isinstance(current_state, dict) else None
+    if (
+        isinstance(current_state, dict)
+        and current_state.get("status") in {"APPLYING", "DISABLING", "RECOVERY_REQUIRED"}
+        and isinstance(journal, dict)
+        and journal.get("schema_version") == 2
+        and not previously_bound
+    ):
         raise ClientWhitelistLifecycleError(
-            "Sidecar resource is already bound to a different canonical lifecycle "
-            f"state_file (bound={bound_state!r}, requested={str(state_path)!r}); "
-            "refusing Panel or Sidecar mutations"
+            "legacy interrupted lifecycle journal has no prior canonical Sidecar binding; "
+            "refusing ambiguous Recovery"
+        )
+    if isinstance(journal, dict) and journal.get("schema_version") == 3:
+        if journal.get("sidecar_path") != str(sidecar_path):
+            raise ClientWhitelistLifecycleError(
+                "requested Sidecar path does not match the transaction journal"
+            )
+
+    _publish_identity_registry(sidecar_registry, sidecar_expected, "Sidecar resource")
+    _publish_identity_registry(state_registry, state_expected, "lifecycle state resource")
+
+
+def _ensure_private_state_parent(parent: Path) -> None:
+    """Create missing path components privately; never change existing permissions."""
+    whitelist_api._reject_symlink_components(parent)
+    missing: list[Path] = []
+    cursor = parent
+    while True:
+        try:
+            cursor.stat(follow_symlinks=False)
+            break
+        except FileNotFoundError:
+            missing.append(cursor)
+            next_parent = cursor.parent
+            if next_parent == cursor:
+                raise ClientWhitelistLifecycleError(
+                    f"cannot locate an existing ancestor for lifecycle state directory: {parent}"
+                )
+            cursor = next_parent
+        except OSError as exc:
+            raise ClientWhitelistLifecycleError(
+                f"cannot inspect lifecycle state directory {cursor}: {exc}"
+            ) from exc
+
+    for directory in reversed(missing):
+        created = False
+        try:
+            directory.mkdir(mode=0o700)
+            created = True
+        except FileExistsError:
+            pass
+        except OSError as exc:
+            raise ClientWhitelistLifecycleError(
+                f"cannot create private lifecycle state directory {directory}: {exc}"
+            ) from exc
+        try:
+            info = directory.stat(follow_symlinks=False)
+        except OSError as exc:
+            raise ClientWhitelistLifecycleError(
+                f"cannot inspect lifecycle state directory {directory}: {exc}"
+            ) from exc
+        if created and stat.S_IMODE(info.st_mode) != 0o700:
+            try:
+                os.chmod(directory, 0o700, follow_symlinks=False)
+                info = directory.stat(follow_symlinks=False)
+            except OSError as exc:
+                raise ClientWhitelistLifecycleError(
+                    f"cannot set private mode on newly created lifecycle directory {directory}: {exc}"
+                ) from exc
+        if (
+            not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != os.geteuid()
+            or stat.S_IMODE(info.st_mode) != 0o700
+        ):
+            raise ClientWhitelistLifecycleError(
+                f"existing lifecycle state directory must already be service-owned and mode 0700: {directory}"
+            )
+    final_info = parent.stat(follow_symlinks=False)
+    if (
+        not stat.S_ISDIR(final_info.st_mode)
+        or final_info.st_uid != os.geteuid()
+        or stat.S_IMODE(final_info.st_mode) != 0o700
+    ):
+        raise ClientWhitelistLifecycleError(
+            f"lifecycle state directory must already be service-owned and mode 0700: {parent}"
         )
 
 def _serialized_lifecycle(function):
@@ -321,26 +533,17 @@ def _serialized_lifecycle(function):
         whitelist_api._reject_symlink_components(parent)
         whitelist_api._reject_symlink_components(sidecar_path)
 
-        # The state parent is part of every lifecycle transaction's lock set.
+        # Preview/read-only operations never mutate existing permissions.
+        # Only missing directories created by this application receive mode 0700.
+        _ensure_private_state_parent(parent)
         try:
-            parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            parent_info = parent.stat(follow_symlinks=False)
-            try:
-                sidecar_info = sidecar_parent.stat(follow_symlinks=False)
-            except FileNotFoundError:
-                sidecar_info = None
+            sidecar_info = sidecar_parent.stat(follow_symlinks=False)
+        except FileNotFoundError:
+            sidecar_info = None
         except OSError as exc:
             raise ClientWhitelistLifecycleError(
-                f"cannot inspect private lifecycle/Sidecar directories: {exc}"
+                f"cannot inspect Sidecar directory: {exc}"
             ) from exc
-
-        if not stat.S_ISDIR(parent_info.st_mode) or parent_info.st_uid != os.geteuid():
-            raise ClientWhitelistLifecycleError(
-                f"lifecycle state directory must be owned by the service user: {parent}"
-            )
-        if stat.S_IMODE(parent_info.st_mode) != 0o700:
-            os.chmod(parent, 0o700)
-            parent_info = parent.stat(follow_symlinks=False)
         if sidecar_info is not None and (
             not stat.S_ISDIR(sidecar_info.st_mode)
             or sidecar_info.st_uid != os.geteuid()
@@ -351,7 +554,8 @@ def _serialized_lifecycle(function):
             )
 
         lock_directory, resource_sha256, resource_anchor = _sidecar_resource_lock_directory(sidecar_path)
-        directories = [parent, lock_directory, resource_anchor]
+        state_lock_directory, state_sha256 = _state_resource_lock_directory(state_path)
+        directories = [parent, lock_directory, state_lock_directory, resource_anchor]
         if sidecar_info is not None:
             directories.append(sidecar_parent)
 
@@ -361,9 +565,11 @@ def _serialized_lifecycle(function):
                 # precedes the wrapped function (including all Panel calls).
                 _bind_sidecar_state_identity(
                     lock_directory,
+                    state_lock_directory,
                     sidecar_path,
                     state_path,
                     resource_sha256,
+                    state_sha256,
                 )
                 bound.arguments["state_file"] = state_path
                 bound.arguments["sidecar_file"] = sidecar_path
@@ -475,17 +681,26 @@ def _archive_transaction_journal(
         expected["phase"] = terminal_phase
         existing_core = {
             key: value for key, value in existing.items()
-            if key not in {"completed_at", "archive_schema_version"}
+            if key not in {"completed_at", "archive_schema_version", "recovery_evidence"}
         }
         expected_core = {
             key: value for key, value in expected.items()
-            if key not in {"completed_at", "archive_schema_version"}
+            if key not in {"completed_at", "archive_schema_version", "recovery_evidence"}
         }
+        archived_evidence = existing.get("recovery_evidence")
+        current_evidence = expected.get("recovery_evidence")
+        evidence_is_immutable_prefix = (
+            isinstance(archived_evidence, list)
+            and isinstance(current_evidence, list)
+            and len(archived_evidence) <= len(current_evidence)
+            and current_evidence[:len(archived_evidence)] == archived_evidence
+        )
         if (
             existing.get("transaction_id") != transaction_id
             or existing.get("phase") != terminal_phase
             or existing.get("archive_schema_version") != 1
             or existing_core != expected_core
+            or not evidence_is_immutable_prefix
         ):
             raise ClientWhitelistLifecycleError(
                 "terminal transaction archive already exists with conflicting content or identity"
@@ -652,6 +867,7 @@ def _build_transaction_journal(
     sidecar_after_existed,
     backup=None,
     sidecar_after_raw_bytes=None,
+    sidecar_file: str | Path | None = None,
 ):
     import uuid
     backup_path = Path(backup) if backup else None
@@ -661,8 +877,14 @@ def _build_transaction_journal(
             backup_path, "Client Whitelist transaction backup"
         )
         backup_sha256 = whitelist_api._raw_sha256(backup_path.read_bytes())
+    if sidecar_file is None:
+        raise ClientWhitelistLifecycleError(
+            "new lifecycle transactions require an explicit canonical Sidecar path"
+        )
+    canonical_sidecar_path = _canonical_lifecycle_path(sidecar_file)
     return {
-        "schema_version": 2,
+        "schema_version": 3,
+        "sidecar_path": str(canonical_sidecar_path),
         "transaction_id": uuid.uuid4().hex,
         "operation": operation,
         "phase": "PREPARED",
@@ -678,16 +900,35 @@ def _build_transaction_journal(
 
 
 def _validate_transaction_journal(journal, state_status):
-    if not isinstance(journal, dict) or set(journal) != {
+    legacy_keys = {
         "schema_version", "transaction_id", "operation", "phase", "started_at",
         "previous_lifecycle_state", "resources", "sidecar_before", "sidecar_after",
         "backup", "backup_sha256", "recovery_evidence",
-    }:
+    }
+    current_keys = legacy_keys | {"sidecar_path"}
+    if not isinstance(journal, dict):
         raise ClientWhitelistLifecycleError("Client Whitelist transaction journal is malformed")
-    if journal.get("schema_version") != 2 or not isinstance(journal.get("transaction_id"), str):
+    journal_schema = journal.get("schema_version")
+    if (
+        (journal_schema == 2 and set(journal) != legacy_keys)
+        or (journal_schema == 3 and set(journal) != current_keys)
+        or journal_schema not in {2, 3}
+    ):
+        raise ClientWhitelistLifecycleError("Client Whitelist transaction journal is malformed")
+    if not isinstance(journal.get("transaction_id"), str):
         raise ClientWhitelistLifecycleError("Client Whitelist transaction journal identity is invalid")
     if len(journal["transaction_id"]) != 32 or any(c not in "0123456789abcdef" for c in journal["transaction_id"]):
         raise ClientWhitelistLifecycleError("Client Whitelist transaction ID is invalid")
+    if journal_schema == 3:
+        recorded_sidecar = journal.get("sidecar_path")
+        if (
+            not isinstance(recorded_sidecar, str)
+            or not Path(recorded_sidecar).is_absolute()
+            or str(_canonical_lifecycle_path(recorded_sidecar)) != recorded_sidecar
+        ):
+            raise ClientWhitelistLifecycleError(
+                "Client Whitelist transaction journal Sidecar path is not canonical"
+            )
     if (
         journal.get("backup") is None and journal.get("backup_sha256") is not None
     ) or (
@@ -927,6 +1168,11 @@ def _classify_sidecar(path, before, after):
 
 def _recovery_inventory(state, panel, sidecar_file, api_call_fn):
     journal = _validate_transaction_journal(state.get("transaction_journal"), state["status"])
+    if journal.get("schema_version") == 3:
+        if journal.get("sidecar_path") != str(_canonical_lifecycle_path(sidecar_file)):
+            raise ClientWhitelistLifecycleError(
+                "Recovery Sidecar path does not match the canonical path recorded in the transaction journal"
+            )
     _verify_apply_backup(journal)
     _verify_disable_backup(journal)
     if journal.get("phase") not in {"PREPARED", "APPLYING", "COMPENSATING", "COMMIT_INTENT"}:
@@ -1054,6 +1300,15 @@ def preview_recovery(
     if state is None or state.get("status") not in {"APPLYING", "DISABLING", "RECOVERY_REQUIRED"}:
         return {"mode": "READ_ONLY_CLIENT_WHITELIST_RECOVERY_PREVIEW", "status": "NOT_REQUIRED", "can_recover": False, "resources": [], "panel_changed": False}
     try:
+        pending_journal = state.get("transaction_journal")
+        if (
+            isinstance(pending_journal, dict)
+            and pending_journal.get("schema_version") == 3
+            and pending_journal.get("sidecar_path") != str(_canonical_lifecycle_path(sidecar_file))
+        ):
+            raise ClientWhitelistLifecycleError(
+                "Recovery Sidecar path does not match the canonical path recorded in the transaction journal"
+            )
         panel = whitelist_api._load_panel_credentials(
             client_whitelist_state_file, api_call_fn=template_api_call_fn
         )
@@ -1108,6 +1363,15 @@ def recover_interrupted_lifecycle(
     if expected_state_sha256 != state.get("state_sha256"):
         raise ClientWhitelistLifecycleError("Client Whitelist lifecycle state changed after recovery preview")
     try:
+        pending_journal = state.get("transaction_journal")
+        if (
+            isinstance(pending_journal, dict)
+            and pending_journal.get("schema_version") == 3
+            and pending_journal.get("sidecar_path") != str(_canonical_lifecycle_path(sidecar_file))
+        ):
+            raise ClientWhitelistLifecycleError(
+                "Recovery Sidecar path does not match the canonical path recorded in the transaction journal"
+            )
         panel = whitelist_api._load_panel_credentials(client_whitelist_state_file, api_call_fn=template_api_call_fn)
         journal, observations = _recovery_inventory(state, panel, sidecar_file, template_api_call_fn)
     except Exception as exc:
@@ -2363,6 +2627,7 @@ def enable_or_update(
         managed_sidecar_existed,
         backup=apply_backup,
         sidecar_after_raw_bytes=managed_sidecar_raw,
+        sidecar_file=sidecar_path,
     )
     _write_state(state_file, intended)
 
@@ -2502,26 +2767,27 @@ def enable_or_update(
         # only after independently reading every exact AFTER image again.
         _write_state(state_file, intended)
         archived = _archive_transaction_journal(state_file, journal, "COMMITTED")
-        intended.pop("transaction_journal", None)
-        intended["status"] = "ACTIVE"
-        intended["updated_at"] = _now()
-        intended["managed_sidecar_existed"] = sidecar_path.exists()
-        intended["managed_sidecar_raw_sha256"] = (
+        terminal_active = deepcopy(intended)
+        terminal_active.pop("transaction_journal", None)
+        terminal_active["status"] = "ACTIVE"
+        terminal_active["updated_at"] = _now()
+        terminal_active["managed_sidecar_existed"] = sidecar_path.exists()
+        terminal_active["managed_sidecar_raw_sha256"] = (
             whitelist_api._raw_sha256(verified_sidecar_raw)
             if verified_sidecar_raw is not None else None
         )
-        intended["managed_sidecar_raw_bytes_b64"] = (
+        terminal_active["managed_sidecar_raw_bytes_b64"] = (
             base64.b64encode(verified_sidecar_raw).decode("ascii")
             if verified_sidecar_raw is not None else None
         )
-        intended["last_transaction"] = {
+        terminal_active["last_transaction"] = {
             "transaction_id": journal["transaction_id"],
             "operation": "APPLY",
             "completed_at": _now(),
             "result": "COMMITTED",
             **archived,
         }
-        _write_state(state_file, intended)
+        _write_state(state_file, terminal_active)
     except BaseException as exc:
         # Keep the prior lifecycle checkpoint only when every template is back
         # at its expected pre-operation state. Otherwise preserve a recovery marker.
@@ -2632,8 +2898,20 @@ def enable_or_update(
             intended["recovery_details"] = conflicts
             journal = intended.get("transaction_journal")
             if isinstance(journal, dict):
+                terminal_archive = (
+                    Path(str(state_file) + ".transactions")
+                    / (journal["transaction_id"] + ".json")
+                )
+                terminal_persist_failed = (
+                    journal.get("phase") == "COMMIT_INTENT" and terminal_archive.is_file()
+                )
                 journal["recovery_evidence"].append({
-                    "at": _now(), "phase": "IN_PROCESS_COMPENSATION_INCOMPLETE",
+                    "at": _now(),
+                    "phase": (
+                        "TERMINAL_STATE_PERSIST_FAILED"
+                        if terminal_persist_failed
+                        else "IN_PROCESS_COMPENSATION_INCOMPLETE"
+                    ),
                     "details": conflicts,
                 })
             _write_state(state_file, intended)
@@ -2848,6 +3126,7 @@ def disable(
         state["baseline_sidecar_existed"],
         backup=backup,
         sidecar_after_raw_bytes=baseline_sidecar_raw,
+        sidecar_file=sidecar_path,
     )
     _write_state(state_file, disabling)
 
