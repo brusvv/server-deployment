@@ -360,9 +360,10 @@ api._atomic_private_json(
         "singbox_sidecar_raw_bytes_b64": None,
     },
 )
+sidecar_path = state_path.parent / "sidecar.json"
 journal = life._build_transaction_journal(
     "APPLY", None, [resource], life._journal_sidecar({}, False), {}, False,
-    backup=backup_path,
+    backup=backup_path, sidecar_file=sidecar_path,
 )
 state = {
     "schema_version": life.STATE_SCHEMA, "kind": life.STATE_KIND,
@@ -1464,6 +1465,7 @@ with tempfile.TemporaryDirectory() as temp:
         True,
         backup=apply_backup,
         sidecar_after_raw_bytes=managed_raw,
+        sidecar_file=sidecar_path,
     )
     state = {
         "schema_version": lifecycle.STATE_SCHEMA,
@@ -1680,7 +1682,8 @@ def panel_call(_panel, method, path, body=None):
         patches["count"] += 1
         if (
             mode == "disable-timeout-after-commit"
-            and patches["count"] == 1
+            and patches["count"] == crash_at
+            and crash_at > 0
             and not faults["raised_once"]
         ):
             faults["raised_once"] = True
@@ -1701,16 +1704,58 @@ def panel_call(_panel, method, path, body=None):
     raise AssertionError((method, path))
 
 real_write_state = life._write_state
-if mode == "apply-final-active-io-failure":
+if mode in {
+    "apply-final-active-io-failure",
+    "apply-final-active-data-write-failure",
+    "apply-final-active-file-fsync-failure",
+    "apply-final-active-directory-fsync-failure",
+    "apply-final-active-replace-failure",
+}:
     def fail_final_active_checkpoint_once(path, state):
-        if (
+        terminal_active = (
             state.get("status") == "ACTIVE"
             and not state.get("transaction_journal")
             and state.get("last_transaction", {}).get("operation") == "APPLY"
-            and not faults["raised_once"]
-        ):
+        )
+        if terminal_active and not faults["raised_once"]:
             faults["raised_once"] = True
-            raise OSError(28, "Claude N-3 injected final ACTIVE checkpoint failure")
+            if mode == "apply-final-active-io-failure":
+                raise OSError(28, "Claude N-3 injected final ACTIVE checkpoint failure")
+            if mode == "apply-final-active-data-write-failure":
+                real_dump = api.json.dump
+                def fail_dump_once(*args, **kwargs):
+                    api.json.dump = real_dump
+                    raise OSError(28, "Claude N-3 injected state payload write failure")
+                api.json.dump = fail_dump_once
+                try:
+                    return real_write_state(path, state)
+                finally:
+                    api.json.dump = real_dump
+            if mode in {"apply-final-active-file-fsync-failure", "apply-final-active-directory-fsync-failure"}:
+                real_fsync = api.os.fsync
+                target_call = 1 if mode == "apply-final-active-file-fsync-failure" else 2
+                calls = {"count": 0}
+                def fail_selected_fsync(fd):
+                    calls["count"] += 1
+                    if calls["count"] == target_call:
+                        raise OSError(28, "Claude N-3 injected state fsync failure")
+                    return real_fsync(fd)
+                api.os.fsync = fail_selected_fsync
+                try:
+                    return real_write_state(path, state)
+                finally:
+                    api.os.fsync = real_fsync
+            if mode == "apply-final-active-replace-failure":
+                real_replace = os.replace
+                def fail_state_replace_once(source, destination):
+                    if Path(destination) == path:
+                        raise OSError(5, "Claude N-3 injected atomic state replacement failure")
+                    return real_replace(source, destination)
+                os.replace = fail_state_replace_once
+                try:
+                    return real_write_state(path, state)
+                finally:
+                    os.replace = real_replace
         return real_write_state(path, state)
     life._write_state = fail_final_active_checkpoint_once
 elif mode == "apply-rollback-race":
@@ -1917,6 +1962,15 @@ elif mode.startswith("disable"):
                 os.kill(os.getpid(), signal.SIGKILL)
             return result
         api._renameat2 = exchange_then_kill
+    elif mode == "disable-sidecar-restore-timeout":
+        real_renameat2 = api._renameat2
+        def exchange_then_timeout(source, destination, flags):
+            result = real_renameat2(source, destination, flags)
+            if flags == 2 and Path(destination) == sidecar_path and not faults["raised_once"]:
+                faults["raised_once"] = True
+                raise RuntimeError("Claude N-1 injected timeout after committed Sidecar restore exchange")
+            return result
+        api._renameat2 = exchange_then_timeout
     result = life.disable(
         confirmed=True,
         expected_state_sha256=state["state_sha256"],
@@ -2650,6 +2704,7 @@ with tempfile.TemporaryDirectory() as temp:
         True,
         backup=backup,
         sidecar_after_raw_bytes=raw_after,
+        sidecar_file=sidecar_path,
     )
     state = {
         "schema_version": lifecycle.STATE_SCHEMA,
@@ -2841,7 +2896,7 @@ with tempfile.TemporaryDirectory() as temp:
     record = lifecycle_record(target, field, before_payload, after_payload)
     resource = lifecycle._journal_resource(record, before_payload, after_payload)
     backup = write_apply_recovery_backup(root, record, sidecar_payload, sidecar_existed=True, sidecar_raw_bytes=raw_before)
-    journal = lifecycle._build_transaction_journal("APPLY", None, [resource], lifecycle._journal_sidecar(sidecar_payload, True, raw_before), sidecar_payload, True, backup=backup, sidecar_after_raw_bytes=raw_after)
+    journal = lifecycle._build_transaction_journal("APPLY", None, [resource], lifecycle._journal_sidecar(sidecar_payload, True, raw_before), sidecar_payload, True, backup=backup, sidecar_after_raw_bytes=raw_after, sidecar_file=sidecar_path)
     state = {"schema_version": lifecycle.STATE_SCHEMA, "kind": lifecycle.STATE_KIND, "status": "APPLYING", "created_at": lifecycle._now(), "updated_at": lifecycle._now(), "formats": ["xray"], "templates": [record], "baseline_sidecar": sidecar_payload, "baseline_sidecar_existed": True, "baseline_sidecar_raw_sha256": whitelist_api._raw_sha256(raw_before), "baseline_sidecar_raw_bytes_b64": base64.b64encode(raw_before).decode("ascii"), "managed_sidecar": sidecar_payload, "managed_sidecar_existed": True, "managed_sidecar_raw_sha256": whitelist_api._raw_sha256(raw_after), "managed_sidecar_raw_bytes_b64": base64.b64encode(raw_after).decode("ascii"), "transaction_journal": journal}
     state["transaction_journal"]["phase"] = "COMMIT_INTENT"
     lifecycle._write_state(state_path, state)
@@ -4473,37 +4528,72 @@ with ordered_directory_lease((shm, disk)):
         print("Agent 11 C-14 distinct-device deterministic lock-order test passed.")
 
 
-# Claude N-1: DISABLE receives a timeout after the fake Panel has committed
-# the first PATCH. In-process compensation must restore ACTIVE without losing
-# the transaction ID, and a repeated Recovery preview must be NOT_REQUIRED.
+# Claude N-1: DISABLE times out after each selected Panel PATCH has been
+# durably committed by the fake Panel. Compensation must restore the complete
+# managed Panel/Sidecar before-image, preserve the transaction ID and terminal
+# ACTIVE state, and make repeated Recovery NOT_REQUIRED.
+for failed_patch in range(1, 6):
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        bundle = _agent11_make_lifecycle_fixture(root, active=True, with_sidecar=True)
+        child_args, _ = _agent11_child_args(
+            bundle,
+            "disable-timeout-after-commit",
+            result_name=f"n1-patch-{failed_patch}-result.json",
+            crash_at=failed_patch,
+        )
+        child = subprocess.Popen(child_args, close_fds=True)
+        assert child.wait(timeout=45) != 0, (
+            f"N-1 committed Panel PATCH timeout was not surfaced at ordinal {failed_patch}"
+        )
+        terminal = lifecycle._load_state(bundle["state_path"])
+        assert terminal["status"] == "ACTIVE" and "transaction_journal" not in terminal, terminal
+        archive_files = list(Path(str(bundle["state_path"]) + ".transactions").glob("*.json"))
+        assert len(archive_files) == 1
+        archive = json.loads(archive_files[0].read_text(encoding="utf-8"))
+        assert archive["phase"] == "ROLLED_BACK"
+        transaction_id = archive["transaction_id"]
+        assert terminal["last_transaction"]["transaction_id"] == transaction_id
+        assert terminal["last_recovery"]["transaction_id"] == transaction_id
+        assert json.loads(bundle["panel_path"].read_text(encoding="utf-8")) == bundle["managed_panel"]
+        assert bundle["sidecar_path"].read_bytes() == bundle["managed_raw"]
+        recovery_args, recovery_result = _agent11_child_args(
+            bundle, "recover", result_name=f"n1-patch-{failed_patch}-repeat.json"
+        )
+        repeat = subprocess.Popen(recovery_args, close_fds=True)
+        assert repeat.wait(timeout=45) == 0
+        assert json.loads(recovery_result.read_text(encoding="utf-8"))["status"] == "NOT_REQUIRED"
+print("Claude N-1 every Panel PATCH timeout-after-commit compensation and repeated Recovery passed.")
+
+
+# N-1 Sidecar counterpart: the Sidecar restore exchange itself commits and then
+# returns a timeout. DISABLE compensation must put Panel and Sidecar back to
+# the ACTIVE managed image and archive the same transaction as ROLLED_BACK.
 with tempfile.TemporaryDirectory() as temporary:
     root = Path(temporary)
     bundle = _agent11_make_lifecycle_fixture(root, active=True, with_sidecar=True)
     child_args, _ = _agent11_child_args(
-        bundle, "disable-timeout-after-commit", result_name="n1-child-result.json"
+        bundle, "disable-sidecar-restore-timeout", result_name="n1-sidecar-result.json"
     )
     child = subprocess.Popen(child_args, close_fds=True)
-    child_status = child.wait(timeout=45)
-    assert child_status != 0, "N-1 injected Panel timeout was not surfaced by DISABLE"
+    assert child.wait(timeout=45) != 0, "N-1 Sidecar exchange timeout was not surfaced"
     terminal = lifecycle._load_state(bundle["state_path"])
-    assert terminal["status"] == "ACTIVE" and "transaction_journal" not in terminal, terminal
-    archive_files = list(Path(str(bundle["state_path"]) + ".transactions").glob("*.json"))
-    assert len(archive_files) == 1
-    archive = json.loads(archive_files[0].read_text(encoding="utf-8"))
+    assert terminal["status"] == "ACTIVE" and "transaction_journal" not in terminal
+    archives = list(Path(str(bundle["state_path"]) + ".transactions").glob("*.json"))
+    assert len(archives) == 1
+    archive = json.loads(archives[0].read_text(encoding="utf-8"))
     assert archive["phase"] == "ROLLED_BACK"
-    transaction_id = archive["transaction_id"]
-    assert terminal["last_transaction"]["transaction_id"] == transaction_id
-    assert terminal["last_recovery"]["transaction_id"] == transaction_id
+    assert terminal["last_transaction"]["transaction_id"] == archive["transaction_id"]
+    assert terminal["last_recovery"]["transaction_id"] == archive["transaction_id"]
     assert json.loads(bundle["panel_path"].read_text(encoding="utf-8")) == bundle["managed_panel"]
     assert bundle["sidecar_path"].read_bytes() == bundle["managed_raw"]
     recovery_args, recovery_result = _agent11_child_args(
-        bundle, "recover", result_name="n1-repeat-recovery.json"
+        bundle, "recover", result_name="n1-sidecar-repeat.json"
     )
     repeat = subprocess.Popen(recovery_args, close_fds=True)
     assert repeat.wait(timeout=45) == 0
     assert json.loads(recovery_result.read_text(encoding="utf-8"))["status"] == "NOT_REQUIRED"
-print("Claude N-1 DISABLE timeout-after-commit compensation and repeated Recovery passed.")
-
+print("Claude N-1 Sidecar exchange timeout-after-commit compensation and repeated Recovery passed.")
 
 # Claude N-2: a second terminal archive call may carry only an append-only
 # recovery_evidence extension. The original archive remains immutable and
@@ -4548,41 +4638,51 @@ with tempfile.TemporaryDirectory() as temporary:
 print("Claude N-2 terminal archive retry evidence-prefix/idempotence passed.")
 
 
-# Claude N-3: one-off ENOSPC after COMMITTED archive but before ACTIVE
-# checkpoint replacement must leave a durable COMMIT_INTENT journal. A fresh
-# interpreter finalizes ACTIVE and repeated Recovery becomes NOT_REQUIRED.
-with tempfile.TemporaryDirectory() as temporary:
-    root = Path(temporary)
-    bundle = _agent11_make_lifecycle_fixture(root, active=False, with_sidecar=False)
-    apply_args, _apply_result = _agent11_child_args(
-        bundle, "apply-final-active-io-failure", result_name="n3-apply-result.json"
-    )
-    apply_process = subprocess.Popen(apply_args, close_fds=True)
-    assert apply_process.wait(timeout=45) != 0, "N-3 final ACTIVE write failure was not injected"
-    interrupted = lifecycle._load_state(bundle["state_path"])
-    assert interrupted["status"] == "RECOVERY_REQUIRED", interrupted
-    assert "transaction_journal" in interrupted, (
-        "N-3 lost the COMMIT_INTENT journal after the final ACTIVE checkpoint failed"
-    )
-    assert interrupted["transaction_journal"]["phase"] == "COMMIT_INTENT"
-    archives = list(Path(str(bundle["state_path"]) + ".transactions").glob("*.json"))
-    assert len(archives) == 1 and json.loads(archives[0].read_text())["phase"] == "COMMITTED"
-    recovery_args, recovery_result = _agent11_child_args(
-        bundle, "recover", result_name="n3-recovery-result.json"
-    )
-    recovery_process = subprocess.Popen(recovery_args, close_fds=True)
-    assert recovery_process.wait(timeout=45) == 0
-    assert json.loads(recovery_result.read_text(encoding="utf-8"))["status"] == "ACTIVE"
-    terminal = lifecycle._load_state(bundle["state_path"])
-    assert terminal["status"] == "ACTIVE" and "transaction_journal" not in terminal
-    repeated_args, repeated_result = _agent11_child_args(
-        bundle, "recover", result_name="n3-repeated-recovery-result.json"
-    )
-    repeated = subprocess.Popen(repeated_args, close_fds=True)
-    assert repeated.wait(timeout=45) == 0
-    assert json.loads(repeated_result.read_text(encoding="utf-8"))["status"] == "NOT_REQUIRED"
-print("Claude N-3 terminal ACTIVE persistence failure retains journal and recovers passed.")
-
+# Claude N-3: one-off failures before the final ACTIVE checkpoint write, while
+# writing its JSON payload, during file fsync, during atomic replacement, and
+# during parent-directory fsync after replacement must all leave a recoverable
+# COMMIT_INTENT journal. A fresh interpreter completes ACTIVE and repeat
+# Recovery becomes NOT_REQUIRED.
+for failure_mode in (
+    "apply-final-active-io-failure",
+    "apply-final-active-data-write-failure",
+    "apply-final-active-file-fsync-failure",
+    "apply-final-active-replace-failure",
+    "apply-final-active-directory-fsync-failure",
+):
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        bundle = _agent11_make_lifecycle_fixture(root, active=False, with_sidecar=False)
+        apply_args, _apply_result = _agent11_child_args(
+            bundle, failure_mode, result_name="n3-apply-result.json"
+        )
+        apply_process = subprocess.Popen(apply_args, close_fds=True)
+        assert apply_process.wait(timeout=45) != 0, (
+            f"N-3 injected terminal state failure was not surfaced: {failure_mode}"
+        )
+        interrupted = lifecycle._load_state(bundle["state_path"])
+        assert interrupted["status"] == "RECOVERY_REQUIRED", (failure_mode, interrupted)
+        assert "transaction_journal" in interrupted, (
+            failure_mode, "COMMIT_INTENT journal lost after final ACTIVE checkpoint failed"
+        )
+        assert interrupted["transaction_journal"]["phase"] == "COMMIT_INTENT"
+        archives = list(Path(str(bundle["state_path"]) + ".transactions").glob("*.json"))
+        assert len(archives) == 1 and json.loads(archives[0].read_text())["phase"] == "COMMITTED"
+        recovery_args, recovery_result = _agent11_child_args(
+            bundle, "recover", result_name="n3-recovery-result.json"
+        )
+        recovery_process = subprocess.Popen(recovery_args, close_fds=True)
+        assert recovery_process.wait(timeout=45) == 0, failure_mode
+        assert json.loads(recovery_result.read_text(encoding="utf-8"))["status"] == "ACTIVE"
+        terminal = lifecycle._load_state(bundle["state_path"])
+        assert terminal["status"] == "ACTIVE" and "transaction_journal" not in terminal
+        repeated_args, repeated_result = _agent11_child_args(
+            bundle, "recover", result_name="n3-repeated-recovery-result.json"
+        )
+        repeated = subprocess.Popen(repeated_args, close_fds=True)
+        assert repeated.wait(timeout=45) == 0, failure_mode
+        assert json.loads(repeated_result.read_text(encoding="utf-8"))["status"] == "NOT_REQUIRED"
+print("Claude N-3 write/file-fsync/replace/directory-fsync failures retain journal and recover successfully.")
 
 # Claude N-4: one lifecycle state path cannot be bound to two Sidecar paths.
 # This is the reverse direction of the existing C-09 Sidecar -> state test.
@@ -4683,7 +4783,16 @@ with tempfile.TemporaryDirectory() as temporary:
     assert stat.S_IMODE(shared.stat().st_mode) == 0o755, (
         "read-only preview changed an existing directory permission"
     )
-print("Claude N-6 read-only preview preserves pre-existing directory permissions passed.")
+    try:
+        whitelist_api._atomic_private_json(shared / "state.json", {"sentinel": True})
+    except whitelist_api.WhitelistAPIError:
+        pass
+    else:
+        raise AssertionError("private JSON writer silently chmod'd an existing shared directory")
+    assert stat.S_IMODE(shared.stat().st_mode) == 0o755, (
+        "private JSON writer changed an existing directory permission"
+    )
+print("Claude N-6 read-only preview and private JSON writer preserve pre-existing directory permissions passed.")
 
 
 # Claude N-7 / R8: bounded trust-model statement. Directory pathname identity
@@ -5028,14 +5137,14 @@ def _agent11_make_lifecycle_fixture(root: Path, *, active: bool, with_sidecar: b
     }
 
 
-def _agent11_child_args(bundle, mode, ready_fd=-1, release_fd=-1, result_name="child-result.json"):
+def _agent11_child_args(bundle, mode, ready_fd=-1, release_fd=-1, result_name="child-result.json", crash_at=0):
     result_path = bundle["state_path"].parent / result_name
     args = [
         sys.executable, "-c", persistent_transaction_child, str(ROOT / "lib"),
         str(bundle["api_path"]), str(bundle["state_path"]), str(bundle["panel_path"]),
         str(bundle["sidecar_path"]), str(bundle["backup_dir"]),
         str(bundle["artifact_path"]), str(bundle["overrides_path"]),
-        str(bundle["provider_path"]), str(result_path), mode, "0",
+        str(bundle["provider_path"]), str(result_path), mode, str(crash_at),
         str(ready_fd), str(release_fd),
     ]
     return args, result_path

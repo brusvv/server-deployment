@@ -578,12 +578,15 @@ def _atomic_private_json(path: Path, data: dict[str, Any]) -> None:
     parent = path.parent
     try:
         parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        parent_info = parent.stat()
-        if not stat.S_ISDIR(parent_info.st_mode) or parent_info.st_uid != os.geteuid():
+        parent_info = parent.stat(follow_symlinks=False)
+        if (
+            not stat.S_ISDIR(parent_info.st_mode)
+            or parent_info.st_uid != os.geteuid()
+            or stat.S_IMODE(parent_info.st_mode) != 0o700
+        ):
             raise WhitelistAPIError(
-                f"private state directory must be owned by the current service user: {parent}"
+                f"private state directory must already be service-owned and mode 0700: {parent}"
             )
-        os.chmod(parent, 0o700)
         if path.exists():
             existing = path.lstat()
             if not stat.S_ISREG(existing.st_mode):
