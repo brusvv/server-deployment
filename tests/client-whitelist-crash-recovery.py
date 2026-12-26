@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
 import remnawave_api  # noqa: E402
+from routing import client_whitelist_actions as whitelist_actions  # noqa: E402
 from routing import client_whitelist_candidate as whitelist_candidate  # noqa: E402
 from routing import client_whitelist_lifecycle as lifecycle  # noqa: E402
 from routing.whitelist import api as whitelist_api  # noqa: E402
@@ -732,19 +733,31 @@ with tempfile.TemporaryDirectory() as temp:
     resource_id = "xray/" + live["uuid"]
     observation = next(item for item in preview["resources"] if item["resource"] == resource_id)
     assert observation["classification"] == "THIRD"
-    result = lifecycle.resolve_recovery_drift(
-        confirmed=True,
-        expected_state_sha256=preview["state_sha256"],
-        expected_transaction_id=journal["transaction_id"],
+    reason = "Preserve the operator-edited Panel template pending separate remediation."
+    action_preview = whitelist_actions.dispatch(
+        "routing.clientwhitelist.resolve-recovery-drift",
+        "preview",
         resource_id=resource_id,
-        expected_current_sha256=observation["current_sha256"],
+        reason=reason,
         action="PRESERVE_THIRD",
-        reason="Preserve the operator-edited Panel template pending separate remediation.",
+        client_whitelist_state_file=api, sidecar_file=sidecar,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert action_preview["status"] == "READY", action_preview
+    result = whitelist_actions.dispatch(
+        "routing.clientwhitelist.resolve-recovery-drift",
+        "apply",
+        action_plan=action_preview["action_plan"],
+        resource_id=resource_id,
+        reason=reason,
+        confirmed=True,
+        expected_plan_sha256=action_preview["plan_sha256"],
         client_whitelist_state_file=api, sidecar_file=sidecar,
         state_file=state_path, template_api_call_fn=panel,
     )
     assert result["status"] == "PRESERVED", result
     assert result["lifecycle_status"] == "RECOVERY_REQUIRED"
+    assert result["action_result"]["status"] == "verified"
     assert live["templateJson"] == {"operator": "third-party"}
 
 # Exact AFTER is compensated to BEFORE. A second recovery preview is a
