@@ -2891,6 +2891,23 @@ with tempfile.TemporaryDirectory() as temp:
         raise AssertionError("non-regular Sidecar object was accepted")
 
 
+# Adversarial 14b: a FIFO replacement must fail closed without blocking
+# the recovery process before the regular-file check can run.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    parent = root / "routing"
+    parent.mkdir(mode=0o700)
+    parent.chmod(0o700)
+    target = parent / "sidecar-fifo"
+    os.mkfifo(target, 0o600)
+    try:
+        whitelist_api._read_sidecar_snapshot(target)
+    except whitelist_api.WhitelistAPIError:
+        pass
+    else:
+        raise AssertionError("FIFO Sidecar object was accepted")
+
+
 # Adversarial 14: duplicate JSON keys are ambiguous and fail closed.
 with tempfile.TemporaryDirectory() as temp:
     raw = b'{"schema_version":1,"schema_version":1,"templates":{}}'
