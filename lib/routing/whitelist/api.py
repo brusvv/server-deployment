@@ -731,8 +731,8 @@ def _atomic_private_json(path: Path, data: dict[str, Any]) -> None:
         _assert_private_directory_identity(parent, parent_fd, identity)
     except WhitelistAPIError:
         raise
-    except OSError as exc:
-        raise WhitelistAPIError(f"cannot atomically publish private state JSON {target}: {exc}") from exc
+    except OSError:
+        raise
     finally:
         if descriptor is not None:
             os.close(descriptor)
