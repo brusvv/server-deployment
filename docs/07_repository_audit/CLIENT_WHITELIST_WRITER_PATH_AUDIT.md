@@ -286,3 +286,7 @@ Final source/test SHA 793c1dfffe38ca7d8bcbe78bd5747dc84de3ae58 passed exact-head
 - Agent 9 same-UID lock-bypass trust-boundary demonstration passed.
 
 The final same-UID bypass test deliberately confirms that a process which writes without the public API can change the Sidecar despite the advisory directory flock. This is the documented excluded principal, not a bug hidden by a passing test. All supported lifecycle writers must use the same canonical lifecycle state path and directory-inode lease. Old binaries using the historical lock-file protocol must be drained before rollout.
+
+### Agent 9 pre-publication Sidecar stage crash evidence — 2026-12-26
+
+The Sidecar writer acceptance now additionally exercises the stage-to-publish boundary in APPLY: a child process is killed after the exact temp candidate bytes have been written and fsynced, immediately before renameat2. The live Sidecar remains ABSENT, the temp file's bytes match journaled sidecar_after raw-byte provenance, Panel mutations are compensated by a fresh interpreter, and the backup plus orphan temp inode are retained. Run #9027 / SHA 466a2d4ea0a616a94bae8d500454ac5c35b5127b passed the pre-publication test marker and both CI jobs. This is separate from the after-rename publication SIGKILL test.
