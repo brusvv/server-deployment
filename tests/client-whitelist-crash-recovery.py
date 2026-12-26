@@ -1775,10 +1775,21 @@ if mode in {
                     api.os.fsync = real_fsync
             if mode == "apply-final-active-replace-failure":
                 real_replace = os.replace
-                def fail_state_replace_once(source, destination):
-                    if Path(destination) == path:
+                def fail_state_replace_once(source, destination, *args, **kwargs):
+                    destination_path = Path(destination)
+                    parent_matches = False
+                    destination_fd = kwargs.get("dst_dir_fd")
+                    if destination_fd is not None:
+                        destination_info = os.fstat(destination_fd)
+                        parent_info = path.parent.stat(follow_symlinks=False)
+                        parent_matches = (
+                            destination_info.st_dev, destination_info.st_ino
+                        ) == (parent_info.st_dev, parent_info.st_ino)
+                    if Path(destination) == path or (
+                        destination_path.name == path.name and parent_matches
+                    ):
                         raise OSError(5, "Claude N-3 injected atomic state replacement failure")
-                    return real_replace(source, destination)
+                    return real_replace(source, destination, *args, **kwargs)
                 os.replace = fail_state_replace_once
                 try:
                     return real_write_state(path, state)
@@ -1873,9 +1884,26 @@ elif mode in {"apply-during-active-state", "disable-during-off-state"}:
     real_replace = os.replace
     terminal_status = "ACTIVE" if mode == "apply-during-active-state" else "OFF"
     expected_operation = "APPLY" if terminal_status == "ACTIVE" else "DISABLE"
-    def kill_before_terminal_state_replace(source, destination):
-        if Path(destination) == state_path:
-            candidate = json.loads(Path(source).read_text(encoding="utf-8"))
+    def kill_before_terminal_state_replace(source, destination, *args, **kwargs):
+        destination_path = Path(destination)
+        destination_fd = kwargs.get("dst_dir_fd")
+        parent_matches = False
+        if destination_fd is not None:
+            destination_info = os.fstat(destination_fd)
+            parent_info = state_path.parent.stat(follow_symlinks=False)
+            parent_matches = (
+                destination_info.st_dev, destination_info.st_ino
+            ) == (parent_info.st_dev, parent_info.st_ino)
+        if Path(destination) == state_path or (
+            destination_path.name == state_path.name and parent_matches
+        ):
+            source_fd = kwargs.get("src_dir_fd")
+            if source_fd is not None and not Path(source).is_absolute():
+                candidate_fd = os.open(source, os.O_RDONLY, dir_fd=source_fd)
+                with os.fdopen(candidate_fd, "r", encoding="utf-8") as candidate_stream:
+                    candidate = json.load(candidate_stream)
+            else:
+                candidate = json.loads(Path(source).read_text(encoding="utf-8"))
             if (
                 candidate.get("status") == terminal_status
                 and candidate.get("last_transaction", {}).get("operation") == expected_operation
@@ -1883,7 +1911,7 @@ elif mode in {"apply-during-active-state", "disable-during-off-state"}:
                 and not candidate.get("transaction_journal")
             ):
                 os.kill(os.getpid(), signal.SIGKILL)
-        return real_replace(source, destination)
+        return real_replace(source, destination, *args, **kwargs)
     os.replace = kill_before_terminal_state_replace
 elif mode in {"apply-after-active-state", "disable-after-off-state"}:
     # Kill immediately after the terminal state file and parent directory have
