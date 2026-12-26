@@ -271,3 +271,17 @@ The guarantee applies to supported writers using the same canonical lifecycle st
 **P1 disposition:** terminal race closed within this declared trust model; not absolute protection from host root. If arbitrary root is in scope, retain P1 OPEN.
 
 **Runtime Acceptance:** NOT_RUN (no disposable Ubuntu Server 24.04 VM with isolated filesystem and mock Panel). **F-05:** OPEN (separate Panel GET/PATCH conditional-write issue). **Canonical merge:** NOT_EXECUTED. **main merge:** NOT_EXECUTED. **PR #70/#83:** unchanged.
+
+## Agent 9 final exact source/test gate — 2026-12-26
+
+Working branch: work/client-whitelist-terminal-state-race-20261226
+Starting base: 58cbc42eb626506b1db8a1e41bf43d1b3c7c26d1
+Exact source/test SHA: 793c1dfffe38ca7d8bcbe78bd5747dc84de3ae58
+
+GitHub Actions Run #9013 / 51877730608 completed SUCCESS on that SHA:
+- Fast/static job 160389601301 SUCCESS.
+- Integration/filesystem job 160389601554 SUCCESS.
+
+Fast/static log markers: Client Whitelist API/lifecycle, crash-recovery, Agent 8 adversarial, Agent 9 directory-inode lease, multi-directory ordering/SIGKILL release, terminal-state persistence SIGKILL, Sidecar in-place/rename/unlink/symlink matrix, same-UID bypass trust boundary, and immutable candidate tests. Integration log confirms Integration/local regression suite passed.
+
+Terminal concurrency is closed for supported writers using the canonical state path and shared private directory lease. Root/same-UID code deliberately bypassing flock remains outside the declared trust model. Runtime Acceptance NOT_RUN. F-05 OPEN. Independent acceptance pending. No Canonical/main merge; PR #70/#83 unchanged.
