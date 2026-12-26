@@ -4067,7 +4067,36 @@ else:
     assert resource_sha256 == hashlib.sha256(os.fsencode(str(canonical_sidecar))).hexdigest()
     assert anchor_path == root
 
-print("Agent 11 A10-01 stable Sidecar identity / distinct-state-path regression passed.")
+    # Create the previously absent Sidecar parent after the first lifecycle
+    # transaction. The per-resource lock-directory identity must remain exactly
+    # the same, and the same canonical state_file must continue to be accepted.
+    lock_directory_before_parent = lock_directory
+    sidecar_path.parent.mkdir(mode=0o700)
+    sidecar_path.parent.chmod(0o700)
+    lock_directory_after_parent, hash_after_parent, anchor_after_parent = (
+        lifecycle._sidecar_resource_lock_directory(canonical_sidecar)
+    )
+    assert lock_directory_after_parent == lock_directory_before_parent
+    assert hash_after_parent == resource_sha256
+    assert anchor_after_parent == sidecar_path.parent
+
+    @lifecycle._serialized_lifecycle
+    def repeat_same_state_after_parent_creation(*, state_file, sidecar_file):
+        with mutation_log.open("ab") as output:
+            output.write(b"A-after-parent-created\\n")
+            output.flush()
+            os.fsync(output.fileno())
+
+    repeat_same_state_after_parent_creation(
+        state_file=state_a / "lifecycle.json",
+        sidecar_file=sidecar_path,
+    )
+    assert mutation_log.read_bytes() == (
+        b"A:panel-mutation\\nA-after-parent-created\\n"
+    )
+    assert sidecar_path.parent.is_dir()
+
+print("Agent 11 A10-01 stable Sidecar identity across parent creation / distinct-state-path regression passed.")
 
 
 # Agent 11 / C-11: fork is prohibited while a directory-inode lease is held.
