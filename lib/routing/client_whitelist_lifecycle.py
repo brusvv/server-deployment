@@ -1190,6 +1190,8 @@ def _read_recovery_resolution(state_file, transaction_id: str, resource_id: str)
         or document.get("kind") != "client-whitelist-recovery-operator-resolution"
         or document.get("transaction_id") != transaction_id
         or document.get("state_file") != str(_canonical_lifecycle_path(state_file))
+        or not isinstance(document.get("state_sha256"), str)
+        or not re.fullmatch(r"[0-9a-f]{64}", document["state_sha256"])
         or document.get("resource_id") != resource_id
         or document.get("action") != "PRESERVE_THIRD"
         or document.get("classification") != "THIRD"
