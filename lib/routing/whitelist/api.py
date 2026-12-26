@@ -1680,8 +1680,8 @@ def build_plan(
 def _write_unique_backup(backup_dir: str | Path, document: dict[str, Any]) -> Path:
     """Durably publish a private backup under a collision-free name.
 
-    The final name is claimed atomically with link(2), which fails rather than
-    replacing an existing backup when concurrent writers share a timestamp.
+    The final name is claimed with renameat2(RENAME_NOREPLACE), which moves the
+    fully fsynced temporary file atomically and never replaces an existing backup.
     """
     directory = Path(backup_dir)
     _reject_symlink_components(directory)
@@ -1729,16 +1729,10 @@ def _write_unique_backup(backup_dir: str | Path, document: dict[str, Any]) -> Pa
             suffix_text = "" if suffix == 0 else f"-{suffix}"
             candidate_name = f"client-whitelist-{timestamp}{suffix_text}.json"
             try:
-                os.link(
-                    temporary_name,
-                    candidate_name,
-                    src_dir_fd=directory_fd,
-                    dst_dir_fd=directory_fd,
-                    follow_symlinks=False,
-                )
+                _renameat2_at(directory_fd, temporary_name, candidate_name, 1)
             except FileExistsError:
                 continue
-            os.unlink(temporary_name, dir_fd=directory_fd)
+            temporary_name = ""
             os.fsync(directory_fd)
             final_info = os.stat(candidate_name, dir_fd=directory_fd, follow_symlinks=False)
             if (
@@ -1756,12 +1750,13 @@ def _write_unique_backup(backup_dir: str | Path, document: dict[str, Any]) -> Pa
     finally:
         if descriptor is not None:
             os.close(descriptor)
-        try:
-            os.unlink(temporary_name, dir_fd=directory_fd)
-        except FileNotFoundError:
-            pass
-        except OSError:
-            pass
+        if temporary_name:
+            try:
+                os.unlink(temporary_name, dir_fd=directory_fd)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                pass
         os.close(directory_fd)
 
 
