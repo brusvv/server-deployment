@@ -252,3 +252,21 @@ All 15 current branches are retained. The two older recovery branches remain bec
 | Canonical/main integration | NOT_EXECUTED | Deliberately not merged |
 
 **Final recommendation:** accept the terminal-state race fix for independent review under the explicit trusted-host-administrator model. Do not advertise protection against a hostile root/same-UID bypass. Do not merge to Canonical until independent security review and disposable Ubuntu 24.04 Runtime Acceptance are complete.
+
+## Addendum — Sidecar pre-publication temp-stage SIGKILL (2026-12-26)
+
+A further crash boundary was added on commit 466a2d4ea0a616a94bae8d500454ac5c35b5127b: the child process is killed after the exact Sidecar candidate temp inode has been written and fsynced, immediately before renameat2 publishes it.
+
+The test verifies:
+- lifecycle remains durably APPLYING and the APPLY transaction journal is preserved;
+- the Sidecar pathname remains ABSENT because publication has not occurred;
+- the staged temp file is the exact journaled AFTER raw bytes, regular/non-symlink and mode 0600;
+- already-patched Panel values are restored to the original before-image by recovery in a fresh interpreter;
+- terminal state becomes OFF only after full recovery;
+- the backup and orphan stage file remain as evidence; no uncommitted Sidecar is published or accepted.
+
+Exact GitHub Actions Run #9027 (51878923841) on SHA 466a2d4ea0a616a94bae8d500454ac5c35b5127b passed:
+- Fast/static job 160393873205 SUCCESS; log marker: Agent 9 Sidecar pre-publication temp-stage SIGKILL recovery test passed.
+- Integration/filesystem job 160393872897 SUCCESS; log marker: Integration/local regression suite passed.
+
+The earlier NOT_RUN entry for the SIGKILL-after-stage/before-publication boundary in Section C is superseded by this addendum and should now be read as PASS for this exact tested scenario. Other untested lifecycle pairwise races and disposable VM acceptance remain PARTIAL / NOT_RUN as specified in the main report.
