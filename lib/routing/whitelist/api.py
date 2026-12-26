@@ -1677,29 +1677,92 @@ def build_plan(
     return WhitelistPlan(tuple(operations), sidecar, next_sidecar)
 
 
-def _backup_path(backup_dir: str | Path) -> Path:
+def _write_unique_backup(backup_dir: str | Path, document: dict[str, Any]) -> Path:
+    """Durably publish a private backup under a collision-free name.
+
+    The final name is claimed atomically with link(2), which fails rather than
+    replacing an existing backup when concurrent writers share a timestamp.
+    """
     directory = Path(backup_dir)
     _reject_symlink_components(directory)
     try:
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        directory_info = directory.stat(follow_symlinks=False)
-        if (
-            not stat.S_ISDIR(directory_info.st_mode)
-            or directory_info.st_uid != os.geteuid()
-            or stat.S_IMODE(directory_info.st_mode) != 0o700
-        ):
-            raise WhitelistAPIError(
-                "Subscription Template backup directory must already be service-owned and mode 0700"
-            )
+        directory_fd, identity = _open_private_directory_fd(directory)
     except OSError as exc:
-        raise WhitelistAPIError(f"cannot prepare private Subscription Template backup directory: {exc}") from exc
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    candidate = directory / f"client-whitelist-{timestamp}.json"
-    suffix = 1
-    while candidate.exists():
-        candidate = directory / f"client-whitelist-{timestamp}-{suffix}.json"
-        suffix += 1
-    return candidate
+        raise WhitelistAPIError(
+            f"cannot prepare private Subscription Template backup directory: {exc}"
+        ) from exc
+    except WhitelistAPIError:
+        raise
+
+    temporary_name = f".client-whitelist-backup.{uuidlib.uuid4().hex}.tmp"
+    descriptor = None
+    try:
+        _assert_private_directory_identity(directory, directory_fd, identity)
+        descriptor = os.open(
+            temporary_name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
+            0o600,
+            dir_fd=directory_fd,
+        )
+        os.fchmod(descriptor, 0o600)
+        payload = json.dumps(document, ensure_ascii=False, indent=2).encode("utf-8") + b"\n"
+        view = memoryview(payload)
+        while view:
+            written = os.write(descriptor, view)
+            if written <= 0:
+                raise WhitelistAPIError("short write while creating Subscription Template backup")
+            view = view[written:]
+        os.fsync(descriptor)
+        temporary_info = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(temporary_info.st_mode)
+            or temporary_info.st_uid != os.geteuid()
+            or temporary_info.st_nlink != 1
+            or stat.S_IMODE(temporary_info.st_mode) != 0o600
+        ):
+            raise WhitelistAPIError("temporary Subscription Template backup violates private-file policy")
+
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        for suffix in range(10000):
+            suffix_text = "" if suffix == 0 else f"-{suffix}"
+            candidate_name = f"client-whitelist-{timestamp}{suffix_text}.json"
+            try:
+                os.link(
+                    temporary_name,
+                    candidate_name,
+                    src_dir_fd=directory_fd,
+                    dst_dir_fd=directory_fd,
+                    follow_symlinks=False,
+                )
+            except FileExistsError:
+                continue
+            os.unlink(temporary_name, dir_fd=directory_fd)
+            os.fsync(directory_fd)
+            final_info = os.stat(candidate_name, dir_fd=directory_fd, follow_symlinks=False)
+            if (
+                (final_info.st_dev, final_info.st_ino)
+                != (temporary_info.st_dev, temporary_info.st_ino)
+                or not stat.S_ISREG(final_info.st_mode)
+                or final_info.st_uid != os.geteuid()
+                or final_info.st_nlink != 1
+                or stat.S_IMODE(final_info.st_mode) != 0o600
+            ):
+                raise WhitelistAPIError("published Subscription Template backup failed identity verification")
+            _assert_private_directory_identity(directory, directory_fd, identity)
+            return directory / candidate_name
+        raise WhitelistAPIError("could not reserve a unique Subscription Template backup name")
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        try:
+            os.unlink(temporary_name, dir_fd=directory_fd)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            pass
+        os.close(directory_fd)
 
 
 def _write_backup(
@@ -1709,7 +1772,6 @@ def _write_backup(
     sidecar_existed: bool,
     sidecar_raw_bytes: bytes | None,
 ) -> Path:
-    backup = _backup_path(backup_dir)
     document = {
         "schema_version": 2,
         "kind": "server-deployment-client-whitelist",
@@ -1735,8 +1797,7 @@ def _write_backup(
             if sidecar_raw_bytes is not None else None
         ),
     }
-    _atomic_private_json(backup, document)
-    return backup
+    return _write_unique_backup(backup_dir, document)
 
 
 def _verify_apply_backup(
