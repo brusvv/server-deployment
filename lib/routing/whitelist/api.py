@@ -223,6 +223,59 @@ def _renameat2(source: Path, destination: Path, flags: int) -> None:
         raise OSError(error_number, os.strerror(error_number), str(source), str(destination))
 
 
+def _renameat2_at(directory_fd: int, source_name: str, destination_name: str, flags: int) -> None:
+    """Descriptor-relative Linux rename primitive for a pinned private directory."""
+    if (
+        not isinstance(source_name, str) or not source_name or source_name in {".", ".."}
+        or "/" in source_name or "\\" in source_name
+        or not isinstance(destination_name, str) or not destination_name
+        or destination_name in {".", ".."} or "/" in destination_name or "\\" in destination_name
+    ):
+        raise WhitelistAPIError("descriptor-relative rename requires plain directory-entry names")
+    libc = ctypes.CDLL(None, use_errno=True)
+    function = getattr(libc, "renameat2", None)
+    if function is None:
+        raise WhitelistAPIError("filesystem does not expose renameat2; refusing non-CAS sidecar publication")
+    function.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    function.restype = ctypes.c_int
+    result = function(
+        directory_fd, os.fsencode(source_name),
+        directory_fd, os.fsencode(destination_name), flags,
+    )
+    if result != 0:
+        error_number = ctypes.get_errno()
+        if flags == 1 and error_number == errno.EEXIST:
+            raise FileExistsError(error_number, os.strerror(error_number), destination_name)
+        raise OSError(error_number, os.strerror(error_number), source_name, destination_name)
+
+
+def _read_private_bytes_at(parent_fd: int, name: str, label: str) -> bytes:
+    descriptor = os.open(
+        name,
+        os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
+        dir_fd=parent_fd,
+    )
+    try:
+        info = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.geteuid()
+            or info.st_nlink != 1
+            or stat.S_IMODE(info.st_mode) != 0o600
+        ):
+            raise WhitelistAPIError(f"{label} is not a private regular file")
+        result = bytearray()
+        while True:
+            chunk = os.read(descriptor, 1024 * 1024)
+            if not chunk:
+                break
+            result.extend(chunk)
+        return bytes(result)
+    finally:
+        os.close(descriptor)
+
+
 def _fsync_directory(path: Path) -> None:
     directory_fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
     try:
@@ -364,12 +417,12 @@ def _atomic_private_bytes(
 ) -> str:
     """Publish exact bytes with an atomic filesystem compare/exchange precondition.
 
-    Existing targets are exchanged with a fsynced temp inode, and the captured
-    previous inode is verified before it is discarded. Absent targets use
-    RENAME_NOREPLACE. This prevents a concurrent replacement from being
-    silently overwritten between the precondition read and publication.
+    All reads, temporary files, renames, and cleanup are relative to one pinned
+    private parent directory. Existing targets are exchanged with a fsynced
+    temp inode and the captured previous inode is verified before disposal.
+    Absent targets use RENAME_NOREPLACE.
     """
-    target = Path(path)
+    target = Path(path).expanduser().absolute()
     if not isinstance(raw_bytes, bytes):
         raise WhitelistAPIError("private byte publication requires bytes")
     if type(expected_current_exists) is not bool:
@@ -384,121 +437,101 @@ def _atomic_private_bytes(
     parent = target.parent
     try:
         parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        parent_info = parent.stat(follow_symlinks=False)
-        if not stat.S_ISDIR(parent_info.st_mode) or parent_info.st_uid != os.geteuid():
-            raise WhitelistAPIError("sidecar parent must be an operator-owned directory")
-        if stat.S_IMODE(parent_info.st_mode) & 0o077:
-            raise WhitelistAPIError("sidecar parent must be private (0700)")
     except OSError as exc:
         raise WhitelistAPIError(f"cannot prepare private sidecar directory {parent}: {exc}") from exc
 
-    if expected_current_exists:
-        _require_private_file(target, "sing-box sidecar publication target")
-        current_raw = target.read_bytes()
-        if _raw_sha256(current_raw) != expected_current_sha256:
-            raise WhitelistAPIError("sing-box sidecar changed concurrently before publication")
-    elif target.exists() or target.is_symlink():
-        raise WhitelistAPIError("sing-box sidecar was created concurrently before publication")
-
-    descriptor, temporary_name = tempfile.mkstemp(prefix="." + target.name + ".", dir=str(parent))
-    temporary = Path(temporary_name)
+    parent_fd, parent_identity = _open_private_directory_fd(parent)
+    temporary_name = f".{target.name}.{uuidlib.uuid4().hex}.tmp"
+    descriptor: int | None = None
+    temporary_created = False
     preserve_temporary = False
-    candidate_info = None
     try:
+        _assert_private_directory_identity(parent, parent_fd, parent_identity)
+        before = _private_state_target_identity(parent_fd, target.name)
+        if expected_current_exists:
+            if before is None:
+                raise WhitelistAPIError("sing-box sidecar disappeared before publication")
+            current_raw = _read_private_bytes_at(parent_fd, target.name, "sing-box sidecar publication target")
+            if _raw_sha256(current_raw) != expected_current_sha256:
+                raise WhitelistAPIError("sing-box sidecar changed concurrently before publication")
+        elif before is not None:
+            raise WhitelistAPIError("sing-box sidecar was created concurrently before publication")
+
+        descriptor = os.open(
+            temporary_name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
+            0o600,
+            dir_fd=parent_fd,
+        )
+        temporary_created = True
         os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "wb") as output:
-            output.write(raw_bytes)
-            output.flush()
-            os.fsync(output.fileno())
-        candidate_info = temporary.stat(follow_symlinks=False)
+        offset = 0
+        while offset < len(raw_bytes):
+            written = os.write(descriptor, raw_bytes[offset:])
+            if written <= 0:
+                raise OSError("short write while publishing private sidecar bytes")
+            offset += written
+        os.fsync(descriptor)
+        candidate_info = os.fstat(descriptor)
+        os.close(descriptor)
+        descriptor = None
+
+        _assert_private_directory_identity(parent, parent_fd, parent_identity)
+        if _private_state_target_identity(parent_fd, target.name) != before:
+            raise WhitelistAPIError("sing-box sidecar changed concurrently before atomic publication")
 
         if expected_current_exists:
-            _renameat2(temporary, target, 2)  # RENAME_EXCHANGE
-            captured = temporary.read_bytes()
-            captured_sha256 = _raw_sha256(captured)
-            if captured_sha256 != expected_current_sha256:
-                # The destination was replaced after the optimistic read. Put
-                # that exact inode back only while our candidate still owns the
-                # destination; otherwise preserve the captured file as evidence.
-                current_info = target.stat(follow_symlinks=False)
+            _renameat2_at(parent_fd, temporary_name, target.name, 2)  # RENAME_EXCHANGE
+            # Until the captured before-image is verified, keep it as evidence.
+            preserve_temporary = True
+            captured = _read_private_bytes_at(parent_fd, temporary_name, "captured prior sing-box sidecar")
+            if _raw_sha256(captured) != expected_current_sha256:
+                current_info = os.stat(target.name, dir_fd=parent_fd, follow_symlinks=False)
                 if (current_info.st_dev, current_info.st_ino) == (
                     candidate_info.st_dev, candidate_info.st_ino
                 ):
-                    _renameat2(temporary, target, 2)
-                    _fsync_directory(parent)
-                else:
-                    preserve_temporary = True
+                    _renameat2_at(parent_fd, temporary_name, target.name, 2)
+                    _fsync_directory_fd(parent_fd)
+                    preserve_temporary = False
                 raise WhitelistAPIError(
                     "sing-box sidecar changed concurrently at atomic publication; replacement was refused"
                 )
-            _require_private_file(temporary, "captured prior sing-box sidecar")
-            temporary.unlink()
+            preserve_temporary = False
+            os.unlink(temporary_name, dir_fd=parent_fd)
+            temporary_created = False
         else:
-            _renameat2(temporary, target, 1)  # RENAME_NOREPLACE
+            _renameat2_at(parent_fd, temporary_name, target.name, 1)  # RENAME_NOREPLACE
+            temporary_created = False
 
-        _fsync_directory(parent)
-        _require_private_file(target, "published sing-box sidecar")
-        published = target.read_bytes()
+        _fsync_directory_fd(parent_fd)
+        _private_state_target_identity(parent_fd, target.name)
+        published = _read_private_bytes_at(parent_fd, target.name, "published sing-box sidecar")
         digest = _raw_sha256(published)
         if published != raw_bytes:
             raise WhitelistAPIError("published sing-box sidecar raw-byte read-back mismatch")
+        _assert_private_directory_identity(parent, parent_fd, parent_identity)
         return digest
     except Exception:
-        if temporary.exists() and not preserve_temporary:
+        if temporary_created and not preserve_temporary:
             try:
-                info = temporary.lstat()
-                if stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_nlink == 1:
-                    temporary.unlink()
-                    _fsync_directory(parent)
+                info = os.stat(temporary_name, dir_fd=parent_fd, follow_symlinks=False)
+                if (
+                    stat.S_ISREG(info.st_mode)
+                    and info.st_uid == os.geteuid()
+                    and info.st_nlink == 1
+                    and stat.S_IMODE(info.st_mode) == 0o600
+                ):
+                    os.unlink(temporary_name, dir_fd=parent_fd)
+                    _fsync_directory_fd(parent_fd)
             except OSError:
                 pass
         raise
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        os.close(parent_fd)
 
-
-def _remove_private_file_expected(
-    path: str | Path,
-    *,
-    expected_current_exists: bool,
-    expected_current_sha256: str | None,
-) -> None:
-    """Remove a sidecar only after atomically capturing and verifying its inode.
-
-    A captured file is never silently discarded on an error path. If its
-    fingerprint is unexpected or any later durability step fails, the
-    tombstone remains as recovery evidence unless the exact file is safely
-    restored to the original pathname.
-    """
-    target = Path(path)
-    _reject_symlink_components(target)
-    if not expected_current_exists:
-        if target.exists() or target.is_symlink():
-            raise WhitelistAPIError("sidecar was created concurrently before removal")
-        return
-    if not isinstance(expected_current_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_current_sha256):
-        raise WhitelistAPIError("sidecar removal requires an expected raw SHA-256")
-    _require_private_file(target, "sing-box sidecar removal target")
-    tombstone = target.with_name("." + target.name + ".remove." + uuidlib.uuid4().hex)
-    _renameat2(target, tombstone, 1)  # RENAME_NOREPLACE
-    _fsync_directory(target.parent)
-    _require_private_file(tombstone, "captured sing-box sidecar removal target")
-    captured = tombstone.read_bytes()
-    if _raw_sha256(captured) != expected_current_sha256:
-        if target.exists() or target.is_symlink():
-            raise WhitelistAPIError(
-                f"sidecar changed concurrently during removal; captured file retained at {tombstone}"
-            )
-        try:
-            _renameat2(tombstone, target, 1)
-            _fsync_directory(target.parent)
-        except Exception as restore_exc:
-            raise WhitelistAPIError(
-                f"sidecar removal precondition failed and captured file remains at {tombstone}"
-            ) from restore_exc
-        raise WhitelistAPIError("sidecar changed concurrently during removal; original file restored")
-    tombstone.unlink()
-    _fsync_directory(target.parent)
-    if target.exists() or target.is_symlink():
-        raise WhitelistAPIError("sidecar was recreated concurrently during removal")
 
 def _restore_sidecar_bytes(
     path: str | Path,
