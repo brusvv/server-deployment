@@ -726,17 +726,11 @@ def _archive_transaction_journal(
 
 def _remove_state(path: str | Path) -> None:
     target = Path(path)
-    whitelist_api._reject_symlink_components(target)
     try:
-        if target.exists():
-            if target.is_symlink() or not target.is_file():
-                raise ClientWhitelistLifecycleError(
-                    "Client Whitelist lifecycle state destination is not a regular file"
-                )
-            target.unlink()
-    except OSError as exc:
+        whitelist_api._unlink_private_file(target)
+    except whitelist_api.WhitelistAPIError as exc:
         raise ClientWhitelistLifecycleError(
-            f"cannot remove Client Whitelist lifecycle state: {exc}"
+            f"cannot durably remove Client Whitelist lifecycle state: {exc}"
         ) from exc
 
 
