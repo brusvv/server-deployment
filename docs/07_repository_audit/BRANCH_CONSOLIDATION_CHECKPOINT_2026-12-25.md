@@ -216,7 +216,7 @@ No branch has been deleted, archived, force-pushed, reset or rebased. PR #70 and
 | main | 1d32629310802c770547aa352c16e7908cff7378 | Default branch; unchanged |
 | work/client-whitelist-recovery-audit-20261225 | 06c1097234f1bf99844ca49312d8eaadc5b4d687 | Authoritative Working; unchanged |
 | work/client-whitelist-sidecar-toctou-20261226 | 58cbc42eb626506b1db8a1e41bf43d1b3c7c26d1 | Agent 8 remediation; retained |
-| work/client-whitelist-terminal-state-race-20261226 | a88192d12fb8b8c5cc2070c047c44902f2b9e7a3 | Agent 9 acceptance candidate; retained |
+| work/client-whitelist-terminal-state-race-20261226 | 1f255f5c4d45070454306061a1d9eb7f2caa92ba | Agent 9 acceptance candidate; retained |
 | feature/client-whitelist-crash-recovery-20261225 | 000599778e6a9ad66c1b4278ac7488692f061f79 | Retain; unique commits remain |
 | feature/client-whitelist-crash-recovery-agent2-20261225 | 19fd7d4c43628955a9ff9f920913155274706c35 | Retain; unique ADR/source history remains |
 
@@ -245,3 +245,9 @@ F-02 is READY FOR INDEPENDENT REVIEW, not accepted. Runtime Acceptance is NOT_RU
 After the acceptance report, manifest and final ADR/runbook/backlog/writer-audit updates, the current Agent 9 branch HEAD is a88192d12fb8b8c5cc2070c047c44902f2b9e7a3. Relative to Canonical it is 201 commits ahead / 0 behind (merge-base remains Canonical); relative to Authoritative Working it is 57 ahead / 0 behind; relative to Agent 8 remediation it is 31 ahead / 0 behind. The tested implementation SHA remains 793c1dfffe38ca7d8bcbe78bd5747dc84de3ae58, which passed Run #9013. The final docs/manifest HEAD requires its own CI run before the complete branch checkpoint can be marked green.
 
 The diff from Agent 8 remediation is limited to the two lifecycle/lease source files, the Client Whitelist crash-recovery test, ADR-CLW-002, the F-02 ADR supersession addendum, Runbook, Defect Backlog, Writer Path Audit, Delivery Control, Branch Consolidation Checkpoint, Test Manifest and Terminal Concurrency Acceptance Report. It does not contain config/domains.env changes. It remains unsuitable for wholesale merge because it inherits 170+ unrelated commits from earlier history.
+
+### Final remote tip after manifest convergence — 2026-12-26
+
+The branch HEAD is now 1f255f5c4d45070454306061a1d9eb7f2caa92ba. It is 203 commits ahead / 0 behind Canonical (merge base d87d0604994d71f1f21bcc5ab03ce5015a40a248), 59 ahead / 0 behind Authoritative Working (merge base 06c1097234f1bf99844ca49312d8eaadc5b4d687), and 33 ahead / 0 behind Agent 8 remediation (merge base 58cbc42eb626506b1db8a1e41bf43d1b3c7c26d1). The source/test code remains 793c1dfffe38ca7d8bcbe78bd5747dc84de3ae58; the commits after it are acceptance/report/manifest/branch documentation corrections. Run #9025 (51878554853) passed both jobs on the manifest-converged HEAD: Fast/static 160392348286 SUCCESS and Integration/filesystem 160392348122 SUCCESS.
+
+The branch remains an acceptance candidate only. Do not merge the inherited 203-commit branch into Canonical; build a minimal dependency slice separately after independent review. Canonical and main refs remain unchanged; PR #70/#83 remain open/draft and untouched; no branches were deleted.
