@@ -6112,3 +6112,70 @@ with tempfile.TemporaryDirectory() as temp:
     assert terminal["formats"] == initial_formats
     assert panel.templates == panel_before_update
 print("N2 newly-added-format UPDATE compensation and recovery regression passed.")
+
+
+
+# TR-1: private JSON publication must stay pinned to the opened parent inode.
+with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+    root = Path(tmp)
+    parent = root / "state"
+    moved_parent = root / "state-original"
+    swapped_parent = root / "state-swapped"
+    parent.mkdir(mode=0o700)
+    swapped_parent.mkdir(mode=0o700)
+    target = parent / "lifecycle.json"
+    original_open = whitelist_api.os.open
+    swapped = {"done": False}
+
+    def swap_parent_after_open(file, flags, *args, **kwargs):
+        fd = original_open(file, flags, *args, **kwargs)
+        if (
+            not swapped["done"]
+            and Path(file) == parent
+            and flags & getattr(os, "O_DIRECTORY", 0)
+        ):
+            os.rename(parent, moved_parent)
+            os.symlink(swapped_parent, parent)
+            swapped["done"] = True
+        return fd
+
+    whitelist_api.os.open = swap_parent_after_open
+    try:
+        try:
+            whitelist_api._atomic_private_json(target, {"schema_version": 1, "status": "ACTIVE"})
+        except whitelist_api.WhitelistAPIError:
+            pass
+        else:
+            raise AssertionError("private JSON writer followed a swapped parent directory")
+    finally:
+        whitelist_api.os.open = original_open
+    assert swapped["done"]
+    assert not (swapped_parent / "lifecycle.json").exists()
+    assert not (moved_parent / "lifecycle.json").exists()
+    assert not list(moved_parent.glob("*.tmp"))
+print("TR-1 private JSON parent-inode substitution regression passed.")
+
+# TR-2: removing lifecycle state must fsync the containing directory.
+with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+    state_dir = Path(tmp) / "state"
+    state_dir.mkdir(mode=0o700)
+    state_file = state_dir / "lifecycle.json"
+    state_file.write_text('{"status":"OFF"}\n', encoding="utf-8")
+    state_file.chmod(0o600)
+    original_fsync = whitelist_api._fsync_directory_fd
+    fsynced = []
+
+    def record_directory_fsync(fd):
+        info = os.fstat(fd)
+        assert stat.S_ISDIR(info.st_mode)
+        fsynced.append((info.st_dev, info.st_ino))
+        original_fsync(fd)
+
+    whitelist_api._fsync_directory_fd = record_directory_fsync
+    try:
+        lifecycle._remove_state(state_file)
+    finally:
+        whitelist_api._fsync_directory_fd = original_fsync
+    assert not state_file.exists()
+    assert fsynced == [(state_dir.stat().st_dev, state_dir.stat().st_ino)]
+print("TR-2 lifecycle-state unlink directory-fsync regression passed.")
