@@ -1969,6 +1969,88 @@ with tempfile.TemporaryDirectory() as temp:
             pass
         else:
             raise AssertionError("schema-v5 manual rollback was not repeat-safe")
+    # TR-1: an opened parent inode remains authoritative if its pathname is
+    # replaced immediately before the atomic rename.
+    with tempfile.TemporaryDirectory() as tr1_temp:
+        tr1_root = Path(tr1_temp)
+        parent = tr1_root / "state"
+        moved_parent = tr1_root / "state-original"
+        swapped_parent = tr1_root / "state-swapped"
+        parent.mkdir(mode=0o700)
+        swapped_parent.mkdir(mode=0o700)
+        target = parent / "provider.yaml"
+        target.write_bytes(b"before")
+        os.chmod(target, 0o600)
+        real_replace = auto.os.replace
+        swapped = {"done": False}
+
+        def swap_parent_before_replace(source, destination, *args, **kwargs):
+            if (
+                Path(destination).name == target.name
+                and kwargs.get("dst_dir_fd") is not None
+                and not swapped["done"]
+            ):
+                os.rename(parent, moved_parent)
+                os.symlink(swapped_parent, parent)
+                swapped["done"] = True
+            return real_replace(source, destination, *args, **kwargs)
+
+        auto.os.replace = swap_parent_before_replace
+        try:
+            try:
+                auto.atomic(target, b"after", 0o600)
+            except auto.UpdateError:
+                pass
+            else:
+                raise AssertionError("source updater followed a substituted parent pathname")
+        finally:
+            auto.os.replace = real_replace
+        assert swapped["done"]
+        assert (moved_parent / target.name).read_bytes() == b"after"
+        assert not (swapped_parent / target.name).exists()
+
+    # TR-4: deleting a target that existed before promotion is drift, not an
+    # implicit request to recreate it during crash recovery.
+    if not new_candidate_checkout.exists():
+        new_candidate_checkout.mkdir()
+        (new_candidate_checkout / ".git").mkdir()
+    with (
+        patch.object(auto, "git", side_effect=fake_auto_git),
+        patch.object(auto, "checkout_path", side_effect=fake_checkout_path),
+        patch.object(auto, "load_source_manifest", side_effect=fake_manifest),
+        patch.object(auto, "load_provider_config", side_effect=fake_load_provider),
+        patch.object(auto, "verify_dlc_checkout"),
+        patch.object(auto, "load_ru_zone", return_value=object()),
+        patch.object(auto, "load_ru_ipv6_zone", return_value=object()),
+        patch.object(auto, "load_generated_expansion", return_value=object()),
+        patch.object(lifecycle_module, "status", return_value={"status": "OFF"}),
+    ):
+        committed = auto.promote(candidate)
+        committed_index = auto._read_promotion_index(Path(committed["backup"]))
+        committed["panel_binding"] = committed_index.get("panel_binding")
+        auto._mark_promotion_panel_result(
+            committed,
+            {"mode": "SKIPPED_INACTIVE", "status": "OFF", "panel_changed": False},
+        )
+        backup = Path(committed["backup"])
+        interrupted = auto._read_promotion_index(backup)
+        interrupted["phase"] = "APPLYING"
+        auto.atomic(
+            backup / "backup-index.json",
+            json.dumps(interrupted, sort_keys=True, indent=2).encode("utf-8") + b"\n",
+            0o600,
+        )
+        auto.ZONE.unlink()
+        try:
+            auto.recover_incomplete_promotions()
+        except auto.UpdateRecoveryRequired:
+            pass
+        else:
+            raise AssertionError("recovery silently recreated an externally deleted promotion target")
+        failed_index = auto._read_promotion_index(backup)
+        assert failed_index["phase"] == "LOCAL_RECOVERY_REQUIRED"
+        assert not auto.ZONE.exists()
+
     for name, value in old_globals.items():
         setattr(auto, name, value)
 
