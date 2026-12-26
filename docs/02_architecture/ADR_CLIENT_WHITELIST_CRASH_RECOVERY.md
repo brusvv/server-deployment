@@ -143,3 +143,40 @@ storage primitive with kernel-enforced conditional update semantics.
 
 Status on this checkpoint: PARTIALLY MITIGATED pending exact-head CI and
 independent concurrency/security review.
+
+## Agent 8 final adversarial verification and concurrency contract — 2026-12-26
+
+The Agent 8 follow-up made two additional acquisition defects reproducible and fixed on the isolated remediation branch:
+
+- The ABSENT path previously returned before validating the Sidecar parent directory. A missing file under a non-private directory (0755) was accepted as an empty Sidecar. The snapshot helper now requires an operator-owned private parent for both PRESENT and ABSENT results and checks the parent identity across the absence observation.
+- Path identity was checked before JSON parsing but not after parsing. A deterministic replacement during JSON parsing could therefore leave the returned snapshot describing an inode no longer named by the Sidecar path. The helper now rechecks pathname device/inode after parsing and final descriptor validation.
+
+The accepted snapshot properties are limited to acquisition: raw bytes, raw-byte SHA-256, parsed JSON and semantic SHA-256 derive from one opened descriptor and one byte buffer; duplicate JSON keys are rejected; file type, owner, mode 0600, single hardlink, private parent, no-follow path traversal, pre/post fstat metadata and pathname identity are checked. Acquisition failures are UNKNOWN and recovery fails closed.
+
+### Adversarial evidence
+
+The test-only commit 173cf8d708d3e3069187a730adac47648034008c intentionally failed Run #8974 on the newly added missing-file/private-parent test. That failure reproduced the defect, rather than indicating a regression in the prior accepted suite. The subsequent fix is 6dd619417dd33cf5107a502da6fea693e8089081; its Run #8975 passed Fast/static and Integration/filesystem, including the Agent 8 adversarial additions. A further test adds the case where a transaction expects a PRESENT Sidecar but the path is missing: it must classify THIRD and preserve absence. The exact test head is 4557e78eb4c7a8c59e8691ab0dd7c4ed2cf7d63d; Run #8976 is the acceptance run for that additional assertion.
+
+### Terminal-boundary result
+
+Recovery performs fresh complete Panel and Sidecar revalidation for both COMMIT_INTENT → ACTIVE (APPLY) and COMMIT_INTENT → OFF (DISABLE). A deterministic test replaces the Sidecar immediately after the final classifier has returned but before journal archival. Both paths can still publish ACTIVE/OFF while the pathname now contains third-party Sidecar bytes. This does not overwrite those bytes, but it does produce a terminal lifecycle checkpoint inconsistent with the Sidecar state. The terminal checks therefore protect changes visible before/during the snapshot, but do not close the post-check window.
+
+### Writer model and guarantees
+
+| Writer class | Code path / mechanism | Guarantee |
+|---|---|---|
+| Cooperative application writers | Public Action Registry operations enter enable_or_update, disable, recover_interrupted_lifecycle or reconcile_managed_state; mutators are decorated with _serialized_lifecycle and take .client-whitelist-lifecycle.lock through ordered_lock_lease / flock | Serialized only when using the same lifecycle state path and honoring the same lock |
+| Sidecar publication/removal | _atomic_private_bytes, _remove_private_file_expected, _restore_sidecar_bytes use renameat2 exchange/no-replace or captured tombstone, expected raw SHA, fsync and read-back | Conditional protection for the Sidecar publication/removal operation; not a compound transaction with Panel and lifecycle-state publication |
+| Independent application/direct low-level callers | Direct use of private filesystem helpers or alternate state-file locations can bypass the default lifecycle lock | Not globally serialized unless they deliberately acquire the same lock |
+| Privileged/root or manual writers | A process able to write/rename the Sidecar and not honoring the lifecycle lock | Not protected by flock; can race after the last snapshot or replace the pathname |
+| External/manual writers | Editors, maintenance scripts or another service process | Only serialized if operationally required to use the same lock and service ownership boundary |
+
+Guaranteed under the cooperative model: supported lifecycle entrypoints sharing one state-file path serialize; snapshot acquisition rejects mixed inode/byte observations detected during the read; exact Sidecar publication uses raw-byte compare/exchange preconditions; THIRD/UNKNOWN blocks automatic recovery writes.
+
+Not guaranteed: a global Sidecar lease across the terminal journal archive and ACTIVE/OFF write; atomicity across Panel, Sidecar and local lifecycle state; protection against root/manual writers that ignore the lock; server-side conditional Panel PATCH (tracked separately as F-05).
+
+Residual windows: a writer may change or replace the Sidecar after the final fresh snapshot and before _archive_transaction_journal / terminal state write; an absent-path observation is still a point-in-time directory/path check, not an inode lease; an alternate lifecycle state path produces a different lock file. The deterministic post-revalidation APPLY and DISABLE tests demonstrate the first window.
+
+Operational assumption for the limited guarantee: all supported Client Whitelist mutators use the same service identity, private state directory and same lifecycle lock path; do not edit the Sidecar or run out-of-band writers during a lifecycle transaction. Linux local-filesystem renameat2, file fsync and directory fsync behavior is assumed; disposable Ubuntu 24.04 runtime acceptance has not been performed.
+
+**Disposition: P1 PARTIALLY MITIGATED, not CLOSED.** The acquisition-level defects are fixed and fixture CI is passing at the tested SHA, but the terminal state race against a privileged non-cooperating writer is explicitly reproduced. Do not represent the lifecycle flock as a global CAS.
