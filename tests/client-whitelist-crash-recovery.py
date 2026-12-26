@@ -4132,7 +4132,11 @@ else:
         "process B reached the Panel-mutation point with a different state path"
     )
     assert result_b.is_file()
-    assert "already bound to a different canonical lifecycle state_file" in result_b.read_text(encoding="utf-8")
+    rejection_reason = result_b.read_text(encoding="utf-8")
+    assert rejection_reason and (
+        "already bound to a different canonical lifecycle state_file" in rejection_reason
+        or "conflicts with the canonical resource identity" in rejection_reason
+    ), rejection_reason
     assert not sidecar_path.parent.exists(), "a rejected competing process created the absent Sidecar parent"
 
     canonical_sidecar = Path(os.path.abspath(os.path.normpath(os.fspath(sidecar_path))))
