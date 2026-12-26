@@ -5973,3 +5973,119 @@ with ordered_directory_lease((first, second)):
     assert marker.read_text(encoding="utf-8") == "acquired"
 
 print("Agent 11 C-12 cancellation-after-full-acquisition cleanup test passed.")
+
+
+# N2 regression: failed UPDATE compensation must not restore ACTIVE while a
+# newly selected format remains patched outside the previous lifecycle state.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api_path = api_state(root)
+    panel = FakePanel()
+    sidecar_path = root / "routing" / "sidecar.json"
+    state_path = root / "routing" / "lifecycle.json"
+    backup_dir = root / "routing" / "backups"
+    artifact_path, overrides_path, provider_path = recovery_artifact_fixture(root)
+    host_state = root / "state" / "host-inspector.json"
+    selectors = root / "state" / "selectors.json"
+    initial_formats = list(whitelist_api.FORMATS[:2])
+
+    _credentials, initial_plan = lifecycle._panel_and_plan(
+        artifact_path, initial_formats,
+        client_whitelist_state_file=api_path,
+        host_inspector_state_file=host_state,
+        selectors_file=selectors,
+        sidecar_file=sidecar_path,
+        template_api_call_fn=panel,
+        overrides_path=overrides_path,
+        provider_config_path=provider_path,
+        enforce_current_sources=False,
+    )
+    initial_result = lifecycle.enable_or_update(
+        artifact_path,
+        confirmed=True,
+        expected_plan_fingerprint=initial_plan.summary()["plan_sha256"],
+        formats_override=initial_formats,
+        client_whitelist_state_file=api_path,
+        host_inspector_state_file=host_state,
+        selectors_file=selectors,
+        sidecar_file=sidecar_path,
+        backup_dir=backup_dir,
+        state_file=state_path,
+        template_api_call_fn=panel,
+        overrides_path=overrides_path,
+        provider_config_path=provider_path,
+        enforce_current_sources=False,
+    )
+    assert initial_result["status"] == "ACTIVE"
+    panel_before_update = copy.deepcopy(panel.templates)
+    old_state = lifecycle._load_state(state_path)
+    old_uuids = {item["uuid"] for item in old_state["templates"]}
+    new_uuids = set(panel.templates) - old_uuids
+    assert len(new_uuids) == 3
+
+    new_patch_calls = {"count": 0}
+    def fail_new_template_compensation(_panel, method, path, body=None):
+        if method == "PATCH" and path == whitelist_api.TEMPLATE_LIST_PATH and body["uuid"] in new_uuids:
+            new_patch_calls["count"] += 1
+            if new_patch_calls["count"] in {2, 3}:
+                raise RuntimeError("injected new-format apply/compensation failure")
+        return panel(_panel, method, path, body)
+
+    _credentials, update_plan = lifecycle._panel_and_plan(
+        artifact_path, list(whitelist_api.FORMATS),
+        client_whitelist_state_file=api_path,
+        host_inspector_state_file=host_state,
+        selectors_file=selectors,
+        sidecar_file=sidecar_path,
+        template_api_call_fn=fail_new_template_compensation,
+        overrides_path=overrides_path,
+        provider_config_path=provider_path,
+        enforce_current_sources=False,
+    )
+    try:
+        lifecycle.enable_all_formats(
+            artifact_path,
+            confirmed=True,
+            expected_plan_fingerprint=update_plan.summary()["plan_sha256"],
+            client_whitelist_state_file=api_path,
+            host_inspector_state_file=host_state,
+            selectors_file=selectors,
+            sidecar_file=sidecar_path,
+            backup_dir=backup_dir,
+            state_file=state_path,
+            template_api_call_fn=fail_new_template_compensation,
+            overrides_path=overrides_path,
+            provider_config_path=provider_path,
+            enforce_current_sources=False,
+        )
+    except lifecycle.ClientWhitelistLifecycleError:
+        pass
+    else:
+        raise AssertionError("fault-injected UPDATE unexpectedly succeeded")
+
+    interrupted = lifecycle._load_state(state_path)
+    assert interrupted["status"] == "RECOVERY_REQUIRED", interrupted["status"]
+    assert interrupted.get("transaction_journal"), "incomplete UPDATE lost its recovery journal"
+    assert set(interrupted["formats"]) == set(whitelist_api.FORMATS)
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api_path,
+        sidecar_file=sidecar_path,
+        state_file=state_path,
+        template_api_call_fn=fail_new_template_compensation,
+    )
+    assert preview["can_recover"], preview
+    recovered = lifecycle.recover_interrupted_lifecycle(
+        confirmed=True,
+        expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=preview["transaction_id"],
+        client_whitelist_state_file=api_path,
+        sidecar_file=sidecar_path,
+        state_file=state_path,
+        template_api_call_fn=fail_new_template_compensation,
+    )
+    assert recovered["status"] == "ACTIVE", recovered
+    terminal = lifecycle._load_state(state_path)
+    assert terminal["status"] == "ACTIVE"
+    assert terminal["formats"] == initial_formats
+    assert panel.templates == panel_before_update
+print("N2 newly-added-format UPDATE compensation and recovery regression passed.")

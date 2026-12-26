@@ -2805,6 +2805,36 @@ def enable_or_update(
                 managed_sidecar_existed=active_state["managed_sidecar_existed"],
                 api_call_fn=template_api_call_fn,
             )
+            # UPDATE may add formats absent from the previous ACTIVE checkpoint.
+            # Verify their exact BEFORE images too, or a failed compensation can
+            # leave a newly patched template unmanaged under an ACTIVE state.
+            previous_uuids = {
+                record["uuid"] for record in old_records
+                if isinstance(record, dict) and isinstance(record.get("uuid"), str)
+            }
+            for operation in plan.operations:
+                if operation.target.uuid in previous_uuids:
+                    continue
+                temporary_record = {
+                    "format": operation.target.format,
+                    "template_type": operation.target.template_type,
+                    "name": operation.target.name,
+                    "uuid": operation.target.uuid,
+                    "field": operation.field,
+                }
+                try:
+                    current_payload = _read_payload(
+                        panel, temporary_record, api_call_fn=template_api_call_fn
+                    )
+                    if current_payload != operation.before_payload:
+                        conflicts.append(
+                            f"{operation.target.format}: newly selected template was not restored to its pre-update state"
+                        )
+                except Exception as read_exc:
+                    conflicts.append(
+                        f"{operation.target.format}: newly selected template rollback state is UNKNOWN: "
+                        f"{type(read_exc).__name__}"
+                    )
         else:
             conflicts = []
             for operation in plan.operations:
