@@ -4,38 +4,44 @@
   "baseline": "feature/mtproxyl-haproxy-nginx-inspector",
   "candidate_branch": "work/client-whitelist-recovery-audit-20261225",
   "run_status": {
-    "result": "F02_P1_PARTIALLY_MITIGATED_EXACT_HEAD_CI_PENDING_INDEPENDENT_REVIEW_AND_RUNTIME_ACCEPTANCE_PENDING",
+    "result": "F02_P1_PARTIALLY_MITIGATED_EXACT_HEAD_CI_VERIFIED_INDEPENDENT_REVIEW_AND_RUNTIME_ACCEPTANCE_PENDING",
     "scope": "Exact code/test tree f7d306d1dbf6140cc0bc0d5e4fe3b7b28b040475 passed GitHub Actions Push #8957 (run 51784944058): Fast/static job 160092826790 SUCCESS; Integration/filesystem job 160092826406 SUCCESS. Fast logs explicitly show Client Whitelist API discovery/preview/apply/rollback tests passed and Client Whitelist crash-recovery contract tests passed; the fast suite also ran 23 unittest tests (OK). The integration/local regression suite passed. The run exercises local fixtures, filesystem fault injection, five-template APPLY and DISABLE PATCH ordinal SIGKILL points, UPDATE-from-ACTIVE recovery, raw sidecar byte provenance and real child processes with a file-backed Panel. This is not live Panel or Ubuntu VM Runtime Acceptance. F-05 remains OPEN. Independent Code Review and Security Review remain pending. Disposable Ubuntu 24.04 runtime acceptance and live Panel acceptance remain NOT_RUN. Do not equate this with MUP readiness or integration. The latest exact source/test SHA also tests that semantically identical JSON with different raw byte formatting is classified THIRD and is never overwritten.",
-    "last_verified_sha": "f7d306d1dbf6140cc0bc0d5e4fe3b7b28b040475",
-    "workflow_run_id": 51784944058,
-    "workflow": "Push #8957",
-    "fast_static_job_id": 160092826790,
+    "last_verified_sha": "6289ce7ead0fe42a95efe4973bab751f6ba6150f",
+    "workflow_run_id": 51872939164,
+    "workflow": "Push #8984",
+    "fast_static_job_id": 160374553305,
     "fast_static_conclusion": "success",
-    "integration_filesystem_job_id": 160092826406,
+    "integration_filesystem_job_id": 160374553842,
     "integration_filesystem_conclusion": "success",
-    "completed_at": "2026-12-25T12:28:58Z",
-    "docs_only_followups": "Agent 8 documentation commits follow source/test SHA 4557e78eb4c7a8c59e8691ab0dd7c4ed2cf7d63d: ADR 8ebb08d4e978cdffe8df3f79112b9975578ff127; Runbook 87442b205464dfd0187f5a79d104b2772a381faa; Defect Backlog 5dd74afb21964099a1be74b9abcf437ed1eb4e0a; Delivery Control b231e5876834c336f5d3c403eeb7673e5b94644f; Branch Consolidation Checkpoint 22782c7274b7387d9bbf24f8dcbf2877fdf272cf. These document the residual post-final-check writer race; they do not upgrade the F-02 concurrency guarantee or Runtime Acceptance status.",
+    "completed_at": "2026-12-26T00:49:23Z",
+    "docs_only_followups": "Agent 8 documentation commits are included in the tested branch tree: ADR 8ebb08d4e978cdffe8df3f79112b9975578ff127; Runbook 87442b205464dfd0187f5a79d104b2772a381faa; Defect Backlog 5dd74afb21964099a1be74b9abcf437ed1eb4e0a; Delivery Control b231e5876834c336f5d3c403eeb7673e5b94644f; Branch Checkpoint 22782c7274b7387d9bbf24f8dcbf2877fdf272cf; final manifest 998ed174d3f919a405693f4e221515881c0dd991. These are status/documentation updates; exact source/test acceptance is Run #8984 at 6289ce7.",
     "branch_checkpoint_commit": "e5eea45ddc08e3d19f2ad85f26774aeeb51f5fa8",
     "latest_backlog_commit": "5f73e71ea19a3d6b46b8687fe7f8ece9d0fb07bb",
     "latest_delivery_control_commit": "b56613f817f4c2d46c087d9cb3871071c4e2f829",
     "p1_sidecar_toctou": {
-      "status": "PARTIALLY_MITIGATED_EXACT_HEAD_CI_PENDING",
+      "status": "PARTIALLY_MITIGATED_EXACT_HEAD_CI_VERIFIED",
       "branch": "work/client-whitelist-sidecar-toctou-20261226",
       "base_source_test_sha": "06c1097234f1bf99844ca49312d8eaadc5b4d687",
-      "latest_source_test_sha": "4557e78eb4c7a8c59e8691ab0dd7c4ed2cf7d63d",
+      "latest_source_test_sha": "6289ce7ead0fe42a95efe4973bab751f6ba6150f",
       "source_test_commit_set": [
         "24fafae29f6cb830fccf3b5d5185e6cac8f16ad1",
         "7f85696caa7ed256c653d835d1e8578ded4490ef",
         "e4c2010d6ca3fe398f9ac858c307376cd1598b6b",
         "173cf8d708d3e3069187a730adac47648034008c",
         "6dd619417dd33cf5107a502da6fea693e8089081",
-        "4557e78eb4c7a8c59e8691ab0dd7c4ed2cf7d63d"
+        "4557e78eb4c7a8c59e8691ab0dd7c4ed2cf7d63d",
+        "9e7cd29a6962a47b3d6a5b698ce3465d85a98975",
+        "6289ce7ead0fe42a95efe4973bab751f6ba6150f"
       ],
-      "exact_head_ci_run_id": 51872629630,
-      "exact_head_ci_run_number": 8976,
-      "exact_head_ci_status": "IN_PROGRESS",
-      "description": "Single-descriptor Sidecar snapshot and fresh COMMIT_INTENT revalidation; acquisition now validates PRESENT and ABSENT parent invariants and pathname identity after parsing. Deterministic adversarial tests cover snapshot mutation/replacement, parsing-time path replacement, raw/semantic snapshot identity, expected-present missing, corruption, symlink/hardlink, wrong owner/mode, non-regular file, duplicate JSON keys, stale recovery, repeated blocked recovery and post-final-check terminal race on ACTIVE/OFF.",
-      "concurrency_limit": "Fresh final Sidecar revalidation is not atomic with terminal journal archive/state publication. A non-cooperating privileged writer can replace Sidecar after the final check and both APPLY/ACTIVE and DISABLE/OFF terminal recovery can still commit. Lifecycle flock only serializes cooperative writers using the same state file and lock path."
+      "exact_head_ci_run_id": 51872939164,
+      "exact_head_ci_run_number": 8984,
+      "exact_head_ci_status": "SUCCESS",
+      "fast_static_job_id": 160374553305,
+      "fast_static_conclusion": "success",
+      "integration_filesystem_job_id": 160374553842,
+      "integration_filesystem_conclusion": "success",
+      "description": "Recovery classification uses one descriptor-backed snapshot; PRESENT and ABSENT parent invariants, post-parse path identity and O_NONBLOCK FIFO rejection are enforced. Exact-head tests cover same/different raw-byte encodings, in-place mutation, pathname replacement, corrupt/missing/symlink/hardlink/owner/mode/non-regular/duplicate-key and stale/repeated recovery cases.",
+      "concurrency_limit": "A privileged non-cooperating writer can still replace Sidecar after fresh COMMIT_INTENT revalidation but before terminal journal archive/state publication. APPLY recovery can publish ACTIVE and DISABLE recovery can publish OFF against changed bytes. The lifecycle flock is cooperative only; no global terminal CAS."
     }
   },
   "tests": [
@@ -1525,7 +1531,7 @@
         "subprocess",
         "signal"
       ],
-      "notes": "Exercises schema-v2 APPLY/DISABLE raw-byte journal and backup verification; APPLYING/DISABLING classification including BOTH only for byte-identical images; third-party raw sidecar drift (including same parsed JSON but different bytes) preservation; Panel outage; corrupt journal/backup evidence retention and evidence-write failure; repeated recovery; COMMIT_INTENT finalization; final complete DISABLE inventory; late operator-edit preservation; and terminal journal archive retention. Independent subprocess SIGKILL with file-backed Panel covers every ordinal of the five APPLY and five DISABLE template PATCHes, UPDATE from ACTIVE, after PATCH before read-back, after read-back before PATCH_VERIFIED, APPLY sidecar publication, raw sidecar recovery exchange, DISABLE sidecar restore, after DISABLE backup before journal, after durable DISABLING/PREPARED journal before first PATCH, immediately before COMMIT_INTENT, before ACTIVE/OFF checkpoint writes, and recovery after partial compensation. Recovery starts in a fresh interpreter from persisted journal and fixture files. No live Panel or host service is mutated. P1 TOCTOU follow-up adds descriptor-backed single-snapshot classification, deterministic pathname replacement and in-place mutation tests, and stale Sidecar drift between preview and COMMIT_INTENT terminalization. This source/test follow-up is pending exact-head CI on its own SHA; it does not claim protection against privileged non-cooperating writers after final revalidation. Agent 8 follow-up adds parser-time path replacement detection, ABSENT parent privacy, expected-PRESENT/missing Sidecar classification, corruption, symlink, hardlink, wrong owner/mode, non-regular target, duplicate-key rejection and deterministic post-final-revalidation race reproductions for both ACTIVE and OFF. Run #8974 is recorded as the pre-fix reproduction; Run #8975 passed the acquisition fix; Run #8976 is the exact-head CI for the final test addition. The post-final-check privileged-writer race remains a known P1 limit, not a pass."
+      "notes": "Exercises schema-v2 APPLY/DISABLE raw-byte journal and backup verification; APPLYING/DISABLING classification including BOTH only for byte-identical images; third-party raw sidecar drift (including same parsed JSON but different bytes) preservation; Panel outage; corrupt journal/backup evidence retention and evidence-write failure; repeated recovery; COMMIT_INTENT finalization; final complete DISABLE inventory; late operator-edit preservation; and terminal journal archive retention. Independent subprocess SIGKILL with file-backed Panel covers every ordinal of the five APPLY and five DISABLE template PATCHes, UPDATE from ACTIVE, after PATCH before read-back, after read-back before PATCH_VERIFIED, APPLY sidecar publication, raw sidecar recovery exchange, DISABLE sidecar restore, after DISABLE backup before journal, after durable DISABLING/PREPARED journal before first PATCH, immediately before COMMIT_INTENT, before ACTIVE/OFF checkpoint writes, and recovery after partial compensation. Recovery starts in a fresh interpreter from persisted journal and fixture files. No live Panel or host service is mutated. P1 TOCTOU follow-up adds descriptor-backed single-snapshot classification, deterministic pathname replacement and in-place mutation tests, and stale Sidecar drift between preview and COMMIT_INTENT terminalization. This source/test follow-up is pending exact-head CI on its own SHA; it does not claim protection against privileged non-cooperating writers after final revalidation. Agent 8 follow-up adds parser-time path replacement detection, ABSENT parent privacy, expected-PRESENT/missing Sidecar classification, corruption, symlink, hardlink, wrong owner/mode, non-regular target, duplicate-key rejection and deterministic post-final-revalidation race reproductions for both ACTIVE and OFF. Run #8974 is recorded as the pre-fix reproduction; Run #8975 passed the acquisition fix; Run #8976 is the exact-head CI for the final test addition. The post-final-check privileged-writer race remains a known P1 limit, not a pass. Final Agent 8 exact-head SHA 6289ce7ead0fe42a95efe4973bab751f6ba6150f passed Run #8984 (51872939164): Fast/static 160374553305 SUCCESS; Integration/filesystem 160374553842 SUCCESS. Final snapshot open uses O_NONBLOCK and FIFO is rejected without blocking. Terminal post-final-check privileged-writer races for ACTIVE/OFF are deliberately retained as known P1 reproductions; this does not prove a global CAS."
     }
   ],
   "required_coverage": [
