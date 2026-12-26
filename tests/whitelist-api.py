@@ -843,6 +843,58 @@ with tempfile.TemporaryDirectory() as temp:
     assert not (swapped_parent / "sidecar.json").exists()
 print("TR-1 descriptor-pinned Sidecar publication survives parent pathname substitution.")
 
+# TR-5b: concurrent terminal archive publishers use create-only semantics;
+# the second writer cannot silently replace the first writer's durable record.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    archive_dir = root / "transactions"
+    archive_dir.mkdir(mode=0o700)
+    archive_path = archive_dir / ("a" * 32 + ".json")
+    payloads = [
+        {"transaction_id": "a" * 32, "phase": "COMMITTED", "writer": "one"},
+        {"transaction_id": "a" * 32, "phase": "COMMITTED", "writer": "two"},
+    ]
+    start_read, start_write = os.pipe()
+    result_read, result_write = os.pipe()
+    children = []
+    try:
+        for payload in payloads:
+            pid = os.fork()
+            if pid == 0:
+                os.close(start_write)
+                os.close(result_read)
+                try:
+                    os.read(start_read, 1)
+                    whitelist_api._create_private_json_exclusive(archive_path, payload)
+                    os.write(result_write, b"CREATED\n")
+                    os._exit(0)
+                except FileExistsError:
+                    os.write(result_write, b"EXISTS\n")
+                    os._exit(0)
+                except BaseException as exc:
+                    os.write(result_write, ("ERROR:" + repr(exc) + "\n").encode("utf-8"))
+                    os._exit(1)
+            children.append(pid)
+        os.close(start_read)
+        os.close(result_write)
+        os.write(start_write, b"xx")
+        os.close(start_write)
+        output = bytearray()
+        while True:
+            chunk = os.read(result_read, 4096)
+            if not chunk:
+                break
+            output.extend(chunk)
+        os.close(result_read)
+        statuses = [os.waitpid(pid, 0)[1] for pid in children]
+        outcomes = output.decode("utf-8").splitlines()
+        assert all(os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0 for status in statuses), statuses
+        assert sorted(outcomes) == ["CREATED", "EXISTS"], outcomes
+        archived = whitelist_api._read_private_json(archive_path, "test terminal archive")
+        assert archived in payloads, archived
+    finally:
+        pass
+
 # Raw-byte writer durability failures: file fsync must fail before publication;
 # directory fsync may fail after atomic publication, which remains classifiable
 # from the durable journal intent. Missing renameat2 must never fall back to
