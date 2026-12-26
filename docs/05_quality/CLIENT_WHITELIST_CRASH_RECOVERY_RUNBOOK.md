@@ -47,3 +47,21 @@ Do not claim atomic Panel CAS. The current official API reference lists Subscrip
 Before approving recovery, verify that the transaction journal is schema version 2, the backup path is a private single-link regular file owned by the operator/service user, its raw SHA matches the journal, and its template UUID set plus template/sidecar before-images match the journal. For every existing sidecar image, verify the captured bytes and raw SHA; do not infer them from parsed JSON. If the current sidecar is THIRD/UNKNOWN, or atomic compare/exchange support is unavailable, stop and preserve all files for manual reconciliation.
 
 The CI fixture suite now includes raw formatting/key-order/newline/UTF-8 variants, exact byte restoration, corrupt APPLY/DISABLE backup, file/directory fsync failure, renameat2 unavailable, concurrent replacement/creation, and subprocess SIGKILL after raw sidecar exchange with a fresh process resuming from persisted journal/files. These fixtures do not substitute for disposable Ubuntu 24.04 runtime acceptance or independent review.
+
+## Sidecar snapshot and COMMIT_INTENT revalidation — 2026-12-26
+
+The recovery classifier reads Sidecar exactly once through an opened descriptor.
+Raw bytes, raw SHA-256, parsed JSON and semantic SHA-256 are derived from that
+same buffer. The helper validates file type, owner, mode 0600, one hardlink,
+private parent, no-follow path handling, pre/post fstat metadata and that the
+path still identifies the opened device/inode. Any failure is UNKNOWN.
+
+Before COMMIT_INTENT recovery archives the journal or writes ACTIVE/OFF, it
+re-inventories every Panel participant and obtains a fresh Sidecar snapshot.
+THIRD/UNKNOWN or a missing expected PRESENT Sidecar leaves the journal in
+RECOVERY_REQUIRED and does not overwrite external bytes.
+
+The local lifecycle lock only serializes cooperating Server Deployment
+writers. A privileged non-cooperating process can still write after final
+revalidation and before terminal publication. This remains a residual race;
+do not claim a global CAS guarantee.
