@@ -250,24 +250,50 @@ def _read_sidecar_snapshot(path: str | Path) -> dict[str, Any]:
     """
     target = Path(path)
     _reject_symlink_components(target)
+
+    def private_parent_identity() -> tuple[int, int]:
+        try:
+            parent = target.parent.stat(follow_symlinks=False)
+        except OSError as exc:
+            raise WhitelistAPIError(f"cannot inspect Sidecar parent: {exc}") from exc
+        if (
+            not stat.S_ISDIR(parent.st_mode)
+            or parent.st_uid != os.geteuid()
+            or stat.S_IMODE(parent.st_mode) & 0o077
+        ):
+            raise WhitelistAPIError(
+                "Sidecar parent must be an operator-owned private directory"
+            )
+        return parent.st_dev, parent.st_ino
+
+    parent_identity = private_parent_identity()
     flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
         fd = os.open(target, flags)
     except FileNotFoundError:
         _reject_symlink_components(target)
-        empty = {"schema_version": 1, "templates": {}}
-        return {"exists": False, "raw_bytes": None, "raw_sha256": None, "payload": empty, "semantic_sha256": _sha256(empty), "identity": None}
+        if private_parent_identity() != parent_identity:
+            raise WhitelistAPIError("Sidecar parent changed during absent snapshot")
+        try:
+            target.lstat()
+        except FileNotFoundError:
+            empty = {"schema_version": 1, "templates": {}}
+            return {"exists": False, "raw_bytes": None, "raw_sha256": None, "payload": empty, "semantic_sha256": _sha256(empty), "identity": None}
+        except OSError as exc:
+            raise WhitelistAPIError(f"cannot verify absent Sidecar path: {exc}") from exc
+        raise WhitelistAPIError("Sidecar appeared during absent snapshot")
     except OSError as exc:
         raise WhitelistAPIError(f"cannot open Sidecar snapshot: {exc}") from exc
     try:
+        if private_parent_identity() != parent_identity:
+            raise WhitelistAPIError("Sidecar parent changed while opening snapshot")
         before = os.fstat(fd)
         if not stat.S_ISREG(before.st_mode):
             raise WhitelistAPIError("Sidecar snapshot must be a regular file")
         if before.st_uid != os.geteuid() or before.st_nlink != 1 or stat.S_IMODE(before.st_mode) != 0o600:
             raise WhitelistAPIError("Sidecar snapshot violates owner/mode/hardlink policy")
-        parent = target.parent.stat(follow_symlinks=False)
-        if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != os.geteuid() or stat.S_IMODE(parent.st_mode) & 0o077:
-            raise WhitelistAPIError("Sidecar parent must be an operator-owned private directory")
+        if private_parent_identity() != parent_identity:
+            raise WhitelistAPIError("Sidecar parent changed during snapshot read")
         chunks = []
         while True:
             chunk = os.read(fd, 1024 * 1024)
@@ -311,6 +337,18 @@ def _read_sidecar_snapshot(path: str | Path) -> dict[str, Any]:
         final_info = os.fstat(fd)
         if any(getattr(after, field) != getattr(final_info, field) for field in fields):
             raise WhitelistAPIError("Sidecar inode changed during snapshot validation")
+        if private_parent_identity() != parent_identity:
+            raise WhitelistAPIError("Sidecar parent changed during snapshot validation")
+        try:
+            final_path_fd = os.open(target, flags)
+        except OSError as exc:
+            raise WhitelistAPIError("Sidecar pathname changed during snapshot validation") from exc
+        try:
+            final_path_info = os.fstat(final_path_fd)
+            if (final_path_info.st_dev, final_path_info.st_ino) != (after.st_dev, after.st_ino):
+                raise WhitelistAPIError("Sidecar pathname no longer identifies the snapshot inode")
+        finally:
+            os.close(final_path_fd)
         return {"exists": True, "raw_bytes": raw, "raw_sha256": _raw_sha256(raw), "payload": payload, "semantic_sha256": _sha256(payload), "identity": (after.st_dev, after.st_ino)}
     finally:
         os.close(fd)
