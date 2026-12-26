@@ -230,3 +230,17 @@ Remediation branch: work/client-whitelist-sidecar-toctou-20261226. Current sourc
 The normal APPLY/UPDATE/DISABLE and compensation code still contains separate raw-byte and semantic reads in several locations. Existing exact raw-byte publication preconditions make these fail closed on detected drift; the reads are not described as an atomic snapshot. No extra refactor is justified without a separate destructive repro.
 
 **Runtime Acceptance:** NOT_RUN (no disposable Ubuntu Server 24.04 VM evidence). **F-05:** OPEN. **Integration diff:** BLOCKED until the F-02 dependency slice is isolated from Ownership/Updater/Installer/Backup workstreams. **Canonical merge:** NOT_EXECUTED.
+
+## Agent 8 final exact source/test CI — 2026-12-26
+
+Final remediation source/test SHA: 6289ce7ead0fe42a95efe4973bab751f6ba6150f.
+
+GitHub Actions Run #8984 / 51872939164 completed SUCCESS on that exact SHA:
+- Fast/static job 160374553305: SUCCESS; logs contain Client Whitelist crash-recovery contract and Agent 8 deterministic adversarial pass markers.
+- Integration/filesystem job 160374553842: SUCCESS; log confirms Integration/local regression suite passed.
+
+Final source/test changes after the Agent 7 checkpoint include parent-private validation for ABSENT, post-parse pathname identity validation, expected-PRESENT missing-Sidecar regression, O_NONBLOCK FIFO handling and FIFO test. Run #8974 recorded the first new gap as a failing reproduction; #8975/#8976 passed intermediate fixes; #8984 is the final exact-head run.
+
+Current Branch compare: remediation is 163 ahead / 0 behind Canonical (merge base Canonical), and 19 ahead / 0 behind Authoritative Working. Do not merge the branch wholesale. A minimal F-02 integration slice has not been proven; Integration Diff remains BLOCKED.
+
+Concurrency: fresh Sidecar revalidation exists for both COMMIT_INTENT terminal transitions, but the post-final-check race is reproducible. P1 remains PARTIALLY MITIGATED; Runtime Acceptance NOT_RUN; F-05 OPEN; MUP NOT_READY.
