@@ -4047,7 +4047,7 @@ else:
     assert not sidecar_path.parent.exists(), "a rejected competing process created the absent Sidecar parent"
 
     canonical_sidecar = Path(os.path.abspath(os.path.normpath(os.fspath(sidecar_path))))
-    lock_directory, resource_sha256, anchor_path, resource_identity = (
+    lock_directory, resource_sha256, anchor_path = (
         lifecycle._sidecar_resource_lock_directory(canonical_sidecar)
     )
     registry = lock_directory / "resource-identity.json"
@@ -4055,7 +4055,7 @@ else:
     assert identity["sidecar_path"] == str(canonical_sidecar)
     assert identity["state_file"] == str((state_a / "lifecycle.json").absolute())
     assert identity["resource_sha256"] == resource_sha256
-    assert identity["resource_identity"] == resource_identity
+    assert resource_sha256 == hashlib.sha256(os.fsencode(str(canonical_sidecar))).hexdigest()
     assert anchor_path == root
 
 print("Agent 11 A10-01 stable Sidecar identity / distinct-state-path regression passed.")
@@ -4558,7 +4558,7 @@ def _agent11_child_args(bundle, mode, ready_fd=-1, release_fd=-1, result_name="c
 
 def _agent11_assert_resource_lease_held(sidecar_path: Path):
     canonical = Path(os.path.abspath(os.path.normpath(os.fspath(sidecar_path))))
-    lock_directory, _resource_id, _anchor, _identity = (
+    lock_directory, _resource_id, _anchor = (
         lifecycle._sidecar_resource_lock_directory(canonical)
     )
     descriptor = os.open(
