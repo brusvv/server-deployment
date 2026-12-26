@@ -678,7 +678,16 @@ def _archive_transaction_journal(
 
     archive_path = archive_dir / (transaction_id + ".json")
     whitelist_api._reject_symlink_components(archive_path)
-    if archive_path.exists():
+    archived = deepcopy(journal)
+    archived["phase"] = terminal_phase
+    archived["completed_at"] = _now()
+    archived["archive_schema_version"] = 1
+    try:
+        whitelist_api._create_private_json_exclusive(archive_path, archived)
+    except FileExistsError:
+        # A concurrent terminal writer may have won the create-only race.
+        # Accept only an archive with the same transaction identity and an
+        # immutable recovery-evidence prefix; never overwrite it.
         existing = whitelist_api._read_private_json(
             archive_path, "Client Whitelist terminal transaction journal"
         )
@@ -710,12 +719,6 @@ def _archive_transaction_journal(
             raise ClientWhitelistLifecycleError(
                 "terminal transaction archive already exists with conflicting content or identity"
             )
-    else:
-        archived = deepcopy(journal)
-        archived["phase"] = terminal_phase
-        archived["completed_at"] = _now()
-        archived["archive_schema_version"] = 1
-        whitelist_api._atomic_private_json(archive_path, archived)
 
     raw = archive_path.read_bytes()
     return {
