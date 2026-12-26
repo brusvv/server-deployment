@@ -5,11 +5,11 @@ cd "$ROOT"
 
 # Client Whitelist resource-identity registry is shared by every test process
 # in this run, but isolated from the host/service state directory.
-CLIENT_WHITELIST_RESOURCE_LOCK_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/server-deployment-client-whitelist-locks.XXXXXXXX")"
-chmod 0700 "$CLIENT_WHITELIST_RESOURCE_LOCK_ROOT"
+SD_CLIENT_WHITELIST_RESOURCE_LOCK_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/server-deployment-client-whitelist-locks.XXXXXXXX")"
+chmod 0700 "$SD_CLIENT_WHITELIST_RESOURCE_LOCK_ROOT"
 export SD_CLIENT_WHITELIST_RESOURCE_LOCK_ROOT
 cleanup_client_whitelist_lock_root() {
-  rm -rf -- "$CLIENT_WHITELIST_RESOURCE_LOCK_ROOT"
+  rm -rf -- "$SD_CLIENT_WHITELIST_RESOURCE_LOCK_ROOT"
 }
 trap cleanup_client_whitelist_lock_root EXIT
 
