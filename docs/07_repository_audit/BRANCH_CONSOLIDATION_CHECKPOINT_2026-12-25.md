@@ -216,7 +216,7 @@ No branch has been deleted, archived, force-pushed, reset or rebased. PR #70 and
 | main | 1d32629310802c770547aa352c16e7908cff7378 | Default branch; unchanged |
 | work/client-whitelist-recovery-audit-20261225 | 06c1097234f1bf99844ca49312d8eaadc5b4d687 | Authoritative Working; unchanged |
 | work/client-whitelist-sidecar-toctou-20261226 | 58cbc42eb626506b1db8a1e41bf43d1b3c7c26d1 | Agent 8 remediation; retained |
-| work/client-whitelist-terminal-state-race-20261226 | 1f255f5c4d45070454306061a1d9eb7f2caa92ba | Agent 9 acceptance candidate; retained |
+| work/client-whitelist-terminal-state-race-20261226 | 466a2d4ea0a616a94bae8d500454ac5c35b5127b | Agent 9 acceptance candidate; retained |
 | feature/client-whitelist-crash-recovery-20261225 | 000599778e6a9ad66c1b4278ac7488692f061f79 | Retain; unique commits remain |
 | feature/client-whitelist-crash-recovery-agent2-20261225 | 19fd7d4c43628955a9ff9f920913155274706c35 | Retain; unique ADR/source history remains |
 
@@ -251,3 +251,11 @@ The diff from Agent 8 remediation is limited to the two lifecycle/lease source f
 The branch HEAD is now 1f255f5c4d45070454306061a1d9eb7f2caa92ba. It is 203 commits ahead / 0 behind Canonical (merge base d87d0604994d71f1f21bcc5ab03ce5015a40a248), 59 ahead / 0 behind Authoritative Working (merge base 06c1097234f1bf99844ca49312d8eaadc5b4d687), and 33 ahead / 0 behind Agent 8 remediation (merge base 58cbc42eb626506b1db8a1e41bf43d1b3c7c26d1). The source/test code remains 793c1dfffe38ca7d8bcbe78bd5747dc84de3ae58; the commits after it are acceptance/report/manifest/branch documentation corrections. Run #9025 (51878554853) passed both jobs on the manifest-converged HEAD: Fast/static 160392348286 SUCCESS and Integration/filesystem 160392348122 SUCCESS.
 
 The branch remains an acceptance candidate only. Do not merge the inherited 203-commit branch into Canonical; build a minimal dependency slice separately after independent review. Canonical and main refs remain unchanged; PR #70/#83 remain open/draft and untouched; no branches were deleted.
+
+### Final Agent 9 tip including pre-publication SIGKILL proof — 2026-12-26
+
+The branch HEAD is 466a2d4ea0a616a94bae8d500454ac5c35b5127b. It is 205 commits ahead / 0 behind Canonical (merge base d87d0604994d71f1f21bcc5ab03ce5015a40a248), 61 ahead / 0 behind Authoritative Working (merge base 06c1097234f1bf99844ca49312d8eaadc5b4d687), and 35 ahead / 0 behind Agent 8 remediation (merge base 58cbc42eb626506b1db8a1e41bf43d1b3c7c26d1).
+
+Commit 466a2d4 was authored by the repository owner and adds a real SIGKILL test after Sidecar temp-stage write/fsync but before renameat2 publication. Run #9027 (51878923841) passed exact-head Fast/static job 160393873205 and Integration/filesystem job 160393872897. Fast log contains “Agent 9 Sidecar pre-publication temp-stage SIGKILL recovery test passed”; Integration log contains “Integration/local regression suite passed”. This supersedes the earlier NOT_RUN row for that exact crash boundary.
+
+The final branch still inherits a large unrelated history and is not suitable for wholesale merge. Canonical and main refs remain unchanged; PR #70 and #83 remain Open/Draft and untouched; all 15 branches are retained. Runtime Acceptance remains NOT_RUN; F-05 remains OPEN; independent review remains pending.
