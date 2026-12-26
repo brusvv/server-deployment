@@ -4644,6 +4644,184 @@ with ordered_directory_lease((shm, disk)):
         print("Agent 11 C-14 distinct-device deterministic lock-order test passed.")
 
 
+def _agent11_make_lifecycle_fixture(root: Path, *, active: bool, with_sidecar: bool):
+    if active:
+        fixture = build_active_subprocess_fixture(root, with_sidecar=with_sidecar)
+        api_path = fixture["api_path"]
+        state_path = fixture["state_path"]
+        panel_path = fixture["panel_path"]
+        sidecar_path = fixture["sidecar_path"]
+        backup_dir = fixture["backup_dir"]
+        original_panel = fixture["original_panel"]
+        managed_panel = fixture["managed_panel"]
+        baseline_raw = fixture["baseline_raw"]
+        managed_raw = fixture["managed_raw"]
+    else:
+        api_path = api_state(root)
+        panel = FakePanel()
+        original_panel = copy.deepcopy(panel.templates)
+        managed_panel = None
+        state_path = root / "routing" / "lifecycle.json"
+        panel_path = root / "routing" / "fake-panel.json"
+        sidecar_path = root / "routing" / "sidecar.json"
+        backup_dir = root / "routing" / "backups"
+        panel_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        panel_path.parent.chmod(0o700)
+        panel_path.write_text(json.dumps(panel.templates), encoding="utf-8")
+        panel_path.chmod(0o600)
+        baseline_raw = None
+        managed_raw = None
+        fixture = None
+    artifact_path, overrides_path, provider_path = recovery_artifact_fixture(root)
+    return {
+        "fixture": fixture,
+        "api_path": api_path,
+        "state_path": state_path,
+        "panel_path": panel_path,
+        "sidecar_path": sidecar_path,
+        "backup_dir": backup_dir,
+        "artifact_path": artifact_path,
+        "overrides_path": overrides_path,
+        "provider_path": provider_path,
+        "original_panel": original_panel,
+        "managed_panel": managed_panel,
+        "baseline_raw": baseline_raw,
+        "managed_raw": managed_raw,
+    }
+
+
+def _agent11_child_args(bundle, mode, ready_fd=-1, release_fd=-1, result_name="child-result.json", crash_at=0):
+    result_path = bundle["state_path"].parent / result_name
+    args = [
+        sys.executable, "-c", persistent_transaction_child, str(ROOT / "lib"),
+        str(bundle["api_path"]), str(bundle["state_path"]), str(bundle["panel_path"]),
+        str(bundle["sidecar_path"]), str(bundle["backup_dir"]),
+        str(bundle["artifact_path"]), str(bundle["overrides_path"]),
+        str(bundle["provider_path"]), str(result_path), mode, str(crash_at),
+        str(ready_fd), str(release_fd),
+    ]
+    return args, result_path
+
+
+def _agent11_assert_resource_lease_held(sidecar_path: Path):
+    canonical = Path(os.path.abspath(os.path.normpath(os.fspath(sidecar_path))))
+    lock_directory, _resource_id, _anchor = (
+        lifecycle._sidecar_resource_lock_directory(canonical)
+    )
+    descriptor = os.open(
+        lock_directory,
+        os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
+    )
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        else:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+            raise AssertionError("lifecycle operation did not retain the stable Sidecar resource lease")
+    finally:
+        os.close(descriptor)
+
+
+def _agent11_run_recovery_contender(bundle):
+    ready_read, ready_write = os.pipe()
+    args, result_path = _agent11_child_args(
+        bundle, "recover-race", ready_write, -1, "recovery-contender-result.json"
+    )
+    process = subprocess.Popen(args, pass_fds=(ready_write,), close_fds=True)
+    os.close(ready_write)
+    assert os.read(ready_read, 1) == b"T", "recovery child did not reach its lifecycle entrypoint"
+    os.close(ready_read)
+    return process, result_path
+
+
+def _agent11_run_operation_recovery_pair(name, operation_mode, *, active, with_sidecar, expected_terminal, expected_last_result, operation_failure=False):
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        bundle = _agent11_make_lifecycle_fixture(root, active=active, with_sidecar=with_sidecar)
+        ready_read, ready_write = os.pipe()
+        release_read, release_write = os.pipe()
+        operation_args, _ = _agent11_child_args(
+            bundle, operation_mode, ready_write, release_read, name + "-operation-result.json"
+        )
+        operation = subprocess.Popen(
+            operation_args, pass_fds=(ready_write, release_read), close_fds=True
+        )
+        os.close(ready_write)
+        os.close(release_read)
+        marker = os.read(ready_read, 1)
+        assert marker in {b"A", b"C"}, f"{name}: lifecycle operation did not reach its barrier: {marker!r}"
+
+        recovery, recovery_result = _agent11_run_recovery_contender(bundle)
+        assert operation.poll() is None, f"{name}: operation left its barrier before recovery attempted"
+        _agent11_assert_resource_lease_held(bundle["sidecar_path"])
+
+        os.write(release_write, b"R")
+        os.close(release_write)
+        try:
+            operation_status = operation.wait(timeout=45)
+            recovery_status = recovery.wait(timeout=45)
+        except subprocess.TimeoutExpired:
+            operation.kill()
+            recovery.kill()
+            operation.wait(timeout=5)
+            recovery.wait(timeout=5)
+            raise AssertionError(f"{name}: operation/recovery subprocess did not terminate")
+        os.close(ready_read)
+
+        if operation_failure:
+            assert operation_status != 0, f"{name}: injected operation failure did not occur"
+        else:
+            assert operation_status == 0, f"{name}: lifecycle operation failed with status {operation_status}"
+        assert recovery_status == 0, f"{name}: recovery contender failed with status {recovery_status}"
+        contender = json.loads(recovery_result.read_text(encoding="utf-8"))
+        assert contender.get("status") == "NOT_REQUIRED", (name, contender)
+
+        terminal = lifecycle._load_state(bundle["state_path"])
+        assert terminal["status"] == expected_terminal, (name, terminal)
+        assert terminal.get("last_transaction", {}).get("result") == expected_last_result, (name, terminal)
+        archives = [
+            json.loads(path.read_text(encoding="utf-8"))
+            for path in Path(str(bundle["state_path"]) + ".transactions").glob("*.json")
+        ]
+        assert len(archives) == 1, (name, archives)
+        expected_phase = "ROLLED_BACK" if operation_failure else "COMMITTED"
+        assert archives[0]["phase"] == expected_phase, (name, archives[0])
+        assert terminal["last_transaction"]["transaction_id"] == archives[0]["transaction_id"], (
+            name, terminal["last_transaction"], archives[0]["transaction_id"]
+        )
+        if operation_failure:
+            assert terminal["last_recovery"]["transaction_id"] == archives[0]["transaction_id"], (
+                name, terminal["last_recovery"], archives[0]["transaction_id"]
+            )
+        backup = Path(archives[0]["backup"])
+        assert backup.is_file(), f"{name}: durable recovery backup was not retained"
+        backup_raw = backup.read_bytes()
+
+        panel_after = json.loads(bundle["panel_path"].read_text(encoding="utf-8"))
+        if expected_terminal == "OFF":
+            assert panel_after == bundle["original_panel"], f"{name}: OFF Panel before-image mismatch"
+        elif operation_failure:
+            assert panel_after == bundle["managed_panel"], f"{name}: compensation did not restore managed Panel images"
+        else:
+            for record in terminal.get("templates", []):
+                assert panel_after[record["uuid"]][record["field"]] == record["managed_payload"][record["field"]], (
+                    name, record["format"]
+                )
+
+        if bundle["managed_raw"] is not None and expected_terminal == "ACTIVE":
+            assert bundle["sidecar_path"].read_bytes() == bundle["managed_raw"], f"{name}: managed Sidecar raw bytes changed"
+        elif bundle["baseline_raw"] is not None and expected_terminal == "OFF":
+            assert bundle["sidecar_path"].read_bytes() == bundle["baseline_raw"], f"{name}: baseline Sidecar raw bytes changed"
+        elif expected_terminal == "OFF" and bundle["fixture"] is None:
+            assert not bundle["sidecar_path"].exists(), f"{name}: unexpected Sidecar publication"
+        assert backup.is_file() and backup.read_bytes() == backup_raw
+        print(f"Agent 11 {name} Recovery-vs-{operation_mode} end-to-end subprocess test passed.")
+
+
+
+
 # Claude N-1: DISABLE times out after each selected Panel PATCH has been
 # durably committed by the fake Panel. Compensation must restore the complete
 # managed Panel/Sidecar before-image, preserve the transaction ID and terminal
@@ -5371,182 +5549,6 @@ print("Agent 11 C-10 DISABLE pre-publication temp-stage SIGKILL recovery test pa
 # Recovery/Reconcile contenders use their own interpreter and the same Sidecar
 # resource registry and directory flock; a nonblocking lock probe proves that
 # the first operation still owns the stable resource lease at the barrier.
-def _agent11_make_lifecycle_fixture(root: Path, *, active: bool, with_sidecar: bool):
-    if active:
-        fixture = build_active_subprocess_fixture(root, with_sidecar=with_sidecar)
-        api_path = fixture["api_path"]
-        state_path = fixture["state_path"]
-        panel_path = fixture["panel_path"]
-        sidecar_path = fixture["sidecar_path"]
-        backup_dir = fixture["backup_dir"]
-        original_panel = fixture["original_panel"]
-        managed_panel = fixture["managed_panel"]
-        baseline_raw = fixture["baseline_raw"]
-        managed_raw = fixture["managed_raw"]
-    else:
-        api_path = api_state(root)
-        panel = FakePanel()
-        original_panel = copy.deepcopy(panel.templates)
-        managed_panel = None
-        state_path = root / "routing" / "lifecycle.json"
-        panel_path = root / "routing" / "fake-panel.json"
-        sidecar_path = root / "routing" / "sidecar.json"
-        backup_dir = root / "routing" / "backups"
-        panel_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        panel_path.parent.chmod(0o700)
-        panel_path.write_text(json.dumps(panel.templates), encoding="utf-8")
-        panel_path.chmod(0o600)
-        baseline_raw = None
-        managed_raw = None
-        fixture = None
-    artifact_path, overrides_path, provider_path = recovery_artifact_fixture(root)
-    return {
-        "fixture": fixture,
-        "api_path": api_path,
-        "state_path": state_path,
-        "panel_path": panel_path,
-        "sidecar_path": sidecar_path,
-        "backup_dir": backup_dir,
-        "artifact_path": artifact_path,
-        "overrides_path": overrides_path,
-        "provider_path": provider_path,
-        "original_panel": original_panel,
-        "managed_panel": managed_panel,
-        "baseline_raw": baseline_raw,
-        "managed_raw": managed_raw,
-    }
-
-
-def _agent11_child_args(bundle, mode, ready_fd=-1, release_fd=-1, result_name="child-result.json", crash_at=0):
-    result_path = bundle["state_path"].parent / result_name
-    args = [
-        sys.executable, "-c", persistent_transaction_child, str(ROOT / "lib"),
-        str(bundle["api_path"]), str(bundle["state_path"]), str(bundle["panel_path"]),
-        str(bundle["sidecar_path"]), str(bundle["backup_dir"]),
-        str(bundle["artifact_path"]), str(bundle["overrides_path"]),
-        str(bundle["provider_path"]), str(result_path), mode, str(crash_at),
-        str(ready_fd), str(release_fd),
-    ]
-    return args, result_path
-
-
-def _agent11_assert_resource_lease_held(sidecar_path: Path):
-    canonical = Path(os.path.abspath(os.path.normpath(os.fspath(sidecar_path))))
-    lock_directory, _resource_id, _anchor = (
-        lifecycle._sidecar_resource_lock_directory(canonical)
-    )
-    descriptor = os.open(
-        lock_directory,
-        os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
-    )
-    try:
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return
-        else:
-            fcntl.flock(descriptor, fcntl.LOCK_UN)
-            raise AssertionError("lifecycle operation did not retain the stable Sidecar resource lease")
-    finally:
-        os.close(descriptor)
-
-
-def _agent11_run_recovery_contender(bundle):
-    ready_read, ready_write = os.pipe()
-    args, result_path = _agent11_child_args(
-        bundle, "recover-race", ready_write, -1, "recovery-contender-result.json"
-    )
-    process = subprocess.Popen(args, pass_fds=(ready_write,), close_fds=True)
-    os.close(ready_write)
-    assert os.read(ready_read, 1) == b"T", "recovery child did not reach its lifecycle entrypoint"
-    os.close(ready_read)
-    return process, result_path
-
-
-def _agent11_run_operation_recovery_pair(name, operation_mode, *, active, with_sidecar, expected_terminal, expected_last_result, operation_failure=False):
-    with tempfile.TemporaryDirectory() as temporary:
-        root = Path(temporary)
-        bundle = _agent11_make_lifecycle_fixture(root, active=active, with_sidecar=with_sidecar)
-        ready_read, ready_write = os.pipe()
-        release_read, release_write = os.pipe()
-        operation_args, _ = _agent11_child_args(
-            bundle, operation_mode, ready_write, release_read, name + "-operation-result.json"
-        )
-        operation = subprocess.Popen(
-            operation_args, pass_fds=(ready_write, release_read), close_fds=True
-        )
-        os.close(ready_write)
-        os.close(release_read)
-        marker = os.read(ready_read, 1)
-        assert marker in {b"A", b"C"}, f"{name}: lifecycle operation did not reach its barrier: {marker!r}"
-
-        recovery, recovery_result = _agent11_run_recovery_contender(bundle)
-        assert operation.poll() is None, f"{name}: operation left its barrier before recovery attempted"
-        _agent11_assert_resource_lease_held(bundle["sidecar_path"])
-
-        os.write(release_write, b"R")
-        os.close(release_write)
-        try:
-            operation_status = operation.wait(timeout=45)
-            recovery_status = recovery.wait(timeout=45)
-        except subprocess.TimeoutExpired:
-            operation.kill()
-            recovery.kill()
-            operation.wait(timeout=5)
-            recovery.wait(timeout=5)
-            raise AssertionError(f"{name}: operation/recovery subprocess did not terminate")
-        os.close(ready_read)
-
-        if operation_failure:
-            assert operation_status != 0, f"{name}: injected operation failure did not occur"
-        else:
-            assert operation_status == 0, f"{name}: lifecycle operation failed with status {operation_status}"
-        assert recovery_status == 0, f"{name}: recovery contender failed with status {recovery_status}"
-        contender = json.loads(recovery_result.read_text(encoding="utf-8"))
-        assert contender.get("status") == "NOT_REQUIRED", (name, contender)
-
-        terminal = lifecycle._load_state(bundle["state_path"])
-        assert terminal["status"] == expected_terminal, (name, terminal)
-        assert terminal.get("last_transaction", {}).get("result") == expected_last_result, (name, terminal)
-        archives = [
-            json.loads(path.read_text(encoding="utf-8"))
-            for path in Path(str(bundle["state_path"]) + ".transactions").glob("*.json")
-        ]
-        assert len(archives) == 1, (name, archives)
-        expected_phase = "ROLLED_BACK" if operation_failure else "COMMITTED"
-        assert archives[0]["phase"] == expected_phase, (name, archives[0])
-        assert terminal["last_transaction"]["transaction_id"] == archives[0]["transaction_id"], (
-            name, terminal["last_transaction"], archives[0]["transaction_id"]
-        )
-        if operation_failure:
-            assert terminal["last_recovery"]["transaction_id"] == archives[0]["transaction_id"], (
-                name, terminal["last_recovery"], archives[0]["transaction_id"]
-            )
-        backup = Path(archives[0]["backup"])
-        assert backup.is_file(), f"{name}: durable recovery backup was not retained"
-        backup_raw = backup.read_bytes()
-
-        panel_after = json.loads(bundle["panel_path"].read_text(encoding="utf-8"))
-        if expected_terminal == "OFF":
-            assert panel_after == bundle["original_panel"], f"{name}: OFF Panel before-image mismatch"
-        elif operation_failure:
-            assert panel_after == bundle["managed_panel"], f"{name}: compensation did not restore managed Panel images"
-        else:
-            for record in terminal.get("templates", []):
-                assert panel_after[record["uuid"]][record["field"]] == record["managed_payload"][record["field"]], (
-                    name, record["format"]
-                )
-
-        if bundle["managed_raw"] is not None and expected_terminal == "ACTIVE":
-            assert bundle["sidecar_path"].read_bytes() == bundle["managed_raw"], f"{name}: managed Sidecar raw bytes changed"
-        elif bundle["baseline_raw"] is not None and expected_terminal == "OFF":
-            assert bundle["sidecar_path"].read_bytes() == bundle["baseline_raw"], f"{name}: baseline Sidecar raw bytes changed"
-        elif expected_terminal == "OFF" and bundle["fixture"] is None:
-            assert not bundle["sidecar_path"].exists(), f"{name}: unexpected Sidecar publication"
-        assert backup.is_file() and backup.read_bytes() == backup_raw
-        print(f"Agent 11 {name} Recovery-vs-{operation_mode} end-to-end subprocess test passed.")
-
-
 # C-01: Recovery vs complete APPLY.
 _agent11_run_operation_recovery_pair(
     "C-01", "apply", active=False, with_sidecar=False,
