@@ -207,3 +207,35 @@ Do not transfer the 169-commit documentation checkpoint branch or the 144-commit
 Final tested source/test SHA is 6289ce7ead0fe42a95efe4973bab751f6ba6150f, 163 ahead / 0 behind Canonical and 19 ahead / 0 behind Authoritative Working. Run #8984 (51872939164) passed both exact-head jobs: Fast/static 160374553305 and Integration/filesystem 160374553842. The tested tree includes FIFO/O_NONBLOCK rejection. Six documentation/manifest commits followed that source/test SHA; the docs checkpoint parent was 0b0b066cfd125cd2f777fe156a653602796e5553 (+169 Canonical / +25 Working).
 
 No branch has been deleted, archived, force-pushed, reset or rebased. PR #70 and #83 remain Open/Draft. P1 remains PARTIALLY MITIGATED because the deterministic post-final-check writer race can still produce ACTIVE/OFF despite changed Sidecar bytes. Runtime Acceptance is NOT_RUN; integration diff remains BLOCKED.
+
+## 15. Agent 9 — Terminal-state Sidecar concurrency acceptance checkpoint (2026-12-26)
+
+| Ref | SHA / state | Disposition |
+|---|---|---|
+| feature/mtproxyl-haproxy-nginx-inspector | d87d0604994d71f1f21bcc5ab03ce5015a40a248 | Canonical Integration; unchanged |
+| main | 1d32629310802c770547aa352c16e7908cff7378 | Default branch; unchanged |
+| work/client-whitelist-recovery-audit-20261225 | 06c1097234f1bf99844ca49312d8eaadc5b4d687 | Authoritative Working; unchanged |
+| work/client-whitelist-sidecar-toctou-20261226 | 58cbc42eb626506b1db8a1e41bf43d1b3c7c26d1 | Agent 8 remediation; retained |
+| work/client-whitelist-terminal-state-race-20261226 | 69393f8efd81df042e4af1c9d006461b362fe472 | Agent 9 acceptance candidate; retained |
+| feature/client-whitelist-crash-recovery-20261225 | 000599778e6a9ad66c1b4278ac7488692f061f79 | Retain; unique commits remain |
+| feature/client-whitelist-crash-recovery-agent2-20261225 | 19fd7d4c43628955a9ff9f920913155274706c35 | Retain; unique ADR/source history remains |
+
+Fresh inventory: 15 branches. PR #70 remains OPEN/Draft/mergeable=false; PR #83 remains OPEN/Draft/mergeable=true. Neither was modified, closed or merged. No branch was deleted, renamed, force-pushed, reset or rebased.
+
+### Agent 9 source/test and CI acceptance
+
+Source/test SHA: 793c1dfffe38ca7d8bcbe78bd5747dc84de3ae58
+
+Run #9013 / 51877730608:
+- Fast/static 160389601301 SUCCESS.
+- Integration/filesystem 160389601554 SUCCESS.
+
+The Fast log includes Client Whitelist API/lifecycle, crash-recovery, Agent 8 snapshot adversarial, Agent 9 directory-inode concurrency, multi-directory/SIGKILL, terminal-state persistence SIGKILL, Sidecar in-place/rename/unlink/symlink race matrix and same-UID lock-bypass trust-boundary markers. Integration log reports Integration/local regression suite passed.
+
+Relative to Agent 8 remediation base 58cbc42eb626506b1db8a1e41bf43d1b3c7c26d1, Agent 9 implementation/test/doc checkpoint at source/test acceptance is 21 commits ahead / 0 behind. The branch inherits unrelated ancestry and is not an integration-ready branch from Canonical: do not merge its full history. At the source/test SHA, the branch was 191 commits ahead / 0 behind Canonical and 47 ahead / 0 behind Authoritative Working. A clean F-02 dependency slice must be constructed separately after independent review.
+
+### Final disposition
+
+P1 terminal-state race is **CLOSED WITHIN THE DECLARED TRUST MODEL**: supported lifecycle writers sharing the canonical state path and service identity cannot change Sidecar between final revalidation and ACTIVE/OFF persistence. Root or same-service-UID code that ignores the advisory lock can bypass it; root is a trusted host administrator. If root is adversarial, P1 remains OPEN.
+
+F-02 is READY FOR INDEPENDENT REVIEW, not accepted. Runtime Acceptance is NOT_RUN (no disposable Ubuntu Server 24.04 VM). F-05 remains OPEN. Canonical/main merge NOT_EXECUTED. PR #70/#83 unchanged. No branch deletion.
