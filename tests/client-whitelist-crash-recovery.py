@@ -3286,14 +3286,26 @@ with tempfile.TemporaryDirectory() as temp:
     status_read, status_write = os.pipe()
     allow_read, allow_write = os.pipe()
     child_code = r"""
+import fcntl
+import os
 import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from routing.client_whitelist_candidate import ordered_directory_lease
 first, second = Path(sys.argv[2]), Path(sys.argv[3])
 status_fd, allow_fd = int(sys.argv[4]), int(sys.argv[5])
+probe_fd = os.open(first, os.O_RDONLY | os.O_DIRECTORY)
+try:
+    try:
+        fcntl.flock(probe_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.write(status_fd, b"B")
+    else:
+        os.write(status_fd, b"U")
+        raise SystemExit(9)
+finally:
+    os.close(probe_fd)
 with ordered_directory_lease((first, second)):
-    import os
     os.write(status_fd, b"A")
     if os.read(allow_fd, 1) != b"W":
         raise SystemExit(8)
@@ -3309,15 +3321,7 @@ with ordered_directory_lease((first, second)):
         )
         os.close(status_write)
         os.close(allow_read)
-        try:
-            assert os.read(status_read, 1) == b"A"
-            raise AssertionError("reverse-order process entered while the first multi-dir lease was held")
-        except AssertionError:
-            child.kill()
-            child.wait()
-            raise
-        except OSError:
-            pass
+        assert os.read(status_read, 1) == b"B", "second process did not block on first directory inode"
     assert os.read(status_read, 1) == b"A", "reverse-order process did not enter after release"
     os.write(allow_write, b"W")
     assert child.wait() == 0
