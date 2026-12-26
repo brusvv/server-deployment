@@ -233,13 +233,15 @@ def ordered_directory_lease(paths: Iterable[str | Path]):
     LOCK_UN, so a duplicate reference cannot be unlocked by parent cleanup.
 
     Linux flock is associated with an open file description shared by fork().
-    This process registers an at-fork child hook that terminates the child with
-    exit code 125 whenever lease acquisition or ownership is active. Callers
-    must not bypass Python's at-fork hooks with native fork APIs. Do not start
-    subprocess.Popen or another fork-based launcher while a lease is active:
-    the child exits before exec. Spawn subprocesses before acquiring the lease
-    or after releasing it. Host root and same-service-UID code bypassing the
-    lifecycle protocol remain trusted principals.
+    This process registers an at-fork child hook that terminates a Python child
+    with exit code 125 whenever lease acquisition or ownership is active. This
+    prevents a forked Python worker from continuing the copied lifecycle
+    critical section. Exec-only subprocess launches are safe when the child
+    performs no Python preexec callback and immediately execs; lease descriptors
+    are close-on-exec and cleanup never issues LOCK_UN. Do not use preexec_fn,
+    multiprocessing's fork start method, or native fork APIs that bypass Python
+    hooks while a lease is active. Host root and same-service-UID code bypassing
+    the lifecycle protocol remain trusted principals.
     """
     global _ACTIVE_DIRECTORY_LEASES
     normalized = tuple(sorted({
