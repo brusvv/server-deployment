@@ -166,7 +166,7 @@ F-02 implementation is fixture/CI verified. Independent Code Review and Security
 
 ## 12. Agent 8 branch and P1 checkpoint — 2026-12-26
 
-Fresh branch inventory: 14 refs. Canonical Integration remains d87d0604994d71f1f21bcc5ab03ce5015a40a248; Authoritative Working remains 06c1097234f1bf99844ca49312d8eaadc5b4d687; remediation is 4557e78eb4c7a8c59e8691ab0dd7c4ed2cf7d63d at this checkpoint. The remediation branch is 163 commits ahead / 0 behind Canonical (merge base exactly Canonical) and 19 commits ahead / 0 behind Authoritative Working after the Agent 8 test-only follow-up. It must not be merged as a whole.
+Fresh branch inventory: 14 refs. Canonical Integration remains d87d0604994d71f1f21bcc5ab03ce5015a40a248; Authoritative Working remains 06c1097234f1bf99844ca49312d8eaadc5b4d687. The final tested source/test SHA is 6289ce7ead0fe42a95efe4973bab751f6ba6150f (163 ahead / 0 behind Canonical; 19 ahead / 0 behind Working). The documentation checkpoint parent HEAD was 0b0b066cfd125cd2f777fe156a653602796e5553 (169 ahead / 0 behind Canonical; 25 ahead / 0 behind Working). The two counts differ because six documentation/manifest commits follow the tested source/test SHA. Do not merge the remediation branch wholesale.
 
 | Branch | HEAD | Ahead / behind Canonical | Disposition |
 |---|---|---:|---|
@@ -182,7 +182,7 @@ Fresh branch inventory: 14 refs. Canonical Integration remains d87d0604994d71f1f
 | reconcile/ownership-whitelist-lifecycle-2026-12-22 | 6e3228cce58895b26492aac6255eb3a950564f23 | +599 / -190 | KEEP — PR #70 head; untouched |
 | reconcile/pr70-into-current-canonical-20261224 | 27c70a1a71adfc961e5f8f02a79163c7557883c2 | +6 / 0 | KEEP — PR #83 head; untouched |
 | work/client-whitelist-recovery-audit-20261225 | 06c1097234f1bf99844ca49312d8eaadc5b4d687 | +144 / 0 | KEEP — Authoritative Working |
-| work/client-whitelist-sidecar-toctou-20261226 | 4557e78eb4c7a8c59e8691ab0dd7c4ed2cf7d63d | +155 / 0 | KEEP — current isolated P1 remediation |
+| work/client-whitelist-sidecar-toctou-20261226 | 0b0b066cfd125cd2f777fe156a653602796e5553 | +169 / 0 | KEEP — isolated P1 remediation (docs checkpoint parent; source/test SHA 6289ce7) |
 | work/ownership-vm-harness-repin-20261224 | e2e6be273dded15046f5dee283ec108a3ff7d73b | +589 / -190 | KEEP — separate VM harness workstream |
 
 PR #70 remains OPEN / Draft / mergeable=false (64 changed files); PR #83 remains OPEN / Draft / mergeable=true (63 changed files). Both still target Canonical; neither was closed, retargeted or merged. No branch was deleted.
@@ -192,18 +192,18 @@ PR #70 remains OPEN / Draft / mergeable=false (64 changed files); PR #83 remains
 - Agent 8 added deterministic adversarial checks for same-JSON/different-raw bytes, parser-time path replacement, missing Sidecar/private parent, expected-PRESENT missing Sidecar, corruption, symlink, hardlink, wrong owner/mode, non-regular object, duplicate JSON keys, stale recovery inventory, repeated blocked recovery and the post-final-check terminal race for both ACTIVE and OFF.
 - Run #8974 (51872270380) on 173cf8d708d3e3069187a730adac47648034008c failed exactly on the missing Sidecar under mode 0755; this reproduced an implementation gap.
 - Run #8975 (51872376249) on 6dd619417dd33cf5107a502da6fea693e8089081: Fast/static 160372651124 SUCCESS; Integration/filesystem 160372650875 SUCCESS. The Fast log includes the Agent 8 adversarial pass marker.
-- The additional expected-PRESENT/missing-path case is on 4557e78eb4c7a8c59e8691ab0dd7c4ed2cf7d63d; Run #8976 remains the required exact-head check for this latest test addition.
+- The expected-PRESENT/missing-path case passed in Run #8976. The final O_NONBLOCK/FIFO addition is on source/test SHA 6289ce7ead0fe42a95efe4973bab751f6ba6150f; exact-head Run #8984 (51872939164) passed Fast/static job 160374553305 and Integration/filesystem job 160374553842.
 
 The post-final-revalidation race is a confirmed concurrency gap: an independent writer can change the Sidecar after the final snapshot and before terminal journal archival/state write, allowing ACTIVE/OFF to be published while current Sidecar bytes are third-party. The lifecycle flock serializes only cooperating writers on the same state-file path. renameat2 CAS covers Sidecar publish/remove, not compound Panel + Sidecar + journal terminalization.
 
 ### Integration preparation
 
-Do not transfer 155 commits from remediation or 144 commits from Working as a single unit. Canonical lacks the typed Client Whitelist Action Registry, immutable candidate module, and the F-02 crash-recovery suite; those are dependencies of the lifecycle implementation, alongside the modifications to the existing lifecycle/API/Response Rules integration, action/menu bindings and CI/manifest registration. Prepare a clean F-02-only integration branch from Canonical with the minimum dependency slice after a fresh dependency/path audit. Explicitly exclude Ownership, Updater, Installer, unrelated Source Provider, Backup/Restore and VM harness workstreams. PR #70/#83 are separate reconciliation candidates, not an F-02 minimal diff.
+Do not transfer the 169-commit documentation checkpoint branch or the 144-commit Working branch as a single unit. Canonical lacks the typed Client Whitelist Action Registry, immutable candidate module, and the F-02 crash-recovery suite; those are dependencies of the lifecycle implementation, alongside the modifications to the existing lifecycle/API/Response Rules integration, action/menu bindings and CI/manifest registration. Prepare a clean F-02-only integration branch from Canonical with the minimum dependency slice after a fresh dependency/path audit. Explicitly exclude Ownership, Updater, Installer, unrelated Source Provider, Backup/Restore and VM harness workstreams. PR #70/#83 are separate reconciliation candidates, not an F-02 minimal diff.
 
 **Current decision:** F-02 P1 PARTIALLY MITIGATED; no Canonical merge; Runtime Acceptance NOT_RUN; F-05 OPEN; MUP NOT_READY.
 
 ### Final source/test and branch checkpoint — 2026-12-26
 
-The remediation branch currently points to 6289ce7ead0fe42a95efe4973bab751f6ba6150f, 163 ahead / 0 behind Canonical and 19 ahead / 0 behind Authoritative Working. Run #8984 (51872939164) passed both exact-head jobs: Fast/static 160374553305 and Integration/filesystem 160374553842. The final test tree includes FIFO/O_NONBLOCK rejection.
+Final tested source/test SHA is 6289ce7ead0fe42a95efe4973bab751f6ba6150f, 163 ahead / 0 behind Canonical and 19 ahead / 0 behind Authoritative Working. Run #8984 (51872939164) passed both exact-head jobs: Fast/static 160374553305 and Integration/filesystem 160374553842. The tested tree includes FIFO/O_NONBLOCK rejection. Six documentation/manifest commits followed that source/test SHA; the docs checkpoint parent was 0b0b066cfd125cd2f777fe156a653602796e5553 (+169 Canonical / +25 Working).
 
 No branch has been deleted, archived, force-pushed, reset or rebased. PR #70 and #83 remain Open/Draft. P1 remains PARTIALLY MITIGATED because the deterministic post-final-check writer race can still produce ACTIVE/OFF despite changed Sidecar bytes. Runtime Acceptance is NOT_RUN; integration diff remains BLOCKED.
