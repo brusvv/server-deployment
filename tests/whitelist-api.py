@@ -620,7 +620,10 @@ with tempfile.TemporaryDirectory() as temp:
     real_replace = os.replace
 
     def fail_replace(source, destination, *args, **kwargs):
-        if Path(destination) == sidecar:
+        destination_path = Path(destination)
+        if destination_path == sidecar or (
+            destination_path.name == sidecar.name and kwargs.get("dst_dir_fd") is not None
+        ):
             raise OSError("injected atomic replace failure")
         return real_replace(source, destination, *args, **kwargs)
 
