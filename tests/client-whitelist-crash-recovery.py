@@ -227,6 +227,9 @@ def write_apply_recovery_backup(
 
 
 def write_interrupted_state(state_path, panel, status="APPLYING", operation="APPLY", sidecar_path=None, third_party=False):
+    # This fixture owns a fresh temporary lifecycle parent; create it privately
+    # rather than depending on the production writer to chmod an existing path.
+    Path(state_path).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     empty_sidecar = {"schema_version": 1, "templates": {}}
     first = next(iter(panel.templates.values()))
     field = "templateJson"
