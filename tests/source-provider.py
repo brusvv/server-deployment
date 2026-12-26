@@ -1835,6 +1835,85 @@ with tempfile.TemporaryDirectory() as temp:
     journal = json.loads(journals[0].read_text(encoding="utf-8"))
     assert journal["schema_version"] == 5
     assert journal["phase"] == "ROLLED_BACK"
+
+    # T14: real promote() journal, durable manual rollback, SIGKILL at each
+    # target boundary, SIGKILL during recovery, then idempotent startup recovery.
+    from routing import client_whitelist_lifecycle as lifecycle_module
+
+    with (
+        patch.object(auto, "git", side_effect=fake_auto_git),
+        patch.object(auto, "checkout_path", side_effect=fake_checkout_path),
+        patch.object(auto, "load_source_manifest", side_effect=fake_manifest),
+        patch.object(auto, "load_provider_config", side_effect=fake_load_provider),
+        patch.object(auto, "verify_dlc_checkout"),
+        patch.object(auto, "load_ru_zone", return_value=object()),
+        patch.object(auto, "load_ru_ipv6_zone", return_value=object()),
+        patch.object(auto, "load_generated_expansion", return_value=object()),
+        patch.object(lifecycle_module, "status", return_value={"status": "OFF"}),
+    ):
+        for crash_at in range(1, 6):
+            if not new_candidate_checkout.exists():
+                new_candidate_checkout.mkdir()
+                (new_candidate_checkout / ".git").mkdir()
+            committed = auto.promote(candidate)
+            committed_index = auto._read_promotion_index(Path(committed["backup"]))
+            committed["panel_binding"] = committed_index.get("panel_binding")
+            auto._mark_promotion_panel_result(
+                committed,
+                {"mode": "SKIPPED_INACTIVE", "status": "OFF", "panel_changed": False},
+            )
+            backup = Path(committed["backup"])
+            committed_index = auto._read_promotion_index(backup)
+            rollback_targets = auto._rollback_targets(include_ipv6=True)
+            auto._prepare_manual_rollback_journal(backup, committed_index, rollback_targets)
+
+            child = os.fork()
+            if child == 0:
+                def kill_during_rollback(name, number):
+                    if name.startswith("target:") and number == crash_at - 1:
+                        os.kill(os.getpid(), 9)
+                auto._resume_manual_rollback_under_resource_locks(
+                    backup, auto._read_promotion_index(backup), kill_during_rollback
+                )
+                os._exit(0)
+            _, child_status = os.waitpid(child, 0)
+            assert os.WIFSIGNALED(child_status) and os.WTERMSIG(child_status) == 9, (
+                "manual rollback child did not die at target boundary", crash_at, child_status
+            )
+
+            recovery_child = os.fork()
+            if recovery_child == 0:
+                def kill_during_recovery(name, number):
+                    if name.startswith("target:") and number == 1:
+                        os.kill(os.getpid(), 9)
+                auto.recover_incomplete_promotions(failure_hook=kill_during_recovery)
+                os._exit(0)
+            _, recovery_status = os.waitpid(recovery_child, 0)
+            assert os.WIFSIGNALED(recovery_status) and os.WTERMSIG(recovery_status) == 9, (
+                "recovery child did not die at target boundary", crash_at, recovery_status
+            )
+
+            recovered = auto.recover_incomplete_promotions()
+            assert any(item["backup"] == str(backup) for item in recovered["recovered"]), recovered
+            assert auto.DEFAULT_PROVIDER_FILE.read_text(encoding="utf-8") == yaml.safe_dump(old_provider)
+            assert auto.ZONE.read_bytes() == b"old-ipv4-zone"
+            assert auto.IPV6_ZONE.read_bytes() == b"old-ipv6-zone"
+            assert auto.GENERATED.read_bytes() == b"old-artifact"
+            assert Path(str(auto.GENERATED) + ".manifest.json").read_bytes() == b"old-sidecar"
+            assert old_checkout.is_dir()
+            rollback_journal = json.loads(
+                (backup / "rollback-journal.json").read_text(encoding="utf-8")
+            )
+            assert rollback_journal["phase"] == "ROLLBACK_COMPLETED"
+            repeated = auto.recover_incomplete_promotions()
+            assert repeated["recovered"] == [], repeated
+            try:
+                auto.rollback_backup(backup)
+            except auto.UpdateError:
+                pass
+            else:
+                raise AssertionError("second manual rollback was not rejected")
+            time.sleep(1.1)
     for name, value in old_globals.items():
         setattr(auto, name, value)
 
