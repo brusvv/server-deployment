@@ -188,3 +188,9 @@ The final snapshot hardening also uses O_NONBLOCK on descriptor opens so a FIFO 
 Final source/test HEAD: 6289ce7ead0fe42a95efe4973bab751f6ba6150f. Exact GitHub Actions Run #8984 (51872939164) passed at that SHA: Fast/static job 160374553305 SUCCESS; Integration/filesystem job 160374553842 SUCCESS. Logs include the crash-recovery contract and Agent 8 adversarial pass markers.
 
 This CI result does not change the concurrency disposition: deterministic post-final-snapshot replacement still allows terminal ACTIVE/OFF publication against changed Sidecar bytes. P1 remains PARTIALLY MITIGATED.
+
+## Agent 9 terminal-state concurrency supersession — 2026-12-26
+
+The earlier local file-lock discussion in this ADR is superseded for terminal-state serialization by ADR-CLW-002: docs/02_architecture/ADR_CLIENT_WHITELIST_TERMINAL_STATE_CONCURRENCY.md. The lifecycle no longer relies on the replaceable .client-whitelist-lifecycle.lock pathname. It holds flock on opened private state/Sidecar parent directory inodes across final revalidation, journal archive and ACTIVE/OFF state persistence, in stable device/inode order.
+
+The guarantee covers supported lifecycle writers under one canonical state path and service UID. It does not stop host root or same-service-UID code that intentionally bypasses the lifecycle API. Run #9013 at source/test SHA 793c1dfffe38ca7d8bcbe78bd5747dc84de3ae58 passed Fast/static job 160389601301 and Integration/filesystem job 160389601554. Runtime Acceptance remains NOT_RUN and F-05 remains OPEN.
