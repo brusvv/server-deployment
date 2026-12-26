@@ -575,3 +575,17 @@ Branch/PR disposition and all 13 ref snapshots are recorded in `docs/07_reposito
 
 Reviewed Remnawave backend main snapshot: `6853666801d6d1925b6aec55824106100485777a`. Controller passes PATCH body UUID/name/template fields without revision header; contract schema has no version/revision; service calls findByUUID then update; repository uses Prisma update filtered only by UUID. File snapshots: controller `68e8b492c61923a6e5a1e81ae7a93568022ce6b0`, command `0a7e8eddd647960462b4386a42147fd4c15a29c6`, service `7cf9f07470b46e39c0ffbe940f6209c738a486b5`, repository `c3303ab260b4f7d8d7dc81062fa656dcc31772d9`. Latest public Panel release checked: 3.4.11 (2026-11-14); deployed Panel build was not live-pinned.
 
+
+## 2026-12-26 — F-02 P1 Sidecar TOCTOU
+
+**Status: PARTIALLY MITIGATED / exact-head acceptance pending.** Root cause:
+raw bytes and semantic JSON were read independently, and COMMIT_INTENT
+terminalization reused initial inventory. The candidate adds descriptor-backed
+single-snapshot classification and fresh full-participant terminal revalidation.
+Deterministic tests cover pathname replacement, in-place mutation and same-JSON
+raw-byte drift between initial inventory and terminal check.
+
+Residual: privileged independent writers can mutate the file after final
+revalidation and before state publication unless all writers obey a shared
+enforced lock. Do not mark P1 CLOSED until exact-head CI and concurrency
+contract are reviewed and accepted.
