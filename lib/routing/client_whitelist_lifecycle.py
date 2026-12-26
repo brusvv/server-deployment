@@ -1764,6 +1764,146 @@ def recover_interrupted_lifecycle(
     }
 
 
+@_serialized_lifecycle
+def resolve_recovery_drift(
+    *,
+    confirmed: bool = False,
+    expected_state_sha256: str | None = None,
+    expected_transaction_id: str | None = None,
+    resource_id: str,
+    expected_current_sha256: str,
+    action: str = "PRESERVE_THIRD",
+    reason: str,
+    client_whitelist_state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
+    sidecar_file: str | Path = whitelist_api.DEFAULT_SIDECAR_FILE,
+    state_file: str | Path = DEFAULT_STATE_FILE,
+    template_api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    """Record an explicit, immutable operator decision to preserve one THIRD image."""
+    if confirmed is not True:
+        raise ClientWhitelistLifecycleError("operator recovery resolution requires explicit confirmation")
+    if action != "PRESERVE_THIRD":
+        raise ClientWhitelistLifecycleError(
+            "unsupported operator recovery action; only PRESERVE_THIRD is currently permitted"
+        )
+    if not isinstance(resource_id, str) or not resource_id or len(resource_id) > 512:
+        raise ClientWhitelistLifecycleError("operator recovery resource identity is invalid")
+    if not isinstance(expected_current_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_current_sha256):
+        raise ClientWhitelistLifecycleError("operator recovery requires the exact observed SHA-256")
+    if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 512:
+        raise ClientWhitelistLifecycleError("operator recovery reason must contain 1-512 characters")
+
+    state = _load_state(state_file)
+    if state is None or state.get("status") not in {"APPLYING", "DISABLING", "RECOVERY_REQUIRED"}:
+        raise ClientWhitelistLifecycleError("no interrupted Client Whitelist transaction requires resolution")
+    if expected_state_sha256 != state.get("state_sha256"):
+        raise ClientWhitelistLifecycleError("Client Whitelist lifecycle state changed after recovery preview")
+    pending_journal = state.get("transaction_journal")
+    if (
+        not isinstance(pending_journal, dict)
+        or pending_journal.get("schema_version") not in {2, 3}
+        or pending_journal.get("transaction_id") != expected_transaction_id
+    ):
+        raise ClientWhitelistLifecycleError("operator recovery transaction identity does not match the journal")
+    if pending_journal.get("schema_version") == 3 and pending_journal.get("sidecar_path") != str(_canonical_lifecycle_path(sidecar_file)):
+        raise ClientWhitelistLifecycleError("operator recovery Sidecar path differs from the transaction journal")
+
+    panel = whitelist_api._load_panel_credentials(
+        client_whitelist_state_file, api_call_fn=template_api_call_fn
+    )
+    journal, observations = _recovery_inventory(state, panel, sidecar_file, template_api_call_fn)
+    if journal["transaction_id"] != expected_transaction_id:
+        raise ClientWhitelistLifecycleError("operator recovery transaction changed during inventory")
+    observation = next((item for item in observations if item["resource"] == resource_id), None)
+    if observation is None:
+        raise ClientWhitelistLifecycleError("operator recovery resource identity is not in this transaction")
+    if observation["classification"] != "THIRD":
+        raise ClientWhitelistLifecycleError(
+            f"operator preservation is valid only for a THIRD image, not {observation['classification']}"
+        )
+    if observation.get("current_sha256") != expected_current_sha256:
+        raise ClientWhitelistLifecycleError("operator recovery digest differs from the current preview")
+
+    def observe_again() -> tuple[str, str | None]:
+        if resource_id == "singbox-sidecar":
+            classification, error, digest = _classify_sidecar(
+                sidecar_file, journal["sidecar_before"], journal["sidecar_after"]
+            )
+            if error is not None:
+                raise ClientWhitelistLifecycleError(error)
+            return classification, digest
+        if "/" not in resource_id:
+            raise ClientWhitelistLifecycleError("Panel resource identity must be FORMAT/UUID")
+        format_name, template_uuid = resource_id.split("/", 1)
+        resource = next(
+            (item for item in journal["resources"] if item["format"] == format_name and item["uuid"] == template_uuid),
+            None,
+        )
+        if resource is None:
+            raise ClientWhitelistLifecycleError("Panel resource identity is not in the transaction journal")
+        record = {key: resource[key] for key in ("format", "template_type", "name", "uuid", "field")}
+        current = _read_payload(panel, record, api_call_fn=template_api_call_fn)
+        classification = _classify_resource(
+            current,
+            {"payload": resource["before_payload"], "sha256": resource["before_sha256"]},
+            {"payload": resource["after_payload"], "sha256": resource["after_sha256"]},
+        )
+        return classification, whitelist_api._sha256(current)
+
+    classification, current_digest = observe_again()
+    if classification != "THIRD" or current_digest != expected_current_sha256:
+        raise ClientWhitelistLifecycleError("operator recovery resource changed after preview; obtain a fresh preview and digest")
+
+    state_path = _canonical_lifecycle_path(state_file)
+    resolution_path = _recovery_resolution_path(state_path, journal["transaction_id"], resource_id)
+    _ensure_private_state_parent(resolution_path.parent)
+    resolution = {
+        "schema_version": 1,
+        "kind": "client-whitelist-recovery-operator-resolution",
+        "transaction_id": journal["transaction_id"],
+        "state_file": str(state_path),
+        "state_sha256": state["state_sha256"],
+        "resource_id": resource_id,
+        "classification": "THIRD",
+        "digest_kind": "RAW_BYTES" if resource_id == "singbox-sidecar" else "CANONICAL_PAYLOAD",
+        "observed_sha256": expected_current_sha256,
+        "action": action,
+        "reason": reason.strip(),
+        "created_at": _now(),
+    }
+    try:
+        whitelist_api._create_private_json_exclusive(resolution_path, resolution)
+    except FileExistsError:
+        existing = _read_recovery_resolution(state_path, journal["transaction_id"], resource_id)
+        stable_fields = (
+            "kind", "transaction_id", "state_file", "resource_id",
+            "classification", "digest_kind", "observed_sha256", "action", "reason",
+        )
+        if any(existing.get(key) != resolution.get(key) for key in stable_fields):
+            raise ClientWhitelistLifecycleError("a conflicting immutable operator resolution already exists for this resource")
+
+    final_classification, final_digest = observe_again()
+    resolution_status = (
+        "PRESERVED"
+        if final_classification == "THIRD" and final_digest == expected_current_sha256
+        else "STALE_AFTER_RECORD"
+    )
+    return {
+        "mode": "CLIENT_WHITELIST_OPERATOR_RECOVERY_RESOLUTION",
+        "status": resolution_status,
+        "lifecycle_status": state["status"],
+        "can_recover": False,
+        "transaction_id": journal["transaction_id"],
+        "resource_id": resource_id,
+        "classification": final_classification,
+        "observed_sha256": final_digest,
+        "action": action,
+        "reason": reason.strip(),
+        "resolution_file": str(resolution_path),
+        "panel_changed": False,
+    }
+
+
 __all__ = [
     "ClientWhitelistLifecycleError",
     "DEFAULT_STATE_FILE",
@@ -1776,6 +1916,7 @@ __all__ = [
     "disable",
     "preview_recovery",
     "recover_interrupted_lifecycle",
+    "resolve_recovery_drift",
 ]
 
 
