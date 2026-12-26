@@ -119,3 +119,9 @@ The Fast/static log explicitly reports the Agent 8 Sidecar adversarial suite and
 All supported Sidecar lifecycle writers acquire the same private directory-inode flock through terminal persistence. The old lock-file pathname is inert. Drain old application invocations before deploying the new version. Host root and same-service-UID code that bypasses the API are trusted principals; advisory flock does not stop them. Do not claim root protection.
 
 Runtime Acceptance remains NOT_RUN (no disposable Ubuntu Server 24.04 VM). F-05 remains OPEN. Independent acceptance remains pending.
+
+### Pre-publication Sidecar staging crash evidence
+
+Run #9027 also tests SIGKILL after the exact Sidecar candidate temp inode has been written and fsynced but before renameat2 publishes it. A new interpreter reloads the durable journal and file-backed Panel, restores the exact Panel before-images, leaves the live Sidecar path ABSENT, retains the backup, and preserves the orphan staged bytes for operator-controlled cleanup. Run #9027 / SHA 466a2d4ea0a616a94bae8d500454ac5c35b5127b passed Fast/static 160393873205 and Integration/filesystem 160393872897. Marker: Agent 9 Sidecar pre-publication temp-stage SIGKILL recovery test passed.
+
+Do not delete the staged orphan automatically during ambiguous recovery. Preserve it until the journal and terminal checkpoint have been independently reviewed.
