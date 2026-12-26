@@ -3009,11 +3009,13 @@ def _prepare_manual_rollback_journal(
     target_journal = {}
     for name, target in targets.items():
         before = _rollback_file_image(target)
+        expected_promoted_mode = 0o644 if name in {"ru.zone", "ru6.zone"} else 0o600
         if (
             before.get("exists") is not True
             or before.get("sha256") != promoted_hashes.get(name)
+            or before.get("mode") != expected_promoted_mode
         ):
-            raise UpdateError(f"active {name} changed before durable rollback intent; refusing rollback")
+            raise UpdateError(f"active {name} content or mode changed before durable rollback intent; refusing rollback")
         snapshot = snapshot_dir / name
         raw = target.read_bytes()
         if hashlib.sha256(raw).hexdigest() != before["sha256"]:
@@ -3049,6 +3051,11 @@ def _prepare_manual_rollback_journal(
     stage_path = previous_checkout.parent / (
         "." + previous_checkout.name + ".rollback-" + transaction_id
     )
+    new_checkout_snapshot_path = backup / f"rollback-new-checkout-{transaction_id}"
+    if index["new_checkout_installed"] and (
+        new_checkout_snapshot_path.exists() or new_checkout_snapshot_path.is_symlink()
+    ):
+        raise UpdateError("manual rollback new-checkout snapshot path is already occupied")
     journal = {
         "schema_version": 1,
         "kind": "source-update-manual-rollback",
