@@ -2907,15 +2907,24 @@ def _read_rollback_journal(backup: Path, index: dict) -> dict:
                 raise UpdateRecoveryRequired(f"manual rollback current-generation snapshot is corrupt: {name}")
 
     checkout = journal["checkout"]
-    if set(checkout) != {"status", "stage_path", "snapshot_path"}:
+    if set(checkout) != {
+        "status", "stage_path", "snapshot_path",
+        "new_checkout_status", "new_checkout_snapshot_path",
+    }:
         raise UpdateRecoveryRequired("manual rollback checkout journal is invalid")
     expected_stage = Path(journal["previous_checkout"]).parent / (
         "." + Path(journal["previous_checkout"]).name + ".rollback-" + journal["transaction_id"]
+    )
+    expected_new_snapshot = (
+        f"rollback-new-checkout-{journal['transaction_id']}"
+        if index.get("new_checkout_installed") else None
     )
     if (
         checkout["status"] not in {"PENDING", "STAGING", "RESTORED", "VERIFIED"}
         or checkout["stage_path"] != str(expected_stage)
         or checkout["snapshot_path"] != ("previous-checkout" if journal["previous_checkout_moved"] else None)
+        or checkout["new_checkout_status"] not in {"PENDING", "MOVED", "UNCHANGED"}
+        or checkout["new_checkout_snapshot_path"] != expected_new_snapshot
     ):
         raise UpdateRecoveryRequired("manual rollback checkout identity is invalid")
     return journal
@@ -3056,6 +3065,10 @@ def _prepare_manual_rollback_journal(
             "status": "PENDING",
             "stage_path": str(stage_path),
             "snapshot_path": "previous-checkout" if index["previous_checkout_moved"] else None,
+            "new_checkout_status": "PENDING" if index["new_checkout_installed"] else "UNCHANGED",
+            "new_checkout_snapshot_path": (
+                f"rollback-new-checkout-{transaction_id}" if index["new_checkout_installed"] else None
+            ),
         },
         "targets": target_journal,
         "phase": "ROLLBACK_PREPARED",
@@ -3204,6 +3217,31 @@ def _resume_manual_rollback_under_resource_locks(
         if IPV6_ZONE.is_file():
             load_ru_ipv6_zone(IPV6_ZONE)
         load_generated_expansion(GENERATED)
+
+
+        if index["new_checkout_installed"]:
+            new_checkout = Path(journal["new_checkout"])
+            new_checkout_snapshot = backup / checkout["new_checkout_snapshot_path"]
+            if new_checkout.is_symlink() or new_checkout_snapshot.is_symlink():
+                raise UpdateRecoveryRequired("manual rollback new checkout or snapshot is symlinked")
+            if new_checkout.exists():
+                if not new_checkout.is_dir() or new_checkout_snapshot.exists():
+                    raise UpdateRecoveryRequired("manual rollback new checkout state is ambiguous")
+                if git(["rev-parse", "--verify", "HEAD"], cwd=new_checkout) != index["new_commit"]:
+                    raise UpdateRecoveryRequired("manual rollback new checkout changed before retirement")
+                os.replace(new_checkout, new_checkout_snapshot)
+                _fsync_rollback_directory(new_checkout.parent)
+                _fsync_rollback_directory(backup)
+            elif new_checkout_snapshot.is_dir():
+                if git(["rev-parse", "--verify", "HEAD"], cwd=new_checkout_snapshot) != index["new_commit"]:
+                    raise UpdateRecoveryRequired("manual rollback retired new checkout does not match its commit")
+            else:
+                raise UpdateRecoveryRequired("manual rollback new checkout disappeared before retirement")
+            checkout["new_checkout_status"] = "MOVED"
+            persist_journal("ROLLBACK_APPLYING")
+        else:
+            checkout["new_checkout_status"] = "UNCHANGED"
+            persist_journal("ROLLBACK_APPLYING")
 
         journal["completed_at"] = datetime.now(timezone.utc).isoformat()
         persist_journal("ROLLBACK_COMPLETED")
