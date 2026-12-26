@@ -166,7 +166,7 @@ F-02 implementation is fixture/CI verified. Independent Code Review and Security
 
 ## 12. Agent 8 branch and P1 checkpoint — 2026-12-26
 
-Fresh branch inventory: 14 refs. Canonical Integration remains d87d0604994d71f1f21bcc5ab03ce5015a40a248; Authoritative Working remains 06c1097234f1bf99844ca49312d8eaadc5b4d687; remediation is 4557e78eb4c7a8c59e8691ab0dd7c4ed2cf7d63d at this checkpoint. The remediation branch is 155 commits ahead / 0 behind Canonical (merge base exactly Canonical) and 11 commits ahead / 0 behind Authoritative Working after the Agent 8 test-only follow-up. It must not be merged as a whole.
+Fresh branch inventory: 14 refs. Canonical Integration remains d87d0604994d71f1f21bcc5ab03ce5015a40a248; Authoritative Working remains 06c1097234f1bf99844ca49312d8eaadc5b4d687; remediation is 4557e78eb4c7a8c59e8691ab0dd7c4ed2cf7d63d at this checkpoint. The remediation branch is 163 commits ahead / 0 behind Canonical (merge base exactly Canonical) and 19 commits ahead / 0 behind Authoritative Working after the Agent 8 test-only follow-up. It must not be merged as a whole.
 
 | Branch | HEAD | Ahead / behind Canonical | Disposition |
 |---|---|---:|---|
@@ -201,3 +201,9 @@ The post-final-revalidation race is a confirmed concurrency gap: an independent 
 Do not transfer 155 commits from remediation or 144 commits from Working as a single unit. Canonical lacks the typed Client Whitelist Action Registry, immutable candidate module, and the F-02 crash-recovery suite; those are dependencies of the lifecycle implementation, alongside the modifications to the existing lifecycle/API/Response Rules integration, action/menu bindings and CI/manifest registration. Prepare a clean F-02-only integration branch from Canonical with the minimum dependency slice after a fresh dependency/path audit. Explicitly exclude Ownership, Updater, Installer, unrelated Source Provider, Backup/Restore and VM harness workstreams. PR #70/#83 are separate reconciliation candidates, not an F-02 minimal diff.
 
 **Current decision:** F-02 P1 PARTIALLY MITIGATED; no Canonical merge; Runtime Acceptance NOT_RUN; F-05 OPEN; MUP NOT_READY.
+
+### Final source/test and branch checkpoint — 2026-12-26
+
+The remediation branch currently points to 6289ce7ead0fe42a95efe4973bab751f6ba6150f, 163 ahead / 0 behind Canonical and 19 ahead / 0 behind Authoritative Working. Run #8984 (51872939164) passed both exact-head jobs: Fast/static 160374553305 and Integration/filesystem 160374553842. The final test tree includes FIFO/O_NONBLOCK rejection.
+
+No branch has been deleted, archived, force-pushed, reset or rebased. PR #70 and #83 remain Open/Draft. P1 remains PARTIALLY MITIGATED because the deterministic post-final-check writer race can still produce ACTIVE/OFF despite changed Sidecar bytes. Runtime Acceptance is NOT_RUN; integration diff remains BLOCKED.
