@@ -2777,6 +2777,25 @@ with tempfile.TemporaryDirectory() as temp:
         raise AssertionError("missing Sidecar in a non-private parent was accepted")
 
 
+# Adversarial 07b: a missing Sidecar is THIRD when the transaction
+# requires a PRESENT before/after image. Absence is not silently normalized
+# into an empty semantic Sidecar.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    target = _agent8_sidecar_fixture(root)
+    expected_payload = {"schema_version": 1, "templates": {}}
+    expected_raw = json.dumps(expected_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    expected = {
+        "existed": True,
+        "payload": expected_payload,
+        "sha256": whitelist_api._sha256(expected_payload),
+        "raw_sha256": whitelist_api._raw_sha256(expected_raw),
+    }
+    classification, error = lifecycle._classify_sidecar(target, expected, expected)
+    assert classification == "THIRD", (classification, error)
+    assert not target.exists()
+
+
 # Adversarial 08: corrupt JSON fails closed.
 with tempfile.TemporaryDirectory() as temp:
     target = _agent8_sidecar_fixture(Path(temp), b'{"schema_version": 1,')
