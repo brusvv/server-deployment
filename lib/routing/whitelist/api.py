@@ -533,6 +533,73 @@ def _atomic_private_bytes(
         os.close(parent_fd)
 
 
+def _remove_private_file_expected(
+    path: str | Path,
+    *,
+    expected_current_exists: bool,
+    expected_current_sha256: str | None,
+) -> None:
+    """Remove a sidecar only after atomically capturing and verifying its inode.
+
+    The containing directory stays pinned for the complete rename, verification,
+    unlink, and fsync sequence. A captured file is retained as recovery evidence
+    whenever its identity cannot be safely restored or discarded.
+    """
+    target = Path(path).expanduser().absolute()
+    _reject_symlink_components(target)
+    if type(expected_current_exists) is not bool:
+        raise WhitelistAPIError("expected sidecar existence must be a boolean")
+    if expected_current_exists:
+        if not isinstance(expected_current_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_current_sha256):
+            raise WhitelistAPIError("sidecar removal requires an expected raw SHA-256")
+    elif expected_current_sha256 is not None:
+        raise WhitelistAPIError("absent sidecar precondition must not include a raw SHA-256")
+
+    parent_fd, parent_identity = _open_private_directory_fd(target.parent)
+    tombstone_name = f".{target.name}.remove.{uuidlib.uuid4().hex}"
+    try:
+        _assert_private_directory_identity(target.parent, parent_fd, parent_identity)
+        before = _private_state_target_identity(parent_fd, target.name)
+        if not expected_current_exists:
+            if before is not None:
+                raise WhitelistAPIError("sidecar was created concurrently before removal")
+            return
+        if before is None:
+            raise WhitelistAPIError("sidecar disappeared before removal")
+        current_raw = _read_private_bytes_at(parent_fd, target.name, "sing-box sidecar removal target")
+        if _raw_sha256(current_raw) != expected_current_sha256:
+            raise WhitelistAPIError("sidecar changed concurrently before removal")
+        _assert_private_directory_identity(target.parent, parent_fd, parent_identity)
+        if _private_state_target_identity(parent_fd, target.name) != before:
+            raise WhitelistAPIError("sidecar changed concurrently before removal publication")
+
+        _renameat2_at(parent_fd, target.name, tombstone_name, 1)  # RENAME_NOREPLACE
+        _fsync_directory_fd(parent_fd)
+        captured = _read_private_bytes_at(parent_fd, tombstone_name, "captured sing-box sidecar removal target")
+        if _raw_sha256(captured) != expected_current_sha256:
+            if _private_state_target_identity(parent_fd, target.name) is not None:
+                raise WhitelistAPIError(
+                    f"sidecar changed concurrently during removal; captured file retained as {tombstone_name}"
+                )
+            _renameat2_at(parent_fd, tombstone_name, target.name, 1)
+            _fsync_directory_fd(parent_fd)
+            raise WhitelistAPIError("sidecar changed concurrently during removal; original file restored")
+
+        if _private_state_target_identity(parent_fd, target.name) is not None:
+            raise WhitelistAPIError(
+                f"sidecar was recreated concurrently during removal; captured file retained as {tombstone_name}"
+            )
+        os.unlink(tombstone_name, dir_fd=parent_fd)
+        _fsync_directory_fd(parent_fd)
+        if _private_state_target_identity(parent_fd, target.name) is not None:
+            raise WhitelistAPIError("sidecar was recreated concurrently during removal")
+        _assert_private_directory_identity(target.parent, parent_fd, parent_identity)
+    finally:
+        # A tombstone left by an interrupted/uncertain operation is evidence;
+        # never delete it from a generic cleanup path.
+        os.close(parent_fd)
+
+
 def _restore_sidecar_bytes(
     path: str | Path,
     raw_bytes: bytes | None,
