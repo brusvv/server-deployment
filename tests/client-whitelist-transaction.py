@@ -418,6 +418,7 @@ with tempfile.TemporaryDirectory() as temporary:
             expected_candidate_artifact_sha256="b" * 64,
             expected_candidate_sidecar_sha256="c" * 64,
             expected_lifecycle_state_sha256=observed.sha256,
+            sidecar_file=root / "sidecar" / "singbox-sidecar.json",
             state_file=lifecycle_file,
         )
     except raises as exc:
