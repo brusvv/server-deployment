@@ -13,6 +13,7 @@ import hashlib
 import base64
 import ipaddress
 import os
+import select
 from pathlib import Path
 import signal
 import subprocess
@@ -4690,6 +4691,201 @@ print("Claude N-6 read-only preview preserves pre-existing directory permissions
 # actor renaming/replacing it after yield bypasses advisory flock. Such actors
 # remain trusted, rather than being misrepresented as serialized by this lease.
 print("Claude N-7 post-entry same-UID pathname replacement remains an explicit trust-boundary limitation.")
+
+
+# N-4 concurrent registration: two processes attempt to bind the same state
+# path to different Sidecar paths simultaneously. Exactly one registry wins;
+# the loser is rejected before entering the decorated lifecycle body.
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    state_parent = root / "state"
+    sidecar_a_parent = root / "sidecar-a"
+    sidecar_b_parent = root / "sidecar-b"
+    for directory in (state_parent, sidecar_a_parent, sidecar_b_parent):
+        directory.mkdir(mode=0o700)
+        directory.chmod(0o700)
+    state_path = state_parent / "lifecycle.json"
+    sidecar_a = sidecar_a_parent / "sidecar.json"
+    sidecar_b = sidecar_b_parent / "sidecar.json"
+    entered_log = root / "concurrent-registration-entered.log"
+    outcomes = [root / "registration-a.json", root / "registration-b.json"]
+    start_pipes = [os.pipe(), os.pipe()]
+    attempt_pipes = [os.pipe(), os.pipe()]
+    child_code = r"""
+import json, os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from routing import client_whitelist_lifecycle as life
+state, sidecar, marker, result = map(Path, sys.argv[2:6])
+start_fd, attempt_fd = map(int, sys.argv[6:8])
+os.write(attempt_fd, b"T")
+if os.read(start_fd, 1) != b"G":
+    raise SystemExit(91)
+@life._serialized_lifecycle
+def operation(state_file, sidecar_file):
+    with marker.open("a", encoding="utf-8") as stream:
+        stream.write(str(sidecar_file) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+try:
+    operation(state, sidecar)
+except life.ClientWhitelistLifecycleError as exc:
+    result.write_text(json.dumps({"result":"REJECTED","error":str(exc)}), encoding="utf-8")
+else:
+    result.write_text(json.dumps({"result":"ACCEPTED"}), encoding="utf-8")
+"""
+    processes = []
+    for index, sidecar in enumerate((sidecar_a, sidecar_b)):
+        start_read, start_write = start_pipes[index]
+        attempt_read, attempt_write = attempt_pipes[index]
+        process = subprocess.Popen(
+            [
+                sys.executable, "-c", child_code, str(ROOT / "lib"),
+                str(state_path), str(sidecar), str(entered_log), str(outcomes[index]),
+                str(start_read), str(attempt_write),
+            ],
+            pass_fds=(start_read, attempt_write),
+            close_fds=True,
+        )
+        os.close(start_read)
+        os.close(attempt_write)
+        processes.append(process)
+    for index in range(2):
+        assert os.read(attempt_pipes[index][0], 1) == b"T"
+    for index in range(2):
+        os.write(start_pipes[index][1], b"G")
+        os.close(start_pipes[index][1])
+    statuses = [process.wait(timeout=30) for process in processes]
+    for read_fd, _write_fd in attempt_pipes:
+        os.close(read_fd)
+    assert statuses == [0, 0], statuses
+    results = [json.loads(path.read_text(encoding="utf-8")) for path in outcomes]
+    assert sorted(item["result"] for item in results) == ["ACCEPTED", "REJECTED"], results
+    entered = entered_log.read_text(encoding="utf-8").splitlines()
+    assert len(entered) == 1 and entered[0] in {str(sidecar_a), str(sidecar_b)}, entered
+print("Claude N-4 concurrent state_file-to-Sidecar registration has exactly one winner.")
+
+
+# N-4 corruption: corrupt the reverse registry after one valid binding. A
+# subsequent call must fail closed instead of silently recreating or repairing it.
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    state_parent = root / "state"
+    sidecar_parent = root / "sidecar"
+    state_parent.mkdir(mode=0o700)
+    sidecar_parent.mkdir(mode=0o700)
+    state_parent.chmod(0o700)
+    sidecar_parent.chmod(0o700)
+    state_path = state_parent / "lifecycle.json"
+    sidecar_path = sidecar_parent / "sidecar.json"
+    marker = root / "registry-corruption-marker"
+
+    @lifecycle._serialized_lifecycle
+    def operation(state_file, sidecar_file):
+        marker.write_text("entered", encoding="utf-8")
+
+    operation(state_path, sidecar_path)
+    state_lock_directory, _state_hash = lifecycle._state_resource_lock_directory(state_path)
+    state_registry = state_lock_directory / "state-identity.json"
+    state_registry.write_bytes(b'{"schema_version":1,"schema_version":2}')
+    state_registry.chmod(0o600)
+    marker.unlink()
+    try:
+        operation(state_path, sidecar_path)
+    except lifecycle.ClientWhitelistLifecycleError:
+        pass
+    else:
+        raise AssertionError("N-4 silently repaired a corrupt reverse resource registry")
+    assert not marker.exists()
+print("Claude N-4 corrupt state-to-Sidecar registry fails closed.")
+
+
+# Claude N-7 / historical R8: replacing the state/Sidecar parent after a
+# supported lifecycle writer enters must not let another supported writer for
+# the same canonical Sidecar enter concurrently. The persistent resource lock
+# identity remains outside that replaceable parent pathname.
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    shared_parent = root / "routing"
+    shared_parent.mkdir(mode=0o700)
+    shared_parent.chmod(0o700)
+    state_path = shared_parent / "lifecycle.json"
+    sidecar_path = shared_parent / "sidecar.json"
+    moved_parent = root / "routing-moved"
+    marker = root / "r8-entered.log"
+    a_ready_read, a_ready_write = os.pipe()
+    a_release_read, a_release_write = os.pipe()
+    b_attempt_read, b_attempt_write = os.pipe()
+    b_enter_read, b_enter_write = os.pipe()
+    process_a_code = r"""
+import os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from routing import client_whitelist_lifecycle as life
+state, sidecar, marker = map(Path, sys.argv[2:5])
+ready_fd, release_fd = map(int, sys.argv[5:7])
+@life._serialized_lifecycle
+def hold(state_file, sidecar_file):
+    with marker.open("a", encoding="utf-8") as stream:
+        stream.write("A\n"); stream.flush(); os.fsync(stream.fileno())
+    os.write(ready_fd, b"A")
+    if os.read(release_fd, 1) != b"R":
+        raise SystemExit(92)
+hold(state, sidecar)
+"""
+    process_b_code = r"""
+import os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from routing import client_whitelist_lifecycle as life
+state, sidecar, marker = map(Path, sys.argv[2:5])
+attempt_fd, entered_fd = map(int, sys.argv[5:7])
+os.write(attempt_fd, b"T")
+@life._serialized_lifecycle
+def enter(state_file, sidecar_file):
+    with marker.open("a", encoding="utf-8") as stream:
+        stream.write("B\n"); stream.flush(); os.fsync(stream.fileno())
+    os.write(entered_fd, b"B")
+enter(state, sidecar)
+"""
+    process_a = subprocess.Popen(
+        [
+            sys.executable, "-c", process_a_code, str(ROOT / "lib"),
+            str(state_path), str(sidecar_path), str(marker),
+            str(a_ready_write), str(a_release_read),
+        ],
+        pass_fds=(a_ready_write, a_release_read),
+        close_fds=True,
+    )
+    os.close(a_ready_write)
+    os.close(a_release_read)
+    assert os.read(a_ready_read, 1) == b"A"
+    shared_parent.rename(moved_parent)
+    shared_parent.mkdir(mode=0o700)
+    shared_parent.chmod(0o700)
+    process_b = subprocess.Popen(
+        [
+            sys.executable, "-c", process_b_code, str(ROOT / "lib"),
+            str(state_path), str(sidecar_path), str(marker),
+            str(b_attempt_write), str(b_enter_write),
+        ],
+        pass_fds=(b_attempt_write, b_enter_write),
+        close_fds=True,
+    )
+    os.close(b_attempt_write)
+    os.close(b_enter_write)
+    assert os.read(b_attempt_read, 1) == b"T"
+    ready, _, _ = select.select([b_enter_read], [], [], 0.25)
+    assert not ready, "R8 second supported writer bypassed the stable Sidecar resource lease"
+    assert marker.read_text(encoding="utf-8").splitlines() == ["A"]
+    os.write(a_release_write, b"R")
+    assert process_a.wait(timeout=20) == 0
+    assert os.read(b_enter_read, 1) == b"B"
+    assert process_b.wait(timeout=20) == 0
+    assert marker.read_text(encoding="utf-8").splitlines() == ["A", "B"]
+    for fd in (a_ready_read, a_release_write, b_attempt_read, b_enter_read):
+        os.close(fd)
+print("Claude N-7 historical R8 parent replacement remains serialized by stable resource locks.")
 
 
 # Agent 11 / C-10: DISABLE is SIGKILLed after the baseline Sidecar candidate

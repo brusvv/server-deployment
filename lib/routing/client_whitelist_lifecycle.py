@@ -336,6 +336,7 @@ def _find_existing_sidecar_binding_for_state(
             "schema_version", "kind", "resource_sha256", "sidecar_path", "state_file"
         }
         stored_sidecar = actual.get("sidecar_path")
+        stored_state = actual.get("state_file")
         if (
             set(actual) != expected_keys
             or actual.get("schema_version") != 1
@@ -343,7 +344,11 @@ def _find_existing_sidecar_binding_for_state(
             or actual.get("resource_sha256") != suffix
             or not isinstance(stored_sidecar, str)
             or not Path(stored_sidecar).is_absolute()
+            or str(_canonical_lifecycle_path(stored_sidecar)) != stored_sidecar
             or hashlib.sha256(os.fsencode(stored_sidecar)).hexdigest() != suffix
+            or not isinstance(stored_state, str)
+            or not Path(stored_state).is_absolute()
+            or str(_canonical_lifecycle_path(stored_state)) != stored_state
         ):
             raise ClientWhitelistLifecycleError(
                 "Sidecar resource registry identity does not match its directory name"
