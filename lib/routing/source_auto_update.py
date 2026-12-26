@@ -3325,7 +3325,7 @@ def _rollback_backup_under_resource_locks(
     journal_fields = {
         "phase", "previous_sha256", "previous_modes", "previous_checkout_existed",
         "new_checkout_existed_before", "candidate_directory", "published_targets",
-        "panel_binding",
+        "panel_binding", "panel_lifecycle_baseline_sha256",
     }
     optional_journal_fields = {
         "local_committed_at", "updated_at", "panel_result", "panel_error",
