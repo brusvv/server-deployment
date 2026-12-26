@@ -67,12 +67,12 @@
       "status": "CLOSED_WITHIN_DECLARED_TRUST_MODEL",
       "branch": "work/client-whitelist-terminal-state-race-20261226",
       "base_sha": "58cbc42eb626506b1db8a1e41bf43d1b3c7c26d1",
-      "source_test_sha": "793c1dfffe38ca7d8bcbe78bd5747dc84de3ae58",
-      "workflow_run_id": 51877730608,
-      "workflow_run_number": 9013,
-      "fast_static_job_id": 160389601301,
+      "source_test_sha": "466a2d4ea0a616a94bae8d500454ac5c35b5127b",
+      "workflow_run_id": 51878923841,
+      "workflow_run_number": 9027,
+      "fast_static_job_id": 160393873205,
       "fast_static_conclusion": "success",
-      "integration_filesystem_job_id": 160389601554,
+      "integration_filesystem_job_id": 160393872897,
       "integration_filesystem_conclusion": "success",
       "concurrency_model": "Exclusive flock on pinned private directory inodes for lifecycle state and existing Sidecar parent directories; all supported lifecycle writers hold the lease across final Sidecar revalidation, journal archive and ACTIVE/OFF state persistence. Multi-directory locks are acquired by stable device/inode order.",
       "trust_boundary": "Supported writers on one canonical lifecycle state path, same service UID, private 0700 directories and public lifecycle APIs. Host root/capability-equivalent administrators and same-service-UID code deliberately bypassing flock are trusted principals; no absolute root protection is claimed.",
@@ -84,7 +84,8 @@
         "Agent 9 SIGKILL during and after ACTIVE/OFF terminal state persistence",
         "Agent 9 Sidecar in-place write, atomic rename, unlink/recreate and symlink writer matrix",
         "Agent 9 same-UID non-cooperating lock-bypass trust-boundary demonstration",
-        "Agent 8 descriptor snapshot, parent permission, FIFO, duplicate-key and raw-byte adversarial matrix"
+        "Agent 8 descriptor snapshot, parent permission, FIFO, duplicate-key and raw-byte adversarial matrix",
+        "Agent 9 SIGKILL after Sidecar temp stage write/fsync and before renameat2 publication; fresh-interpreter recovery preserves absent Sidecar, restores Panel before-images and retains backup and orphan stage evidence"
       ],
       "markers": [
         "Client Whitelist API discovery, preview, apply, rollback and lifecycle tests passed.",
@@ -95,10 +96,20 @@
         "Agent 9 terminal-state persistence SIGKILL tests passed.",
         "Agent 9 Sidecar in-place/rename/unlink/symlink race matrix passed.",
         "Agent 9 same-UID lock-bypass trust-boundary demonstration passed.",
-        "Client Whitelist immutable candidate regression tests passed."
+        "Client Whitelist immutable candidate regression tests passed.",
+        "Agent 9 Sidecar pre-publication temp-stage SIGKILL recovery test passed."
       ],
-      "limit": "The lock is advisory. Host root or same-service-UID code that intentionally bypasses the lifecycle API can alter Sidecar after the final check. That principal is explicitly outside the trust boundary; if root is considered hostile, the P1 cannot be treated as closed."
-    }
+      "limit": "The lock is advisory. Host root or same-service-UID code that intentionally bypasses the lifecycle API can alter Sidecar after the final check. That principal is explicitly outside the trust boundary; if root is considered hostile, the P1 cannot be treated as closed.",
+      "source_test_conclusion": "SUCCESS"
+    },
+    "latest_source_test_sha": "466a2d4ea0a616a94bae8d500454ac5c35b5127b",
+    "latest_source_test_run_id": 51878923841,
+    "latest_source_test_run_number": 9027,
+    "latest_source_test_fast_static_job_id": 160393873205,
+    "latest_source_test_integration_job_id": 160393872897,
+    "latest_source_test_fast_static_conclusion": "success",
+    "latest_source_test_integration_conclusion": "success",
+    "latest_source_test_completed_at": "2026-12-26T01:44:17Z"
   },
   "tests": [
     {
@@ -1587,7 +1598,7 @@
         "subprocess",
         "signal"
       ],
-      "notes": "Exercises schema-v2 APPLY/DISABLE raw-byte journal and backup verification; APPLYING/DISABLING classification including BOTH only for byte-identical images; third-party raw sidecar drift (including same parsed JSON but different bytes) preservation; Panel outage; corrupt journal/backup evidence retention and evidence-write failure; repeated recovery; COMMIT_INTENT finalization; final complete DISABLE inventory; late operator-edit preservation; and terminal journal archive retention. Independent subprocess SIGKILL with file-backed Panel covers every ordinal of the five APPLY and five DISABLE template PATCHes, UPDATE from ACTIVE, after PATCH before read-back, after read-back before PATCH_VERIFIED, APPLY sidecar publication, raw sidecar recovery exchange, DISABLE sidecar restore, after DISABLE backup before journal, after durable DISABLING/PREPARED journal before first PATCH, immediately before COMMIT_INTENT, before ACTIVE/OFF checkpoint writes, and recovery after partial compensation. Recovery starts in a fresh interpreter from persisted journal and fixture files. No live Panel or host service is mutated. P1 TOCTOU follow-up adds descriptor-backed single-snapshot classification, deterministic pathname replacement and in-place mutation tests, and stale Sidecar drift between preview and COMMIT_INTENT terminalization. This source/test follow-up is pending exact-head CI on its own SHA; it does not claim protection against privileged non-cooperating writers after final revalidation. Agent 8 follow-up adds parser-time path replacement detection, ABSENT parent privacy, expected-PRESENT/missing Sidecar classification, corruption, symlink, hardlink, wrong owner/mode, non-regular target, duplicate-key rejection and deterministic post-final-revalidation race reproductions for both ACTIVE and OFF. Run #8974 is recorded as the pre-fix reproduction; Run #8975 passed the acquisition fix; Run #8976 is the exact-head CI for the final test addition. The post-final-check privileged-writer race remains a known P1 limit, not a pass. Final Agent 8 exact-head SHA 6289ce7ead0fe42a95efe4973bab751f6ba6150f passed Run #8984 (51872939164): Fast/static 160374553305 SUCCESS; Integration/filesystem 160374553842 SUCCESS. Final snapshot open uses O_NONBLOCK and FIFO is rejected without blocking. Terminal post-final-check privileged-writer races for ACTIVE/OFF are deliberately retained as known P1 reproductions; this does not prove a global CAS. Agent 9 terminal-state concurrency implementation holds flock on pinned private directory inodes from before lifecycle work through journal archive and ACTIVE/OFF state fsync. Exact source/test SHA 793c1dfffe38ca7d8bcbe78bd5747dc84de3ae58 passed Run #9013 (51877730608): Fast/static job 160389601301 SUCCESS; Integration/filesystem job 160389601554 SUCCESS. The Fast/static log explicitly reports Agent 9 directory-inode, multi-directory/SIGKILL, terminal-state persistence SIGKILL, Sidecar in-place/rename/unlink/symlink race matrix and same-UID bypass trust-boundary markers. P1 is closed only for supported writers using the canonical lifecycle API and shared service UID/0700 directories; root and same-UID bypass remain trusted principals. Runtime Acceptance is NOT_RUN; F-05 remains OPEN."
+      "notes": "Exercises schema-v2 APPLY/DISABLE raw-byte journal and backup verification; APPLYING/DISABLING classification including BOTH only for byte-identical images; third-party raw sidecar drift (including same parsed JSON but different bytes) preservation; Panel outage; corrupt journal/backup evidence retention and evidence-write failure; repeated recovery; COMMIT_INTENT finalization; final complete DISABLE inventory; late operator-edit preservation; and terminal journal archive retention. Independent subprocess SIGKILL with file-backed Panel covers every ordinal of the five APPLY and five DISABLE template PATCHes, UPDATE from ACTIVE, after PATCH before read-back, after read-back before PATCH_VERIFIED, APPLY sidecar publication, raw sidecar recovery exchange, DISABLE sidecar restore, after DISABLE backup before journal, after durable DISABLING/PREPARED journal before first PATCH, immediately before COMMIT_INTENT, before ACTIVE/OFF checkpoint writes, and recovery after partial compensation. Recovery starts in a fresh interpreter from persisted journal and fixture files. No live Panel or host service is mutated. P1 TOCTOU follow-up adds descriptor-backed single-snapshot classification, deterministic pathname replacement and in-place mutation tests, and stale Sidecar drift between preview and COMMIT_INTENT terminalization. This source/test follow-up is pending exact-head CI on its own SHA; it does not claim protection against privileged non-cooperating writers after final revalidation. Agent 8 follow-up adds parser-time path replacement detection, ABSENT parent privacy, expected-PRESENT/missing Sidecar classification, corruption, symlink, hardlink, wrong owner/mode, non-regular target, duplicate-key rejection and deterministic post-final-revalidation race reproductions for both ACTIVE and OFF. Run #8974 is recorded as the pre-fix reproduction; Run #8975 passed the acquisition fix; Run #8976 is the exact-head CI for the final test addition. The post-final-check privileged-writer race remains a known P1 limit, not a pass. Final Agent 8 exact-head SHA 6289ce7ead0fe42a95efe4973bab751f6ba6150f passed Run #8984 (51872939164): Fast/static 160374553305 SUCCESS; Integration/filesystem 160374553842 SUCCESS. Final snapshot open uses O_NONBLOCK and FIFO is rejected without blocking. Terminal post-final-check privileged-writer races for ACTIVE/OFF are deliberately retained as known P1 reproductions; this does not prove a global CAS. Agent 9 terminal-state concurrency implementation holds flock on pinned private directory inodes from before lifecycle work through journal archive and ACTIVE/OFF state fsync. Exact source/test SHA 793c1dfffe38ca7d8bcbe78bd5747dc84de3ae58 passed Run #9013 (51877730608): Fast/static job 160389601301 SUCCESS; Integration/filesystem job 160389601554 SUCCESS. The Fast/static log explicitly reports Agent 9 directory-inode, multi-directory/SIGKILL, terminal-state persistence SIGKILL, Sidecar in-place/rename/unlink/symlink race matrix and same-UID bypass trust-boundary markers. P1 is closed only for supported writers using the canonical lifecycle API and shared service UID/0700 directories; root and same-UID bypass remain trusted principals. Runtime Acceptance is NOT_RUN; F-05 remains OPEN. Additional exact-head Run #9027 (51878923841) passed source/test SHA 466a2d4ea0a616a94bae8d500454ac5c35b5127b: Fast/static job 160393873205 SUCCESS; Integration/filesystem job 160393872897 SUCCESS. Added pre-publication staging crash test kills APPLY after the exact temporary Sidecar candidate has been written/fsynced but before renameat2; a fresh interpreter compensates Panel state, retains backup and orphan stage bytes, and keeps Sidecar ABSENT. Fast log marker: Agent 9 Sidecar pre-publication temp-stage SIGKILL recovery test passed."
     }
   ],
   "required_coverage": [
