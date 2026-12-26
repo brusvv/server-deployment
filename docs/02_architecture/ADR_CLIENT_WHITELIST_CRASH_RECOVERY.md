@@ -180,3 +180,11 @@ Residual windows: a writer may change or replace the Sidecar after the final fre
 Operational assumption for the limited guarantee: all supported Client Whitelist mutators use the same service identity, private state directory and same lifecycle lock path; do not edit the Sidecar or run out-of-band writers during a lifecycle transaction. Linux local-filesystem renameat2, file fsync and directory fsync behavior is assumed; disposable Ubuntu 24.04 runtime acceptance has not been performed.
 
 **Disposition: P1 PARTIALLY MITIGATED, not CLOSED.** The acquisition-level defects are fixed and fixture CI is passing at the tested SHA, but the terminal state race against a privileged non-cooperating writer is explicitly reproduced. Do not represent the lifecycle flock as a global CAS.
+
+## Agent 8 final source/test verification — 2026-12-26
+
+The final snapshot hardening also uses O_NONBLOCK on descriptor opens so a FIFO cannot block before the regular-file check. A FIFO regression was added. This complements the earlier fixes for ABSENT-parent privacy and pathname replacement during JSON parsing.
+
+Final source/test HEAD: 6289ce7ead0fe42a95efe4973bab751f6ba6150f. Exact GitHub Actions Run #8984 (51872939164) passed at that SHA: Fast/static job 160374553305 SUCCESS; Integration/filesystem job 160374553842 SUCCESS. Logs include the crash-recovery contract and Agent 8 adversarial pass markers.
+
+This CI result does not change the concurrency disposition: deterministic post-final-snapshot replacement still allows terminal ACTIVE/OFF publication against changed Sidecar bytes. P1 remains PARTIALLY MITIGATED.
