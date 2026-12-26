@@ -1840,15 +1840,24 @@ def _safe_file_hash(path: Path) -> str | None:
 
 
 def _durable_unlink(path: Path) -> None:
-    if path.is_symlink() or (path.exists() and not path.is_file()):
-        raise UpdateError(f"refusing to unlink unsafe promotion target: {path}")
+    target = Path(path).expanduser().absolute()
+    directory_fd, directory_identity = _open_update_directory(target.parent, private=False)
     try:
-        path.unlink()
-    except FileNotFoundError:
-        return
-    directory_fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-    try:
+        _assert_update_directory_identity(
+            target.parent, directory_fd, directory_identity, private=False
+        )
+        before = _update_file_identity(directory_fd, target.name)
+        if before is None:
+            return
+        if _update_file_identity(directory_fd, target.name) != before:
+            raise UpdateError(f"promotion target changed before durable unlink: {target}")
+        os.unlink(target.name, dir_fd=directory_fd)
         os.fsync(directory_fd)
+        _assert_update_directory_identity(
+            target.parent, directory_fd, directory_identity, private=False
+        )
+        if _update_file_identity(directory_fd, target.name) is not None:
+            raise UpdateError(f"promotion target remained after durable unlink: {target}")
     finally:
         os.close(directory_fd)
 
