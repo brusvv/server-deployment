@@ -3969,3 +3969,90 @@ else:
     assert identity["resource_sha256"] == resource_sha256
 
 print("Agent 11 A10-01 stable Sidecar identity / distinct-state-path regression passed.")
+
+
+# Agent 11 / C-11: fork is prohibited while a directory-inode lease is held.
+# The at-fork child hook exits before user code can continue with inherited
+# descriptors. A third process remains excluded while the parent owns the
+# lease, then acquires it normally after the parent closes its descriptors.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    directory = root / "routing"
+    directory.mkdir(mode=0o700)
+    directory.chmod(0o700)
+    marker = root / "fork-child-continued"
+
+    ready_read, ready_write = os.pipe()
+    status_read, status_write = os.pipe()
+    command_read, command_write = os.pipe()
+    third_code = r"""
+import fcntl, os, sys
+from pathlib import Path
+directory = Path(sys.argv[1])
+ready_fd, status_fd, command_fd = map(int, sys.argv[2:5])
+fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0))
+os.write(ready_fd, b"R")
+if os.read(command_fd, 1) != b"T":
+    raise SystemExit(61)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    os.write(status_fd, b"B")
+else:
+    os.write(status_fd, b"U")
+    raise SystemExit(62)
+if os.read(command_fd, 1) != b"A":
+    raise SystemExit(63)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    os.write(status_fd, b"S")
+    raise SystemExit(64)
+else:
+    os.write(status_fd, b"L")
+    fcntl.flock(fd, fcntl.LOCK_UN)
+os.close(fd)
+"""
+    third = subprocess.Popen(
+        [
+            sys.executable, "-c", third_code, str(directory),
+            str(ready_write), str(status_write), str(command_read),
+        ],
+        pass_fds=(ready_write, status_write, command_read),
+        close_fds=True,
+    )
+    os.close(ready_write)
+    os.close(status_write)
+    os.close(command_read)
+    assert os.read(ready_read, 1) == b"R", "third process did not prepare its lock probe"
+
+    with whitelist_candidate.ordered_directory_lease((directory,)):
+        child_pid = os.fork()
+        if child_pid == 0:
+            # This must be unreachable: the registered child hook calls
+            # os._exit(125) before os.fork() returns to this branch.
+            marker.write_text("fork child continued", encoding="utf-8")
+            os._exit(91)
+        waited_pid, child_status = os.waitpid(child_pid, 0)
+        assert waited_pid == child_pid
+        assert os.WIFEXITED(child_status)
+        assert os.WEXITSTATUS(child_status) == whitelist_candidate._FORK_DURING_LEASE_EXIT_CODE
+        assert not marker.exists(), "fork child continued into the inherited lifecycle context"
+
+        os.write(command_write, b"T")
+        assert os.read(status_read, 1) == b"B", (
+            "third process acquired the directory while the parent still held its lease"
+        )
+
+    # The parent has now closed its lease-owned descriptors. The third process
+    # retries on the same descriptor and must acquire the lock.
+    os.write(command_write, b"A")
+    assert os.read(status_read, 1) == b"L", (
+        "third process could not acquire the directory after parent lease cleanup"
+    )
+    assert third.wait(timeout=15) == 0
+    os.close(ready_read)
+    os.close(status_read)
+    os.close(command_write)
+
+print("Agent 11 A10-02 fork-prohibition / inherited-descriptor regression passed.")
