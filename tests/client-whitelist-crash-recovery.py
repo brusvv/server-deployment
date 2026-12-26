@@ -334,6 +334,7 @@ sys.path.insert(0, sys.argv[1])
 from routing import client_whitelist_lifecycle as life
 from routing.whitelist import api
 state_path = Path(sys.argv[2])
+state_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
 before = {"templateJson": {}}
 after = {"templateJson": {"a": 1}}
 resource = {
