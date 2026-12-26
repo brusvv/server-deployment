@@ -65,3 +65,13 @@ The local lifecycle lock only serializes cooperating Server Deployment
 writers. A privileged non-cooperating process can still write after final
 revalidation and before terminal publication. This remains a residual race;
 do not claim a global CAS guarantee.
+
+## Agent 8 adversarial result and operational concurrency boundary — 2026-12-26
+
+The snapshot helper now validates the private parent for both PRESENT and ABSENT Sidecar observations and rechecks pathname device/inode after JSON parsing. Raw bytes, raw SHA-256, parsed JSON and semantic SHA-256 still come from one descriptor-backed buffer. Missing expected Sidecar, corrupt JSON, symlink, hardlink, wrong owner/mode, non-regular file, duplicate JSON keys, in-place mutation and pathname replacement are fail-closed cases.
+
+The test-only run #8974 reproduced the ABSENT-parent defect; the fix followed in 6dd619417dd33cf5107a502da6fea693e8089081. Run #8975 passed both CI jobs and explicitly logged the Agent 8 deterministic adversarial additions. Commit 4557e78eb4c7a8c59e8691ab0dd7c4ed2cf7d63d adds a separate test for a missing file when the transaction expects PRESENT; Run #8976 verifies that test.
+
+**Important concurrency limit:** the lifecycle flock serializes only cooperative writers using the same state file and lock path. It does not stop an independent privileged process from replacing the Sidecar. The final Sidecar revalidation occurs before terminal archive/state publication, not atomically with it. A deterministic test for both APPLY → ACTIVE and DISABLE → OFF replaces the Sidecar after the final classifier returns; current code can then finalize the lifecycle while the Sidecar contains third-party bytes. Preserve this as a residual P1. Do not manually edit the Sidecar or run independent writers during APPLY/UPDATE/DISABLE/RECOVER. If a third-party Sidecar value is observed, keep the journal/evidence and do not force a terminal state.
+
+The limited guarantee is conditional on all supported writers honoring the same lock and service ownership boundary. Sidecar renameat2 raw-byte compare/exchange protects its own publication/removal operation; it does not make Panel state, Sidecar and lifecycle journal one atomic transaction. Disposable Ubuntu 24.04 Runtime Acceptance remains NOT_RUN; F-05 Panel-side conditional PATCH remains OPEN.
