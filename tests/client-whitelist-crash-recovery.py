@@ -46,13 +46,27 @@ class FakePanel:
         self.unavailable = False
         for fmt, kind, field in (
             ("xray", "XRAY_JSON", "templateJson"),
-            ("singbox", "SINGBOX", "templateJson"),
+            ("singbox", "SINGBOX", "encodedTemplateYaml"),
             ("mihomo", "MIHOMO", "encodedTemplateYaml"),
             ("stash", "STASH", "encodedTemplateYaml"),
             ("clash", "CLASH", "encodedTemplateYaml"),
         ):
             template_uuid = str(uuid.uuid5(uuid.NAMESPACE_URL, "client-whitelist-crash/" + fmt))
-            payload = {"templateJson": {"outbounds": [{"tag": "proxy", "protocol": "vless", "settings": {}}], "routing": {"rules": [{"owner": "operator", "outboundTag": "proxy"}]}}} if field == "templateJson" else {"encodedTemplateYaml": "b3BlcmF0b3I="}
+            if fmt == "xray":
+                payload = {
+                    "templateJson": {
+                        "outbounds": [{"tag": "proxy", "protocol": "vless", "settings": {}}],
+                        "routing": {"rules": [{"owner": "operator", "outboundTag": "proxy"}]},
+                    }
+                }
+            elif fmt == "singbox":
+                payload = {
+                    "encodedTemplateYaml": "b3V0Ym91bmRzOgogIC0gdHlwZTogdmxlc3MKICAgIHRhZzogIuKGkiBSZW1uYXdhdmUiCiAgICBzZXJ2ZXI6IHByb3h5LmV4YW1wbGUKICAgIHNlcnZlcl9wb3J0OiA0NDMKICAgIHV1aWQ6IDAwMDAwMDAwLTAwMDAtMDAwMC0wMDAwLTAwMDAwMDAwMDAwMAo="
+                }
+            else:
+                payload = {
+                    "encodedTemplateYaml": "cHJveGllczogW10KcHJveHktZ3JvdXBzOgogIC0gbmFtZTogIuKGkiBSZW1uYXdhdmUiCiAgICB0eXBlOiBzZWxlY3QKICAgIHByb3hpZXM6IFtdCnJ1bGVzOgogIC0gTUFUQ0gs4oaSIFJlbW5hd2F2ZQo="
+                }
             self.templates[template_uuid] = {
                 "uuid": template_uuid, "name": "Fixture " + fmt,
                 "templateType": kind, **payload,
