@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Discover, preview and transactionally apply Client Whitelist templates.
+"""Discover and apply Client Whitelist templates with client-side compensation.
+
+Panel PATCH is not a server-side transaction or compare-and-swap; see the F-05 contract for the remote GET/PATCH race and upstream requirement.
 
 This module uses the unified Server Deployment API token and validates the
 subscription-template consumer scope before making Panel requests. It never

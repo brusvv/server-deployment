@@ -14,6 +14,8 @@ import subprocess
 import signal
 import sys
 import tempfile
+import threading
+import time
 import uuid as uuidlib
 
 import yaml
@@ -2270,5 +2272,65 @@ with tempfile.TemporaryDirectory() as temp:
     assert evidence_file.is_file()
     evidence = json.loads(evidence_file.read_text(encoding="utf-8"))
     assert evidence["classification"] == "UNKNOWN"
+
+
+
+# F-05 legacy Panel behavior model: two independent clients can read the same
+# content and issue unconditional writes; the later write overwrites the first.
+# MOCK ONLY: this demonstrates the race shape, not live Remnawave behavior.
+with tempfile.TemporaryDirectory() as temporary:
+    shared = {"template": {"revisionless": "initial"}}
+    lock = threading.Lock()
+    outcomes = []
+    barrier = threading.Barrier(2)
+    def read_shared():
+        with lock:
+            return copy.deepcopy(shared["template"])
+    def patch_shared(payload):
+        with lock:
+            shared["template"] = copy.deepcopy(payload)
+    def client(name, payload):
+        observed = read_shared()
+        barrier.wait()
+        patch_shared(payload)
+        outcomes.append((name, observed, read_shared()))
+    a = threading.Thread(target=client, args=("A", {"writer": "A"}))
+    b = threading.Thread(target=client, args=("B", {"writer": "B"}))
+    a.start(); b.start(); a.join(); b.join()
+    assert len(outcomes) == 2
+    assert all(item[1] == {"revisionless": "initial"} for item in outcomes)
+    assert shared["template"] in ({"writer": "A"}, {"writer": "B"})
+print("F-05 legacy Panel mock demonstrates last-write-wins between independent clients (MOCK ONLY).")
+
+
+# F-05 independent-process race model: both clients observe V1 before either
+# unconditional PATCH; exactly one final writer survives in the revisionless mock.
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    data_file = root / "panel-template.json"
+    data_file.write_text(json.dumps({"value": "V1"}), encoding="utf-8")
+    child_code = r"""
+import json, sys, time
+from pathlib import Path
+data = Path(sys.argv[1]); gate = Path(sys.argv[2]); name = sys.argv[3]
+observed = json.loads(data.read_text())
+(gate / (name + ".read")).write_text(json.dumps(observed))
+while not (gate / "go").exists():
+    time.sleep(0.01)
+data.write_text(json.dumps({"writer": name, "based_on": observed["value"]}))
+"""
+    procs = [subprocess.Popen([sys.executable, "-c", child_code, str(data_file), str(root), name]) for name in ("A", "B")]
+    deadline = time.monotonic() + 10
+    while not all((root / (name + ".read")).is_file() for name in ("A", "B")):
+        if time.monotonic() > deadline:
+            raise AssertionError("independent clients did not both read V1")
+        time.sleep(0.01)
+    assert json.loads((root / "A.read").read_text()) == {"value": "V1"}
+    assert json.loads((root / "B.read").read_text()) == {"value": "V1"}
+    (root / "go").write_text("go", encoding="ascii")
+    assert [proc.wait(timeout=10) for proc in procs] == [0, 0]
+    final = json.loads(data_file.read_text())
+    assert final["writer"] in {"A", "B"} and final["based_on"] == "V1"
+print("F-05 two-process last-write-wins race reproduced with independent Panel clients (MOCK ONLY).")
 
 print("Client Whitelist API discovery, preview, apply, rollback and lifecycle tests passed.")
