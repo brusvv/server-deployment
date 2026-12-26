@@ -1847,6 +1847,36 @@ with tempfile.TemporaryDirectory() as temp:
     assert journal["schema_version"] == 5
     assert journal["phase"] == "ROLLED_BACK"
 
+    # A successful schema-v5 promotion must remain manually rollbackable.
+    from routing import client_whitelist_lifecycle as lifecycle_module
+    with (
+        patch.object(auto, "git", side_effect=fake_auto_git),
+        patch.object(auto, "checkout_path", side_effect=fake_checkout_path),
+        patch.object(auto, "load_source_manifest", side_effect=fake_manifest),
+        patch.object(auto, "load_provider_config", side_effect=fake_load_provider),
+        patch.object(auto, "verify_dlc_checkout"),
+        patch.object(auto, "load_ru_zone", return_value=object()),
+        patch.object(auto, "load_ru_ipv6_zone", return_value=object()),
+        patch.object(auto, "load_generated_expansion", return_value=object()),
+        patch.object(lifecycle_module, "status", return_value={"status": "OFF"}),
+    ):
+        committed = auto.promote(candidate)
+        committed_index = json.loads(
+            (Path(committed["backup"]) / "backup-index.json").read_text(encoding="utf-8")
+        )
+        committed["panel_binding"] = committed_index["panel_binding"]
+        auto._mark_promotion_panel_result(
+            committed,
+            {"mode": "SKIPPED_INACTIVE", "status": "OFF", "panel_changed": False},
+        )
+        rolled_back = auto.rollback_backup(Path(committed["backup"]))
+        assert rolled_back["mode"] == "ROLLED_BACK", rolled_back
+        assert auto.DEFAULT_PROVIDER_FILE.read_text(encoding="utf-8") == yaml.safe_dump(old_provider)
+        assert auto.ZONE.read_bytes() == b"old-ipv4-zone"
+        assert auto.IPV6_ZONE.read_bytes() == b"old-ipv6-zone"
+        assert auto.GENERATED.read_bytes() == b"old-artifact"
+        assert Path(str(auto.GENERATED) + ".manifest.json").read_bytes() == b"old-sidecar"
+
     # T14: real promote() journal, durable manual rollback, SIGKILL at each
     # target boundary, SIGKILL during recovery, then idempotent startup recovery.
     from routing import client_whitelist_lifecycle as lifecycle_module
