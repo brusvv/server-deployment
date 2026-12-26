@@ -2829,6 +2829,7 @@ def main(argv: list[str] | None = None) -> int:
             "client-build",
             "client-update",
             "client-reconcile-state",
+            "client-recovery-resolve",
             "client-templates-preview",
             "server-guard-preview",
             "nftables-guard-preview",
@@ -3027,6 +3028,63 @@ def main(argv: list[str] | None = None) -> int:
             if result.get("mode") == "FAILED":
                 return 1
             return 0
+        elif args.action == "client-recovery-resolve":
+            if os.geteuid() != 0:
+                raise ProtectionManagerError("Client Whitelist operator recovery resolution requires root.")
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                raise ProtectionManagerError("Client Whitelist operator recovery resolution requires an interactive TTY.")
+            base_preview = client_whitelist_lifecycle.preview_recovery(
+                client_whitelist_state_file=args.whitelist_api_state,
+                sidecar_file=WHITELIST_SIDECAR_FILE,
+                state_file=args.lifecycle_state,
+            )
+            print_json(base_preview)
+            if base_preview.get("status") != "RECOVERY_REQUIRED":
+                raise ProtectionManagerError("There is no blocked recovery inventory requiring operator preservation.")
+            print("Resources:")
+            for item in base_preview.get("resources", []):
+                print(
+                    f"  {item.get('resource')} | {item.get('classification')} | "
+                    f"sha256={item.get('current_sha256') or 'UNAVAILABLE'}"
+                )
+            resource_id = input("Exact resource ID to preserve: ").strip()
+            reason = input("Reason for preserving this third-party value (1-512 chars): ").strip()
+            preview = client_whitelist_actions_module.dispatch(
+                "routing.clientwhitelist.resolve-recovery-drift",
+                "preview",
+                manager_module=sys.modules[__name__],
+                resource_id=resource_id,
+                reason=reason,
+                action="PRESERVE_THIRD",
+                client_whitelist_state_file=args.whitelist_api_state,
+                sidecar_file=WHITELIST_SIDECAR_FILE,
+                state_file=args.lifecycle_state,
+            )
+            if preview.get("status") != "READY":
+                print_json(preview)
+                raise ProtectionManagerError("Operator preservation preview is blocked.")
+            print_json(preview)
+            confirmation = input(
+                "Type PRESERVE THIRD to record this exact digest without changing Panel/Sidecar: "
+            ).strip()
+            if confirmation != "PRESERVE THIRD":
+                print("Operator preservation cancelled; no changes made.")
+                return 130
+            result = client_whitelist_actions_module.dispatch(
+                "routing.clientwhitelist.resolve-recovery-drift",
+                "apply",
+                manager_module=sys.modules[__name__],
+                action_plan=preview["action_plan"],
+                resource_id=resource_id,
+                reason=reason,
+                confirmed=True,
+                expected_plan_sha256=preview["plan_sha256"],
+                client_whitelist_state_file=args.whitelist_api_state,
+                sidecar_file=WHITELIST_SIDECAR_FILE,
+                state_file=args.lifecycle_state,
+            )
+            print_json(result)
+            return 0 if result.get("status") == "PRESERVED" else 1
         elif args.action == "client-reconcile-state":
             preview = client_whitelist_actions_module.dispatch(
                 "routing.clientwhitelist.reconcile",
