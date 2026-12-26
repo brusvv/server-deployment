@@ -482,9 +482,22 @@ def _atomic_private_bytes(
             raise WhitelistAPIError("sing-box sidecar changed concurrently before atomic publication")
 
         if expected_current_exists:
-            _renameat2_at(parent_fd, temporary_name, target.name, 2)  # RENAME_EXCHANGE
-            # Until the captured before-image is verified, keep it as evidence.
+            # The exchange may complete before a fault hook raises or the
+            # process is killed. Preserve the temp name until its inode proves
+            # whether it contains the candidate or the captured before-image.
             preserve_temporary = True
+            try:
+                _renameat2_at(parent_fd, temporary_name, target.name, 2)  # RENAME_EXCHANGE
+            except Exception:
+                try:
+                    staged_info = os.stat(temporary_name, dir_fd=parent_fd, follow_symlinks=False)
+                    if (staged_info.st_dev, staged_info.st_ino) == (
+                        candidate_info.st_dev, candidate_info.st_ino
+                    ):
+                        preserve_temporary = False
+                except OSError:
+                    pass
+                raise
             captured = _read_private_bytes_at(parent_fd, temporary_name, "captured prior sing-box sidecar")
             if _raw_sha256(captured) != expected_current_sha256:
                 current_info = os.stat(target.name, dir_fd=parent_fd, follow_symlinks=False)
