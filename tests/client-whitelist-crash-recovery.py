@@ -5401,7 +5401,7 @@ with tempfile.TemporaryDirectory() as temporary:
     shared_backup.mkdir(mode=0o755)
     shared_backup.chmod(0o755)
     try:
-        whitelist_api._backup_path(shared_backup)
+        whitelist_api._write_unique_backup(shared_backup, {"sentinel": True})
     except whitelist_api.WhitelistAPIError:
         pass
     else:
