@@ -3986,7 +3986,7 @@ from routing import client_whitelist_lifecycle as life
 state, sidecar, marker = map(Path, sys.argv[2:5])
 ready_fd, release_fd = map(int, sys.argv[5:7])
 @life._serialized_lifecycle
-def operation(*, state_file, sidecar_file):
+def operation(state_file, sidecar_file):
     with marker.open("ab") as output:
         output.write(b"A:panel-mutation\n")
         output.flush()
@@ -3994,7 +3994,7 @@ def operation(*, state_file, sidecar_file):
     os.write(ready_fd, b"R")
     if os.read(release_fd, 1) != b"X":
         raise SystemExit(51)
-operation(state_file=state, sidecar_file=sidecar)
+operation(state, sidecar)
 """
     process_b_code = r"""
 import os, sys
@@ -4005,13 +4005,13 @@ state, sidecar, marker, result = map(Path, sys.argv[2:6])
 attempt_fd = int(sys.argv[6])
 os.write(attempt_fd, b"T")
 @life._serialized_lifecycle
-def operation(*, state_file, sidecar_file):
+def operation(state_file, sidecar_file):
     with marker.open("ab") as output:
         output.write(b"B:panel-mutation\n")
         output.flush()
         os.fsync(output.fileno())
 try:
-    operation(state_file=state, sidecar_file=sidecar)
+    operation(state, sidecar)
 except life.ClientWhitelistLifecycleError as exc:
     result.write_text(str(exc), encoding="utf-8")
 else:
@@ -4310,7 +4310,7 @@ state, sidecar, marker = map(Path, sys.argv[2:5])
 @life._serialized_lifecycle
 def operation(*, state_file, sidecar_file):
     marker.write_text("entered", encoding="utf-8")
-operation(state_file=state, sidecar_file=sidecar)
+operation(state, sidecar)
 """
     child = subprocess.Popen(
         [

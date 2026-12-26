@@ -7,6 +7,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 import base64
 import functools
+import inspect
 import hashlib
 import json
 import os
@@ -294,19 +295,27 @@ def _serialized_lifecycle(function):
     state directory and, when present, the Sidecar parent. Directory descriptors
     are ordered by (st_dev, st_ino) and held through terminal journal/state fsync.
 
-    The resource registry and lock directories are persistent coordination
-    metadata: do not unlink or recreate them during service operation. Root,
-    DAC-bypass privileges and same-service-UID code deliberately bypassing this
-    protocol remain trusted principals.
+    The wrapper binds the original function signature before path resolution,
+    so positional and keyword state_file/sidecar_file arguments share the same
+    resource identity enforcement. The resource registry and lock directories
+    are persistent coordination metadata: do not unlink or recreate them during
+    service operation. Root, DAC-bypass privileges and same-service-UID code
+    deliberately bypassing this protocol remain trusted principals.
     """
+    signature = inspect.signature(function)
+
     @functools.wraps(function)
     def wrapper(*args, **kwargs):
-        state_path = _canonical_lifecycle_path(
-            kwargs.get("state_file", DEFAULT_STATE_FILE)
-        )
-        sidecar_path = _canonical_lifecycle_path(
-            kwargs.get("sidecar_file") or whitelist_api.DEFAULT_SIDECAR_FILE
-        )
+        # Resolve the original declared signature first. Reading kwargs alone
+        # would miss positional state_file/sidecar_file arguments and could bind
+        # the persistent Sidecar registry to a default path different from the
+        # path the wrapped function actually mutates.
+        bound = signature.bind(*args, **kwargs)
+        bound.apply_defaults()
+        state_value = bound.arguments.get("state_file", DEFAULT_STATE_FILE)
+        sidecar_value = bound.arguments.get("sidecar_file") or whitelist_api.DEFAULT_SIDECAR_FILE
+        state_path = _canonical_lifecycle_path(state_value)
+        sidecar_path = _canonical_lifecycle_path(sidecar_value)
         parent = state_path.parent
         sidecar_parent = sidecar_path.parent
         whitelist_api._reject_symlink_components(parent)
@@ -356,10 +365,9 @@ def _serialized_lifecycle(function):
                     state_path,
                     resource_sha256,
                 )
-                canonical_kwargs = dict(kwargs)
-                canonical_kwargs["state_file"] = state_path
-                canonical_kwargs["sidecar_file"] = sidecar_path
-                return function(*args, **canonical_kwargs)
+                bound.arguments["state_file"] = state_path
+                bound.arguments["sidecar_file"] = sidecar_path
+                return function(*bound.args, **bound.kwargs)
         except CandidateError as exc:
             raise ClientWhitelistLifecycleError(
                 f"cannot acquire stable lifecycle/Sidecar resource lease: {exc}"
