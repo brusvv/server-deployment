@@ -220,15 +220,23 @@
       "independent_review": "PENDING_AGENT_12"
     },
     "branch_inventory_snapshot": {
-      "snapshot_source_test_sha": "662fe050d98c3ea7c5f445baae428bf3f18e302a",
+      "snapshot_base_combined_head": "93f30989d289176b5b3c10ad0d33030d60313fd5",
       "branches_count": 17,
-      "duplicate_branch_candidate": "work/f02-state-path-fork-concurrency-remediation-20261226",
-      "duplicate_branch_sha": "2f9486ae57bd919b7af9be4b04500896d7de1d4d",
-      "duplicate_of": "work/client-whitelist-terminal-state-race-20261226",
-      "deletion_status": "NOT_DELETED_AWAITING_EXPLICIT_USER_APPROVAL",
-      "other_unique_branches": "Preserved; no deletion proposed due unique/unmerged work or open PR references.",
-      "pr70": "OPEN_DRAFT",
-      "pr83": "OPEN_DRAFT"
+      "ancestor_branches_zero_unique_commits": 8,
+      "diverged_branches_with_unique_commits": 9,
+      "compare_semantics": "GitHub compare final...branch: ahead_by is branch-unique commits; behind_by is remediation-only commits; files.length are branch-side changed paths.",
+      "deletion_proposal": [
+        {
+          "branch": "work/f02-state-path-fork-concurrency-remediation-20261226",
+          "head_sha": "2f9486ae57bd919b7af9be4b04500896d7de1d4d",
+          "unique_commits": 0,
+          "unique_files": 0,
+          "duplicate_of": "work/client-whitelist-terminal-state-race-20261226",
+          "recommendation": "SAFE TO DELETE AFTER EXPLICIT USER APPROVAL",
+          "deleted": false
+        }
+      ],
+      "all_other_branches": "KEEP / KEEP UNTIL AUDIT / DO NOT DELETE as documented in Section 20 of Branch Consolidation Checkpoint."
     }
   },
   "tests": [

@@ -329,3 +329,33 @@ At the inventory snapshot:
 **Deletion proposal:** only work/f02-state-path-fork-concurrency-remediation-20261226 is proposed as SAFE TO DELETE AFTER APPROVAL. It points to the exact same SHA as the preserved Agent 9 branch and has zero unique commits/files relative to remediation. No deletion has been attempted.
 
 GitHub API branch metadata at this snapshot reports `protected=false` for `main`, Canonical Integration and the remediation branch. Their KEEP status above describes required preservation under this task's scope; it does not assert that GitHub branch-protection rules are enabled. No branch protection settings were changed.
+
+## 20. Final compare against combined remediation HEAD — 2026-12-26 06:06 UTC
+
+This is a refreshed snapshot against the final combined documentation HEAD before this snapshot update:
+\`93f30989d289176b5b3c10ad0d33030d60313fd5\`.
+Compare semantics are GitHub \`final...branch\`: ahead_by = unique branch-only commits; behind_by = commits present only in remediation; file count = paths in the branch-side diff. A behind-only branch has zero branch-only commits/files, but may be retained as an audit/recovery reference. All 17 repository branches were inspected.
+
+| Branch | HEAD SHA | Last commit UTC | Unique commits ahead / unique files | Behind final HEAD | Related PRs | Recommendation |
+|---|---|---|---:|---:|---|---|
+| \`audit/pr83-self-review-20261225\` | \`c605f66a0985e8d0dc4f3e9799c97d7e3c9df5ba\` | 2026-12-25 01:08 | 0 / 0 | 249 | none | KEEP UNTIL AUDIT — self-review evidence |
+| \`feature/client-whitelist-crash-recovery-20261225\` | \`000599778e6a9ad66c1b4278ac7488692f061f79\` | 2026-12-25 08:52 | 5 / 8 | 201 | none currently attached | DO NOT DELETE — unique lifecycle/test/docs commits |
+| \`feature/client-whitelist-crash-recovery-agent2-20261225\` | \`19fd7d4c43628955a9ff9f920913155274706c35\` | 2026-12-25 07:32 | 1 / 9 | 249 | none currently attached | DO NOT DELETE — unique lifecycle/actions/ADR/CI change |
+| \`feature/client-whitelist-transaction-lifecycle\` | \`70001aa2c78b5e1c5f068c7b11e2f828e2c29e0e\` | 2026-12-21 23:56 | 243 / 34 | 702 | #36 and #38 CLOSED, unmerged | DO NOT DELETE — substantial unique unmerged work |
+| \`feature/mtproxyl-haproxy-nginx-inspector\` | \`d87d0604994d71f1f21bcc5ab03ce5015a40a248\` | 2026-12-24 13:30 | 0 / 0 | 259 | #18 historical/closed | KEEP — Canonical Integration |
+| \`feature/ownership-provenance-lifecycle\` | \`e23648d84669f5d8c71e49361be7281d0cafbd5d\` | 2026-12-21 23:47 | 278 / 31 | 702 | #35 CLOSED/unmerged; #37 merged at earlier head | DO NOT DELETE — unique ownership/systemd/VM work |
+| \`feature/remnawave-user-migration\` | \`bad7de27ce085e9801e98989b2767b5654ca0ddc\` | 2026-12-16 23:47 | 88 / 8 | 3161 | none | DO NOT DELETE — separate unique migration workstream |
+| \`fix/warp-local-panel-api\` | \`0fd628cc594d556ff102be17ba08f5c6ed1a745c\` | 2026-11-27 00:03 | 22 / 15 | 4418 | none | DO NOT DELETE — unique WARP/Panel changes |
+| \`main\` | \`1d32629310802c770547aa352c16e7908cff7378\` | 2026-12-16 22:50 | 3 / 3 | 4750 | default branch | KEEP — default primary branch |
+| \`reconcile/ownership-whitelist-lifecycle-2026-12-22\` | \`6e3228cce58895b26492aac6255eb3a950564f23\` | 2026-12-24 13:23 | 599 / 64 | 449 | #70 OPEN/Draft | KEEP — open PR head |
+| \`reconcile/pr70-into-current-canonical-20261224\` | \`27c70a1a71adfc961e5f8f02a79163c7557883c2\` | 2026-12-24 15:07 | 0 / 0 | 253 | #83 OPEN/Draft | KEEP — open PR head |
+| \`work/client-whitelist-recovery-audit-20261225\` | \`06c1097234f1bf99844ca49312d8eaadc5b4d687\` | 2026-12-25 12:41 | 0 / 0 | 115 | none | KEEP UNTIL AUDIT — recovery audit evidence |
+| \`work/client-whitelist-sidecar-toctou-20261226\` | \`58cbc42eb626506b1db8a1e41bf43d1b3c7c26d1\` | 2026-12-26 00:51 | 0 / 0 | 89 | none | KEEP UNTIL AUDIT — Agent 8 evidence |
+| \`work/client-whitelist-terminal-state-race-20261226\` | \`2f9486ae57bd919b7af9be4b04500896d7de1d4d\` | 2026-12-26 01:46 | 0 / 0 | 46 | none | KEEP UNTIL AUDIT — Agent 9 base |
+| \`work/f02-state-path-fork-concurrency-remediation-20261226\` | \`2f9486ae57bd919b7af9be4b04500896d7de1d4d\` | 2026-12-26 01:46 | 0 / 0 | 46 | none | SAFE TO DELETE AFTER APPROVAL — exact duplicate of Agent 9 base branch; no unique commits/files |
+| \`work/ownership-vm-harness-repin-20261224\` | \`e2e6be273dded15046f5dee283ec108a3ff7d73b\` | 2026-12-24 13:11 | 589 / 63 | 449 | none current | DO NOT DELETE — unique ownership VM harness work |
+| \`work/f02-state-identity-fork-safe-remediation\` | \`93f30989d289176b5b3c10ad0d33030d60313fd5\` | 2026-12-26 06:06 | 0 / 0 | 0 | no PR | KEEP — final F-02 remediation branch |
+
+At the snapshot, 8 refs are ancestors of the remediation branch (0 unique commits) and 9 refs are diverged. The exact duplicate state-path branch is the only deletion candidate. Historical branch contents of the other ancestor refs are preserved in remediation history, but Agent 8/9/recovery branches remain KEEP UNTIL AUDIT because they are useful provenance/evidence. Diverged branches with unique commits or open PR references are not deletion candidates.
+
+GitHub branch metadata reported \`protected=false\` for main, Canonical Integration and remediation at this snapshot; KEEP is a task-scope/release-policy classification, not a claim that GitHub branch-protection rules are enabled.
