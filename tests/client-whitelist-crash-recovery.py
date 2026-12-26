@@ -2685,3 +2685,301 @@ with tempfile.TemporaryDirectory() as temp:
     assert result["status"] == "RECOVERY_REQUIRED", result
     assert lifecycle._load_state(state_path)["status"] == "RECOVERY_REQUIRED"
     assert sidecar_path.read_bytes() == raw_before
+
+
+# Agent 8 adversarial additions. All fixtures are isolated under TemporaryDirectory.
+# These complement the earlier path-replacement, open-inode mutation and APPLY
+# COMMIT_INTENT stale-inventory cases above.
+def _agent8_sidecar_fixture(root: Path, raw: bytes | None = None) -> Path:
+    parent = root / "routing"
+    parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    parent.chmod(0o700)
+    target = parent / "sidecar.json"
+    if raw is not None:
+        target.write_bytes(raw)
+        target.chmod(0o600)
+    return target
+
+
+# Adversarial 04: raw and semantic fingerprints are derived from the exact
+# same byte sequence even when equivalent JSON has different serialization.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    payload = {"schema_version": 1, "templates": {}}
+    raw_a = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
+    raw_b = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    assert raw_a != raw_b and json.loads(raw_a) == json.loads(raw_b)
+    target = _agent8_sidecar_fixture(root, raw_a)
+    snapshot = whitelist_api._read_sidecar_snapshot(target)
+    assert snapshot["raw_bytes"] == raw_a
+    assert snapshot["raw_sha256"] == hashlib.sha256(raw_a).hexdigest()
+    assert snapshot["payload"] == json.loads(raw_a)
+    assert snapshot["semantic_sha256"] == whitelist_api._sha256(json.loads(raw_a))
+    assert snapshot["raw_sha256"] != hashlib.sha256(raw_b).hexdigest()
+
+
+# Adversarial 05: pathname replacement after the first path identity check but
+# during JSON parsing must be detected before the snapshot is returned.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    payload = {"schema_version": 1, "templates": {}}
+    raw_a = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
+    raw_b = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    target = _agent8_sidecar_fixture(root, raw_a)
+    real_loads = whitelist_api.json.loads
+    changed = {"done": False}
+    def replace_during_json_parse(data, *args, **kwargs):
+        if not changed["done"]:
+            replacement = target.with_suffix(".replacement")
+            replacement.write_bytes(raw_b)
+            replacement.chmod(0o600)
+            os.replace(replacement, target)
+            changed["done"] = True
+        return real_loads(data, *args, **kwargs)
+    whitelist_api.json.loads = replace_during_json_parse
+    try:
+        try:
+            whitelist_api._read_sidecar_snapshot(target)
+        except whitelist_api.WhitelistAPIError:
+            pass
+        else:
+            raise AssertionError("path replacement during JSON parsing was not detected")
+    finally:
+        whitelist_api.json.loads = real_loads
+    assert changed["done"] is True
+
+
+# Adversarial 06: a genuinely missing Sidecar in a private directory is a
+# valid ABSENT snapshot, not an I/O ambiguity.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    target = _agent8_sidecar_fixture(root)
+    snapshot = whitelist_api._read_sidecar_snapshot(target)
+    assert snapshot["exists"] is False
+    assert snapshot["raw_bytes"] is None and snapshot["raw_sha256"] is None
+    assert snapshot["payload"] == {"schema_version": 1, "templates": {}}
+
+
+# Adversarial 07: absence in a non-private directory is not trusted. This
+# reproduces the Agent 7 gap: the original missing-file branch skipped the
+# parent ownership/mode invariant applied to existing Sidecars.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    parent = root / "routing"
+    parent.mkdir(mode=0o700)
+    parent.chmod(0o755)
+    target = parent / "missing-sidecar.json"
+    try:
+        whitelist_api._read_sidecar_snapshot(target)
+    except whitelist_api.WhitelistAPIError:
+        pass
+    else:
+        raise AssertionError("missing Sidecar in a non-private parent was accepted")
+
+
+# Adversarial 08: corrupt JSON fails closed.
+with tempfile.TemporaryDirectory() as temp:
+    target = _agent8_sidecar_fixture(Path(temp), b'{"schema_version": 1,')
+    try:
+        whitelist_api._read_sidecar_snapshot(target)
+    except whitelist_api.WhitelistAPIError:
+        pass
+    else:
+        raise AssertionError("corrupt Sidecar JSON was accepted")
+
+
+# Adversarial 09: a symlink substituted for Sidecar is rejected.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    parent = root / "routing"
+    parent.mkdir(mode=0o700)
+    parent.chmod(0o700)
+    outside = root / "outside.json"
+    outside.write_bytes(b'{"schema_version":1,"templates":{}}')
+    outside.chmod(0o600)
+    target = parent / "sidecar.json"
+    os.symlink(outside, target)
+    try:
+        whitelist_api._read_sidecar_snapshot(target)
+    except whitelist_api.WhitelistAPIError:
+        pass
+    else:
+        raise AssertionError("symlink Sidecar substitution was accepted")
+
+
+# Adversarial 10: a hardlink substitution is rejected by the nlink invariant.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    raw = b'{"schema_version":1,"templates":{}}'
+    target = _agent8_sidecar_fixture(root, raw)
+    os.link(target, target.with_name("sidecar-hardlink.json"))
+    try:
+        whitelist_api._read_sidecar_snapshot(target)
+    except whitelist_api.WhitelistAPIError:
+        pass
+    else:
+        raise AssertionError("hardlinked Sidecar was accepted")
+
+
+# Adversarial 11: permissive file mode is rejected.
+with tempfile.TemporaryDirectory() as temp:
+    target = _agent8_sidecar_fixture(Path(temp), b'{"schema_version":1,"templates":{}}')
+    target.chmod(0o640)
+    try:
+        whitelist_api._read_sidecar_snapshot(target)
+    except whitelist_api.WhitelistAPIError:
+        pass
+    else:
+        raise AssertionError("Sidecar with mode 0640 was accepted")
+
+
+# Adversarial 12: wrong file ownership is checked against the service identity.
+# Use a stat-result proxy to simulate an owner mismatch without changing host files.
+with tempfile.TemporaryDirectory() as temp:
+    target = _agent8_sidecar_fixture(Path(temp), b'{"schema_version":1,"templates":{}}')
+    real_fstat = os.fstat
+    class _WrongOwnerStat:
+        def __init__(self, wrapped):
+            self._wrapped = wrapped
+        def __getattr__(self, name):
+            if name == "st_uid":
+                return os.geteuid() + 1
+            return getattr(self._wrapped, name)
+    os.fstat = lambda fd: _WrongOwnerStat(real_fstat(fd))
+    try:
+        try:
+            whitelist_api._read_sidecar_snapshot(target)
+        except whitelist_api.WhitelistAPIError:
+            pass
+        else:
+            raise AssertionError("Sidecar with a mismatched owner was accepted")
+    finally:
+        os.fstat = real_fstat
+
+
+# Adversarial 13: directories and other non-regular objects are rejected.
+with tempfile.TemporaryDirectory() as temp:
+    parent = Path(temp) / "routing"
+    parent.mkdir(mode=0o700)
+    parent.chmod(0o700)
+    target = parent / "sidecar-directory"
+    target.mkdir(mode=0o700)
+    try:
+        whitelist_api._read_sidecar_snapshot(target)
+    except whitelist_api.WhitelistAPIError:
+        pass
+    else:
+        raise AssertionError("non-regular Sidecar object was accepted")
+
+
+# Adversarial 14: duplicate JSON keys are ambiguous and fail closed.
+with tempfile.TemporaryDirectory() as temp:
+    raw = b'{"schema_version":1,"schema_version":1,"templates":{}}'
+    target = _agent8_sidecar_fixture(Path(temp), raw)
+    try:
+        whitelist_api._read_sidecar_snapshot(target)
+    except whitelist_api.WhitelistAPIError:
+        pass
+    else:
+        raise AssertionError("Sidecar containing duplicate JSON keys was accepted")
+
+
+# COMMIT_INTENT -> OFF: stale initial inventory is not allowed to authorize
+# the terminal transition. A second recovery attempt must remain blocked and
+# preserve the newly-created third-party bytes.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api_path = api_state(root)
+    panel = FakePanel()
+    sidecar_path = _agent8_sidecar_fixture(root)
+    state_path = root / "routing" / "lifecycle.json"
+    _live, _before, _after, journal = write_interrupted_state(
+        state_path, panel, operation="DISABLE", sidecar_path=sidecar_path,
+    )
+    interrupted = lifecycle._load_state(state_path)
+    interrupted["transaction_journal"]["phase"] = "COMMIT_INTENT"
+    lifecycle._write_state(state_path, interrupted)
+    preview = lifecycle.preview_recovery(
+        client_whitelist_state_file=api_path, sidecar_file=sidecar_path,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert preview["status"] == "READY", preview
+    third_raw = b'{"schema_version":1,"templates":{"550e8400-e29b-41d4-a716-446655440000":[]}}'
+    sidecar_path.write_bytes(third_raw)
+    sidecar_path.chmod(0o600)
+    panel_before = copy.deepcopy(panel.templates)
+    blocked = lifecycle.recover_interrupted_lifecycle(
+        confirmed=True, expected_state_sha256=preview["state_sha256"],
+        expected_transaction_id=journal["transaction_id"],
+        client_whitelist_state_file=api_path, sidecar_file=sidecar_path,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert blocked["status"] == "RECOVERY_REQUIRED", blocked
+    assert lifecycle._load_state(state_path)["status"] == "RECOVERY_REQUIRED"
+    assert sidecar_path.read_bytes() == third_raw
+    assert panel.templates == panel_before
+    blocked_state = lifecycle._load_state(state_path)
+    repeated = lifecycle.recover_interrupted_lifecycle(
+        confirmed=True, expected_state_sha256=blocked_state["state_sha256"],
+        expected_transaction_id=journal["transaction_id"],
+        client_whitelist_state_file=api_path, sidecar_file=sidecar_path,
+        state_file=state_path, template_api_call_fn=panel,
+    )
+    assert repeated["status"] == "RECOVERY_REQUIRED", repeated
+    assert sidecar_path.read_bytes() == third_raw
+    assert panel.templates == panel_before
+
+
+# Terminal-boundary proof for both APPLY -> ACTIVE and DISABLE -> OFF:
+# a cooperative lifecycle writer is serialized by the shared state lock, but
+# a privileged writer that ignores that lock can change Sidecar after the final
+# snapshot and before the journal archive/state publication. The test records
+# this residual race rather than falsely claiming absolute filesystem CAS.
+for _terminal_operation, _expected_terminal in (("APPLY", "ACTIVE"), ("DISABLE", "OFF")):
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        api_path = api_state(root)
+        panel = FakePanel()
+        sidecar_path = _agent8_sidecar_fixture(root)
+        state_path = root / "routing" / "lifecycle.json"
+        _live, _before, _after, journal = write_interrupted_state(
+            state_path, panel, operation=_terminal_operation, sidecar_path=sidecar_path,
+        )
+        interrupted = lifecycle._load_state(state_path)
+        interrupted["transaction_journal"]["phase"] = "COMMIT_INTENT"
+        lifecycle._write_state(state_path, interrupted)
+        preview = lifecycle.preview_recovery(
+            client_whitelist_state_file=api_path, sidecar_file=sidecar_path,
+            state_file=state_path, template_api_call_fn=panel,
+        )
+        assert preview["status"] == "READY", preview
+
+        original_classify = lifecycle._classify_sidecar
+        classify_calls = {"count": 0}
+        third_raw = b'{"schema_version":1,"templates":{}}'
+        def classify_then_replace(path, before, after):
+            result = original_classify(path, before, after)
+            classify_calls["count"] += 1
+            # First call is inventory; second is fresh terminal revalidation.
+            if classify_calls["count"] == 2:
+                replacement = Path(path).with_suffix(".external")
+                replacement.write_bytes(third_raw)
+                replacement.chmod(0o600)
+                os.replace(replacement, path)
+            return result
+        lifecycle._classify_sidecar = classify_then_replace
+        try:
+            result = lifecycle.recover_interrupted_lifecycle(
+                confirmed=True, expected_state_sha256=preview["state_sha256"],
+                expected_transaction_id=journal["transaction_id"],
+                client_whitelist_state_file=api_path, sidecar_file=sidecar_path,
+                state_file=state_path, template_api_call_fn=panel,
+            )
+        finally:
+            lifecycle._classify_sidecar = original_classify
+        assert classify_calls["count"] == 2, classify_calls
+        assert result["status"] == _expected_terminal, result
+        assert sidecar_path.read_bytes() == third_raw
+        assert lifecycle._load_state(state_path)["status"] == _expected_terminal
+
+print("Agent 8 deterministic Sidecar adversarial additions passed.")
