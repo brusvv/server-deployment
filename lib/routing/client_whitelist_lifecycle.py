@@ -1894,10 +1894,30 @@ def resolve_recovery_drift(
         if final_classification == "THIRD" and final_digest == expected_current_sha256
         else "STALE_AFTER_RECORD"
     )
+    resolution_evidence = {
+        "resource": resource_id,
+        "classification": "THIRD",
+        "current_sha256": expected_current_sha256,
+        "operator_resolution": "PRESERVE_THIRD",
+        "reason": reason.strip(),
+        "resolution_file": str(resolution_path),
+        "resolution_status": resolution_status,
+    }
+    details = state.setdefault("recovery_details", [])
+    state_changed = False
+    if state.get("status") != "RECOVERY_REQUIRED":
+        state["status"] = "RECOVERY_REQUIRED"
+        state_changed = True
+    if resolution_evidence not in details:
+        details.append(resolution_evidence)
+        state_changed = True
+    if state_changed:
+        state["updated_at"] = _now()
+        _write_state(state_file, state)
     return {
         "mode": "CLIENT_WHITELIST_OPERATOR_RECOVERY_RESOLUTION",
         "status": resolution_status,
-        "lifecycle_status": state["status"],
+        "lifecycle_status": "RECOVERY_REQUIRED",
         "can_recover": False,
         "transaction_id": journal["transaction_id"],
         "resource_id": resource_id,
