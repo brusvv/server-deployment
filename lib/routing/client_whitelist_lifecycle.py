@@ -3663,4 +3663,5 @@ __all__ = [
     "disable",
     "preview_recovery",
     "recover_interrupted_lifecycle",
+    "resolve_recovery_drift",
 ]
