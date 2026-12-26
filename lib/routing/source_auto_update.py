@@ -1999,6 +1999,36 @@ def _restore_promotion_snapshot_under_locks(backup: Path, index: dict) -> None:
     _write_promotion_journal(backup / "backup-index.json", index)
 
 
+def _reserve_backup_directory(timestamp: str | None = None) -> Path:
+    """Atomically reserve a unique private backup directory under BACKUPS."""
+    BACKUPS.mkdir(parents=True, exist_ok=True, mode=0o700)
+    parent_fd, parent_identity = _open_update_directory(BACKUPS, private=True)
+    base = timestamp or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+    if not re.fullmatch(r"[0-9]{8}T[0-9]{6}\.[0-9]{6}Z", base):
+        os.close(parent_fd)
+        raise UpdateError("backup reservation timestamp is invalid")
+    try:
+        for attempt in range(1000):
+            name = base if attempt == 0 else f"{base}-{attempt:04d}"
+            try:
+                os.mkdir(name, mode=0o700, dir_fd=parent_fd)
+            except FileExistsError:
+                continue
+            os.fsync(parent_fd)
+            _assert_update_directory_identity(BACKUPS, parent_fd, parent_identity, private=True)
+            info = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+            if (
+                not stat.S_ISDIR(info.st_mode)
+                or info.st_uid != os.geteuid()
+                or stat.S_IMODE(info.st_mode) != 0o700
+            ):
+                raise UpdateError(f"reserved backup directory is unsafe: {BACKUPS / name}")
+            return BACKUPS / name
+        raise UpdateError("could not reserve a unique source-update backup directory")
+    finally:
+        os.close(parent_fd)
+
+
 def _promote_under_resource_locks(
     candidate: Path,
     *,
@@ -2046,12 +2076,7 @@ def _promote_under_resource_locks(
         raise UpdateError("sealed source bundle does not match the effective provider manifest")
     verify_dlc_checkout(checkout, new_manifest)
 
-    BACKUPS.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if BACKUPS.is_symlink():
-        raise UpdateError("backup directory must not be a symlink")
-    os.chmod(BACKUPS, 0o700)
-    backup = BACKUPS / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
-    backup.mkdir(mode=0o700)
+    backup = _reserve_backup_directory()
     targets = _rollback_targets(include_ipv6=True)
     existed: dict[str, bool] = {}
     previous_hashes: dict[str, str | None] = {}
