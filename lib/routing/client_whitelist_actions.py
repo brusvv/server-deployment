@@ -809,8 +809,8 @@ def _apply_recovery_resolution(
             "transaction_and_resource_identity_revalidated",
             "exact_current_digest_revalidated",
             "immutable_operator_resolution_record_created",
-            "panel_and_sidecar_content_left_unchanged",
-            "lifecycle_status_not_promoted",
+            "no_panel_or_sidecar_write_attempted",
+            "lifecycle_status_kept_recovery_required",
         ) if verified else (),
     ).to_dict()
     return {
