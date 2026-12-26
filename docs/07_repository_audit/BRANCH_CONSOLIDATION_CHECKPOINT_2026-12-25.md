@@ -302,7 +302,7 @@ Fast/static confirms C-01…C-14, N-1…N-7 current reproductions, A10-01/A10-02
 | feature/ownership-provenance-lifecycle | e23648d84669f5d8c71e49361be7281d0cafbd5d | 2026-12-21 23:47 | 278 / 31 | 278 / 656 | #35 CLOSED/unmerged; #37 merged at an earlier head | DO NOT DELETE — unique ownership/systemd/VM work remains |
 | feature/remnawave-user-migration | bad7de27ce085e9801e98989b2767b5654ca0ddc | 2026-12-16 23:47 | 88 / 8 | 88 / 3115 | no current PR ref | DO NOT DELETE — separate unique migration workstream |
 | fix/warp-local-panel-api | 0fd628cc594d556ff102be17ba08f5c6ed1a745c | 2026-11-27 | 22 / 15 | 22 / 4372 | no current PR ref | DO NOT DELETE — unique WARP/Panel changes |
-| main | 1d32629310802c770547aa352c16e7908cff7378 | 2026-12-16 | 3 / 3 | 3 / 4704 | default branch | KEEP — protected primary branch |
+| main | 1d32629310802c770547aa352c16e7908cff7378 | 2026-12-16 | 3 / 3 | 3 / 4704 | default branch | KEEP — default primary branch; modification is outside authorized scope |
 | reconcile/ownership-whitelist-lifecycle-2026-12-22 | 6e3228cce58895b26492aac6255eb3a950564f23 | 2026-12-24 13:23 | 599 / 64 | 599 / 403 | #70 OPEN / Draft | KEEP — open PR head |
 | reconcile/pr70-into-current-canonical-20261224 | 27c70a1a71adfc961e5f8f02a79163c7557883c2 | 2026-12-24 15:07 | 0 / 0 | 0 / 207 | #83 OPEN / Draft | KEEP — open PR head |
 | work/client-whitelist-recovery-audit-20261225 | 06c1097234f1bf99844ca49312d8eaadc5b4d687 | 2026-12-25 12:41 | 0 / 0 | 0 / 69 | none | KEEP UNTIL AUDIT — recovery review evidence |
@@ -316,7 +316,7 @@ Fast/static confirms C-01…C-14, N-1…N-7 current reproductions, A10-01/A10-02
 
 The complete pull request inventory also contained closed, unmerged head refs that are not among the 17 current branches: PR #39 (integration/workstreams-candidate-wl-reconciled), #44 (feature/aud06-common-lock-producer), #64 (fix/nftables-legacy-disable-restore-preflight-2026-12-22) and #66 (reconcile/config-profile-numbered-picker-2026-12-22). Their current branch refs are absent; no deletion action was taken. PR #70 and #83 remain the two open/draft heads listed above. PR #35/#36/#38 are closed/unmerged and their unique branch work is retained.
 
-### Branch protection confirmation
+### Protected-ref preservation and GitHub protection settings
 
 At the inventory snapshot:
 - main remained at 1d32629310802c770547aa352c16e7908cff7378.
@@ -327,3 +327,5 @@ At the inventory snapshot:
 - config/domains.env is not present in the 15 changed paths relative to Agent 9.
 
 **Deletion proposal:** only work/f02-state-path-fork-concurrency-remediation-20261226 is proposed as SAFE TO DELETE AFTER APPROVAL. It points to the exact same SHA as the preserved Agent 9 branch and has zero unique commits/files relative to remediation. No deletion has been attempted.
+
+GitHub API branch metadata at this snapshot reports `protected=false` for `main`, Canonical Integration and the remediation branch. Their KEEP status above describes required preservation under this task's scope; it does not assert that GitHub branch-protection rules are enabled. No branch protection settings were changed.

@@ -324,3 +324,7 @@ The Agent 9 supported-writer terminal-state model and root/same-UID residual tru
 - Uploaded archive scripts were inspected; original scripts were not directly run on Agent 9 source. Their historical captured output was reviewed and current equivalent regressions were run on the remediation branch.
 - Branch inventory contains 17 branches. No branch was deleted. One duplicate F-02 state-path branch is proposed for deletion only after explicit user approval; all unique branches and open-PR branches remain preserved.
 - No merge, force-push, reset, rebase or production operation was performed.
+
+## GitHub branch-protection setting clarification — 2026-12-26
+
+The GitHub branches API reported protected=false for main, Canonical Integration and the F-02 remediation branch at final audit. Their immutable status in this task follows the explicit repository-scope restrictions and release policy, not an enabled GitHub branch-protection rule. No protection settings were changed.
