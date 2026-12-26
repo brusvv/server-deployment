@@ -107,3 +107,15 @@ The generated client-whitelist.txt.manifest.json provenance sidecar is a separat
 Source/test SHA 88c13a6165a36eb19ffbbd3010416ff88ffa77d4 passed Run #9004 (51876618467): Fast/static job 160386317917 SUCCESS; Integration/filesystem job 160386317643 SUCCESS. The Fast/static log explicitly reports the Client Whitelist crash-recovery, Agent 8 Sidecar adversarial, Agent 9 directory-inode concurrency and Agent 9 multi-directory/SIGKILL lock-release markers. This is GitHub Linux CI evidence, not disposable Ubuntu Server 24.04 Runtime Acceptance.
 
 **Runtime Acceptance = NOT_RUN. F-05 remains OPEN** for the separate Remnawave Panel GET/PATCH concurrency limitation.
+
+## Final Agent 9 verification — 2026-12-26
+
+Final source/test SHA 793c1dfffe38ca7d8bcbe78bd5747dc84de3ae58 passed Run #9013 (51877730608):
+- Fast/static 160389601301 SUCCESS.
+- Integration/filesystem 160389601554 SUCCESS.
+
+The Fast/static log explicitly reports the Agent 8 Sidecar adversarial suite and Agent 9 directory-inode lease, multi-directory/SIGKILL, terminal-state persistence SIGKILL, Sidecar in-place/rename/unlink/symlink matrix and same-UID bypass trust-boundary demonstration.
+
+All supported Sidecar lifecycle writers acquire the same private directory-inode flock through terminal persistence. The old lock-file pathname is inert. Drain old application invocations before deploying the new version. Host root and same-service-UID code that bypasses the API are trusted principals; advisory flock does not stop them. Do not claim root protection.
+
+Runtime Acceptance remains NOT_RUN (no disposable Ubuntu Server 24.04 VM). F-05 remains OPEN. Independent acceptance remains pending.
