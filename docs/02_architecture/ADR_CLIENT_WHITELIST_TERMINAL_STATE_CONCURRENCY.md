@@ -190,3 +190,14 @@ Exact-head Fast/static and Integration/filesystem CI are required on one SHA. Ru
 **Decision:** remove the terminal Sidecar race for the declared trust model of one service UID, private 0700 directories, all supported writers honoring the shared directory-inode lease, and a trusted host administrator. No absolute protection against arbitrary host root is claimed. A process with root-equivalent privilege can always bypass filesystem permissions and advisory locks.
 
 The remaining independent Panel API GET/PATCH race is F-05. Disposable VM behavior, power-loss behavior and mixed-version rollout have not been accepted by Runtime Acceptance. The branch is not merged into Canonical and is not an accepted release until independent review and required runtime gates are completed.
+
+## Agent 9 final exact-head evidence — 2026-12-26
+
+This implementation and threat model were verified by Run #9013 on source/test SHA 793c1dfffe38ca7d8bcbe78bd5747dc84de3ae58:
+- Fast/static job 160389601301 SUCCESS.
+- Integration/filesystem job 160389601554 SUCCESS.
+- Fast log markers include directory-inode concurrency, multi-directory ordering/SIGKILL release, terminal-state persistence SIGKILL, in-place/rename/unlink/symlink race matrix and same-UID lock-bypass trust-boundary demonstration.
+
+The P1 decision is CLOSED only for supported writers using the canonical lifecycle state path, service UID, private 0700 directories and public lifecycle API. Host root and same-UID programs intentionally bypassing the protocol remain trusted principals. If host root must be defended against, this application-level guarantee does not apply and P1 stays OPEN.
+
+Runtime Acceptance remains NOT_RUN; F-05 remains OPEN; independent review/approval remains pending.
