@@ -1785,7 +1785,29 @@ if mode.startswith("apply") or mode == "update":
             api._sha256(before), api._sha256(after),
         ))
     next_sidecar = empty_sidecar
-    if mode == "apply-sidecar-publish-kill":
+    if mode == "apply-sidecar-stage-kill":
+        next_sidecar = {
+            "schema_version": 1,
+            "templates": {
+                operations[0].target.uuid: [{"tag": "server-deployment:fixture", "remark": "stage-crash"}]
+            },
+        }
+        real_renameat2 = api._renameat2
+        def kill_before_sidecar_publish(source, destination, flags):
+            if flags == 1 and Path(destination) == sidecar_path:
+                stage_path = Path(source)
+                assert stage_path.is_file()
+                marker_path = state_path.parent / "sidecar-stage-ready"
+                marker_fd = os.open(marker_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                try:
+                    os.write(marker_fd, os.fsencode(stage_path))
+                    os.fsync(marker_fd)
+                finally:
+                    os.close(marker_fd)
+                os.kill(os.getpid(), signal.SIGKILL)
+            return real_renameat2(source, destination, flags)
+        api._renameat2 = kill_before_sidecar_publish
+    elif mode == "apply-sidecar-publish-kill":
         next_sidecar = {
             "schema_version": 1,
             "templates": {
@@ -3771,3 +3793,69 @@ finally:
         assert archive["phase"] == "COMMITTED"
 
 print("Agent 9 same-UID lock-bypass trust-boundary demonstration passed.")
+
+
+# Crash after the exact Sidecar candidate temp inode has been written and
+# fsynced, but before renameat2 publishes it. A fresh interpreter must recover
+# from the durable APPLY journal, compensate the already-patched Panel
+# resources, preserve the original ABSENT Sidecar state and retain the orphan
+# stage as evidence rather than treating it as the live Sidecar.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api_path = api_state(root)
+    panel = FakePanel()
+    original_panel = copy.deepcopy(panel.templates)
+    panel_path = root / "routing" / "fake-panel.json"
+    state_path = root / "routing" / "lifecycle.json"
+    sidecar_path = root / "routing" / "sidecar.json"
+    backup_dir = root / "routing" / "backups"
+    artifact_path, overrides_path, provider_path = recovery_artifact_fixture(root)
+    panel_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    panel_path.write_text(json.dumps(panel.templates), encoding="utf-8")
+    panel_path.chmod(0o600)
+    result_path = root / "apply-sidecar-stage-recovery-result.json"
+    child_args = [
+        sys.executable, "-c", persistent_transaction_child.replace(
+            'if mode == "apply-sidecar-publish-kill":',
+            "if mode == \"apply-sidecar-stage-kill\":\n        next_sidecar = {\n            \"schema_version\": 1,\n            \"templates\": {\n                operations[0].target.uuid: [{\"tag\": \"server-deployment:fixture\", \"remark\": \"stage-crash\"}]\n            },\n        }\n        real_renameat2 = api._renameat2\n        def kill_before_sidecar_publish(source, destination, flags):\n            if flags == 1 and Path(destination) == sidecar_path:\n                stage_path = Path(source)\n                assert stage_path.is_file()\n                marker_path = state_path.parent / \"sidecar-stage-ready\"\n                marker_fd = os.open(marker_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)\n                try:\n                    os.write(marker_fd, os.fsencode(stage_path))\n                    os.fsync(marker_fd)\n                finally:\n                    os.close(marker_fd)\n                os.kill(os.getpid(), signal.SIGKILL)\n            return real_renameat2(source, destination, flags)\n        api._renameat2 = kill_before_sidecar_publish\n    elif mode == \"apply-sidecar-publish-kill\":"
+        ), str(ROOT / "lib"), str(api_path), str(state_path), str(panel_path),
+        str(sidecar_path), str(backup_dir), str(artifact_path), str(overrides_path),
+        str(provider_path), str(result_path),
+    ]
+    killed = subprocess.Popen([*child_args, "apply-sidecar-stage-kill", "0"])
+    assert killed.wait() == -signal.SIGKILL, "APPLY did not SIGKILL before Sidecar publication"
+    interrupted = lifecycle._load_state(state_path)
+    assert interrupted["status"] == "APPLYING"
+    journal = interrupted["transaction_journal"]
+    assert journal["operation"] == "APPLY"
+    assert not sidecar_path.exists(), "Sidecar became visible before renameat2 publication"
+    marker_path = state_path.parent / "sidecar-stage-ready"
+    assert marker_path.is_file(), "child did not prove the pre-publication stage boundary"
+    stage_path = Path(marker_path.read_text(encoding="utf-8"))
+    assert stage_path.is_file() and not stage_path.is_symlink()
+    assert stage_path.stat().st_mode & 0o777 == 0o600
+    expected_stage = base64.b64decode(
+        journal["sidecar_after"]["raw_bytes_b64"], validate=True
+    )
+    assert stage_path.read_bytes() == expected_stage
+    disk_panel = json.loads(panel_path.read_text(encoding="utf-8"))
+    for resource in journal["resources"]:
+        assert disk_panel[resource["uuid"]][resource["field"]] == resource["after_payload"][resource["field"]]
+    backup_path = Path(journal["backup"])
+    assert backup_path.is_file()
+    resumed = subprocess.Popen([*child_args, "recover", "0"])
+    assert resumed.wait() == 0, "fresh-process recovery failed after pre-publication SIGKILL"
+    recovered = json.loads(result_path.read_text(encoding="utf-8"))
+    assert recovered["status"] == "OFF", recovered
+    assert json.loads(panel_path.read_text(encoding="utf-8")) == original_panel
+    assert not sidecar_path.exists(), "recovery published or retained the uncommitted Sidecar"
+    terminal = lifecycle._load_state(state_path)
+    assert terminal["status"] == "OFF" and "transaction_journal" not in terminal
+    archives = list(Path(str(state_path) + ".transactions").glob("*.json"))
+    assert archives, "terminal recovery archive was not retained"
+    assert backup_path.is_file(), "recovery backup was deleted before acceptance"
+    # The unlinked temp is not silently removed by recovery; it remains a
+    # recognizable, exact candidate stage for later operator-controlled cleanup.
+    assert stage_path.is_file() and stage_path.read_bytes() == expected_stage
+
+print("Agent 9 Sidecar pre-publication temp-stage SIGKILL recovery test passed.")
