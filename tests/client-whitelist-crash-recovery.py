@@ -3342,6 +3342,7 @@ with tempfile.TemporaryDirectory() as temp:
     sidecar_dir.chmod(0o700)
     status_read, status_write = os.pipe()
     allow_read, allow_write = os.pipe()
+    start_read, start_write = os.pipe()
     child_code = r"""
 import fcntl
 import os
@@ -3350,8 +3351,10 @@ from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from routing.client_whitelist_candidate import ordered_directory_lease
 first, second = Path(sys.argv[2]), Path(sys.argv[3])
-status_fd, allow_fd = int(sys.argv[4]), int(sys.argv[5])
+status_fd, allow_fd, start_fd = map(int, sys.argv[4:7])
 probe_fd = os.open(first, os.O_RDONLY | os.O_DIRECTORY)
+if os.read(start_fd, 1) != b"G":
+    raise SystemExit(10)
 try:
     try:
         fcntl.flock(probe_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -3367,23 +3370,27 @@ with ordered_directory_lease((first, second)):
     if os.read(allow_fd, 1) != b"W":
         raise SystemExit(8)
 """
+    child = subprocess.Popen(
+        [
+            sys.executable, "-c", child_code, str(ROOT / "lib"),
+            str(sidecar_dir), str(state_dir), str(status_write), str(allow_read),
+            str(start_read),
+        ],
+        pass_fds=(status_write, allow_read, start_read),
+        close_fds=True,
+    )
+    os.close(status_write)
+    os.close(allow_read)
+    os.close(start_read)
     with whitelist_candidate.ordered_directory_lease((state_dir, sidecar_dir)):
-        child = subprocess.Popen(
-            [
-                sys.executable, "-c", child_code, str(ROOT / "lib"),
-                str(sidecar_dir), str(state_dir), str(status_write), str(allow_read),
-            ],
-            pass_fds=(status_write, allow_read),
-            close_fds=True,
-        )
-        os.close(status_write)
-        os.close(allow_read)
+        os.write(start_write, b"G")
         assert os.read(status_read, 1) == b"B", "second process did not block on first directory inode"
     assert os.read(status_read, 1) == b"A", "reverse-order process did not enter after release"
     os.write(allow_write, b"W")
     assert child.wait() == 0
     os.close(status_read)
     os.close(allow_write)
+    os.close(start_write)
 
 
 # Kernel directory flock is released by SIGKILL; no stale lock file or

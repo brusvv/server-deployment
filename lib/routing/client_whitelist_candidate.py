@@ -235,6 +235,7 @@ def ordered_directory_lease(paths: Iterable[str | Path]):
     directories exclude other UIDs. It is not a security boundary against host
     root or code running as the same trusted service UID that bypasses it.
     """
+    global _ACTIVE_DIRECTORY_LEASES
     normalized = tuple(sorted({
         Path(os.path.abspath(os.path.normpath(os.fspath(item))))
         for item in paths

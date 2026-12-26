@@ -128,7 +128,17 @@ def _read_sidecar_resource_identity(path: Path) -> dict[str, Any]:
             raise ClientWhitelistLifecycleError(
                 "Sidecar resource identity must be a private single-link regular file"
             )
-        raw = os.read(descriptor, 8193)
+        chunks = []
+        total = 0
+        while True:
+            chunk = os.read(descriptor, min(8193 - total, 4096))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > 8192:
+                break
+        raw = b"".join(chunks)
         after = os.fstat(descriptor)
         try:
             named = path.stat(follow_symlinks=False)
