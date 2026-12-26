@@ -2,8 +2,10 @@
 """Offline end-to-end regressions for Client Whitelist candidate preview/apply."""
 from __future__ import annotations
 
+import datetime as datetime_module
 import hashlib
 import json
+import multiprocessing as mp
 import os
 from pathlib import Path
 import stat
@@ -16,6 +18,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 
 from routing import client_whitelist_candidate  # noqa: E402
 from routing import client_whitelist_lifecycle  # noqa: E402
+from routing.whitelist import api as whitelist_api  # noqa: E402
 from routing.whitelist import dlc as whitelist_dlc_module  # noqa: E402
 from routing.whitelist.dlc import ExpandedClientList  # noqa: E402
 from routing import protection_manager as pm  # noqa: E402
@@ -616,3 +619,54 @@ with tempfile.TemporaryDirectory() as temporary:
 
 
 print("Client Whitelist candidate preview/apply transaction tests passed.")
+
+def _unique_backup_writer(directory, barrier, result_queue, writer):
+    class FixedDateTime(datetime_module.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 27, 1, 2, 3, tzinfo=tz)
+
+    whitelist_api.datetime = FixedDateTime
+    barrier.wait(timeout=15)
+    path = whitelist_api._write_unique_backup(directory, {"writer": writer})
+    result_queue.put(path.name)
+
+
+# TR-5b: same-second backup creation in separate processes must never
+# replace or silently lose a complete Client Whitelist backup.
+with tempfile.TemporaryDirectory() as temporary:
+    directory = Path(temporary) / "backups"
+    directory.mkdir(mode=0o700)
+    directory.chmod(0o700)
+    context = mp.get_context("fork")
+    barrier = context.Barrier(2)
+    result_queue = context.Queue()
+    processes = [
+        context.Process(
+            target=_unique_backup_writer,
+            args=(directory, barrier, result_queue, writer),
+        )
+        for writer in ("A", "B")
+    ]
+    for process in processes:
+        process.start()
+    for process in processes:
+        process.join(timeout=30)
+        if process.is_alive():
+            process.terminate()
+            process.join()
+            raise AssertionError("concurrent Client Whitelist backup writer timed out")
+        assert process.exitcode == 0, process.exitcode
+    names = {result_queue.get(timeout=5) for _ in processes}
+    assert len(names) == 2, names
+    backups = [json.loads((directory / name).read_text(encoding="utf-8")) for name in names]
+    assert {item["writer"] for item in backups} == {"A", "B"}
+    for name in names:
+        info = (directory / name).stat(follow_symlinks=False)
+        assert stat.S_IMODE(info.st_mode) == 0o600
+        assert info.st_uid == os.geteuid()
+        assert info.st_nlink == 1
+    assert not list(directory.glob(".client-whitelist-backup.*.tmp"))
+
+print("Client Whitelist concurrent unique-backup reservation test passed.")
+
