@@ -203,7 +203,6 @@ def ordered_lock_lease(paths: Iterable[str | Path]):
 
 
 @contextmanager
-@contextmanager
 def ordered_directory_lease(paths: Iterable[str | Path]):
     """Lock the actual private directory inodes containing transaction state.
 
