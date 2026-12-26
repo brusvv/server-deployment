@@ -39,9 +39,11 @@ def _serialized_lifecycle(function):
 
     Directory-inode flock is held from the first lifecycle read through the
     final terminal-state fsync. The default lifecycle state and Sidecar share
-    one directory; custom paths acquire both directories in deterministic
-    lexicographic order. Root and same-service-UID code that deliberately
-    bypasses this protocol remain outside the trust boundary.
+    one directory; existing custom directories are acquired in device/inode
+    order. A missing Sidecar directory is protected by the lifecycle directory
+    until the transaction creates and publishes its Sidecar. Host root and
+    same-service-UID code that deliberately bypasses this protocol remain
+    outside the trust boundary.
     """
     @functools.wraps(function)
     def wrapper(*args, **kwargs):
