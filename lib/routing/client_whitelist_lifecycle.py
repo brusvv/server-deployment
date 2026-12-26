@@ -1168,6 +1168,39 @@ def _classify_sidecar(path, before, after):
         return "AFTER", None, raw_digest
     return "THIRD", "Sidecar snapshot raw-byte or payload fingerprint matches neither transaction image", raw_digest
 
+def _recovery_resolution_path(state_file, transaction_id: str, resource_id: str) -> Path:
+    state_path = _canonical_lifecycle_path(state_file)
+    resource_digest = hashlib.sha256(resource_id.encode("utf-8")).hexdigest()
+    directory = Path(str(state_path) + ".recovery-resolutions")
+    return directory / f"{transaction_id}.{resource_digest}.json"
+
+
+def _read_recovery_resolution(state_file, transaction_id: str, resource_id: str):
+    path = _recovery_resolution_path(state_file, transaction_id, resource_id)
+    if not path.exists():
+        return None
+    document = whitelist_api._read_private_json(
+        path, "Client Whitelist operator recovery resolution"
+    )
+    if (
+        not isinstance(document, dict)
+        or document.get("schema_version") != 1
+        or document.get("kind") != "client-whitelist-recovery-operator-resolution"
+        or document.get("transaction_id") != transaction_id
+        or document.get("resource_id") != resource_id
+        or document.get("action") != "PRESERVE_THIRD"
+        or document.get("classification") != "THIRD"
+        or not isinstance(document.get("observed_sha256"), str)
+        or not re.fullmatch(r"[0-9a-f]{64}", document["observed_sha256"])
+        or not isinstance(document.get("reason"), str)
+        or not document["reason"].strip()
+    ):
+        raise ClientWhitelistLifecycleError(
+            f"operator recovery resolution is malformed or has a different identity: {path}"
+        )
+    return document
+
+
 def _recovery_inventory(state, panel, sidecar_file, api_call_fn):
     journal = _validate_transaction_journal(state.get("transaction_journal"), state["status"])
     if journal.get("schema_version") == 3:
