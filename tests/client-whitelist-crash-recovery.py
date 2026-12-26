@@ -4318,3 +4318,92 @@ with ordered_directory_lease((shm, disk)):
         os.close(allow_write)
         shm_parent.rmdir()
         print("Agent 11 C-14 distinct-device deterministic lock-order test passed.")
+
+
+# Agent 11 / C-10: DISABLE is SIGKILLed after the baseline Sidecar candidate
+# has been written and fsynced to its private staging inode but before
+# RENAME_EXCHANGE publication. The Sidecar must remain byte-exact managed
+# BEFORE, the journal/backup must survive, and fresh-interpreter recovery must
+# compensate the already-restored Panel templates back to ACTIVE.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    fixture = build_active_subprocess_fixture(root, with_sidecar=True)
+    result_path = root / "disable-sidecar-stage-result.json"
+    stage_marker = root / "disable-sidecar-stage-ready"
+    injected_child = persistent_transaction_child.replace(
+        'if mode == "disable-sidecar-restore-kill":',
+        (
+            'if mode == "disable-sidecar-stage-kill":\n'
+            '        real_renameat2 = api._renameat2\n'
+            '        def kill_before_sidecar_publish(source, destination, flags):\n'
+            '            if flags == 2 and Path(destination) == sidecar_path:\n'
+            '                stage_path = Path(source)\n'
+            '                assert stage_path.is_file() and not stage_path.is_symlink()\n'
+            '                stage_fd = os.open(stage_marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)\n'
+            '                try:\n'
+            '                    os.write(stage_fd, os.fsencode(stage_path))\n'
+            '                    os.fsync(stage_fd)\n'
+            '                finally:\n'
+            '                    os.close(stage_fd)\n'
+            '                os.kill(os.getpid(), signal.SIGKILL)\n'
+            '            return real_renameat2(source, destination, flags)\n'
+            '        api._renameat2 = kill_before_sidecar_publish\n'
+            '    elif mode == "disable-sidecar-restore-kill":'
+        ),
+    )
+    child_args = [
+        sys.executable, "-c", injected_child, str(ROOT / "lib"),
+        str(fixture["api_path"]), str(fixture["state_path"]), str(fixture["panel_path"]),
+        str(fixture["sidecar_path"]), str(fixture["backup_dir"]),
+        str(root / "unused-artifact"), str(root / "unused-overrides"),
+        str(root / "unused-provider"), str(result_path),
+    ]
+    killed = subprocess.Popen([*child_args, "disable-sidecar-stage-kill", "0"])
+    assert killed.wait(timeout=15) == -signal.SIGKILL, (
+        "DISABLE did not SIGKILL after staging fsync and before Sidecar publication"
+    )
+
+    interrupted = lifecycle._load_state(fixture["state_path"])
+    journal = interrupted["transaction_journal"]
+    assert interrupted["status"] == "DISABLING"
+    assert journal["operation"] == "DISABLE"
+    assert any(
+        item["phase"] == "SIDECAR_RESTORE_INTENT"
+        for item in journal["recovery_evidence"]
+    ), journal["recovery_evidence"]
+    assert fixture["sidecar_path"].read_bytes() == fixture["managed_raw"], (
+        "Sidecar changed even though SIGKILL occurred before RENAME_EXCHANGE"
+    )
+    assert json.loads(fixture["panel_path"].read_text(encoding="utf-8")) == fixture["original_panel"]
+
+    assert stage_marker.is_file()
+    stage_path = Path(stage_marker.read_text(encoding="utf-8"))
+    assert stage_path.is_file() and not stage_path.is_symlink()
+    assert stage_path.stat().st_mode & 0o777 == 0o600
+    expected_stage = base64.b64decode(
+        journal["sidecar_after"]["raw_bytes_b64"], validate=True
+    )
+    assert stage_path.read_bytes() == expected_stage
+    assert stage_path.read_bytes() == fixture["baseline_raw"]
+
+    backup_files = list(fixture["backup_dir"].glob("client-whitelist-*.json"))
+    assert backup_files, "DISABLE recovery backup was not retained"
+    backup_bytes = {item: item.read_bytes() for item in backup_files}
+
+    resumed = subprocess.Popen([*child_args, "recover", "0"])
+    assert resumed.wait(timeout=15) == 0, "fresh interpreter failed to recover DISABLE stage crash"
+    recovered = json.loads(result_path.read_text(encoding="utf-8"))
+    assert recovered["status"] == "ACTIVE", recovered
+    assert json.loads(fixture["panel_path"].read_text(encoding="utf-8")) == fixture["managed_panel"]
+    assert fixture["sidecar_path"].read_bytes() == fixture["managed_raw"]
+    terminal = lifecycle._load_state(fixture["state_path"])
+    assert terminal["status"] == "ACTIVE" and "transaction_journal" not in terminal
+    archives = list(Path(str(fixture["state_path"]) + ".transactions").glob("*.json"))
+    assert archives and any(json.loads(path.read_text(encoding="utf-8"))["phase"] == "ROLLED_BACK" for path in archives)
+    for item, raw in backup_bytes.items():
+        assert item.is_file() and item.read_bytes() == raw, "recovery modified or removed the DISABLE backup"
+    assert stage_path.is_file() and stage_path.read_bytes() == expected_stage, (
+        "fresh recovery discarded the unpublished DISABLE stage evidence"
+    )
+
+print("Agent 11 C-10 DISABLE pre-publication temp-stage SIGKILL recovery test passed.")
