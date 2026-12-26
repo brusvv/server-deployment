@@ -275,3 +275,14 @@ The local generated artifact/provenance pair client-whitelist.txt + .manifest.js
 The lifecycle no longer opens .client-whitelist-lifecycle.lock. It opens the actual state and existing Sidecar parent directories with O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC, validates UID/mode/type, pins device/inode, acquires flock(LOCK_EX) in device/inode order and revalidates path identities before entering the mutating function. The FDs remain open through terminal persistence. The old lock file is left in place but inert.
 
 The new guarantee is conditional on all supported writers sharing one canonical state path and using the lifecycle APIs. Private 0700 directories exclude unrelated UIDs. Root or same-service-UID code that bypasses the lease remains outside the trust boundary. The repository has no active shell/systemd writer for this Sidecar.
+
+## Agent 9 final test and trust-boundary evidence — 2026-12-26
+
+Final source/test SHA 793c1dfffe38ca7d8bcbe78bd5747dc84de3ae58 passed exact-head Run #9013 (51877730608): Fast/static 160389601301 SUCCESS; Integration/filesystem 160389601554 SUCCESS. The Fast/static log confirms:
+- Agent 9 directory-inode concurrency tests passed;
+- Agent 9 multi-directory ordering and SIGKILL lock-release tests passed;
+- Agent 9 terminal-state persistence SIGKILL tests passed;
+- Agent 9 Sidecar in-place/rename/unlink/symlink race matrix passed;
+- Agent 9 same-UID lock-bypass trust-boundary demonstration passed.
+
+The final same-UID bypass test deliberately confirms that a process which writes without the public API can change the Sidecar despite the advisory directory flock. This is the documented excluded principal, not a bug hidden by a passing test. All supported lifecycle writers must use the same canonical lifecycle state path and directory-inode lease. Old binaries using the historical lock-file protocol must be drained before rollout.
