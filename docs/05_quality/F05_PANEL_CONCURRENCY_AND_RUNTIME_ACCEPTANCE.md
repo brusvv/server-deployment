@@ -37,7 +37,6 @@ test -z "$(git status --porcelain)"
 git checkout --detach <F05_TEST_SHA>
 python3 -m venv .venv-runtime-acceptance
 . .venv-runtime-acceptance/bin/activate
-python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 python -m pip check
 export PYTHONPATH="$PWD/lib"
@@ -46,7 +45,7 @@ chmod 0700 "$F05_RUNTIME_TMPDIR"
 bash tests/runtime-acceptance/f05-ubuntu-24.04.sh
 ~~~
 
-The harness requires the workspace to be a real directory below /var/tmp/server-deployment-f05.* with mode 0700. It records exact OS/Python/Git identity, executes Fast/static and Integration suites plus F-05 mock/Recovery regressions, and captures command logs, exit codes and checksums. It never installs services, changes firewall rules, contacts a live Panel or modifies production paths.
+The harness requires the workspace to be a real directory below /var/tmp/server-deployment-f05.* with mode 0700. It records exact OS/Python/Git identity, executes Fast/static and Integration suites plus F-05 mock/Recovery regressions, and captures command logs, exit codes and checksums. It deliberately does not delete the evidence workspace on normal completion. Cleanup is a separate explicit --cleanup invocation after evidence has been exported. It never installs services, changes firewall rules, contacts a live Panel or modifies production paths.
 
 ## Runtime scenarios
 

@@ -3,8 +3,24 @@ set -Eeuo pipefail
 umask 077
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 WORKSPACE="${F05_RUNTIME_TMPDIR:-}"
-fail() { printf 'BLOCKED: %s\n' "$*" >&2; exit 20; }
+MODE="${1:-run}"
+fail() { printf 'BLOCKED: %s\\n' "$*" >&2; exit 20; }
 [[ -n "$WORKSPACE" ]] || fail "F05_RUNTIME_TMPDIR is required"
+case "$MODE" in
+  run) ;;
+  --cleanup)
+    [[ "$WORKSPACE" == /var/tmp/server-deployment-f05.* ]] || fail "refusing cleanup outside approved prefix"
+    [[ -d "$WORKSPACE" && ! -L "$WORKSPACE" ]] || fail "cleanup target is not a real directory"
+    RESOLVED="$(realpath -e -- "$WORKSPACE")"
+    [[ "$RESOLVED" == /var/tmp/server-deployment-f05.* ]] || fail "resolved cleanup target escaped approved prefix"
+    [[ "$(stat -c %u "$RESOLVED")" == "$(id -u)" ]] || fail "cleanup target owner mismatch"
+    [[ "$RESOLVED" != /var/tmp && "$RESOLVED" != / ]] || fail "refusing unsafe cleanup target"
+    rm -rf --one-file-system -- "$RESOLVED"
+    printf 'CLEANUP=PASS\\n'
+    exit 0
+    ;;
+  *) fail "usage: f05-ubuntu-24.04.sh [--cleanup]" ;;
+esac
 [[ "$WORKSPACE" == /var/tmp/server-deployment-f05.* ]] || fail "workspace outside approved prefix"
 [[ -d "$WORKSPACE" && ! -L "$WORKSPACE" ]] || fail "workspace must be a real directory"
 [[ "$(stat -c %a "$WORKSPACE")" == 700 ]] || fail "workspace mode must be 0700"
