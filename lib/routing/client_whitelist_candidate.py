@@ -42,12 +42,26 @@ class CandidateError(RuntimeError):
 # critical section; closing the child's descriptor references leaves the
 # parent's independent process reference and lock intact.
 _ACTIVE_DIRECTORY_LEASES = 0
+_LEASE_PROCESS_PID = os.getpid()
 _FORK_DURING_LEASE_EXIT_CODE = 125
 
 
 def _abort_fork_child_with_active_directory_lease() -> None:
+    global _LEASE_PROCESS_PID
     if _ACTIVE_DIRECTORY_LEASES:
         os._exit(_FORK_DURING_LEASE_EXIT_CODE)
+    # A fork performed outside a lease is permitted. Reset process ownership
+    # in the child so subsequent lease acquisitions are not mistaken for use
+    # of the parent's in-memory coordination state.
+    _LEASE_PROCESS_PID = os.getpid()
+
+
+def _assert_current_process_owns_lease_state() -> None:
+    if os.getpid() != _LEASE_PROCESS_PID:
+        raise CandidateError(
+            "Client Whitelist directory lease state was inherited by a different PID; "
+            "refusing to acquire or continue a lifecycle lease"
+        )
 
 
 if not hasattr(os, "register_at_fork"):
@@ -234,9 +248,12 @@ def ordered_directory_lease(paths: Iterable[str | Path]):
 
     Linux flock is associated with an open file description shared by fork().
     This process registers an at-fork child hook that terminates a Python child
-    with exit code 125 whenever lease acquisition or ownership is active. This
-    prevents a forked Python worker from continuing the copied lifecycle
-    critical section. Exec-only subprocess launches are safe when the child
+    with exit code 125 whenever lease acquisition or ownership is active. When
+    no lease is active, the child resets the module's recorded owner PID. Every
+    lease acquisition also checks the current PID against that owner, rejecting
+    inherited in-memory lease state if an at-fork hook was bypassed. This prevents
+    a forked Python worker from continuing the copied lifecycle critical
+    section. Exec-only subprocess launches are safe when the child
     performs no Python preexec callback and immediately execs; lease descriptors
     are close-on-exec and cleanup never issues LOCK_UN. Do not use preexec_fn,
     multiprocessing's fork start method, or native fork APIs that bypass Python
@@ -244,6 +261,7 @@ def ordered_directory_lease(paths: Iterable[str | Path]):
     the lifecycle protocol remain trusted principals.
     """
     global _ACTIVE_DIRECTORY_LEASES
+    _assert_current_process_owns_lease_state()
     normalized = tuple(sorted({
         Path(os.path.abspath(os.path.normpath(os.fspath(item))))
         for item in paths

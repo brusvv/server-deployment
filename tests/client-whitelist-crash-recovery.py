@@ -4389,6 +4389,44 @@ os.close(fd)
 print("Claude R7c parent SIGKILL after enforced child fork rejection releases the lease.")
 
 
+# A10-02 PID ownership: a Python fork performed while no lease is active is
+# allowed, the child hook resets the module owner PID, and the child can then
+# acquire/release a new lease. A stale PID guard independently fails closed.
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    directory = root / "routing"
+    directory.mkdir(mode=0o700)
+    directory.chmod(0o700)
+    marker = root / "child-acquired-after-idle-fork"
+    child_pid = os.fork()
+    if child_pid == 0:
+        try:
+            assert whitelist_candidate._LEASE_PROCESS_PID == os.getpid()
+            with whitelist_candidate.ordered_directory_lease((directory,)):
+                marker.write_text("acquired", encoding="utf-8")
+        except BaseException:
+            os._exit(111)
+        os._exit(0)
+    waited, status = os.waitpid(child_pid, 0)
+    assert waited == child_pid and os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
+    assert marker.read_text(encoding="utf-8") == "acquired"
+
+    original_owner_pid = whitelist_candidate._LEASE_PROCESS_PID
+    whitelist_candidate._LEASE_PROCESS_PID = os.getpid() + 1
+    try:
+        try:
+            with whitelist_candidate.ordered_directory_lease((directory,)):
+                raise AssertionError("lease entered with inherited/non-owner PID state")
+        except whitelist_candidate.CandidateError as exc:
+            assert "inherited by a different PID" in str(exc)
+        else:
+            raise AssertionError("PID mismatch was not rejected fail-closed")
+    finally:
+        whitelist_candidate._LEASE_PROCESS_PID = original_owner_pid
+print("Agent 11 A10-02 idle-fork PID reset and inherited-PID fail-closed guard passed.")
+
+
+
 
 # Agent 11 / C-08: partial multi-directory acquisition failure closes every
 # descriptor and releases every earlier lock. A fresh process must acquire the
