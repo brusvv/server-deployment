@@ -1177,7 +1177,9 @@ def _recovery_resolution_path(state_file, transaction_id: str, resource_id: str)
 
 def _read_recovery_resolution(state_file, transaction_id: str, resource_id: str):
     path = _recovery_resolution_path(state_file, transaction_id, resource_id)
-    if not path.exists():
+    try:
+        path.lstat()
+    except FileNotFoundError:
         return None
     document = whitelist_api._read_private_json(
         path, "Client Whitelist operator recovery resolution"
@@ -1187,13 +1189,17 @@ def _read_recovery_resolution(state_file, transaction_id: str, resource_id: str)
         or document.get("schema_version") != 1
         or document.get("kind") != "client-whitelist-recovery-operator-resolution"
         or document.get("transaction_id") != transaction_id
+        or document.get("state_file") != str(_canonical_lifecycle_path(state_file))
         or document.get("resource_id") != resource_id
         or document.get("action") != "PRESERVE_THIRD"
         or document.get("classification") != "THIRD"
+        or document.get("digest_kind") not in {"RAW_BYTES", "CANONICAL_PAYLOAD"}
         or not isinstance(document.get("observed_sha256"), str)
         or not re.fullmatch(r"[0-9a-f]{64}", document["observed_sha256"])
         or not isinstance(document.get("reason"), str)
         or not document["reason"].strip()
+        or len(document["reason"]) > 512
+        or not isinstance(document.get("created_at"), str)
     ):
         raise ClientWhitelistLifecycleError(
             f"operator recovery resolution is malformed or has a different identity: {path}"
