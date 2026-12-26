@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 
 import remnawave_api  # noqa: E402
+from routing import client_whitelist_candidate as whitelist_candidate  # noqa: E402
 from routing import client_whitelist_lifecycle as lifecycle  # noqa: E402
 from routing.whitelist import api as whitelist_api  # noqa: E402
 from routing.common.models import NetworkRule  # noqa: E402
@@ -3019,3 +3020,254 @@ for _terminal_operation, _expected_terminal in (("APPLY", "ACTIVE"), ("DISABLE",
         assert lifecycle._load_state(state_path)["status"] == _expected_terminal
 
 print("Agent 8 deterministic Sidecar adversarial additions passed.")
+
+
+# Agent 9 — stable directory-inode lease adversarial proof.
+# Two processes opening the same private directory inode must contend on the
+# kernel flock even if the historical lock-file pathname is replaced.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    directory = root / "routing"
+    directory.mkdir(mode=0o700)
+    directory.chmod(0o700)
+    legacy_lock = directory / ".client-whitelist-lifecycle.lock"
+    legacy_lock.write_bytes(b"old lock file")
+    legacy_lock.chmod(0o600)
+
+    status_read, status_write = os.pipe()
+    allow_read, allow_write = os.pipe()
+    child_code = r"""
+import fcntl
+import os
+import sys
+from pathlib import Path
+directory = Path(sys.argv[1])
+status_fd = int(sys.argv[2])
+allow_fd = int(sys.argv[3])
+sidecar = directory / "sidecar.json"
+flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+fd = os.open(directory, flags)
+try:
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.write(status_fd, b"B")
+    else:
+        os.write(status_fd, b"U")
+        raise SystemExit(4)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    os.write(status_fd, b"A")
+    if os.read(allow_fd, 1) != b"W":
+        raise SystemExit(5)
+    sidecar.write_bytes(b'{"schema_version":1,"templates":{}}')
+    sidecar.chmod(0o600)
+    os.write(status_fd, b"W")
+finally:
+    try:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+"""
+    with whitelist_candidate.ordered_directory_lease((directory,)):
+        child = subprocess.Popen(
+            [sys.executable, "-c", child_code, str(directory), str(status_write), str(allow_read)],
+            pass_fds=(status_write, allow_read),
+            close_fds=True,
+        )
+        os.close(status_write)
+        os.close(allow_read)
+        assert os.read(status_read, 1) == b"B", "second process did not observe the held directory lease"
+        replacement = directory / ".client-whitelist-lifecycle.lock.replacement"
+        replacement.write_bytes(b"replacement lock file")
+        replacement.chmod(0o600)
+        os.replace(replacement, legacy_lock)
+        assert legacy_lock.read_bytes() == b"replacement lock file"
+    assert os.read(status_read, 1) == b"A", "second process did not acquire after directory lease release"
+    os.write(allow_write, b"W")
+    assert os.read(status_read, 1) == b"W"
+    assert child.wait() == 0
+    os.close(status_read)
+    os.close(allow_write)
+    assert (directory / "sidecar.json").read_bytes() == b'{"schema_version":1,"templates":{}}'
+
+
+# Symlinked lock directories and directory replacement during acquisition
+# fail closed before the protected operation starts.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    real_directory = root / "real-routing"
+    real_directory.mkdir(mode=0o700)
+    real_directory.chmod(0o700)
+    alias = root / "routing-link"
+    alias.symlink_to(real_directory, target_is_directory=True)
+    try:
+        whitelist_candidate.ordered_directory_lease((alias,)).__enter__()
+    except whitelist_candidate.CandidateError:
+        pass
+    else:
+        raise AssertionError("directory lease followed a symlink path")
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    directory = root / "routing"
+    moved = root / "routing-moved"
+    directory.mkdir(mode=0o700)
+    directory.chmod(0o700)
+    real_flock = whitelist_candidate.fcntl.flock
+    changed = {"done": False}
+    def replace_directory_after_kernel_lock(fd, operation):
+        result = real_flock(fd, operation)
+        if operation == whitelist_candidate.fcntl.LOCK_EX and not changed["done"]:
+            directory.rename(moved)
+            directory.mkdir(mode=0o700)
+            directory.chmod(0o700)
+            changed["done"] = True
+        return result
+    whitelist_candidate.fcntl.flock = replace_directory_after_kernel_lock
+    try:
+        try:
+            with whitelist_candidate.ordered_directory_lease((directory,)):
+                raise AssertionError("directory replacement was not rejected before lease body")
+        except whitelist_candidate.CandidateError:
+            pass
+    finally:
+        whitelist_candidate.fcntl.flock = real_flock
+    assert changed["done"] is True
+
+
+# The public lifecycle mutation entrypoints must all use the shared directory
+# lease. The install wrapper delegates to the decorated enable_or_update path.
+for _mutator in (
+    lifecycle.recover_interrupted_lifecycle,
+    lifecycle.reconcile_managed_state,
+    lifecycle.enable_or_update,
+    lifecycle.disable,
+    lifecycle.preview_recovery,
+):
+    assert hasattr(_mutator, "__wrapped__"), _mutator.__name__
+
+
+# A cooperating process attempting to publish a third Sidecar after the final
+# recovery snapshot blocks on the same directory inode. ACTIVE/OFF is therefore
+# persisted while the exact expected Sidecar image is still current. Once the
+# lifecycle lease is released, the independent transaction is allowed to
+# publish and subsequent ACTIVE preview identifies the new drift.
+for _operation, _terminal in (("APPLY", "ACTIVE"), ("DISABLE", "OFF")):
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        api_path = api_state(root)
+        panel = FakePanel()
+        sidecar_path = root / "routing" / "sidecar.json"
+        state_path = root / "routing" / "lifecycle.json"
+        sidecar_path.parent.mkdir(mode=0o700)
+        sidecar_path.parent.chmod(0o700)
+        _live, _before, _after, journal = write_interrupted_state(
+            state_path, panel, operation=_operation, sidecar_path=sidecar_path,
+        )
+        state = lifecycle._load_state(state_path)
+        state["transaction_journal"]["phase"] = "COMMIT_INTENT"
+        lifecycle._write_state(state_path, state)
+        preview = lifecycle.preview_recovery(
+            client_whitelist_state_file=api_path,
+            sidecar_file=sidecar_path,
+            state_file=state_path,
+            template_api_call_fn=panel,
+        )
+        assert preview["status"] == "READY", preview
+
+        status_read, status_write = os.pipe()
+        allow_read, allow_write = os.pipe()
+        third_raw = b'{"schema_version":1,"templates":{}}'
+        child_code = r"""
+import fcntl
+import os
+import sys
+from pathlib import Path
+directory = Path(sys.argv[1])
+sidecar = Path(sys.argv[2])
+third_raw = bytes.fromhex(sys.argv[3])
+status_fd = int(sys.argv[4])
+allow_fd = int(sys.argv[5])
+fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0))
+try:
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.write(status_fd, b"B")
+    else:
+        os.write(status_fd, b"U")
+        raise SystemExit(6)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    os.write(status_fd, b"A")
+    if os.read(allow_fd, 1) != b"W":
+        raise SystemExit(7)
+    sidecar.write_bytes(third_raw)
+    sidecar.chmod(0o600)
+    os.write(status_fd, b"W")
+finally:
+    try:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+"""
+        original_classify = lifecycle._classify_sidecar
+        classify_calls = {"count": 0}
+        child_holder = {"process": None}
+        def classify_and_start_cooperating_writer(path, before, after):
+            observation = original_classify(path, before, after)
+            classify_calls["count"] += 1
+            if classify_calls["count"] == 2:
+                child_holder["process"] = subprocess.Popen(
+                    [
+                        sys.executable, "-c", child_code,
+                        str(sidecar_path.parent), str(sidecar_path),
+                        third_raw.hex(), str(status_write), str(allow_read),
+                    ],
+                    pass_fds=(status_write, allow_read),
+                    close_fds=True,
+                )
+                assert os.read(status_read, 1) == b"B", (
+                    "cooperating Sidecar writer did not block on the held lifecycle lease"
+                )
+            return observation
+        lifecycle._classify_sidecar = classify_and_start_cooperating_writer
+        try:
+            result = lifecycle.recover_interrupted_lifecycle(
+                confirmed=True,
+                expected_state_sha256=preview["state_sha256"],
+                expected_transaction_id=journal["transaction_id"],
+                client_whitelist_state_file=api_path,
+                sidecar_file=sidecar_path,
+                state_file=state_path,
+                template_api_call_fn=panel,
+            )
+        finally:
+            lifecycle._classify_sidecar = original_classify
+        os.close(status_write)
+        os.close(allow_read)
+        assert classify_calls["count"] == 2, classify_calls
+        assert result["status"] == _terminal, result
+        terminal_state = lifecycle._load_state(state_path)
+        assert terminal_state["status"] == _terminal
+        assert not sidecar_path.exists(), "Sidecar writer escaped the lease before terminal persistence"
+        assert os.read(status_read, 1) == b"A", "cooperating writer did not acquire after commit"
+        os.write(allow_write, b"W")
+        assert os.read(status_read, 1) == b"W"
+        child = child_holder["process"]
+        assert child is not None and child.wait() == 0
+        assert sidecar_path.read_bytes() == third_raw
+        if _terminal == "ACTIVE":
+            drift_preview = lifecycle.preview_disable(
+                client_whitelist_state_file=api_path,
+                sidecar_file=sidecar_path,
+                state_file=state_path,
+                template_api_call_fn=panel,
+            )
+            assert drift_preview["status"] == "CONFLICT", drift_preview
+        else:
+            assert lifecycle.status(state_path)["status"] == "OFF"
+        os.close(status_read)
+        os.close(allow_write)
+
+
+print("Agent 9 directory-inode concurrency tests passed.")
