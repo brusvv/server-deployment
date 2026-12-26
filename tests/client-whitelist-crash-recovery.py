@@ -3563,3 +3563,125 @@ with tempfile.TemporaryDirectory() as temp:
     )["status"] == "NOT_REQUIRED"
 
 print("Agent 9 terminal-state persistence SIGKILL tests passed.")
+
+
+# File-operation race matrix: while the terminal writer holds the directory
+# inode lease, a second process cannot perform an in-place truncate/write,
+# atomic rename, unlink/recreate or symlink substitution. Every operation is
+# released only after the parent has left the lease.
+for _sidecar_operation in ("in_place", "atomic_rename", "unlink_recreate", "symlink"):
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        directory = root / "routing"
+        directory.mkdir(mode=0o700)
+        directory.chmod(0o700)
+        sidecar_path = directory / "sidecar.json"
+        outside_path = root / "outside.json"
+        original_raw = b'{"schema_version":1,"templates":{"owner":"expected"}}'
+        third_raw = b'{"schema_version":1,"templates":{"owner":"third-party"}}'
+        sidecar_path.write_bytes(original_raw)
+        sidecar_path.chmod(0o600)
+        outside_path.write_bytes(third_raw)
+        outside_path.chmod(0o600)
+        original_identity = sidecar_path.stat()
+        status_read, status_write = os.pipe()
+        allow_read, allow_write = os.pipe()
+        child_code = r"""
+import fcntl
+import os
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from routing.client_whitelist_candidate import ordered_directory_lease
+directory = Path(sys.argv[2])
+sidecar = Path(sys.argv[3])
+outside = Path(sys.argv[4])
+mode = sys.argv[5]
+third_raw = bytes.fromhex(sys.argv[6])
+status_fd = int(sys.argv[7])
+allow_fd = int(sys.argv[8])
+fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0))
+try:
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.write(status_fd, b"B")
+    else:
+        os.write(status_fd, b"U")
+        raise SystemExit(10)
+finally:
+    os.close(fd)
+with ordered_directory_lease((directory,)):
+    os.write(status_fd, b"A")
+    if os.read(allow_fd, 1) != b"W":
+        raise SystemExit(11)
+    if mode == "in_place":
+        with sidecar.open("wb") as stream:
+            stream.write(third_raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+    elif mode == "atomic_rename":
+        staged = directory / ".sidecar-staged"
+        staged.write_bytes(third_raw)
+        staged.chmod(0o600)
+        with staged.open("rb") as stream:
+            os.fsync(stream.fileno())
+        os.replace(staged, sidecar)
+    elif mode == "unlink_recreate":
+        sidecar.unlink()
+        sidecar.write_bytes(third_raw)
+        sidecar.chmod(0o600)
+    elif mode == "symlink":
+        sidecar.unlink()
+        os.symlink(outside, sidecar)
+    else:
+        raise AssertionError(mode)
+    directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory_fd)
+    finally:
+        os.close(directory_fd)
+    os.write(status_fd, b"D")
+"""
+        with whitelist_candidate.ordered_directory_lease((directory,)):
+            child = subprocess.Popen(
+                [
+                    sys.executable, "-c", child_code, str(ROOT / "lib"),
+                    str(directory), str(sidecar_path), str(outside_path),
+                    _sidecar_operation, third_raw.hex(), str(status_write), str(allow_read),
+                ],
+                pass_fds=(status_write, allow_read),
+                close_fds=True,
+            )
+            os.close(status_write)
+            os.close(allow_read)
+            assert os.read(status_read, 1) == b"B", (
+                f"{_sidecar_operation} writer did not block on the held directory inode"
+            )
+            assert not sidecar_path.is_symlink()
+            assert sidecar_path.read_bytes() == original_raw
+            now = sidecar_path.stat()
+            assert (now.st_dev, now.st_ino) == (
+                original_identity.st_dev, original_identity.st_ino
+            ), f"{_sidecar_operation} changed Sidecar before the lease ended"
+        assert os.read(status_read, 1) == b"A", (
+            f"{_sidecar_operation} writer did not acquire after directory lease release"
+        )
+        os.write(allow_write, b"W")
+        assert os.read(status_read, 1) == b"D"
+        assert child.wait() == 0
+        if _sidecar_operation == "symlink":
+            assert sidecar_path.is_symlink()
+            try:
+                whitelist_api._read_sidecar_snapshot(sidecar_path)
+            except whitelist_api.WhitelistAPIError:
+                pass
+            else:
+                raise AssertionError("post-lease symlink substitution was accepted")
+        else:
+            assert sidecar_path.read_bytes() == third_raw
+        os.close(status_read)
+        os.close(allow_write)
+
+
+print("Agent 9 Sidecar in-place/rename/unlink/symlink race matrix passed.")
