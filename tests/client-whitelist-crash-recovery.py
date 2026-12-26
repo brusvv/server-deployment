@@ -3196,7 +3196,7 @@ with tempfile.TemporaryDirectory() as temp:
         "sha256": whitelist_api._sha256(expected_payload),
         "raw_sha256": whitelist_api._raw_sha256(expected_raw),
     }
-    classification, error = lifecycle._classify_sidecar(target, expected, expected)
+    classification, error, _current_sha256 = lifecycle._classify_sidecar(target, expected, expected)
     assert classification == "THIRD", (classification, error)
     assert not target.exists()
 
