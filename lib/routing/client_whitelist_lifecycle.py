@@ -1845,8 +1845,10 @@ def resolve_recovery_drift(
             classification, error, digest = _classify_sidecar(
                 sidecar_file, journal["sidecar_before"], journal["sidecar_after"]
             )
-            if error is not None:
-                raise ClientWhitelistLifecycleError(error)
+            if classification == "UNKNOWN":
+                raise ClientWhitelistLifecycleError(
+                    error or "Sidecar recovery inventory is unavailable"
+                )
             return classification, digest
         if "/" not in resource_id:
             raise ClientWhitelistLifecycleError("Panel resource identity must be FORMAT/UUID")
