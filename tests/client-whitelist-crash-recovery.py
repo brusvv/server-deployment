@@ -4883,6 +4883,24 @@ with tempfile.TemporaryDirectory() as temporary:
 print("Claude N-6 read-only preview and private JSON writer preserve pre-existing directory permissions passed.")
 
 
+# N-6 backup path: backup preparation must not chmod an existing shared
+# directory. It must reject the existing mode and leave it byte-for-byte intact.
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    shared_backup = root / "shared-backups"
+    shared_backup.mkdir(mode=0o755)
+    shared_backup.chmod(0o755)
+    try:
+        whitelist_api._backup_path(shared_backup)
+    except whitelist_api.WhitelistAPIError:
+        pass
+    else:
+        raise AssertionError("backup preparation silently chmod'd an existing shared directory")
+    assert stat.S_IMODE(shared_backup.stat().st_mode) == 0o755
+print("Claude N-6 backup directory preparation preserves existing permissions.")
+
+
+
 # Claude N-7 / R8: bounded trust-model statement. Directory pathname identity
 # is validated after acquisition and before lifecycle entry; a hostile same-UID
 # actor renaming/replacing it after yield bypasses advisory flock. Such actors

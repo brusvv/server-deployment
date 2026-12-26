@@ -1390,7 +1390,15 @@ def _backup_path(backup_dir: str | Path) -> Path:
     _reject_symlink_components(directory)
     try:
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(directory, 0o700)
+        directory_info = directory.stat(follow_symlinks=False)
+        if (
+            not stat.S_ISDIR(directory_info.st_mode)
+            or directory_info.st_uid != os.geteuid()
+            or stat.S_IMODE(directory_info.st_mode) != 0o700
+        ):
+            raise WhitelistAPIError(
+                "Subscription Template backup directory must already be service-owned and mode 0700"
+            )
     except OSError as exc:
         raise WhitelistAPIError(f"cannot prepare private Subscription Template backup directory: {exc}") from exc
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
