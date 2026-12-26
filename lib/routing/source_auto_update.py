@@ -8,6 +8,8 @@ It never implicitly enables Whitelist, applies Server Guard or changes nftables.
 from __future__ import annotations
 
 import argparse
+import ctypes
+import errno
 import hashlib
 from datetime import datetime, timezone
 import fcntl
@@ -379,6 +381,89 @@ def _update_file_identity(directory_fd: int, name: str) -> tuple[int, ...] | Non
         info.st_dev, info.st_ino, info.st_uid, info.st_mode, info.st_nlink,
         info.st_size, info.st_mtime_ns, info.st_ctime_ns,
     )
+
+
+def _renameat2_between(
+    source_parent_fd: int, source_name: str,
+    destination_parent_fd: int, destination_name: str,
+    flags: int,
+) -> None:
+    if (
+        not source_name or source_name in {".", ".."} or "/" in source_name
+        or not destination_name or destination_name in {".", ".."} or "/" in destination_name
+    ):
+        raise UpdateError("directory rename requires plain entry names")
+    libc = ctypes.CDLL(None, use_errno=True)
+    function = getattr(libc, "renameat2", None)
+    if function is None:
+        raise UpdateError("filesystem does not expose renameat2; refusing unsafe directory publication")
+    function.argtypes = [
+        ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint
+    ]
+    function.restype = ctypes.c_int
+    result = function(
+        source_parent_fd, os.fsencode(source_name),
+        destination_parent_fd, os.fsencode(destination_name), flags,
+    )
+    if result != 0:
+        error_number = ctypes.get_errno()
+        if flags == 1 and error_number == errno.EEXIST:
+            raise FileExistsError(error_number, os.strerror(error_number), destination_name)
+        raise OSError(error_number, os.strerror(error_number), source_name, destination_name)
+
+
+def _rename_directory_noreplace(source: Path, destination: Path) -> None:
+    """Move a managed checkout directory without following substituted parents."""
+    source = Path(source).expanduser().absolute()
+    destination = Path(destination).expanduser().absolute()
+    source_fd, source_parent_identity = _open_update_directory(source.parent, private=False)
+    destination_fd, destination_parent_identity = _open_update_directory(
+        destination.parent, private=False
+    )
+    try:
+        _assert_update_directory_identity(
+            source.parent, source_fd, source_parent_identity, private=False
+        )
+        _assert_update_directory_identity(
+            destination.parent, destination_fd, destination_parent_identity, private=False
+        )
+        source_info = os.stat(source.name, dir_fd=source_fd, follow_symlinks=False)
+        if (
+            not stat.S_ISDIR(source_info.st_mode)
+            or source_info.st_uid != os.geteuid()
+            or stat.S_IMODE(source_info.st_mode) & 0o022
+        ):
+            raise UpdateError(f"managed checkout source is not a safe owned directory: {source}")
+        try:
+            os.stat(destination.name, dir_fd=destination_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(destination))
+        if source_info.st_dev != os.fstat(destination_fd).st_dev:
+            raise UpdateError("managed checkout rename would cross filesystem boundaries")
+        _renameat2_between(source_fd, source.name, destination_fd, destination.name, 1)
+        os.fsync(source_fd)
+        if destination_fd != source_fd:
+            os.fsync(destination_fd)
+        _assert_update_directory_identity(
+            source.parent, source_fd, source_parent_identity, private=False
+        )
+        _assert_update_directory_identity(
+            destination.parent, destination_fd, destination_parent_identity, private=False
+        )
+        moved = os.stat(destination.name, dir_fd=destination_fd, follow_symlinks=False)
+        if (moved.st_dev, moved.st_ino) != (source_info.st_dev, source_info.st_ino):
+            raise UpdateError(f"managed checkout identity changed during rename: {destination}")
+        try:
+            os.stat(source.name, dir_fd=source_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise UpdateError(f"managed checkout source remained after rename: {source}")
+    finally:
+        os.close(destination_fd)
+        os.close(source_fd)
 
 
 def atomic(path: Path, data: bytes, mode: int = 0o600) -> None:
@@ -1987,7 +2072,7 @@ def _restore_promotion_snapshot_under_locks(backup: Path, index: dict) -> None:
         candidate_directory = Path(index["candidate_directory"]).expanduser().absolute()
         candidate_checkout = candidate_directory / "checkout"
         if candidate_directory.is_dir() and not candidate_directory.is_symlink() and not candidate_checkout.exists():
-            os.replace(new_checkout, candidate_checkout)
+            _rename_directory_noreplace(new_checkout, candidate_checkout)
         else:
             shutil.rmtree(new_checkout)
 
@@ -2145,7 +2230,7 @@ def _promote_under_resource_locks(
 
         if not new_checkout_existed_before:
             new_checkout.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            os.replace(checkout, new_checkout)
+            _rename_directory_noreplace(checkout, new_checkout)
             index["new_checkout_installed"] = True
             _write_promotion_journal(index_path, index)
 
@@ -3332,7 +3417,7 @@ def _resume_manual_rollback_under_resource_locks(
                     verify_dlc_checkout(stage, previous_manifest)
                 if previous_checkout.exists() or previous_checkout.is_symlink():
                     raise UpdateRecoveryRequired("previous checkout destination appeared during rollback")
-                os.replace(stage, previous_checkout)
+                _rename_directory_noreplace(stage, previous_checkout)
                 _fsync_rollback_directory(previous_checkout.parent)
                 verify_dlc_checkout(previous_checkout, previous_manifest)
                 checkout["status"] = "RESTORED"
@@ -3399,7 +3484,7 @@ def _resume_manual_rollback_under_resource_locks(
                     raise UpdateRecoveryRequired("manual rollback new checkout state is ambiguous")
                 if git(["rev-parse", "--verify", "HEAD"], cwd=new_checkout) != index["new_commit"]:
                     raise UpdateRecoveryRequired("manual rollback new checkout changed before retirement")
-                os.replace(new_checkout, new_checkout_snapshot)
+                _rename_directory_noreplace(new_checkout, new_checkout_snapshot)
                 _fsync_rollback_directory(new_checkout.parent)
                 _fsync_rollback_directory(backup)
             elif new_checkout_snapshot.is_dir():
