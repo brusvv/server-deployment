@@ -107,17 +107,11 @@ def _source_input_lock_paths() -> tuple[Path, ...]:
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
             raise UpdateError(f"source-input directory must be owned by the current operator: {parent}")
         if stat.S_IMODE(info.st_mode) != 0o700:
+            directory_fd, identity = _open_update_directory(parent, private=True)
             try:
-                os.chmod(parent, 0o700)
-                info = parent.stat(follow_symlinks=False)
-            except OSError as exc:
-                raise UpdateError(f"cannot secure source-input directory {parent}: {exc}") from exc
-            if (
-                not stat.S_ISDIR(info.st_mode)
-                or info.st_uid != os.geteuid()
-                or stat.S_IMODE(info.st_mode) != 0o700
-            ):
-                raise UpdateError(f"source-input directory is not private after preparation: {parent}")
+                _assert_update_directory_identity(parent, directory_fd, identity, private=True)
+            finally:
+                os.close(directory_fd)
     paths = (
         provider.parent / ("." + provider.name + ".lock"),
         overrides.parent / ".client-whitelist-overrides.lock",
@@ -289,7 +283,11 @@ def _managed_resource_lock_paths(*checkouts: Path) -> tuple[Path, ...]:
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
             raise UpdateError(f"managed-resource lock directory is not owned by the current operator: {parent}")
         if stat.S_IMODE(info.st_mode) != 0o700:
-            os.chmod(parent, 0o700)
+            directory_fd, identity = _open_update_directory(parent, private=True)
+            try:
+                _assert_update_directory_identity(parent, directory_fd, identity, private=True)
+            finally:
+                os.close(directory_fd)
     return unique
 
 
