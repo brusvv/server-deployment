@@ -3050,7 +3050,7 @@ def main(argv: list[str] | None = None) -> int:
             resource_id = input("Exact resource ID to preserve: ").strip()
             reason = input("Reason for preserving this third-party value (1-512 chars): ").strip()
             preview = client_whitelist_actions_module.dispatch(
-                "routing.clientwhitelist.resolve-recovery-drift",
+                "routing.clientwhitelist.preservethirdparty",
                 "preview",
                 manager_module=sys.modules[__name__],
                 resource_id=resource_id,
@@ -3071,7 +3071,7 @@ def main(argv: list[str] | None = None) -> int:
                 print("Operator preservation cancelled; no changes made.")
                 return 130
             result = client_whitelist_actions_module.dispatch(
-                "routing.clientwhitelist.resolve-recovery-drift",
+                "routing.clientwhitelist.preservethirdparty",
                 "apply",
                 manager_module=sys.modules[__name__],
                 action_plan=preview["action_plan"],
