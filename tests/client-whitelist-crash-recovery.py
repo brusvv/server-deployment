@@ -4772,7 +4772,7 @@ with tempfile.TemporaryDirectory() as temporary:
         state_path, panel, operation="APPLY", sidecar_path=sidecar_path
     )
     panel_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    panel_path.chmod(0o700)
+    panel_path.parent.chmod(0o700)
     panel_path.write_text(json.dumps(panel.templates), encoding="utf-8")
     panel_path.chmod(0o600)
     artifact_path, overrides_path, provider_path = recovery_artifact_fixture(root)
