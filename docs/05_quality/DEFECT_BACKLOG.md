@@ -589,3 +589,18 @@ Residual: privileged independent writers can mutate the file after final
 revalidation and before state publication unless all writers obey a shared
 enforced lock. Do not mark P1 CLOSED until exact-head CI and concurrency
 contract are reviewed and accepted.
+
+## 2026-12-26 — Agent 8 final adversarial verification
+
+**F-02 P1: PARTIALLY MITIGATED — not closed.** Agent 8 added deterministic adversarial scenarios and found two additional snapshot acquisition gaps: an ABSENT Sidecar was accepted without checking its parent privacy, and pathname replacement during JSON parsing was not detected by the earlier pre-parse identity check. Both were fixed in 6dd619417dd33cf5107a502da6fea693e8089081. Run #8975 passed both Fast/static and Integration/filesystem at that source/test SHA and logged the new adversarial block.
+
+The added expected-PRESENT/missing-path regression is in 4557e78eb4c7a8c59e8691ab0dd7c4ed2cf7d63d; Run #8976 is the exact-head CI for that additional test. Run #8974 is intentionally recorded as a reproduction: it failed on the missing-file/private-parent assertion before the fix.
+
+The final concurrency proof is deliberately limited: cooperative lifecycle writers sharing the same state lock are serialized; Sidecar publication/removal has raw-byte compare/exchange; an independent privileged writer is not constrained by flock. The deterministic after-final-revalidation race reproduces both COMMIT_INTENT → ACTIVE and COMMIT_INTENT → OFF finalizing despite a third-party Sidecar replacement before journal archival/state publication. No global terminal CAS exists. Keep this residual as P1; do not call the recovery terminal boundary fully atomic.
+
+Normal APPLY/UPDATE/DISABLE and compensation paths still include some separate raw-byte and semantic Sidecar reads. Their later exact raw-byte CAS prevents blind overwrite at publication, but inconsistent observations can fail closed or produce false drift; they are not claimed as single-snapshot readers. Keep under follow-up review unless a dedicated destructive reproduction proves a separate overwrite path.
+
+- **F-05:** OPEN; Panel PATCH has no demonstrated server-side revision/ETag predicate.
+- **Runtime Acceptance:** NOT_RUN; no disposable Ubuntu Server 24.04 VM used.
+- **Integration:** BLOCKED pending a clean minimal diff; the remediation branch contains unrelated ancestors.
+- **MUP:** NOT READY.
