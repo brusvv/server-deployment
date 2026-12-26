@@ -250,3 +250,28 @@ No production Panel, production VPS, live API token, live subscription template,
 The Subscription Settings compatibility report exposes its resolved Response Rules scope as `protection_scope.mode`. The dispatcher preview now reads that canonical field, validates it as a non-empty string, includes it in the immutable input snapshot and checks the same value again at apply. Reading a nonexistent `scope_mode` key previously serialized the Python value `None` into the plan precondition and caused the fresh READY plan to be rejected even when every input fingerprint was unchanged.
 
 The correction preserves fail-closed behavior: an absent scope mode is rejected; it is not normalized to a default. Artifact bytes, provenance bytes, managed-sidecar PRESENT/ABSENT, lifecycle state PRESENT/ABSENT, template-plan SHA and delivery fingerprint remain bound and rechecked. The dedicated Subscription Settings API token is still required on the active Response Rules path.
+
+## 13. Agent 9 lifecycle Sidecar terminal concurrency update — 2026-12-26
+
+This section supersedes the earlier description of the lifecycle file-lock pathname as the authoritative writer lock.
+
+### Lifecycle Sidecar writer call graph
+
+| Active writer | Entry path | Low-level operation | New lease |
+|---|---|---|---|
+| APPLY / UPDATE | Action Registry → client_whitelist_lifecycle.enable_or_update → whitelist_api._apply_plan | _atomic_private_bytes → renameat2 CAS / exact raw read-back | State and Sidecar parent directory inodes held for the complete lifecycle call |
+| APPLY rollback | enable_or_update exception compensation | _restore_sidecar_bytes → exact expected-current raw SHA / atomic publish or removal | Same lease |
+| DISABLE restore | Action Registry → client_whitelist_lifecycle.disable | _restore_sidecar_bytes | Same lease through terminal OFF fsync |
+| RECOVER | Action Registry → recover_interrupted_lifecycle | _restore_sidecar_bytes when compensating exact AFTER | Same lease through terminal archive and ACTIVE/OFF fsync |
+| RECONCILE | Action Registry → reconcile_managed_state | Writes lifecycle metadata only; adopts the read Sidecar image, does not independently publish Sidecar | Same lease |
+| Dormant legacy helper | whitelist_api._restore_sidecar | Legacy JSON replace/unlink | No active call site found; not a permitted lifecycle writer |
+
+All active file writes are inside the above lifecycle mutators. CLI and menu entrypoints delegate through client_protection / Action Registry. source_auto_update.synchronize_active_client_templates also routes through the lifecycle API. Its source-promotion resource lock is released before the lifecycle synchronization call; the audited call graph has no reverse lock-order edge.
+
+The local generated artifact/provenance pair client-whitelist.txt + .manifest.json is a different resource, with its own schema-versioned pair transaction in whitelist/dlc.py; it does not write the lifecycle-owned Sing-box Sidecar.
+
+### Lock semantics
+
+The lifecycle no longer opens .client-whitelist-lifecycle.lock. It opens the actual state and existing Sidecar parent directories with O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC, validates UID/mode/type, pins device/inode, acquires flock(LOCK_EX) in device/inode order and revalidates path identities before entering the mutating function. The FDs remain open through terminal persistence. The old lock file is left in place but inert.
+
+The new guarantee is conditional on all supported writers sharing one canonical state path and using the lifecycle APIs. Private 0700 directories exclude unrelated UIDs. Root or same-service-UID code that bypasses the lease remains outside the trust boundary. The repository has no active shell/systemd writer for this Sidecar.
