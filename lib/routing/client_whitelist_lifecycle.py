@@ -1480,7 +1480,13 @@ def recover_interrupted_lifecycle(
     if conflicts:
         state["status"] = "RECOVERY_REQUIRED"
         state["recovery_details"] = [
-            {"resource": item["resource"], "classification": item["classification"], "error": item["error"]}
+            {
+                "resource": item["resource"],
+                "classification": item["classification"],
+                "error": item.get("error"),
+                "operator_resolution": item.get("operator_resolution"),
+                "operator_resolution_status": item.get("operator_resolution_status"),
+            }
             for item in conflicts
         ]
         journal["recovery_evidence"].append({"at": _now(), "phase": "PREFLIGHT_BLOCKED", "resources": observations})
