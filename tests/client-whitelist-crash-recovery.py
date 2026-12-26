@@ -3101,11 +3101,10 @@ with tempfile.TemporaryDirectory() as temp:
     alias = root / "routing-link"
     alias.symlink_to(real_directory, target_is_directory=True)
     try:
-        whitelist_candidate.ordered_directory_lease((alias,)).__enter__()
+        with whitelist_candidate.ordered_directory_lease((alias,)):
+            raise AssertionError("directory lease followed a symlink path")
     except whitelist_candidate.CandidateError:
         pass
-    else:
-        raise AssertionError("directory lease followed a symlink path")
 
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
