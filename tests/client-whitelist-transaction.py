@@ -618,7 +618,6 @@ with tempfile.TemporaryDirectory() as temporary:
     assert journal.is_file()
 
 
-print("Client Whitelist candidate preview/apply transaction tests passed.")
 
 def _unique_backup_writer(directory, barrier, result_queue, writer):
     class FixedDateTime(datetime_module.datetime):
@@ -668,5 +667,5 @@ with tempfile.TemporaryDirectory() as temporary:
         assert info.st_nlink == 1
     assert not list(directory.glob(".client-whitelist-backup.*.tmp"))
 
-print("Client Whitelist concurrent unique-backup reservation test passed.")
+print("Client Whitelist candidate preview/apply transaction and concurrent backup tests passed.")
 
