@@ -735,7 +735,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert observation["classification"] == "THIRD"
     reason = "Preserve the operator-edited Panel template pending separate remediation."
     action_preview = whitelist_actions.dispatch(
-        "routing.clientwhitelist.resolve-recovery-drift",
+        "routing.clientwhitelist.preservethirdparty",
         "preview",
         resource_id=resource_id,
         reason=reason,
@@ -745,7 +745,7 @@ with tempfile.TemporaryDirectory() as temp:
     )
     assert action_preview["status"] == "READY", action_preview
     result = whitelist_actions.dispatch(
-        "routing.clientwhitelist.resolve-recovery-drift",
+        "routing.clientwhitelist.preservethirdparty",
         "apply",
         action_plan=action_preview["action_plan"],
         resource_id=resource_id,
