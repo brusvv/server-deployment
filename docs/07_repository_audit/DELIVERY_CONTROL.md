@@ -194,3 +194,24 @@ Subprocess/fault evidence includes:
 
 Thirteen refs were re-enumerated against Canonical `feature/mtproxyl-haproxy-nginx-inspector` at `d87d0604994d71f1f21bcc5ab03ce5015a40a248`. At the branch-consolidation snapshot, authoritative Working HEAD was `d7634097ec3fde6058bf5a98d5a07fe676ba8cbf`, 140 ahead / 0 behind. The branch map is recorded in `BRANCH_CONSOLIDATION_CHECKPOINT_2026-12-25.md`, committed as `e5eea45ddc08e3d19f2ad85f26774aeeb51f5fa8`; the subsequent backlog-only commit is `5f73e71ea19a3d6b46b8687fe7f8ece9d0fb07bb`. Agent 2 and Long recovery are ARCHIVE CANDIDATE only; their requirements/implementation are represented in Working. All active, protected, default, candidate-PR and unrelated workstream/harness branches remain KEEP. No deletion candidates were approved or executed. No archive or delete action was performed.
 
+
+## Agent 7 — Sidecar TOCTOU remediation checkpoint (2026-12-26)
+
+Candidate branch: `work/client-whitelist-sidecar-toctou-20261226`, created from
+authoritative Working HEAD `06c1097234f1bf99844ca49312d8eaadc5b4d687`.
+Canonical remains `feature/mtproxyl-haproxy-nginx-inspector` at the previously
+verified `d87d0604994d71f1f21bcc5ab03ce5015a40a248`; no merge was performed.
+
+Source/test changes:
+- `lib/routing/whitelist/api.py`: descriptor-backed Sidecar snapshot reader.
+- `lib/routing/client_whitelist_lifecycle.py`: single-snapshot classification and
+  fresh full-participant inventory before COMMIT_INTENT terminalization.
+- `tests/client-whitelist-crash-recovery.py`: deterministic pathname replacement,
+  in-place mutation and post-preview same-JSON/different-raw-byte drift tests.
+
+P1 status: PARTIALLY MITIGATED. Exact-head fast/static and integration/filesystem
+CI remains pending. Runtime acceptance remains NOT_RUN. The lifecycle lock excludes
+cooperating project writers only; a privileged independent writer can still race
+after final revalidation and before terminal state publication. P1 must remain open
+until independent review accepts the concurrency boundary and CI proves this tree.
+Canonical merge remains prohibited without explicit user authorization.
