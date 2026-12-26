@@ -1350,6 +1350,23 @@ def preview_recovery(
         journal, observations = _recovery_inventory(
             state, panel, sidecar_file, template_api_call_fn
         )
+        for item in observations:
+            resolution = _read_recovery_resolution(
+                state_file, journal["transaction_id"], item["resource"]
+            )
+            if resolution is not None:
+                item["operator_resolution"] = {
+                    "action": resolution["action"],
+                    "reason": resolution["reason"],
+                    "created_at": resolution["created_at"],
+                    "observed_sha256": resolution["observed_sha256"],
+                }
+                item["operator_resolution_status"] = (
+                    "CURRENT"
+                    if item["classification"] == "THIRD"
+                    and item.get("current_sha256") == resolution["observed_sha256"]
+                    else "STALE"
+                )
     except Exception as exc:
         return {
             "mode": "READ_ONLY_CLIENT_WHITELIST_RECOVERY_PREVIEW",
@@ -1362,7 +1379,11 @@ def preview_recovery(
             "state_sha256": state["state_sha256"],
             "panel_changed": False,
         }
-    safe = all(item["classification"] in {"BEFORE", "AFTER", "BOTH"} for item in observations)
+    safe = all(
+        item["classification"] in {"BEFORE", "AFTER", "BOTH"}
+        and item.get("operator_resolution_status") != "INVALID"
+        for item in observations
+    )
     if journal["phase"] == "COMMIT_INTENT" and (
         any(item["classification"] not in {"AFTER", "BOTH"} for item in observations)
     ):
