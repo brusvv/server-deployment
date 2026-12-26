@@ -4308,7 +4308,7 @@ sys.path.insert(0, sys.argv[1])
 from routing import client_whitelist_lifecycle as life
 state, sidecar, marker = map(Path, sys.argv[2:5])
 @life._serialized_lifecycle
-def operation(*, state_file, sidecar_file):
+def operation(state_file, sidecar_file):
     marker.write_text("entered", encoding="utf-8")
 operation(state, sidecar)
 """
