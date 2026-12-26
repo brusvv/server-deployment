@@ -1193,7 +1193,9 @@ def _read_recovery_resolution(state_file, transaction_id: str, resource_id: str)
         or document.get("resource_id") != resource_id
         or document.get("action") != "PRESERVE_THIRD"
         or document.get("classification") != "THIRD"
-        or document.get("digest_kind") not in {"RAW_BYTES", "CANONICAL_PAYLOAD"}
+        or document.get("digest_kind") != (
+            "RAW_BYTES" if resource_id == "singbox-sidecar" else "CANONICAL_PAYLOAD"
+        )
         or not isinstance(document.get("observed_sha256"), str)
         or not re.fullmatch(r"[0-9a-f]{64}", document["observed_sha256"])
         or not isinstance(document.get("reason"), str)
