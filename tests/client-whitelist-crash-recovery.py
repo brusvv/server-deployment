@@ -3413,3 +3413,153 @@ os._exit(0)
 
 
 print("Agent 9 multi-directory ordering and SIGKILL lock-release tests passed.")
+
+
+# Crash during terminal state persistence: APPLY temp JSON is complete/fsynced,
+# but SIGKILL happens immediately before os.replace. Durable COMMIT_INTENT and
+# the journal archive remain authoritative; a fresh interpreter finalizes.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api_path = api_state(root)
+    panel = FakePanel()
+    panel_path = root / "routing" / "fake-panel.json"
+    state_path = root / "routing" / "lifecycle.json"
+    sidecar_path = root / "routing" / "sidecar.json"
+    backup_dir = root / "routing" / "backups"
+    artifact_path, overrides_path, provider_path = recovery_artifact_fixture(root)
+    panel_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    panel_path.write_text(json.dumps(panel.templates), encoding="utf-8")
+    panel_path.chmod(0o600)
+    result_path = root / "apply-during-terminal-result.json"
+    child_args = [
+        sys.executable, "-c", persistent_transaction_child, str(ROOT / "lib"),
+        str(api_path), str(state_path), str(panel_path), str(sidecar_path),
+        str(backup_dir), str(artifact_path), str(overrides_path), str(provider_path),
+        str(result_path),
+    ]
+    killed = subprocess.Popen([*child_args, "apply-during-active-state", "0"])
+    assert killed.wait() == -signal.SIGKILL, "APPLY did not SIGKILL inside ACTIVE state persistence"
+    interrupted = lifecycle._load_state(state_path)
+    assert interrupted["status"] == "APPLYING"
+    assert interrupted["transaction_journal"]["phase"] == "COMMIT_INTENT"
+    archives = list(Path(str(state_path) + ".transactions").glob("*.json"))
+    assert archives and json.loads(archives[0].read_text(encoding="utf-8"))["phase"] == "COMMITTED"
+    terminal_temps = list(state_path.parent.glob("." + state_path.name + ".*"))
+    assert terminal_temps, "terminal ACTIVE temp file was not preserved after SIGKILL"
+    assert any(json.loads(path.read_text(encoding="utf-8"))["status"] == "ACTIVE" for path in terminal_temps)
+    backup_path = Path(interrupted["transaction_journal"]["backup"])
+    assert backup_path.is_file()
+    resumed = subprocess.Popen([*child_args, "recover", "0"])
+    assert resumed.wait() == 0
+    assert json.loads(result_path.read_text(encoding="utf-8"))["status"] == "ACTIVE"
+    assert lifecycle._load_state(state_path)["status"] == "ACTIVE"
+    assert backup_path.is_file()
+
+
+# Crash during terminal state persistence: DISABLE temp OFF JSON is complete
+# but has not replaced DISABLING/COMMIT_INTENT. Fresh-process recovery must
+# finalize OFF and preserve its backup rather than infer an uncommitted state.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    fixture = build_active_subprocess_fixture(root, with_sidecar=False)
+    result_path = root / "disable-during-terminal-result.json"
+    child_args = [
+        sys.executable, "-c", persistent_transaction_child, str(ROOT / "lib"),
+        str(fixture["api_path"]), str(fixture["state_path"]), str(fixture["panel_path"]),
+        str(fixture["sidecar_path"]), str(fixture["backup_dir"]),
+        str(root / "unused-artifact"), str(root / "unused-overrides"),
+        str(root / "unused-provider"), str(result_path),
+    ]
+    killed = subprocess.Popen([*child_args, "disable-during-off-state", "0"])
+    assert killed.wait() == -signal.SIGKILL, "DISABLE did not SIGKILL inside OFF state persistence"
+    interrupted = lifecycle._load_state(fixture["state_path"])
+    assert interrupted["status"] == "DISABLING"
+    assert interrupted["transaction_journal"]["phase"] == "COMMIT_INTENT"
+    archives = list(Path(str(fixture["state_path"]) + ".transactions").glob("*.json"))
+    assert archives and json.loads(archives[0].read_text(encoding="utf-8"))["phase"] == "COMMITTED"
+    terminal_temps = list(fixture["state_path"].parent.glob("." + fixture["state_path"].name + ".*"))
+    assert terminal_temps, "terminal OFF temp file was not preserved after SIGKILL"
+    assert any(json.loads(path.read_text(encoding="utf-8"))["status"] == "OFF" for path in terminal_temps)
+    backup_path = Path(interrupted["transaction_journal"]["backup"])
+    assert backup_path.is_file()
+    resumed = subprocess.Popen([*child_args, "recover", "0"])
+    assert resumed.wait() == 0
+    assert json.loads(result_path.read_text(encoding="utf-8"))["status"] == "OFF"
+    assert lifecycle._load_state(fixture["state_path"])["status"] == "OFF"
+    assert backup_path.is_file()
+
+
+# Crash immediately after durable ACTIVE state persistence but before public
+# result/cleanup. The terminal checkpoint and archived evidence remain valid;
+# no interrupted transaction is advertised after restart.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    api_path = api_state(root)
+    panel = FakePanel()
+    panel_path = root / "routing" / "fake-panel.json"
+    state_path = root / "routing" / "lifecycle.json"
+    sidecar_path = root / "routing" / "sidecar.json"
+    backup_dir = root / "routing" / "backups"
+    artifact_path, overrides_path, provider_path = recovery_artifact_fixture(root)
+    panel_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    panel_path.write_text(json.dumps(panel.templates), encoding="utf-8")
+    panel_path.chmod(0o600)
+    result_path = root / "apply-after-terminal-result.json"
+    child_args = [
+        sys.executable, "-c", persistent_transaction_child, str(ROOT / "lib"),
+        str(api_path), str(state_path), str(panel_path), str(sidecar_path),
+        str(backup_dir), str(artifact_path), str(overrides_path), str(provider_path),
+        str(result_path),
+    ]
+    killed = subprocess.Popen([*child_args, "apply-after-active-state", "0"])
+    assert killed.wait() == -signal.SIGKILL, "APPLY did not SIGKILL after durable ACTIVE state"
+    terminal = lifecycle._load_state(state_path)
+    assert terminal["status"] == "ACTIVE" and "transaction_journal" not in terminal
+    archives = list(Path(str(state_path) + ".transactions").glob("*.json"))
+    assert archives and json.loads(archives[0].read_text(encoding="utf-8"))["phase"] == "COMMITTED"
+    journal = json.loads(archives[0].read_text(encoding="utf-8"))
+    backup_path = Path(journal["backup"])
+    assert backup_path.is_file()
+    assert json.loads(panel_path.read_text(encoding="utf-8")) != panel.templates
+    assert lifecycle.preview_recovery(
+        client_whitelist_state_file=api_path, sidecar_file=sidecar_path,
+        state_file=state_path,
+        template_api_call_fn=lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("durable ACTIVE checkpoint must not attempt recovery inventory")
+        ),
+    )["status"] == "NOT_REQUIRED"
+
+
+# Crash immediately after durable OFF state persistence but before public
+# result/cleanup. OFF is terminal, the archived journal and backup remain,
+# and the recovered Panel file contains the exact original pre-enable values.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    fixture = build_active_subprocess_fixture(root, with_sidecar=False)
+    result_path = root / "disable-after-terminal-result.json"
+    child_args = [
+        sys.executable, "-c", persistent_transaction_child, str(ROOT / "lib"),
+        str(fixture["api_path"]), str(fixture["state_path"]), str(fixture["panel_path"]),
+        str(fixture["sidecar_path"]), str(fixture["backup_dir"]),
+        str(root / "unused-artifact"), str(root / "unused-overrides"),
+        str(root / "unused-provider"), str(result_path),
+    ]
+    killed = subprocess.Popen([*child_args, "disable-after-off-state", "0"])
+    assert killed.wait() == -signal.SIGKILL, "DISABLE did not SIGKILL after durable OFF state"
+    terminal = lifecycle._load_state(fixture["state_path"])
+    assert terminal["status"] == "OFF" and "transaction_journal" not in terminal
+    archives = list(Path(str(fixture["state_path"]) + ".transactions").glob("*.json"))
+    assert archives and json.loads(archives[0].read_text(encoding="utf-8"))["phase"] == "COMMITTED"
+    journal = json.loads(archives[0].read_text(encoding="utf-8"))
+    backup_path = Path(journal["backup"])
+    assert backup_path.is_file()
+    assert json.loads(fixture["panel_path"].read_text(encoding="utf-8")) == fixture["original_panel"]
+    assert lifecycle.preview_recovery(
+        client_whitelist_state_file=fixture["api_path"], sidecar_file=fixture["sidecar_path"],
+        state_file=fixture["state_path"],
+        template_api_call_fn=lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("durable OFF checkpoint must not attempt recovery inventory")
+        ),
+    )["status"] == "NOT_REQUIRED"
+
+print("Agent 9 terminal-state persistence SIGKILL tests passed.")
