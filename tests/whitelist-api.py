@@ -739,16 +739,16 @@ with tempfile.TemporaryDirectory() as temp:
     third_stage = sidecar.with_name("third-party-stage.json")
     third_stage.write_bytes(third_raw)
     third_stage.chmod(0o600)
-    real_renameat2 = whitelist_api._renameat2
+    real_renameat2_at = whitelist_api._renameat2_at
     injected = {"done": False}
 
-    def replace_before_exchange(source, destination, flags):
+    def replace_before_exchange(directory_fd, source, destination, flags):
         if flags == 2 and not injected["done"]:
             injected["done"] = True
             os.replace(third_stage, sidecar)
-        return real_renameat2(source, destination, flags)
+        return real_renameat2_at(directory_fd, source, destination, flags)
 
-    whitelist_api._renameat2 = replace_before_exchange
+    whitelist_api._renameat2_at = replace_before_exchange
     try:
         raises(
             WhitelistAPIError,
@@ -759,7 +759,7 @@ with tempfile.TemporaryDirectory() as temp:
             expected_current_sha256=whitelist_api._raw_sha256(raw_before),
         )
     finally:
-        whitelist_api._renameat2 = real_renameat2
+        whitelist_api._renameat2_at = real_renameat2_at
     assert injected["done"]
     assert sidecar.read_bytes() == third_raw
     assert whitelist_api.load_singbox_sidecar(sidecar) == third_payload
@@ -771,13 +771,13 @@ with tempfile.TemporaryDirectory() as temp:
     third_create_stage.chmod(0o600)
     injected = {"done": False}
 
-    def create_before_noreplace(source, destination, flags):
+    def create_before_noreplace(directory_fd, source, destination, flags):
         if flags == 1 and not injected["done"]:
             injected["done"] = True
             os.replace(third_create_stage, sidecar)
-        return real_renameat2(source, destination, flags)
+        return real_renameat2_at(directory_fd, source, destination, flags)
 
-    whitelist_api._renameat2 = create_before_noreplace
+    whitelist_api._renameat2_at = create_before_noreplace
     try:
         raises(
             FileExistsError,
@@ -788,7 +788,7 @@ with tempfile.TemporaryDirectory() as temp:
             expected_current_sha256=None,
         )
     finally:
-        whitelist_api._renameat2 = real_renameat2
+        whitelist_api._renameat2_at = real_renameat2_at
     assert injected["done"]
     assert sidecar.read_bytes() == third_raw
 
@@ -887,12 +887,12 @@ with tempfile.TemporaryDirectory() as temp:
     # If renameat2 is unavailable, the writer refuses the operation. Neither
     # an absent destination nor an existing target is ever replaced using an
     # unconditional os.replace fallback.
-    original_renameat2 = whitelist_api._renameat2
+    original_renameat2_at = whitelist_api._renameat2_at
 
     def unavailable_renameat2(*_args, **_kwargs):
         raise OSError(38, "Function not implemented: renameat2 unavailable")
 
-    whitelist_api._renameat2 = unavailable_renameat2
+    whitelist_api._renameat2_at = unavailable_renameat2
     try:
         raises(
             OSError,
@@ -911,7 +911,7 @@ with tempfile.TemporaryDirectory() as temp:
             expected_current_sha256=whitelist_api._raw_sha256(raw_after),
         )
     finally:
-        whitelist_api._renameat2 = original_renameat2
+        whitelist_api._renameat2_at = original_renameat2_at
     assert sidecar.read_bytes() == raw_after
     assert not sidecar.with_name("absent-sidecar.json").exists()
 
