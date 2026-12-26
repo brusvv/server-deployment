@@ -19,7 +19,7 @@ import yaml
 
 import remnawave_api
 from routing import subscription_settings
-from routing.client_whitelist_candidate import observe_file, ordered_lock_lease
+from routing.client_whitelist_candidate import CandidateError, observe_file, ordered_directory_lease
 from routing.whitelist import api as whitelist_api
 from routing.whitelist import renderers as whitelist_renderers
 
@@ -35,31 +35,58 @@ class ClientWhitelistLifecycleError(RuntimeError):
 
 
 def _serialized_lifecycle(function):
-    """Serialize every mutating lifecycle entrypoint for one state file."""
+    """Serialize lifecycle and Sidecar writers on their containing directories.
+
+    Directory-inode flock is held from the first lifecycle read through the
+    final terminal-state fsync. The default lifecycle state and Sidecar share
+    one directory; custom paths acquire both directories in deterministic
+    lexicographic order. Root and same-service-UID code that deliberately
+    bypasses this protocol remain outside the trust boundary.
+    """
     @functools.wraps(function)
     def wrapper(*args, **kwargs):
         state_path = Path(kwargs.get("state_file", DEFAULT_STATE_FILE)).expanduser().absolute()
+        sidecar_path = Path(
+            kwargs.get("sidecar_file") or whitelist_api.DEFAULT_SIDECAR_FILE
+        ).expanduser().absolute()
         parent = state_path.parent
+        sidecar_parent = sidecar_path.parent
         whitelist_api._reject_symlink_components(parent)
+        whitelist_api._reject_symlink_components(sidecar_parent)
         try:
             parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            info = parent.stat(follow_symlinks=False)
+            parent_info = parent.stat(follow_symlinks=False)
+            sidecar_info = sidecar_parent.stat(follow_symlinks=False)
         except OSError as exc:
             raise ClientWhitelistLifecycleError(
-                f"cannot prepare private lifecycle state directory: {parent}: {exc}"
+                f"cannot inspect private lifecycle/Sidecar directories: {exc}"
             ) from exc
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
+        if not stat.S_ISDIR(parent_info.st_mode) or parent_info.st_uid != os.geteuid():
             raise ClientWhitelistLifecycleError(
-                f"lifecycle state directory must be owned by the current operator: {parent}"
+                f"lifecycle state directory must be owned by the service user: {parent}"
             )
-        if stat.S_IMODE(info.st_mode) != 0o700:
+        if stat.S_IMODE(parent_info.st_mode) != 0o700:
             os.chmod(parent, 0o700)
-        lock_path = parent / ".client-whitelist-lifecycle.lock"
+            parent_info = parent.stat(follow_symlinks=False)
+        if (
+            not stat.S_ISDIR(sidecar_info.st_mode)
+            or sidecar_info.st_uid != os.geteuid()
+            or stat.S_IMODE(sidecar_info.st_mode) != 0o700
+        ):
+            raise ClientWhitelistLifecycleError(
+                f"Sidecar directory must be a service-owned private directory (0700): {sidecar_parent}"
+            )
+        if (parent_info.st_dev, parent_info.st_ino) == (sidecar_info.st_dev, sidecar_info.st_ino):
+            directories = (parent,)
+        else:
+            directories = (parent, sidecar_parent)
         try:
-            with ordered_lock_lease((lock_path,)):
+            with ordered_directory_lease(directories):
                 return function(*args, **kwargs)
-        except ClientWhitelistLifecycleError:
-            raise
+        except CandidateError as exc:
+            raise ClientWhitelistLifecycleError(
+                f"cannot acquire stable lifecycle/Sidecar directory lease: {exc}"
+            ) from exc
     return wrapper
 
 
