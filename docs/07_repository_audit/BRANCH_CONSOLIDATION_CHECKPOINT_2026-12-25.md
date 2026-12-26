@@ -216,7 +216,7 @@ No branch has been deleted, archived, force-pushed, reset or rebased. PR #70 and
 | main | 1d32629310802c770547aa352c16e7908cff7378 | Default branch; unchanged |
 | work/client-whitelist-recovery-audit-20261225 | 06c1097234f1bf99844ca49312d8eaadc5b4d687 | Authoritative Working; unchanged |
 | work/client-whitelist-sidecar-toctou-20261226 | 58cbc42eb626506b1db8a1e41bf43d1b3c7c26d1 | Agent 8 remediation; retained |
-| work/client-whitelist-terminal-state-race-20261226 | 69393f8efd81df042e4af1c9d006461b362fe472 | Agent 9 acceptance candidate; retained |
+| work/client-whitelist-terminal-state-race-20261226 | a88192d12fb8b8c5cc2070c047c44902f2b9e7a3 | Agent 9 acceptance candidate; retained |
 | feature/client-whitelist-crash-recovery-20261225 | 000599778e6a9ad66c1b4278ac7488692f061f79 | Retain; unique commits remain |
 | feature/client-whitelist-crash-recovery-agent2-20261225 | 19fd7d4c43628955a9ff9f920913155274706c35 | Retain; unique ADR/source history remains |
 
@@ -239,3 +239,9 @@ Relative to Agent 8 remediation base 58cbc42eb626506b1db8a1e41bf43d1b3c7c26d1, A
 P1 terminal-state race is **CLOSED WITHIN THE DECLARED TRUST MODEL**: supported lifecycle writers sharing the canonical state path and service identity cannot change Sidecar between final revalidation and ACTIVE/OFF persistence. Root or same-service-UID code that ignores the advisory lock can bypass it; root is a trusted host administrator. If root is adversarial, P1 remains OPEN.
 
 F-02 is READY FOR INDEPENDENT REVIEW, not accepted. Runtime Acceptance is NOT_RUN (no disposable Ubuntu Server 24.04 VM). F-05 remains OPEN. Canonical/main merge NOT_EXECUTED. PR #70/#83 unchanged. No branch deletion.
+
+### Final Agent 9 documentation HEAD — 2026-12-26
+
+After the acceptance report, manifest and final ADR/runbook/backlog/writer-audit updates, the current Agent 9 branch HEAD is a88192d12fb8b8c5cc2070c047c44902f2b9e7a3. Relative to Canonical it is 201 commits ahead / 0 behind (merge-base remains Canonical); relative to Authoritative Working it is 57 ahead / 0 behind; relative to Agent 8 remediation it is 31 ahead / 0 behind. The tested implementation SHA remains 793c1dfffe38ca7d8bcbe78bd5747dc84de3ae58, which passed Run #9013. The final docs/manifest HEAD requires its own CI run before the complete branch checkpoint can be marked green.
+
+The diff from Agent 8 remediation is limited to the two lifecycle/lease source files, the Client Whitelist crash-recovery test, ADR-CLW-002, the F-02 ADR supersession addendum, Runbook, Defect Backlog, Writer Path Audit, Delivery Control, Branch Consolidation Checkpoint, Test Manifest and Terminal Concurrency Acceptance Report. It does not contain config/domains.env changes. It remains unsuitable for wholesale merge because it inherits 170+ unrelated commits from earlier history.
