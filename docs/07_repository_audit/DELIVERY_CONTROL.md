@@ -215,3 +215,18 @@ cooperating project writers only; a privileged independent writer can still race
 after final revalidation and before terminal state publication. P1 must remain open
 until independent review accepts the concurrency boundary and CI proves this tree.
 Canonical merge remains prohibited without explicit user authorization.
+
+## Agent 8 — F-02 final adversarial verification checkpoint (2026-12-26)
+
+Remediation branch: work/client-whitelist-sidecar-toctou-20261226. Current source/test candidate after Agent 8 test additions: 4557e78eb4c7a8c59e8691ab0dd7c4ed2cf7d63d; no Canonical or main merge was performed.
+
+- Agent 8 found and fixed an absent-Sidecar parent-permission gap and a pathname replacement window during JSON parsing.
+- Test commit 173cf8d708d3e3069187a730adac47648034008c reproduced the first gap in Run #8974 (Fast/static FAIL on the missing Sidecar under mode 0755).
+- Fix commit 6dd619417dd33cf5107a502da6fea693e8089081 passed Run #8975: Fast/static job 160372651124 SUCCESS; Integration/filesystem job 160372650875 SUCCESS. Fast log contains both the crash-recovery and Agent 8 adversarial pass markers.
+- Commit 4557e78eb4c7a8c59e8691ab0dd7c4ed2cf7d63d adds the missing-expected-PRESENT Sidecar case. Its exact-head Run #8976 must be checked independently before accepting the final source/test gate.
+
+**Concurrency result:** P1 remains PARTIALLY MITIGATED. Both COMMIT_INTENT recovery paths take fresh Panel and Sidecar snapshots, but a deterministic writer injected immediately after the final Sidecar classifier can replace the pathname before journal archival/state publication. The code can still publish ACTIVE/OFF against stale Sidecar evidence. The same lock protects only cooperating lifecycle writers; root/manual writers that bypass it are not blocked. Sidecar renameat2 CAS protects its own publication/removal operation, not terminal journal/state publication as one atomic transaction.
+
+The normal APPLY/UPDATE/DISABLE and compensation code still contains separate raw-byte and semantic reads in several locations. Existing exact raw-byte publication preconditions make these fail closed on detected drift; the reads are not described as an atomic snapshot. No extra refactor is justified without a separate destructive repro.
+
+**Runtime Acceptance:** NOT_RUN (no disposable Ubuntu Server 24.04 VM evidence). **F-05:** OPEN. **Integration diff:** BLOCKED until the F-02 dependency slice is isolated from Ownership/Updater/Installer/Backup workstreams. **Canonical merge:** NOT_EXECUTED.
