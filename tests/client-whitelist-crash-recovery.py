@@ -3270,3 +3270,107 @@ finally:
 
 
 print("Agent 9 directory-inode concurrency tests passed.")
+
+
+# Device/inode lock ordering is independent of the order supplied by callers.
+# A second process requests the same two directory inodes in reverse order and
+# cannot enter until the first lease releases both.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    state_dir = root / "state"
+    sidecar_dir = root / "sidecar"
+    state_dir.mkdir(mode=0o700)
+    sidecar_dir.mkdir(mode=0o700)
+    state_dir.chmod(0o700)
+    sidecar_dir.chmod(0o700)
+    status_read, status_write = os.pipe()
+    allow_read, allow_write = os.pipe()
+    child_code = r"""
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from routing.client_whitelist_candidate import ordered_directory_lease
+first, second = Path(sys.argv[2]), Path(sys.argv[3])
+status_fd, allow_fd = int(sys.argv[4]), int(sys.argv[5])
+with ordered_directory_lease((first, second)):
+    import os
+    os.write(status_fd, b"A")
+    if os.read(allow_fd, 1) != b"W":
+        raise SystemExit(8)
+"""
+    with whitelist_candidate.ordered_directory_lease((state_dir, sidecar_dir)):
+        child = subprocess.Popen(
+            [
+                sys.executable, "-c", child_code, str(ROOT / "lib"),
+                str(sidecar_dir), str(state_dir), str(status_write), str(allow_read),
+            ],
+            pass_fds=(status_write, allow_read),
+            close_fds=True,
+        )
+        os.close(status_write)
+        os.close(allow_read)
+        try:
+            assert os.read(status_read, 1) == b"A"
+            raise AssertionError("reverse-order process entered while the first multi-dir lease was held")
+        except AssertionError:
+            child.kill()
+            child.wait()
+            raise
+        except OSError:
+            pass
+    assert os.read(status_read, 1) == b"A", "reverse-order process did not enter after release"
+    os.write(allow_write, b"W")
+    assert child.wait() == 0
+    os.close(status_read)
+    os.close(allow_write)
+
+
+# Kernel directory flock is released by SIGKILL; no stale lock file or
+# userspace cleanup is needed for the next process to acquire the same inode.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    directory = root / "routing"
+    directory.mkdir(mode=0o700)
+    directory.chmod(0o700)
+    ready_read, ready_write = os.pipe()
+    release_read, release_write = os.pipe()
+    child_code = r"""
+import fcntl
+import os
+import signal
+import sys
+from pathlib import Path
+directory = Path(sys.argv[1])
+ready_fd, release_fd = int(sys.argv[2]), int(sys.argv[3])
+fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0))
+fcntl.flock(fd, fcntl.LOCK_EX)
+os.write(ready_fd, b"L")
+os.read(release_fd, 1)
+os._exit(0)
+"""
+    child = subprocess.Popen(
+        [sys.executable, "-c", child_code, str(directory), str(ready_write), str(release_read)],
+        pass_fds=(ready_write, release_read),
+        close_fds=True,
+    )
+    os.close(ready_write)
+    os.close(release_read)
+    assert os.read(ready_read, 1) == b"L", "child never acquired the directory kernel lock"
+    child.kill()
+    assert child.wait() == -signal.SIGKILL
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0))
+    try:
+        try:
+            whitelist_candidate.fcntl.flock(
+                fd, whitelist_candidate.fcntl.LOCK_EX | whitelist_candidate.fcntl.LOCK_NB
+            )
+        except BlockingIOError as exc:
+            raise AssertionError("SIGKILL left a stale directory lock") from exc
+    finally:
+        whitelist_candidate.fcntl.flock(fd, whitelist_candidate.fcntl.LOCK_UN)
+        os.close(fd)
+        os.close(ready_read)
+        os.close(release_write)
+
+
+print("Agent 9 multi-directory ordering and SIGKILL lock-release tests passed.")
