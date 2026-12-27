@@ -421,21 +421,25 @@ with tempfile.TemporaryDirectory() as temporary:
         "status": "OFF",
     })
     raises = client_whitelist_lifecycle.ClientWhitelistLifecycleError
-    try:
-        client_whitelist_lifecycle.enable_or_update(
-            root / "missing-artifact.txt",
-            confirmed=True,
-            expected_plan_fingerprint="a" * 64,
-            expected_candidate_artifact_sha256="b" * 64,
-            expected_candidate_sidecar_sha256="c" * 64,
-            expected_lifecycle_state_sha256=observed.sha256,
-            sidecar_file=root / "sidecar" / "singbox-sidecar.json",
-            state_file=lifecycle_file,
-        )
-    except raises as exc:
-        assert "lifecycle state changed" in str(exc)
-    else:
-        raise AssertionError("lifecycle state drift was allowed to re-enable Client Whitelist")
+    with patch.dict(
+        os.environ,
+        {"SD_CLIENT_WHITELIST_RESOURCE_LOCK_ROOT": str(root / ".resource-locks")},
+    ):
+        try:
+            client_whitelist_lifecycle.enable_or_update(
+                root / "missing-artifact.txt",
+                confirmed=True,
+                expected_plan_fingerprint="a" * 64,
+                expected_candidate_artifact_sha256="b" * 64,
+                expected_candidate_sidecar_sha256="c" * 64,
+                expected_lifecycle_state_sha256=observed.sha256,
+                sidecar_file=root / "sidecar" / "singbox-sidecar.json",
+                state_file=lifecycle_file,
+            )
+        except raises as exc:
+            assert "lifecycle state changed" in str(exc)
+        else:
+            raise AssertionError("lifecycle state drift was allowed to re-enable Client Whitelist")
     changed_state = client_whitelist_lifecycle._load_state(lifecycle_file)
     assert changed_state["status"] == "OFF"
     assert client_whitelist_lifecycle.whitelist_api._sha256({
