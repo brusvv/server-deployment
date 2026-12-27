@@ -102,6 +102,25 @@ class PublicationDurabilityTests(unittest.TestCase):
         self.assert_durable(events)
         self.assertEqual(stat.S_IMODE(env.stat().st_mode), 0o640)
 
+    def test_failed_directory_sync_does_not_leave_new_guard_flags(self):
+        manager = load_script("haproxy_bootstrap_manager")
+        env = self.root / "services.env"
+        original = "".join(f'{key}="0"\n' for key in manager.FLAG_KEYS)
+        env.write_text(original, encoding="utf-8")
+        real = manager.durable_fs.sync_directory
+        calls = []
+
+        def fail_after_publish(path):
+            calls.append(path)
+            if len(calls) == 2:  # 1: backup, 2: the replaced services.env
+                raise OSError("disk")
+            real(path)
+
+        with mock.patch.object(manager.durable_fs, "sync_directory", fail_after_publish), \
+             self.assertRaises(OSError):
+            manager.update_flags(env, True)
+        self.assertEqual(env.read_text(encoding="utf-8"), original)
+
     def test_compose_secret_and_its_backup(self):
         module = load_script("remnanode-secret")
         compose = self.root / "docker-compose.yml"

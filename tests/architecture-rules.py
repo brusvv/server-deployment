@@ -29,7 +29,7 @@ NETWORK_MODULES = {
     "remnawave_api",          # the only Panel transport
     "oci_image_resolver",     # container registries
     "routing.geoip_provider", # GeoIP release downloads
-    "warp_masque",            # imports urllib.parse/error; Panel calls delegate
+    "warp_masque",            # Cloudflare registration; Panel calls delegate
 }
 
 # Publishers that rename or link without syncing a directory in the same function.
@@ -114,12 +114,21 @@ class ArchitectureRules(unittest.TestCase):
         self.assertLessEqual(roots, set(sys.stdlib_module_names) | {"__future__"})
 
     def test_network_access_stays_in_adapters(self):
-        users = {
-            name for name in PATHS
-            if any(t.split(".")[0] in {"urllib", "http", "requests"}
-                   and t not in {"urllib.parse", "urllib"} for t, _lazy in imports(name))
-        }
-        self.assertLessEqual(users, NETWORK_MODULES)
+        def opens_network(tree):
+            names = []
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    names += [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom) and not node.level:
+                    names += [f"{node.module}.{alias.name}" for alias in node.names]
+            return any(
+                n.split(".")[0] in {"http", "requests"} or n.startswith("urllib.request")
+                for n in names
+            )
+
+        users = {name for name, tree in TREES.items() if opens_network(tree)}
+        self.assertEqual(users - NETWORK_MODULES, set(), "use an existing adapter")
+        self.assertEqual(NETWORK_MODULES - users, set(), "remove stale entries")
 
     def test_publishers_sync_their_directory(self):
         unsynced = set()

@@ -258,7 +258,15 @@ def update_flags(path: pathlib.Path, enabled: bool) -> pathlib.Path:
             "services.env must contain exactly one line for: " + ", ".join(missing),
             "в services.env должна быть ровно одна строка для параметров: " + ", ".join(missing)
         ))
-    atomic_write(path, "".join(output), reference=path)
+    try:
+        atomic_write(path, "".join(output), reference=path)
+    except OSError:
+        # The new flags may already be visible; the caller gets no backup path.
+        try:
+            restore_backup(path, backup)
+        except OSError:
+            pass
+        raise
     return backup
 
 

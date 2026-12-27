@@ -9,10 +9,12 @@ Describes what is implemented and enforced today.
    `client_protection`, `client_whitelist_actions`,
    `client_whitelist_lifecycle`, `whitelist.api` and `protection_manager`.
 3. `durable_fs` imports only the standard library.
-4. Only the listed adapter modules use `urllib` networking. Panel requests go
+4. Only the listed adapter modules import `urllib.request` or `http`. Panel requests go
    through `remnawave_api`; each caller keeps its own token.
 
 The allowlists only record current state. Fixing an entry means removing it.
+The publisher rule sees `os.replace`, `os.rename` and `os.link` in plain
+functions only, not `Path.replace`, `shutil.move` or module-level code.
 
 ## Durable publication (`lib/durable_fs.py`)
 
@@ -36,6 +38,8 @@ parent inodes, compare-and-exchange or journalled recovery.
 
 ## Known limitations
 
+- If the directory fsync fails while the inbound manager writes its `PENDING`
+  state, no `PATCH` is sent but `PENDING` stays, as after a crash at that point.
 - A newly created parent directory is not itself fsynced into its parent.
 - The updater's pending-candidate directory rename is not fsynced.
 - `generation_source`, `domain_sources`, `geoip_provider`,
