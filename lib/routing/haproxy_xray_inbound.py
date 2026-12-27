@@ -116,13 +116,9 @@ def sha256_json(value: Any) -> str:
 def _api_call(panel: dict[str, Any], method: str, path: str,
               body: dict[str, Any] | None = None,
               api_call_fn: Callable | None = None) -> Any:
-    if api_call_fn is not None:
-        if body is None:
-            return api_call_fn(panel, method, path)
-        return api_call_fn(panel, method, path, body)
-    if body is None:
-        return remnawave_api.api_call(panel, method, path)
-    return remnawave_api.api_call(panel, method, path, body)
+    return remnawave_api.dispatch_api_call(
+        panel, method, path, body, api_call_fn=api_call_fn
+    )
 
 
 def _load_panel(api_state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,

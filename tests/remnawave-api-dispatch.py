@@ -8,10 +8,10 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import remnawave_api  # noqa: E402
-from routing import server_guard, subscription_settings  # noqa: E402
+from routing import haproxy_xray_inbound, server_guard, subscription_settings  # noqa: E402
 from routing.whitelist import api as whitelist_api  # noqa: E402
 
-MODULES = (server_guard, subscription_settings, whitelist_api)
+MODULES = (haproxy_xray_inbound, server_guard, subscription_settings, whitelist_api)
 
 
 class DispatchTests(unittest.TestCase):

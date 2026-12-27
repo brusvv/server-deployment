@@ -9,18 +9,6 @@ from pathlib import Path
 import stat
 import sys
 import tempfile
-import types
-
-# This focused test does not exercise credential provisioning. Stub the shared
-# API module so the lifecycle implementation can be loaded without pulling in
-# the much larger integration's production credential store.
-remnawave_stub = types.ModuleType("remnawave_api")
-remnawave_stub.DEFAULT_STATE_DIR = Path("/var/lib/server-deployment")
-remnawave_stub.DEFAULT_STATE_FILE = Path("/var/lib/server-deployment/remnawave/api.json")
-remnawave_stub.RemnawaveAPIError = RuntimeError
-remnawave_stub.get_managed_config = lambda *args, **kwargs: None
-remnawave_stub.api_call = lambda *args, **kwargs: None
-sys.modules.setdefault("remnawave_api", remnawave_stub)
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE_PATH = ROOT / "lib" / "routing" / "haproxy_xray_inbound.py"
