@@ -356,7 +356,11 @@ remnawave_users_migrate() (
             --argjson target_user_id "$target_user_id_json" \
             '{timestamp:$timestamp,username:$username,source_user_id:$source_user_id,target_user_id:$target_user_id,status:$status,http_code:$http_code}' >> "$journal" || ! sync -d "$journal"; then
             journal_errors=$((journal_errors+1))
-            warn "$(_users_msg "Could not write the result for $username to the journal; further creation stopped." "Не удалось записать результат $username в журнал; дальнейшее создание остановлено.")"
+            if [ "$result_status" = "CREATED" ]; then
+                warn "$(_users_msg "User $username was created on the target Panel, but local journal durability was not confirmed. Do not manually repeat creation; the next run must reconcile the exact target state." "Пользователь $username создан на целевой панели, но надёжность локальной записи журнала не подтверждена. Не повторяйте создание вручную; следующий запуск должен выполнить точную сверку.")"
+            else
+                warn "$(_users_msg "Could not confirm the journal record for $username; further creation stopped." "Не удалось подтвердить запись журнала для $username; дальнейшее создание остановлено.")"
+            fi
             break
         fi
         if [ "$result_status" = "CREATED_UNMAPPED" ]; then
