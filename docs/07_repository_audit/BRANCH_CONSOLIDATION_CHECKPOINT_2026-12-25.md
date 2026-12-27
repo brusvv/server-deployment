@@ -1,3 +1,5 @@
+> **Historical snapshot — 2026-12-25.** The 13-ref inventory below is no longer current. Several branches have since been deleted, PR #70 and PR #83 have been closed as superseded, and the sole integration candidate is PR #84. Do not follow the old KEEP/ARCHIVE labels without checking the current PR #84 consolidation disposition. No production or runtime acceptance is implied by this archive.
+
 # Branch Consolidation Checkpoint — 2026-12-25
 
 ## 1. Scope and safety
