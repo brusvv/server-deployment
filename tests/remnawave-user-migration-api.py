@@ -12,8 +12,9 @@ import os
 import pathlib
 import pty
 import select
-import stat
+import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import textwrap
@@ -66,8 +67,11 @@ def prepare(tmp: pathlib.Path) -> dict[str, pathlib.Path | dict[str, str]]:
     post_log = fixture_dir / "post-log.jsonl"
     auth_log = fixture_dir / "auth-log.jsonl"
     fail_marker = fixture_dir / "fail-once.marker"
+    lost_response_marker = fixture_dir / "lost-response-once.marker"
+    malformed_response_marker = fixture_dir / "malformed-response-once.marker"
     block_marker = fixture_dir / "block-post.marker"
     release_marker = fixture_dir / "release-post.marker"
+    sync_fail_marker = fixture_dir / "sync-fail-once.marker"
     journal_dir = tmp / "journal"
     write_json(
         source_json,
@@ -102,6 +106,7 @@ def prepare(tmp: pathlib.Path) -> dict[str, pathlib.Path | dict[str, str]]:
             import pathlib
             import stat
             import sys
+            import time
             import urllib.parse
 
             args = sys.argv[1:]
@@ -147,6 +152,8 @@ def prepare(tmp: pathlib.Path) -> dict[str, pathlib.Path | dict[str, str]]:
             path = parsed.path
             code = 404
             response = {"message": "not found"}
+            lose_response = False
+            malformed_response_mode = ""
 
             if path.endswith("/api/internal-squads"):
                 code = 200
@@ -200,6 +207,16 @@ def prepare(tmp: pathlib.Path) -> dict[str, pathlib.Path | dict[str, str]]:
                     save(state_path, state)
                     code = 201
                     response = {"response": {"id": new_id}}
+                    lost_username = os.environ.get("MIGRATION_LOST_RESPONSE_USERNAME", "")
+                    lost_marker = pathlib.Path(os.environ["MIGRATION_LOST_RESPONSE_MARKER"])
+                    if username == lost_username and not lost_marker.exists():
+                        lost_marker.write_text("response lost after server-side create", encoding="utf-8")
+                        lose_response = True
+                    malformed_mode = os.environ.get("MIGRATION_MALFORMED_2XX_MODE", "")
+                    malformed_marker = pathlib.Path(os.environ["MIGRATION_MALFORMED_RESPONSE_MARKER"])
+                    if username == os.environ.get("MIGRATION_MALFORMED_2XX_USERNAME", "") and malformed_mode and not malformed_marker.exists():
+                        malformed_marker.write_text(malformed_mode, encoding="utf-8")
+                        malformed_response_mode = malformed_mode
                 with open(os.environ["MIGRATION_POST_LOG"], "a", encoding="utf-8") as stream:
                     stream.write(json.dumps({
                         "username": username,
@@ -207,7 +224,18 @@ def prepare(tmp: pathlib.Path) -> dict[str, pathlib.Path | dict[str, str]]:
                         "payload": payload,
                     }) + "\n")
 
-            save(out_path, response)
+            # Simulate a transport reset after the server persisted the user.
+            # curl exits non-zero and never writes an HTTP response to its output file.
+            if lose_response:
+                sys.exit(7)
+            if malformed_response_mode == "invalid":
+                pathlib.Path(out_path).write_text("{invalid-json", encoding="utf-8")
+            elif malformed_response_mode == "empty":
+                pathlib.Path(out_path).write_text("", encoding="utf-8")
+            elif malformed_response_mode == "missing-id":
+                save(out_path, {"response": {}})
+            else:
+                save(out_path, response)
             if write_format:
                 sys.stdout.write(str(code))
             sys.exit(0)
@@ -245,9 +273,15 @@ remnawave_users_migrate
         MIGRATION_AUTH_LOG=str(auth_log),
         MIGRATION_FAIL_MARKER=str(fail_marker),
         MIGRATION_FAIL_USERNAME="bob",
+        MIGRATION_LOST_RESPONSE_MARKER=str(lost_response_marker),
+        MIGRATION_LOST_RESPONSE_USERNAME="",
+        MIGRATION_MALFORMED_RESPONSE_MARKER=str(malformed_response_marker),
+        MIGRATION_MALFORMED_2XX_USERNAME="",
+        MIGRATION_MALFORMED_2XX_MODE="",
         MIGRATION_BLOCK_POST_USERNAME="",
         MIGRATION_BLOCK_MARKER=str(block_marker),
         MIGRATION_RELEASE_MARKER=str(release_marker),
+        MIGRATION_SYNC_FAIL_MARKER=str(sync_fail_marker),
         PATH=str(bin_dir) + os.pathsep + env.get("PATH", ""),
     )
     return {
@@ -366,7 +400,6 @@ def finish_pty(
         _, status = os.waitpid(pid, 0)
         raise AssertionError("concurrent migration PTY test timed out")
     return os.waitstatus_to_exitcode(status), output.decode(errors="replace")
-
 
 
 def journal_records(path: pathlib.Path) -> list[dict]:
@@ -656,7 +689,6 @@ def main() -> None:
             "CREATED", "CREATED"
         ]
 
-
         # Missing target squad is a schema/mapping failure before any write.
         write_json(fx["squads"], {"response": {"internalSquads": []}})
         blocked_journal = tmp / "blocked-journal"
@@ -675,6 +707,357 @@ def main() -> None:
             [json.loads(line) for line in fx["post_log"].read_text(encoding="utf-8").splitlines()]
         )
         assert not blocked_journal.exists(), "preflight mapping failure created a journal directory"
+
+        # A lost POST response is ambiguous: the fixture persists Alice first,
+        # then simulates a connection reset. The migration must stop, journal the
+        # ambiguity, and reconcile Alice on the next run without a second POST.
+        lost_root = tmp / "lost-response-case"
+        lost_root.mkdir()
+        lost_fx = prepare(lost_root)
+        lost_env = dict(lost_fx["env"])
+        lost_env["MIGRATION_FAIL_USERNAME"] = ""
+        lost_env["MIGRATION_LOST_RESPONSE_USERNAME"] = "alice"
+        lost_apply_steps = [
+            ("URL целевой панели", "https://panel.example.test\n"),
+            ("API token", "fixture-token\n"),
+            ("Выберите режим", "2\n"),
+            ("Для запуска введите yes", "yes\n"),
+        ]
+        lost_status, lost_output = run_pty(lost_fx["wrapper"], lost_env, lost_apply_steps)
+        assert lost_status == 1, lost_output
+        assert "Не получен HTTP-ответ при создании alice" in lost_output, lost_output
+        assert "Пользователь мог быть создан" in lost_output, lost_output
+        lost_state = json.loads(lost_fx["state"].read_text(encoding="utf-8"))
+        assert set(lost_state["users"]) == {"alice"}, lost_state
+        lost_journal = lost_fx["journal_dir"] / "remnawave-users-panel.example.test.jsonl"
+        assert [record["status"] for record in journal_records(lost_journal)] == ["AMBIGUOUS"]
+        lost_posts = [
+            json.loads(line)
+            for line in lost_fx["post_log"].read_text(encoding="utf-8").splitlines()
+        ]
+        assert [record["username"] for record in lost_posts] == ["alice"], lost_posts
+
+        recovered_status, recovered_output = run_pty(
+            lost_fx["wrapper"], lost_env, lost_apply_steps
+        )
+        assert recovered_status == 0, recovered_output
+        recovered_state = json.loads(lost_fx["state"].read_text(encoding="utf-8"))
+        assert set(recovered_state["users"]) == {"alice", "bob"}, recovered_state
+        recovered_records = journal_records(lost_journal)
+        assert [record["status"] for record in recovered_records] == [
+            "AMBIGUOUS", "RECONCILED", "CREATED"
+        ], recovered_records
+        recovered_posts = [
+            json.loads(line)
+            for line in lost_fx["post_log"].read_text(encoding="utf-8").splitlines()
+        ]
+        assert [record["username"] for record in recovered_posts] == [
+            "alice", "bob"
+        ], recovered_posts
+
+        # If the response is lost but the subsequently visible target
+        # record differs from the source payload, reconciliation must fail
+        # closed rather than adopting the record or posting a replacement.
+        mismatch_root = tmp / "ambiguous-reconciliation-mismatch"
+        mismatch_root.mkdir()
+        mismatch_fx = prepare(mismatch_root)
+        mismatch_env = dict(mismatch_fx["env"])
+        mismatch_env["MIGRATION_FAIL_USERNAME"] = ""
+        mismatch_env["MIGRATION_LOST_RESPONSE_USERNAME"] = "alice"
+        mismatch_status, mismatch_output = run_pty(
+            mismatch_fx["wrapper"], mismatch_env, lost_apply_steps
+        )
+        assert mismatch_status == 1, mismatch_output
+        assert "Не получен HTTP-ответ при создании alice" in mismatch_output, mismatch_output
+        mismatch_state = json.loads(mismatch_fx["state"].read_text(encoding="utf-8"))
+        mismatch_state["users"]["alice"]["status"] = "DISABLED"
+        write_json(mismatch_fx["state"], mismatch_state)
+        mismatch_posts_before = [
+            json.loads(line)
+            for line in mismatch_fx["post_log"].read_text(encoding="utf-8").splitlines()
+        ]
+        mismatch_retry_status, mismatch_retry_output = run_pty(
+            mismatch_fx["wrapper"],
+            mismatch_env,
+            [
+                ("URL целевой панели", "https://panel.example.test\n"),
+                ("API token", "fixture-token\n"),
+            ],
+        )
+        assert mismatch_retry_status == 1, mismatch_retry_output
+        assert "данные пользователя отличаются" in mismatch_retry_output, mismatch_retry_output
+        mismatch_posts_after = [
+            json.loads(line)
+            for line in mismatch_fx["post_log"].read_text(encoding="utf-8").splitlines()
+        ]
+        assert mismatch_posts_after == mismatch_posts_before, mismatch_posts_after
+
+        # If the remote POST succeeds but the local journal append fails,
+        # Apply must stop non-zero, explicitly warn that the remote user exists,
+        # and let the next run reconcile without posting that user again.
+        journal_failure_root = tmp / "journal-write-failure"
+        journal_failure_root.mkdir()
+        journal_failure_fx = prepare(journal_failure_root)
+        journal_failure_env = dict(journal_failure_fx["env"])
+        journal_failure_env["MIGRATION_FAIL_USERNAME"] = ""
+        journal_failure_env["MIGRATION_FAIL_JOURNAL_STATUS"] = "CREATED"
+        real_jq = shutil.which("jq")
+        assert real_jq, "jq is required for the journal failure fixture"
+        journal_failure_env["MIGRATION_REAL_JQ"] = real_jq
+        jq_wrapper = pathlib.Path(journal_failure_fx["tmp"]) / "bin" / "jq"
+        jq_wrapper.write_text(
+            """#!/usr/bin/env python3
+import os
+import sys
+args = sys.argv[1:]
+if os.environ.get("MIGRATION_FAIL_JOURNAL_STATUS") == "CREATED":
+    for index in range(len(args) - 2):
+        if args[index:index + 3] == ["--arg", "status", "CREATED"]:
+            sys.exit(74)
+os.execv(os.environ["MIGRATION_REAL_JQ"], [os.environ["MIGRATION_REAL_JQ"], *args])
+""",
+            encoding="utf-8",
+        )
+        jq_wrapper.chmod(0o755)
+        journal_failure_dir = pathlib.Path(
+            journal_failure_env["REMNAWAVE_MIGRATION_JOURNAL_DIR"]
+        )
+        journal_failure_dir.mkdir(mode=0o700)
+        journal_failure_journal = (
+            journal_failure_dir / "remnawave-users-panel.example.test.jsonl"
+        )
+        preexisting_journal_bytes = b'{"timestamp":"preexisting","status":"PREEXISTING"}\n'
+        journal_failure_journal.write_bytes(preexisting_journal_bytes)
+        journal_failure_journal.chmod(0o600)
+        journal_failure_status, journal_failure_output = run_pty(
+            journal_failure_fx["wrapper"], journal_failure_env, lost_apply_steps
+        )
+        assert journal_failure_status == 1, journal_failure_output
+        assert "создан на целевой панели, но локальная запись журнала не подтверждена" in journal_failure_output, journal_failure_output
+        journal_failure_state = json.loads(
+            journal_failure_fx["state"].read_text(encoding="utf-8")
+        )
+        assert set(journal_failure_state["users"]) == {"alice"}, journal_failure_state
+        assert journal_failure_journal.read_bytes() == preexisting_journal_bytes
+        assert [record["status"] for record in journal_records(journal_failure_journal)] == [
+            "PREEXISTING"
+        ]
+        journal_failure_posts = [
+            json.loads(line)
+            for line in journal_failure_fx["post_log"].read_text(encoding="utf-8").splitlines()
+        ]
+        assert [record["username"] for record in journal_failure_posts] == [
+            "alice"
+        ], journal_failure_posts
+
+        journal_failure_env["MIGRATION_FAIL_JOURNAL_STATUS"] = ""
+        journal_recovery_status, journal_recovery_output = run_pty(
+            journal_failure_fx["wrapper"], journal_failure_env, lost_apply_steps
+        )
+        assert journal_recovery_status == 0, journal_recovery_output
+        journal_recovery_records = journal_records(journal_failure_journal)
+        assert [record["status"] for record in journal_recovery_records] == [
+            "PREEXISTING", "RECONCILED", "CREATED"
+        ], journal_recovery_records
+        journal_recovery_posts = [
+            json.loads(line)
+            for line in journal_failure_fx["post_log"].read_text(encoding="utf-8").splitlines()
+        ]
+        assert [record["username"] for record in journal_recovery_posts] == [
+            "alice", "bob"
+        ], journal_recovery_posts
+
+        # A successful append followed by fsync failure is not reported
+        # as durable success. The next run reconciles the already-created user
+        # and can continue once the sync operation recovers.
+        sync_failure_root = tmp / "journal-fsync-failure"
+        sync_failure_root.mkdir()
+        sync_failure_fx = prepare(sync_failure_root)
+        sync_failure_env = dict(sync_failure_fx["env"])
+        sync_failure_env["MIGRATION_FAIL_USERNAME"] = ""
+        sync_failure_env["MIGRATION_SYNC_FAIL_ONCE"] = "1"
+        real_sync = shutil.which("sync")
+        assert real_sync, "sync is required for the journal fsync fixture"
+        sync_failure_env["MIGRATION_REAL_SYNC"] = real_sync
+        sync_wrapper = pathlib.Path(sync_failure_fx["tmp"]) / "bin" / "sync"
+        sync_wrapper.write_text(
+            """#!/usr/bin/env python3
+import os
+import pathlib
+import sys
+args = sys.argv[1:]
+marker = pathlib.Path(os.environ["MIGRATION_SYNC_FAIL_MARKER"])
+if os.environ.get("MIGRATION_SYNC_FAIL_ONCE") == "1" and "-d" in args and not marker.exists():
+    marker.write_text("injected fsync failure", encoding="utf-8")
+    sys.exit(74)
+os.execv(os.environ["MIGRATION_REAL_SYNC"], [os.environ["MIGRATION_REAL_SYNC"], *args])
+""",
+            encoding="utf-8",
+        )
+        sync_wrapper.chmod(0o755)
+        sync_failure_status, sync_failure_output = run_pty(
+            sync_failure_fx["wrapper"], sync_failure_env, lost_apply_steps
+        )
+        assert sync_failure_status == 1, sync_failure_output
+        assert "локальная запись журнала не подтверждена" in sync_failure_output, sync_failure_output
+        sync_failure_journal = (
+            sync_failure_fx["journal_dir"]
+            / "remnawave-users-panel.example.test.jsonl"
+        )
+        assert [record["status"] for record in journal_records(sync_failure_journal)] == [
+            "CREATED"
+        ]
+        sync_failure_posts = [
+            json.loads(line)
+            for line in sync_failure_fx["post_log"].read_text(encoding="utf-8").splitlines()
+        ]
+        assert [record["username"] for record in sync_failure_posts] == [
+            "alice"
+        ], sync_failure_posts
+
+        sync_recovery_status, sync_recovery_output = run_pty(
+            sync_failure_fx["wrapper"], sync_failure_env, lost_apply_steps
+        )
+        assert sync_recovery_status == 0, sync_recovery_output
+        assert [record["status"] for record in journal_records(sync_failure_journal)] == [
+            "CREATED", "RECONCILED", "CREATED"
+        ]
+        sync_recovery_posts = [
+            json.loads(line)
+            for line in sync_failure_fx["post_log"].read_text(encoding="utf-8").splitlines()
+        ]
+        assert [record["username"] for record in sync_recovery_posts] == [
+            "alice", "bob"
+        ], sync_recovery_posts
+
+        # A short write leaves an incomplete tail. The first Apply must
+        # report the unconfirmed local journal write; the next Apply must detect
+        # the incomplete tail and refuse to append or POST again.
+        short_write_root = tmp / "journal-short-write"
+        short_write_root.mkdir()
+        short_write_fx = prepare(short_write_root)
+        short_write_env = dict(short_write_fx["env"])
+        short_write_env["MIGRATION_FAIL_USERNAME"] = ""
+        short_write_env["MIGRATION_SHORT_WRITE_STATUS"] = "CREATED"
+        short_write_env["MIGRATION_REAL_JQ"] = real_jq
+        short_write_jq = pathlib.Path(short_write_fx["tmp"]) / "bin" / "jq"
+        short_write_jq.write_text(
+            """#!/usr/bin/env python3
+import os
+import sys
+args = sys.argv[1:]
+if os.environ.get("MIGRATION_SHORT_WRITE_STATUS") == "CREATED":
+    for index in range(len(args) - 2):
+        if args[index:index + 3] == ["--arg", "status", "CREATED"]:
+            sys.stdout.write('{"timestamp":"short-write"')
+            sys.stdout.flush()
+            sys.exit(74)
+os.execv(os.environ["MIGRATION_REAL_JQ"], [os.environ["MIGRATION_REAL_JQ"], *args])
+""",
+            encoding="utf-8",
+        )
+        short_write_jq.chmod(0o755)
+        short_write_status, short_write_output = run_pty(
+            short_write_fx["wrapper"], short_write_env, lost_apply_steps
+        )
+        assert short_write_status == 1, short_write_output
+        assert "локальная запись журнала не подтверждена" in short_write_output, short_write_output
+        short_write_journal = (
+            short_write_fx["journal_dir"]
+            / "remnawave-users-panel.example.test.jsonl"
+        )
+        short_write_bytes = short_write_journal.read_bytes()
+        assert short_write_bytes == b'{"timestamp":"short-write"', short_write_bytes
+        short_write_posts_before = [
+            json.loads(line)
+            for line in short_write_fx["post_log"].read_text(encoding="utf-8").splitlines()
+        ]
+        assert [record["username"] for record in short_write_posts_before] == [
+            "alice"
+        ], short_write_posts_before
+
+        short_write_env["MIGRATION_SHORT_WRITE_STATUS"] = ""
+        short_retry_status, short_retry_output = run_pty(
+            short_write_fx["wrapper"], short_write_env, lost_apply_steps
+        )
+        assert short_retry_status == 1, short_retry_output
+        assert "последняя запись неполная" in short_retry_output, short_retry_output
+        assert short_write_journal.read_bytes() == short_write_bytes
+        short_write_posts_after = [
+            json.loads(line)
+            for line in short_write_fx["post_log"].read_text(encoding="utf-8").splitlines()
+        ]
+        assert short_write_posts_after == short_write_posts_before, short_write_posts_after
+
+        # A syntactically invalid trailing JSONL record is also detected before
+        # any POST and is never truncated or rewritten automatically.
+        corrupt_root = tmp / "journal-corrupt-tail"
+        corrupt_root.mkdir()
+        corrupt_fx = prepare(corrupt_root)
+        corrupt_env = dict(corrupt_fx["env"])
+        corrupt_env["MIGRATION_FAIL_USERNAME"] = ""
+        corrupt_journal_dir = pathlib.Path(corrupt_env["REMNAWAVE_MIGRATION_JOURNAL_DIR"])
+        corrupt_journal_dir.mkdir(mode=0o700)
+        corrupt_journal = corrupt_journal_dir / "remnawave-users-panel.example.test.jsonl"
+        corrupt_bytes = b'{"status":"CREATED"}\n{"status":BROKEN}\n'
+        corrupt_journal.write_bytes(corrupt_bytes)
+        corrupt_journal.chmod(0o600)
+        corrupt_status, corrupt_output = run_pty(
+            corrupt_fx["wrapper"], corrupt_env, lost_apply_steps
+        )
+        assert corrupt_status == 1, corrupt_output
+        assert "некорректная JSONL-запись" in corrupt_output, corrupt_output
+        assert corrupt_journal.read_bytes() == corrupt_bytes
+        assert not corrupt_fx["post_log"].exists(), "corrupt journal allowed a user-creation POST"
+
+        # A 2xx response with invalid, empty, or ID-less JSON is not a
+        # confirmed migration. The runtime must mark it CREATED_UNMAPPED,
+        # stop the current batch, then reconcile the exact target user on retry.
+        for malformed_mode in ("invalid", "empty", "missing-id"):
+            malformed_root = tmp / ("malformed-" + malformed_mode)
+            malformed_root.mkdir()
+            malformed_fx = prepare(malformed_root)
+            malformed_env = dict(malformed_fx["env"])
+            malformed_env["MIGRATION_FAIL_USERNAME"] = ""
+            malformed_env["MIGRATION_MALFORMED_2XX_USERNAME"] = "alice"
+            malformed_env["MIGRATION_MALFORMED_2XX_MODE"] = malformed_mode
+            malformed_status, malformed_output = run_pty(
+                malformed_fx["wrapper"], malformed_env, lost_apply_steps
+            )
+            assert malformed_status == 1, (malformed_mode, malformed_output)
+            assert "response.id отсутствует" in malformed_output, (malformed_mode, malformed_output)
+            malformed_journal = (
+                malformed_fx["journal_dir"]
+                / "remnawave-users-panel.example.test.jsonl"
+            )
+            assert [record["status"] for record in journal_records(malformed_journal)] == [
+                "CREATED_UNMAPPED"
+            ], malformed_mode
+            malformed_posts = [
+                json.loads(line)
+                for line in malformed_fx["post_log"].read_text(encoding="utf-8").splitlines()
+            ]
+            assert [record["username"] for record in malformed_posts] == [
+                "alice"
+            ], (malformed_mode, malformed_posts)
+
+            malformed_recovery_status, malformed_recovery_output = run_pty(
+                malformed_fx["wrapper"], malformed_env, lost_apply_steps
+            )
+            assert malformed_recovery_status == 0, (
+                malformed_mode, malformed_recovery_output
+            )
+            malformed_recovered = journal_records(malformed_journal)
+            assert [record["status"] for record in malformed_recovered] == [
+                "CREATED_UNMAPPED", "RECONCILED", "CREATED"
+            ], (malformed_mode, malformed_recovered)
+            malformed_posts = [
+                json.loads(line)
+                for line in malformed_fx["post_log"].read_text(encoding="utf-8").splitlines()
+            ]
+            assert [record["username"] for record in malformed_posts] == [
+                "alice", "bob"
+            ], (malformed_mode, malformed_posts)
 
         # Curl auth config must be private and removed with the temporary workdir.
         auth_records = [json.loads(line) for line in fx["auth_log"].read_text(encoding="utf-8").splitlines()]
