@@ -43,3 +43,16 @@ The read-only related-data audit from the source branch is included as a separat
 request history and network metadata require explicit operator awareness.
 The current CLI tests use deterministic API/Docker fixtures. They do not prove
 live compatibility with the deployed Remnawave Panel version.
+
+## Current fault-injection status — 2026-12-27
+
+The consolidated PR #84 candidate now carries the Remnawave Apply safeguards and fixture coverage from the migration workstream:
+
+- A persistent per-target `flock` serializes Apply; the lock is held for the complete operation and is released by the kernel on process exit/SIGKILL.
+- Target reconciliation is repeated after lock acquisition, before journal creation and before any CreateUser POST. A stale pre-confirmation snapshot is not reused.
+- Existing JSONL journal records are validated before append. A missing final newline, empty record or malformed JSON object fails closed without truncating or rewriting the journal.
+- Each `CREATED` and `RECONCILED` journal append is followed by `sync -d`. Failure to confirm durability stops further creation; if the remote user may already exist, the next run must reconcile rather than blindly POST again.
+- HTTP transport failure is recorded as `AMBIGUOUS` and stops the batch. A 2xx response without a usable ID is recorded as `CREATED_UNMAPPED` and also stops the batch.
+- The fixture suite covers lock contention, two-process concurrency, lock-owner SIGKILL/restart, stale preflight, lost POST response, malformed 2xx responses, journal append/fsync failure, short writes and malformed JSONL tails.
+
+**Evidence boundary:** these fixtures were ported into PR #84, but a fresh exact-HEAD CI result for the consolidated PR is still pending. Earlier successful runs on `feature/remnawave-user-migration` are historical evidence for that branch only; they do not prove the current PR #84 HEAD. Live Remnawave Panel acceptance and production migration remain NOT RUN. The `sync -d` durability check assumes GNU coreutils on the Ubuntu/Debian target.
