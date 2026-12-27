@@ -16,9 +16,9 @@ Scope: exact Routing Sources systemd service/timer lifecycle only. Client Whitel
 The prior acceptance pins `244ef4f3b9eb1a0c3460528976e94526c10975a8` / tree
 `08a2039d9190ad16b4e27721437640ec9817c020` and harness
 `aab11354bd3c137ae0948d37bd7a6d9caf91bcc1` / tree
-`2cc5b5acb5ee84667edb8f293cbf8043349a8aaf` are RETIRED for current PR #70
-acceptance. They predate the final Client Whitelist artifact-pair recovery
-change and must not be used to claim acceptance of the current consolidated
+`2cc5b5acb5ee84667edb8f293cbf8043349a8aaf` are historical pins for the superseded PR #70
+candidate. They predate the final Client Whitelist artifact-pair recovery
+change and must not be used to claim acceptance of the consolidated PR #84
 candidate.
 
 The current candidate is pinned to immutable identities:
@@ -37,7 +37,7 @@ The current candidate is pinned to immutable identities:
   `tests/ownership-vm-runner-tests.py` are taken from the separately pinned
   harness checkout, not imported from the source-under-test checkout.
 
-The earlier source pin `3ce02bdbb9d865514d593b4546a0e734b14af4b1` included the final Client Whitelist artifact-pair recovery fix. That implementation is carried forward into the consolidated PR #84 source snapshot `3ce02bdbb9d865514d593b4546a0e734b14af4b1`. The source blob for `lib/routing/whitelist/dlc.py` remains `371560c66bd51c46ca0fe19bdcd17da3d41bb6a7`; this VM matrix remains scoped to the Routing Sources systemd service/timer and does not certify Client Whitelist recovery or live Panel acceptance. The Ownership VM scenarios still exercise the Routing
+The earlier source pin `015c876726a37765d3cb93811f36e37cb9045838` included the final Client Whitelist artifact-pair recovery fix. That implementation is carried forward into the consolidated PR #84 source snapshot `3ce02bdbb9d865514d593b4546a0e734b14af4b1`. The source blob for `lib/routing/whitelist/dlc.py` remains `371560c66bd51c46ca0fe19bdcd17da3d41bb6a7`; this VM matrix remains scoped to the Routing Sources systemd service/timer and does not certify Client Whitelist recovery or live Panel acceptance. The Ownership VM scenarios still exercise the Routing
 Sources systemd service/timer only. Client Whitelist artifact-pair recovery
 has separate local filesystem/fault-injection coverage and is not certified by
 this VM matrix or by live Panel acceptance.
@@ -54,13 +54,13 @@ baseline. If runner/support code changes, produce a new immutable harness
 commit/tree and update this document in a subsequent documentation commit.
 If any source-under-test file changes, select a new source commit/tree/parent
 baseline, update the support constants and evidence schema, and rerun exact
-head CI and independent review before VM execution. Revalidate PR #70, source,
+head CI and independent review before VM execution. Revalidate PR #84, source,
 harness and Integration refs immediately before any separately authorized VM
 execution; a moved branch is not permission to silently use a different SHA.
 
 PR #35 (Ownership source) and PR #36 (Client Whitelist source) are CLOSED
 without merge. Their source branches are retained because their commits are
-contained in the consolidated PR #70 candidate; do not treat their closure as
+contained in the consolidated PR #84 candidate; do not treat their closure as
 evidence that the code has reached canonical Integration.
 
 ## 1. Purpose and acceptance boundary
