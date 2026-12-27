@@ -109,7 +109,7 @@ OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM
 
 Use two separate clean checkouts.
 
-**Current source under test (2026-12-24):** detached at
+**Current source under test (2026-12-27):** detached at
 `3ce02bdbb9d865514d593b4546a0e734b14af4b1`, tree
 `34c485b85da60eb4cc280a824d63c3f241198af4`, parent
 `0b676d4dbf9a5cc1280bb181ecaebfc92fae8708`. This is the frozen source-under-test snapshot from the consolidated PR #84 candidate.
