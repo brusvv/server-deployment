@@ -2,11 +2,11 @@
 
 # User Migration fault-injection plan
 
-**Repository:** `brusvv/server-deployment`  
-**Working branch:** `test/user-migration-fault-injection`  
-**Created from:** `test/ci-suite-separation`  
-**Base commit SHA:** `2e474a83158a6b4b3fc6f590952eb107f437374f`  
-**Created:** 2026-12-04  
+**Repository:** `brusvv/server-deployment`
+**Working branch:** `test/user-migration-fault-injection`
+**Created from:** `test/ci-suite-separation`
+**Base commit SHA:** `2e474a83158a6b4b3fc6f590952eb107f437374f`
+**Created:** 2026-12-04
 **Scope:** regression tests and narrowly scoped safety fixes for the separate User Migration feature. This branch is not a merge of `feature/remnawave-user-migration`.
 
 > Provenance is intentional: this branch starts from the current installer/CI candidate, not from the older migration feature branch. Migration implementation and its existing API fixture tests must be inspected and ported selectively. Do not replace the candidate's bilingual manager or installer architecture with the legacy migration branch's `manage.sh`.
