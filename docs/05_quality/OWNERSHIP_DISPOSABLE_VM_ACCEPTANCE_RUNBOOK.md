@@ -1,14 +1,14 @@
 # Ownership disposable-VM acceptance runbook
 
 Status: PREPARED — VM execution NOT_RUN
-Current consolidated candidate: PR #70, branch `reconcile/ownership-whitelist-lifecycle-2026-12-22`
-Current source-under-test commit: `015c876726a37765d3cb93811f36e37cb9045838`
-Current source tree: `9c8ff3847cd9800d1037451948e5fd4f8e475702`
-Current source parent: `311d4a46b0de6efe3484aea307f0b4a41e33ce8a`
-Current harness commit: `e2e6be273dded15046f5dee283ec108a3ff7d73b`
-Current harness tree: `5ccae09af72bc6c8b6248b963eb86c8aadd4fb02`
-Canonical Integration at the 2026-12-24 audit snapshot: `feature/mtproxyl-haproxy-nginx-inspector` — `a183cab6590d9784585d5e9adbbbd1b26b5ac1f5`.
-PR #70 was OPEN / Draft / `mergeable=false` (`mergeable_state=dirty`). At the pin/documentation update snapshot (PR HEAD `c463fd8731c51a746ccf3708e95d4b3c0a4c519e`) it compared as 593 commits ahead / 187 behind current Integration. Recalculate after further commits; a merge-based reconciliation is still required.
+Current consolidated candidate: PR #84, branch `work/pr83-remediation-20261227`.
+Current source-under-test commit: `3ce02bdbb9d865514d593b4546a0e734b14af4b1`
+Current source tree: `34c485b85da60eb4cc280a824d63c3f241198af4`
+Current source parent: `0b676d4dbf9a5cc1280bb181ecaebfc92fae8708`
+Current harness commit: `29e9165aea34404fcc3370e1ae270fea25ab326a`
+Current harness tree: `589a384ff668fbcc3d973147721ea9a792c803ac`
+Canonical Integration at the 2026-12-27 audit snapshot: `feature/mtproxyl-haproxy-nginx-inspector` — `d87d0604994d71f1f21bcc5ab03ce5015a40a248`.
+PR #70 is CLOSED / SUPERSEDED / NOT MERGED. PR #84 is the sole Draft integration candidate. This VM baseline is a frozen source snapshot from PR #84; refresh the pin only through a reviewed harness update.
 Scope: exact Routing Sources systemd service/timer lifecycle only. Client Whitelist acceptance remains a separate test/evidence workstream.
 
 ## 0. Immutable acceptance baseline and provenance
@@ -23,18 +23,12 @@ candidate.
 
 The current candidate is pinned to immutable identities:
 
-- **Source under test:** commit `015c876726a37765d3cb93811f36e37cb9045838`,
-  tree `9c8ff3847cd9800d1037451948e5fd4f8e475702`, single parent
-  `311d4a46b0de6efe3484aea307f0b4a41e33ce8a`.
-- **Harness/evidence:** commit `e2e6be273dded15046f5dee283ec108a3ff7d73b`,
-  tree `5ccae09af72bc6c8b6248b963eb86c8aadd4fb02`, direct parent equal to
-  the source-under-test commit. The harness commit updates only the VM
-  acceptance support module's source commit/tree/parent pins; lifecycle source
-  and tested application files are unchanged in this harness commit.
+- **Source under test:** commit `3ce02bdbb9d865514d593b4546a0e734b14af4b1`, tree `34c485b85da60eb4cc280a824d63c3f241198af4`, single parent `0b676d4dbf9a5cc1280bb181ecaebfc92fae8708`.
+- **Harness/evidence:** commit `29e9165aea34404fcc3370e1ae270fea25ab326a`, tree `589a384ff668fbcc3d973147721ea9a792c803ac`. It is a descendant of the source-under-test commit and updates only the harness support pin/comment; lifecycle source and tested application files are unchanged by the harness-pin commits.
 - **Source modules:** `lib/ownership/systemd_lifecycle.py` blob
-  `1668b3d2281e27155ebc22dd7b4782ac8a2daa2f`;
+  `a0750a6ae628726f77048f6e27ad103dd9dc5cc2`;
   `lib/routing/source_auto_update.py` blob
-  `c962317a390e79577a16d855c3a08c1094cb20b9`; and the final
+  `1365d4dab5b7689b8e2bc603673db1fa807de95b`; and the final
   `lib/routing/whitelist/dlc.py` recovery implementation blob
   `371560c66bd51c46ca0fe19bdcd17da3d41bb6a7`.
 - **Runner:** `tests/ownership-vm-acceptance.py`,
@@ -43,13 +37,7 @@ The current candidate is pinned to immutable identities:
   `tests/ownership-vm-runner-tests.py` are taken from the separately pinned
   harness checkout, not imported from the source-under-test checkout.
 
-The retired source pin `244ef4f3b9eb1a0c3460528976e94526c10975a8`
-predates the final Client Whitelist artifact-pair recovery fix at
-`015c876726a37765d3cb93811f36e37cb9045838`. That code commit changes
-`lib/routing/whitelist/dlc.py` from blob
-`34a8d360b4eb866a605e5d906cbce715acdbf9ba` to
-`371560c66bd51c46ca0fe19bdcd17da3d41bb6a7`; the latter is the source
-baseline used here. The Ownership VM scenarios still exercise the Routing
+The earlier source pin `3ce02bdbb9d865514d593b4546a0e734b14af4b1` included the final Client Whitelist artifact-pair recovery fix. That implementation is carried forward into the consolidated PR #84 source snapshot `3ce02bdbb9d865514d593b4546a0e734b14af4b1`. The source blob for `lib/routing/whitelist/dlc.py` remains `371560c66bd51c46ca0fe19bdcd17da3d41bb6a7`; this VM matrix remains scoped to the Routing Sources systemd service/timer and does not certify Client Whitelist recovery or live Panel acceptance. The Ownership VM scenarios still exercise the Routing
 Sources systemd service/timer only. Client Whitelist artifact-pair recovery
 has separate local filesystem/fault-injection coverage and is not certified by
 this VM matrix or by live Panel acceptance.
@@ -302,8 +290,8 @@ Do not invoke either Python entrypoint directly. Python executes module-level co
 ~~~bash
 set -euo pipefail
 cd /opt/server-deployment-harness
-HARNESS_COMMIT=e2e6be273dded15046f5dee283ec108a3ff7d73b
-HARNESS_TREE=5ccae09af72bc6c8b6248b963eb86c8aadd4fb02
+HARNESS_COMMIT=29e9165aea34404fcc3370e1ae270fea25ab326a
+HARNESS_TREE=589a384ff668fbcc3d973147721ea9a792c803ac
 test "$(git rev-parse --show-toplevel)" = /opt/server-deployment-harness
 test -z "$(git status --porcelain --untracked-files=all)" || {
   echo 'ERROR: harness checkout is dirty; refusing to install the trusted launcher.' >&2
@@ -327,10 +315,10 @@ the later harness commit:
 ~~~bash
 sudo git clone https://github.com/brusvv/server-deployment.git /opt/server-deployment
 cd /opt/server-deployment
-sudo git fetch --no-tags origin 015c876726a37765d3cb93811f36e37cb9045838
-sudo git checkout --detach 015c876726a37765d3cb93811f36e37cb9045838
-test "$(git rev-parse HEAD)" = 015c876726a37765d3cb93811f36e37cb9045838
-test "$(git rev-parse HEAD^{tree})" = 9c8ff3847cd9800d1037451948e5fd4f8e475702
+sudo git fetch --no-tags origin 3ce02bdbb9d865514d593b4546a0e734b14af4b1
+sudo git checkout --detach 3ce02bdbb9d865514d593b4546a0e734b14af4b1
+test "$(git rev-parse HEAD)" = 3ce02bdbb9d865514d593b4546a0e734b14af4b1
+test "$(git rev-parse HEAD^{tree})" = 34c485b85da60eb4cc280a824d63c3f241198af4
 test -z "$(git status --porcelain)"
 ~~~
 
@@ -340,10 +328,10 @@ harness commit. Keep it separate from the acceptance source checkout:
 ~~~bash
 sudo git clone https://github.com/brusvv/server-deployment.git /opt/server-deployment-harness
 cd /opt/server-deployment-harness
-sudo git fetch --no-tags origin e2e6be273dded15046f5dee283ec108a3ff7d73b
-sudo git checkout --detach e2e6be273dded15046f5dee283ec108a3ff7d73b
-test "$(git rev-parse HEAD)" = e2e6be273dded15046f5dee283ec108a3ff7d73b
-test "$(git rev-parse HEAD^{tree})" = 5ccae09af72bc6c8b6248b963eb86c8aadd4fb02
+sudo git fetch --no-tags origin 29e9165aea34404fcc3370e1ae270fea25ab326a
+sudo git checkout --detach 29e9165aea34404fcc3370e1ae270fea25ab326a
+test "$(git rev-parse HEAD)" = 29e9165aea34404fcc3370e1ae270fea25ab326a
+test "$(git rev-parse HEAD^{tree})" = 589a384ff668fbcc3d973147721ea9a792c803ac
 test -z "$(git status --porcelain)"
 test -f tests/ownership-vm-preflight.py
 ~~~
@@ -367,8 +355,8 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
 /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
   --entrypoint ownership-vm-preflight.py \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit e2e6be273dded15046f5dee283ec108a3ff7d73b \
-  --expected-harness-tree 5ccae09af72bc6c8b6248b963eb86c8aadd4fb02 \
+  --expected-harness-commit 29e9165aea34404fcc3370e1ae270fea25ab326a \
+  --expected-harness-tree 589a384ff668fbcc3d973147721ea9a792c803ac \
   -- preflight \
   --acceptance-repo /opt/server-deployment \
   --evidence-root /var/lib/server-deployment/ownership-acceptance \
@@ -433,8 +421,8 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
 /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
   --entrypoint ownership-vm-preflight.py \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit e2e6be273dded15046f5dee283ec108a3ff7d73b \
-  --expected-harness-tree 5ccae09af72bc6c8b6248b963eb86c8aadd4fb02 \
+  --expected-harness-commit 29e9165aea34404fcc3370e1ae270fea25ab326a \
+  --expected-harness-tree 589a384ff668fbcc3d973147721ea9a792c803ac \
   -- snapshot \
   --scenario VM-01 --phase before --case primary \
   --acceptance-repo /opt/server-deployment \
@@ -449,8 +437,8 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
 /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
   --entrypoint ownership-vm-preflight.py \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit e2e6be273dded15046f5dee283ec108a3ff7d73b \
-  --expected-harness-tree 5ccae09af72bc6c8b6248b963eb86c8aadd4fb02 \
+  --expected-harness-commit 29e9165aea34404fcc3370e1ae270fea25ab326a \
+  --expected-harness-tree 589a384ff668fbcc3d973147721ea9a792c803ac \
   -- snapshot \
   --scenario VM-01 --phase after --case primary \
   --acceptance-repo /opt/server-deployment \
@@ -985,22 +973,22 @@ sudo \
 /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
   --entrypoint ownership-vm-acceptance.py \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit e2e6be273dded15046f5dee283ec108a3ff7d73b \
-  --expected-harness-tree 5ccae09af72bc6c8b6248b963eb86c8aadd4fb02 \
+  --expected-harness-commit 29e9165aea34404fcc3370e1ae270fea25ab326a \
+  --expected-harness-tree 589a384ff668fbcc3d973147721ea9a792c803ac \
   -- list
 sudo \
 /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
   --entrypoint ownership-vm-acceptance.py \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit e2e6be273dded15046f5dee283ec108a3ff7d73b \
-  --expected-harness-tree 5ccae09af72bc6c8b6248b963eb86c8aadd4fb02 \
+  --expected-harness-commit 29e9165aea34404fcc3370e1ae270fea25ab326a \
+  --expected-harness-tree 589a384ff668fbcc3d973147721ea9a792c803ac \
   -- validate --source-repo /opt/server-deployment
 sudo \
 /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
   --entrypoint ownership-vm-acceptance.py \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit e2e6be273dded15046f5dee283ec108a3ff7d73b \
-  --expected-harness-tree 5ccae09af72bc6c8b6248b963eb86c8aadd4fb02 \
+  --expected-harness-commit 29e9165aea34404fcc3370e1ae270fea25ab326a \
+  --expected-harness-tree 589a384ff668fbcc3d973147721ea9a792c803ac \
   -- plan --case VM-01
 python3 tests/ownership-vm-runner-tests.py
 ~~~
@@ -1014,8 +1002,8 @@ sudo env OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM \
 /usr/bin/python3 -I -S -B /usr/local/libexec/server-deployment/ownership-vm-launcher.py \
   --entrypoint ownership-vm-acceptance.py \
   --harness-repo /opt/server-deployment-harness \
-  --expected-harness-commit e2e6be273dded15046f5dee283ec108a3ff7d73b \
-  --expected-harness-tree 5ccae09af72bc6c8b6248b963eb86c8aadd4fb02 \
+  --expected-harness-commit 29e9165aea34404fcc3370e1ae270fea25ab326a \
+  --expected-harness-tree 589a384ff668fbcc3d973147721ea9a792c803ac \
   -- run --case VM-01 \
   --source-repo /opt/server-deployment \
   --evidence-dir /var/lib/server-deployment/ownership-acceptance/RUN_UUID \
