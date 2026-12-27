@@ -2,14 +2,14 @@
 
 # Delivery Control — Extended Runtime Acceptance / MUP
 
-**Обновлено:** 2026-12-24  
-**Verdict:** `MUP_NOT_READY`  
-**Canonical после merge PR #74:** `d799f70f1af9f3d68efa643f0f8531b7919990fa`  
-**Product code baseline для runtime acceptance:** `7d7437e125b1a4237ce8324de2dbc156eaa5c531`  
-**Acceptance harness commit:** `c196b6119fec66c3295feeba8dcdd7b561e0d660`  
-**PR #73:** MERGED, merge commit `8c9319acabff7b618c28b774bd93c25a170fbcd8`.  
-**PR #74:** MERGED, merge commit `d799f70f1af9f3d68efa643f0f8531b7919990fa`.  
-**main:** `1d32629310802c770547aa352c16e7908cff7378` — не изменён.  
+**Обновлено:** 2026-12-24
+**Verdict:** `MUP_NOT_READY`
+**Canonical после merge PR #74:** `d799f70f1af9f3d68efa643f0f8531b7919990fa`
+**Product code baseline для runtime acceptance:** `7d7437e125b1a4237ce8324de2dbc156eaa5c531`
+**Acceptance harness commit:** `c196b6119fec66c3295feeba8dcdd7b561e0d660`
+**PR #73:** MERGED, merge commit `8c9319acabff7b618c28b774bd93c25a170fbcd8`.
+**PR #74:** MERGED, merge commit `d799f70f1af9f3d68efa643f0f8531b7919990fa`.
+**main:** `1d32629310802c770547aa352c16e7908cff7378` — не изменён.
 **PR #70:** OPEN / Draft / `mergeable=false`; интеграция не начиналась.
 
 ## 1. Live snapshot and CI
@@ -155,10 +155,10 @@ GitHub connector не предоставляет branch-delete action; ветк�
 
 ## Client Whitelist F-02 raw-byte recovery and branch consolidation — 2026-12-25
 
-**Authoritative isolated branch:** `work/client-whitelist-recovery-audit-20261225`  
-**Code/test checkpoint:** `f7d306d1dbf6140cc0bc0d5e4fe3b7b28b040475`  
-**Manifest checkpoint:** `51d283d210a95e0a9b21589aebe79c8639508d62`  
-**Branch checkpoint:** `e5eea45ddc08e3d19f2ad85f26774aeeb51f5fa8`  
+**Authoritative isolated branch:** `work/client-whitelist-recovery-audit-20261225`
+**Code/test checkpoint:** `f7d306d1dbf6140cc0bc0d5e4fe3b7b28b040475`
+**Manifest checkpoint:** `51d283d210a95e0a9b21589aebe79c8639508d62`
+**Branch checkpoint:** `e5eea45ddc08e3d19f2ad85f26774aeeb51f5fa8`
 **Current docs-only backlog commit:** `5f73e71ea19a3d6b46b8687fe7f8ece9d0fb07bb`
 
 ### F-02 delivery evidence
