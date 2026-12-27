@@ -463,6 +463,13 @@ class FakePanel:
 
 
 def setup_state(root: Path) -> Path:
+    # Lifecycle resource locks are production-scoped by default under
+    # /var/lib/server-deployment. Keep every mocked API/lifecycle test inside
+    # its own private TemporaryDirectory so an unprivileged CI runner never
+    # touches the host service state directory.
+    os.environ["SD_CLIENT_WHITELIST_RESOURCE_LOCK_ROOT"] = str(
+        root / ".client-whitelist-resource-locks"
+    )
     state = root / "state" / "remnawave" / "api.json"
     remnawave_api.save_config(
         {
