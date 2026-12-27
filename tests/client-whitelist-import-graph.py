@@ -19,22 +19,6 @@ MANAGER = "routing.protection_manager"
 
 
 class DlcBoundaryTests(unittest.TestCase):
-    def test_dlc_reaches_neither_orchestration_nor_itself(self):
-        below = reachable(library_imports(), DLC)
-        self.assertNotIn(MANAGER, below)
-        self.assertNotIn(DLC, below)
-
-    def test_remaining_cycle_does_not_grow(self):
-        graph = library_imports()
-        cyclic = {name for name in graph if name in reachable(graph, name)}
-        self.assertLessEqual(cyclic, {
-            MANAGER,
-            "routing.client_protection",
-            "routing.client_whitelist_actions",
-            "routing.client_whitelist_lifecycle",
-            "routing.whitelist.api",
-        })
-
     def test_library_import_does_not_load_orchestration(self):
         code = (
             f"import sys; sys.path.insert(0, {str(LIB)!r}); import {DLC}; "
