@@ -1648,6 +1648,12 @@ def _client_whitelist_candidate_observations(
         "implementation.source_auto_update",
         Path(__file__).with_name("source_auto_update.py"),
     )
+    # Observed by path: importing the CLI here would recreate the cycle.
+    _add_client_whitelist_observation(
+        observations,
+        "implementation.dlc_cli",
+        Path(__file__).with_name("whitelist") / "dlc_cli.py",
+    )
 
     sidecar_path = Path(str(output) + ".manifest.json")
     _add_client_whitelist_observation(observations, "artifact.current", output)

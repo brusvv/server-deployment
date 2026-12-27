@@ -68,6 +68,7 @@ python3 -m py_compile \
   lib/routing/common/models.py \
   lib/routing/profiles/__init__.py \
   lib/routing/whitelist/dlc.py \
+  lib/routing/whitelist/dlc_cli.py \
   lib/routing/whitelist/renderers.py \
   lib/routing/whitelist/api.py \
   lib/routing/subscription_settings.py \
@@ -221,6 +222,7 @@ python3 tests/remnawave-user-migration-api.py
 python3 tests/remnawave-api.py
 python3 tests/config-profile-inspector.py
 python3 tests/remnawave-api-dispatch.py
+python3 tests/client-whitelist-import-graph.py
 python3 tests/profile-acceptance.py
 bash tests/network-adapter-manual.sh
 python3 tests/haproxy-xray-inbound.py

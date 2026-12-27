@@ -53,6 +53,7 @@
 | `lib/routing/common/models.py` | Типизированная модель domain suffix/exact и IPv4/IPv6 CIDR, нормализация и парсер списков |
 | `lib/routing/profiles/__init__.py` | Безопасная загрузка YAML Routing Profiles, проверка схемы/ролей и ссылок на списки |
 | `lib/routing/whitelist/dlc.py` | Проверка закреплённого DLC checkout, recursive include expansion, suffix/exact normalization и атомарная генерация runtime whitelist |
+| `lib/routing/whitelist/dlc_cli.py` | CLI for `dlc.py`; `--apply` delegates to the lock-aware builder in `protection_manager` |
 | `lib/routing/whitelist/renderers.py` | Чистые renderers для Xray, sing-box, Mihomo, Stash и Clash с idempotent ownership |
 | `lib/routing/whitelist/api.py` | Discovery по templateType, optional exact-name selectors, read-only preview, protected backup, PATCH/read-back и reverse rollback через отдельный least-privilege token |
 | `lib/routing/subscription_settings.py` | eGamesAPI-aligned Response Rules presets, HWID limit, JSON-at-base, extra-path access, private backup/restore and a read-only map from active response types to the five Subscription Template formats using its own least-privilege token |
