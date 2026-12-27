@@ -105,7 +105,7 @@ OWNERSHIP_DISPOSABLE_VM_ACK=I_CONFIRM_DISPOSABLE_VM
 
 ## 4. Source checkout and harness checkout
 
-**Pin refresh (2026-12-27):** the previous source pin `3ce02bdbb9d865514d593b4546a0e734b14af4b1` and harness pin `29e9165aea34404fcc3370e1ae270fea25ab326a` were replaced by the consolidated PR #84 source/harness pins below. The old refs are no longer required for this runbook.
+**Pin refresh (2026-12-27):** previous source pin `015c876726a37765d3cb93811f36e37cb9045838` and harness pin `e2e6be273dded15046f5dee283ec108a3ff7d73b` are retired. The current immutable PR #84 source/harness pins are listed below.
 
 Use two separate clean checkouts.
 
