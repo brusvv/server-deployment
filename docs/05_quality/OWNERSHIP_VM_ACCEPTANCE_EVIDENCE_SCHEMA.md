@@ -1,5 +1,7 @@
 # Ownership VM Acceptance Evidence Schema
 
+Current immutable source-under-test pin: PR #84 snapshot `3ce02bdbb9d865514d593b4546a0e734b14af4b1` / tree `34c485b85da60eb4cc280a824d63c3f241198af4` (2026-12-27). Runtime acceptance remains NOT_RUN.
+
 **Schema version: 1.** A JSON file by itself is never PASS evidence.
 
 ## 1. Scenario document
@@ -15,8 +17,8 @@ Each completed scenario/subcase is written as an individual root-owned mode-0600
   "run_id": "UUID-EXAMPLE",
   "started_at_utc": "2026-12-19T10:00:00+00:00",
   "completed_at_utc": "2026-12-19T10:04:00+00:00",
-  "acceptance_commit": "015c876726a37765d3cb93811f36e37cb9045838",
-  "acceptance_tree": "9c8ff3847cd9800d1037451948e5fd4f8e475702",
+  "acceptance_commit": "3ce02bdbb9d865514d593b4546a0e734b14af4b1",
+  "acceptance_tree": "34c485b85da60eb4cc280a824d63c3f241198af4",
   "harness_commit": "actual-clean-harness-commit",
   "vm_id": "operator-supplied-hypervisor-vm-id",
   "snapshot_id": "operator-supplied-powered-off-snapshot-id",
