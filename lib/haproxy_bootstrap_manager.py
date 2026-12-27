@@ -17,8 +17,13 @@ import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 from typing import Callable
+
+_LIB = str(pathlib.Path(__file__).resolve().parent)
+if _LIB not in sys.path:
+    sys.path.insert(0, _LIB)
+
+import durable_fs  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SERVICES_ENV = ROOT / "config" / "services.env"
@@ -207,24 +212,11 @@ def get_status(
 
 def atomic_write(path: pathlib.Path, content: str, reference: pathlib.Path | None = None) -> None:
     metadata = reference.stat() if reference else path.stat()
-    fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
-    temp = pathlib.Path(temp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as stream:
-            stream.write(content)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.chmod(temp, stat.S_IMODE(metadata.st_mode))
-        try:
-            os.chown(temp, metadata.st_uid, metadata.st_gid)
-        except PermissionError:
-            pass
-        os.replace(temp, path)
-    finally:
-        try:
-            temp.unlink()
-        except FileNotFoundError:
-            pass
+    durable_fs.replace_bytes(
+        path, content.encode("utf-8"),
+        mode=stat.S_IMODE(metadata.st_mode),
+        owner=(metadata.st_uid, metadata.st_gid),
+    )
 
 
 def make_backup(path: pathlib.Path) -> pathlib.Path:
@@ -235,6 +227,9 @@ def make_backup(path: pathlib.Path) -> pathlib.Path:
         backup.chmod(stat.S_IMODE(backup.stat().st_mode) & ~0o077)
     except OSError:
         pass
+    # The backup must reach disk before the original is replaced.
+    durable_fs.sync_file(backup)
+    durable_fs.sync_directory(backup.parent)
     return backup
 
 

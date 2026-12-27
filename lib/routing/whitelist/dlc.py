@@ -813,28 +813,6 @@ def verify_dlc_checkout(repo_dir: str | Path, manifest: dict) -> Path:
     return data_dir
 
 
-def _atomic_private_write(path: Path, content: bytes) -> None:
-    if path.is_symlink():
-        raise DLCExpansionError(f"refusing symlink output: {path}")
-    if path.exists() and not path.is_file():
-        raise DLCExpansionError(f"output path is not a regular file: {path}")
-    descriptor, temporary = tempfile.mkstemp(prefix="." + path.name + ".", dir=str(path.parent))
-    try:
-        os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "wb") as stream:
-            stream.write(content)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-        os.chmod(path, 0o600)
-    except Exception:
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
-        raise
-
-
 def _validate_expansion_provenance(
     source: Any,
     *,

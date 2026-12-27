@@ -15,7 +15,6 @@ import json
 import os
 import stat
 import sys
-import tempfile
 import uuid as uuidlib
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,6 +25,7 @@ _LIB = _ROOT / "lib"
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
+import durable_fs  # noqa: E402
 import remnawave_api  # noqa: E402
 
 DEFAULT_STATE_FILE = remnawave_api.DEFAULT_SUBSCRIPTION_SETTINGS_STATE_FILE
@@ -106,30 +106,12 @@ def _atomic_private_json(path: Path, value: Any) -> None:
     _ensure_private_dir(path.parent)
     if path.exists() and (path.is_symlink() or not path.is_file()):
         raise SubscriptionSettingsError(f"backup target is not a regular file: {path}")
-    fd = -1
-    temporary = ""
     try:
-        fd, temporary = tempfile.mkstemp(prefix="." + path.name + ".", dir=str(path.parent))
-        os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "wb", closefd=True) as stream:
-            fd = -1
-            stream.write(_json_bytes(value))
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-        os.chmod(path, 0o600)
+        durable_fs.replace_bytes(path, _json_bytes(value))
     except OSError as exc:
         raise SubscriptionSettingsError(
             f"cannot write private backup {path}: {exc}"
         ) from exc
-    finally:
-        if fd >= 0:
-            os.close(fd)
-        if temporary and os.path.exists(temporary):
-            try:
-                os.unlink(temporary)
-            except OSError:
-                pass
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

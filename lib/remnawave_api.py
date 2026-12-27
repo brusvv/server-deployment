@@ -10,12 +10,17 @@ import json
 import os
 import re
 import sys
-import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Iterable
+
+_LIB = str(Path(__file__).resolve().parent)
+if _LIB not in sys.path:
+    sys.path.insert(0, _LIB)
+
+import durable_fs  # noqa: E402
 
 DEFAULT_API_URL = "http://127.0.0.1:3000"
 DEFAULT_STATE_DIR = Path(os.environ.get("STATE_DIR", "/var/lib/server-deployment"))
@@ -477,21 +482,8 @@ def save_config(config: dict, path: Path | str = DEFAULT_STATE_FILE) -> None:
         raise RemnawaveAPIError(f"Refusing to overwrite a symlinked API state file: {target}")
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(target.parent, 0o700)
-    descriptor, temporary = tempfile.mkstemp(
-        prefix="." + target.name + ".", dir=str(target.parent)
-    )
-    try:
-        os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-            json.dump(config, output, ensure_ascii=False, indent=2)
-            output.write("\n")
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(temporary, target)
-        os.chmod(target, 0o600)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+    text = json.dumps(config, ensure_ascii=False, indent=2) + "\n"
+    durable_fs.replace_bytes(target, text.encode("utf-8"))
 
 
 def _call(

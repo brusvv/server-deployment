@@ -1727,6 +1727,19 @@
         "signal"
       ],
       "notes": "Final exact-head Run #9081 at 662fe050d98c3ea7c5f445baae428bf3f18e302a passed. Covers Agent 8 descriptor snapshot/Sidecar adversarial matrix; Agent 9 directory-inode, deterministic multi-directory, SIGKILL terminal persistence and pre-publication staging; Agent 11 C-01..C-14; Claude N-1..N-7 including every DISABLE committed Panel PATCH timeout, Sidecar exchange timeout, idempotent terminal archive retry/R2 repeated Recovery, APPLY terminal write/fsync/replace fault injection, bidirectional state/Sidecar registry and legacy migration, exact journal Sidecar path, non-mutating existing directory permissions, R7c fork child exit/PID ownership and R8 supported-writer rename/recreate serialization. Uses GitHub Linux subprocess/file-backed Panel fixtures; no live Panel/VPS acceptance."
+    },
+    {
+      "id": "durable-publication",
+      "path": "tests/durable-publication.py",
+      "area": "persistence",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3",
+        "PyYAML"
+      ],
+      "notes": "Recorded fsync/publish ordering for recovery state and backups. Does not simulate real power loss."
     }
   ],
   "required_coverage": [

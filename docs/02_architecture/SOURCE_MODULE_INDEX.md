@@ -56,6 +56,7 @@
 | `lib/routing/whitelist/dlc_cli.py` | CLI for `dlc.py`; `--apply` delegates to the lock-aware builder in `protection_manager` |
 | `lib/routing/whitelist/renderers.py` | Чистые renderers для Xray, sing-box, Mihomo, Stash и Clash с idempotent ownership |
 | `lib/routing/whitelist/api.py` | Discovery по templateType, optional exact-name selectors, read-only preview, protected backup, PATCH/read-back и reverse rollback через отдельный least-privilege token |
+| `lib/durable_fs.py` | Stdlib-only durable file publication (stage, fsync, rename/link, directory fsync); see `DEPENDENCY_AND_PERSISTENCE_RULES.md` |
 | `lib/routing/subscription_settings.py` | eGamesAPI-aligned Response Rules presets, HWID limit, JSON-at-base, extra-path access, private backup/restore and a read-only map from active response types to the five Subscription Template formats using its own least-privilege token |
 | `lib/routing/client_protection.py` | Combines active Response Rules with five Panel Subscription Templates, resolves a conservative target-format set, previews existing Client Whitelist renderers and applies only after a final delivery-fingerprint check; separate from server Config Profile Guard |
 | `lib/routing/server_guard.py` | Server Xray RU Guard: точные source-managed allow/block rules, DNS/RU-zone preflight, Config Profile preview/PATCH/read-back/rollback |
@@ -128,9 +129,9 @@
 | `tests/bootstrap-refresh.sh` | Bootstrap refresh and branch safety |
 | `tests/cascade-config.sh` | Cascade configuration validation |
 | `checks/backup-archive-tests.py` | Compatibility shim to canonical `tests/backup-archive-validation.py` suite |
+| `tests/durable-publication.py` | fsync/publish ordering for recovery state and backups |
 
 > Migration module `modules/09-remnawave-user-migration.sh` and `lib/remnawave-users.sh` exist in another feature branch, but are not present in this baseline.
-
 
 ## Index maintenance
 

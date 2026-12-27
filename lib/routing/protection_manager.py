@@ -1624,6 +1624,7 @@ def _client_whitelist_candidate_observations(
         ("implementation.dlc", whitelist_dlc_module),
         ("implementation.candidate_model", whitelist_candidate_module),
         ("implementation.common_models", common_models_module),
+        ("implementation.durable_fs", remnawave_api.durable_fs),
         ("implementation.action_contracts", action_contracts_module),
         ("implementation.client_whitelist_actions", client_whitelist_actions_module),
         ("implementation.protection_manager", sys.modules[__name__]),

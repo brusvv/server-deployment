@@ -127,6 +127,7 @@ class ImportGraphTests(unittest.TestCase):
                     whitelist_api_state=root / "api", lifecycle_state_file=root / "life",
                     include_generation_config=False,
                 )
+        self.assertEqual(seen["implementation.durable_fs"], LIB / "durable_fs.py")
         self.assertEqual(seen["implementation.dlc_cli"], LIB / "routing/whitelist/dlc_cli.py")
         self.assertTrue(seen["implementation.dlc_cli"].is_file())
 

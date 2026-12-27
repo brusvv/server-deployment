@@ -18,7 +18,6 @@ import re
 import stat
 import subprocess
 import sys
-import tempfile
 from typing import Any, Callable
 import uuid as uuidlib
 
@@ -26,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "lib") not in sys.path:
     sys.path.insert(0, str(ROOT / "lib"))
 
+import durable_fs
 import remnawave_api
 
 PROFILE_LIST_PATH = "/api/config-profiles"
@@ -344,19 +344,8 @@ def _atomic_json(path: Path, document: dict[str, Any]) -> None:
     if path.is_symlink():
         raise InboundError(f"Отказ от перезаписи файла состояния, являющегося символической ссылкой: {path}")
     _secure_directory(path.parent)
-    descriptor, temporary = tempfile.mkstemp(prefix="." + path.name + ".", dir=str(path.parent))
-    try:
-        os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-            json.dump(document, output, ensure_ascii=False, indent=2)
-            output.write("\n")
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(temporary, path)
-        os.chmod(path, 0o600)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+    text = json.dumps(document, ensure_ascii=False, indent=2) + "\n"
+    durable_fs.replace_bytes(path, text.encode("utf-8"))
 
 
 def read_state(path: str | Path = DEFAULT_STATE_FILE) -> dict[str, Any] | None:
@@ -404,18 +393,8 @@ def write_backup(backup_dir: str | Path, *, operation: str, profile_uuid: str,
         # deliberately root-only (0700 directory / 0600 file).
         "config": before_config,
     }
-    descriptor, temporary = tempfile.mkstemp(prefix="." + path.name + ".", dir=str(directory))
-    try:
-        os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-            json.dump(document, output, ensure_ascii=False, indent=2)
-            output.write("\n")
-            output.flush()
-            os.fsync(output.fileno())
-        os.link(temporary, path)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+    text = json.dumps(document, ensure_ascii=False, indent=2) + "\n"
+    durable_fs.create_bytes(path, text.encode("utf-8"))
     return path
 
 
