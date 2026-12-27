@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Import direction, CLI delegation and fingerprint coverage for dlc."""
-import ast
+"""CLI delegation and fingerprint coverage for the DLC boundary."""
 import os
 import subprocess
 import sys
@@ -19,51 +18,7 @@ DLC = "routing.whitelist.dlc"
 MANAGER = "routing.protection_manager"
 
 
-def is_script_guard(node):
-    return isinstance(node, ast.If) and ast.unparse(node.test) == "__name__ == '__main__'"
-
-
-def library_imports():
-    """Every routing import, lazy ones included, outside script-only guards."""
-    paths = {
-        ".".join(p.relative_to(LIB).with_suffix("").parts).removesuffix(".__init__"): p
-        for p in (LIB / "routing").rglob("*.py")
-    }
-    graph = {}
-    for name, path in paths.items():
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        tree.body = [node for node in tree.body if not is_script_guard(node)]
-        found = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                found.update(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom):
-                assert node.level == 0 or name in paths, name
-                base = node.module or ""
-                if node.level:
-                    parts = name.split(".")
-                    if path.name != "__init__.py":
-                        parts = parts[:-1]
-                    parts = parts[: len(parts) - node.level + 1]
-                    base = ".".join(parts + ([node.module] if node.module else []))
-                for alias in node.names:
-                    target = f"{base}.{alias.name}"
-                    found.add(target if target in paths else base)
-        graph[name] = (found & set(paths)) - {name}
-    return graph
-
-
-def reachable(graph, start):
-    seen, pending = set(), [start]
-    while pending:
-        for target in graph[pending.pop()]:
-            if target not in seen:
-                seen.add(target)
-                pending.append(target)
-    return seen
-
-
-class ImportGraphTests(unittest.TestCase):
+class DlcBoundaryTests(unittest.TestCase):
     def test_dlc_reaches_neither_orchestration_nor_itself(self):
         below = reachable(library_imports(), DLC)
         self.assertNotIn(MANAGER, below)
