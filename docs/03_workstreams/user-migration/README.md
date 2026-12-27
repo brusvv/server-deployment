@@ -15,3 +15,5 @@ A read-only related-data audit is also available in the same management area. It
 This is intentionally separate from project filesystem archives and from
 Remnawave PostgreSQL backups. See [status and limitations](USER_MIGRATION_STATUS.md)
 and [operator guide](../../remnawave-user-migration.md).
+
+Live acceptance remains **BLOCKED / NOT RUN** until isolated source and target Panels are available. Follow the [Remnawave User Migration live acceptance runbook](../../remnawave-user-migration-live-acceptance.md); mock fixtures do not replace the live gates.
