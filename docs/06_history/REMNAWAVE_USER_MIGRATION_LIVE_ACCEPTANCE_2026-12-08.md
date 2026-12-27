@@ -2,7 +2,7 @@
 
 # Remnawave User Migration — Live Acceptance Runbook
 
-**Статус:** подготовка сценария; live acceptance ещё не выполнялся.  
+**Статус:** подготовка сценария; live acceptance ещё не выполнялся.
 
 > **Текущий статус на 2026-12-08: BLOCKED / NOT RUN.** Сейчас нет доступной изолированной тестовой инфраструктуры для live acceptance. Это не ошибка тестов и не PASS: проверка отложена до появления disposable Remnawave Panel environment. До этого момента не запускать Apply и не подменять live acceptance mock fixtures.
 
@@ -22,7 +22,7 @@
 
 **Критерий снятия BLOCKED:** тестовая среда действительно изолирована и доступна, все перечисленные gates выполнены, результаты зафиксированы. До этого итоговый статус остаётся `INCOMPLETE — environment or evidence missing`.
 
-**Целевая ветка:** `feature/remnawave-user-migration`.  
+**Целевая ветка:** `feature/remnawave-user-migration`.
 **Область:** проверка совместимости миграционного клиента с конкретной версией Remnawave Panel на изолированной тестовой среде.
 
 > Этот runbook не является разрешением запускать Apply на рабочей панели. До прохождения всех preflight gates запрещено подключать production source/target, использовать production API token или реальные учётные записи.
@@ -103,7 +103,7 @@ Mock fixtures не заменяют эти проверки.
 
 Не сохранять Authorization header, API token, VLESS UUID, Trojan password, Shadowsocks password, short UUID, реальные email/Telegram ID или полные тела ответов с credentials. Для доказательств использовать redacted JSON schema и synthetic accounts.
 
-**Gate A — PASS:** все endpoint paths, scopes, response envelope и обязательные поля совпадают с ожиданиями кода.  
+**Gate A — PASS:** все endpoint paths, scopes, response envelope и обязательные поля совпадают с ожиданиями кода.
 **Gate A — FAIL:** любой endpoint недоступен, структура ответа отличается или нужный scope не подтверждён. До исправления/адаптации кода Apply запрещён.
 
 ## 5. Этап B — read-only и Dry-run
