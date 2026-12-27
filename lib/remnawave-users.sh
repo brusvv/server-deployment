@@ -10,6 +10,98 @@ _users_line() {
     _users_msg "$1" "$2"
     printf '\n'
 }
+remnawave_users_reconcile_target() {
+    local target_url="$1" auth_config="$2" payloads="$3" response="$4" target_matches="$5"
+        # Reconcile existing target users before writing. Exact protocol identifiers
+        # are required; username-only matches are never treated as migrated users.
+        info "$(_users_msg "Checking target users and reconciling ID mappings..." "Проверяем пользователей на целевой панели и восстанавливаем ID-сопоставления...")"
+        : > "$target_matches"
+        local value check_code line source_id target_id
+        while IFS= read -r line; do
+            value=$(printf '%s' "$line" | jq -r '.username | @uri')
+            check_code=$(curl -sS --connect-timeout 8 --max-time 20 -o "$response" -w '%{http_code}' \
+                -K "$auth_config" "$target_url/api/users/by-username/$value") || check_code="000"
+            if [ "$check_code" = "200" ]; then
+                # A username/protocol match is not enough for reconciliation: a
+                # prior partial/manual import may have different limits, expiry,
+                # status or squad membership. Compare every field sent to CreateUser.
+                local source_expire_ms target_expire_ms source_created_ms target_created_ms
+                local source_reset_ms target_reset_ms
+                source_expire_ms=$(date -u -d "$(printf '%s' "$line" | jq -r '.expireAt')" '+%s%3N') || {
+                    err "$(_users_msg "Could not parse source expireAt for $value." "Не удалось разобрать исходный expireAt для $value.")"; return 1;
+                }
+                target_expire_ms=$(date -u -d "$(jq -r '.response.expireAt // empty' "$response")" '+%s%3N') || {
+                    err "$(_users_msg "The target API returned an invalid expireAt for $value." "Целевой API вернул некорректный expireAt для $value.")"; return 1;
+                }
+                source_created_ms=""; target_created_ms=""
+                if printf '%s' "$line" | jq -e 'has("createdAt")' >/dev/null; then
+                    source_created_ms=$(date -u -d "$(printf '%s' "$line" | jq -r '.createdAt')" '+%s%3N') || {
+                        err "$(_users_msg "Could not parse source createdAt for $value." "Не удалось разобрать исходный createdAt для $value.")"; return 1;
+                    }
+                    target_created_ms=$(date -u -d "$(jq -r '.response.createdAt // empty' "$response")" '+%s%3N') || {
+                        err "$(_users_msg "The target API returned an invalid createdAt for $value." "Целевой API вернул некорректный createdAt для $value.")"; return 1;
+                    }
+                fi
+                source_reset_ms=""; target_reset_ms=""
+                if printf '%s' "$line" | jq -e 'has("lastTrafficResetAt")' >/dev/null; then
+                    source_reset_ms=$(date -u -d "$(printf '%s' "$line" | jq -r '.lastTrafficResetAt')" '+%s%3N') || {
+                        err "$(_users_msg "Could not parse source lastTrafficResetAt for $value." "Не удалось разобрать исходный lastTrafficResetAt для $value.")"; return 1;
+                    }
+                    target_reset_ms=$(date -u -d "$(jq -r '.response.lastTrafficResetAt // empty' "$response")" '+%s%3N') || {
+                        err "$(_users_msg "The target API returned an invalid lastTrafficResetAt for $value." "Целевой API вернул некорректный lastTrafficResetAt для $value.")"; return 1;
+                    }
+                fi
+                if ! jq -e --argjson source "$line" \
+                    --arg source_expire_ms "$source_expire_ms" --arg target_expire_ms "$target_expire_ms" \
+                    --arg source_created_ms "$source_created_ms" --arg target_created_ms "$target_created_ms" \
+                    --arg source_reset_ms "$source_reset_ms" --arg target_reset_ms "$target_reset_ms" '
+                    def same_if_sent($key; $source; $target):
+                        (($source | has($key)) | not) or ($target[$key] == $source[$key]);
+                    .response as $target |
+                    same_if_sent("username"; $source; $target) and
+                    same_if_sent("shortUuid"; $source; $target) and
+                    same_if_sent("vlessUuid"; $source; $target) and
+                    same_if_sent("trojanPassword"; $source; $target) and
+                    same_if_sent("ssPassword"; $source; $target) and
+                    same_if_sent("status"; $source; $target) and
+                    same_if_sent("trafficLimitBytes"; $source; $target) and
+                    same_if_sent("trafficLimitStrategy"; $source; $target) and
+                    same_if_sent("telegramId"; $source; $target) and
+                    same_if_sent("email"; $source; $target) and
+                    same_if_sent("description"; $source; $target) and
+                    same_if_sent("tag"; $source; $target) and
+                    same_if_sent("hwidDeviceLimit"; $source; $target) and
+                    ($source_expire_ms == $target_expire_ms) and
+                    ($source_created_ms == "" or $source_created_ms == $target_created_ms) and
+                    ($source_reset_ms == "" or $source_reset_ms == $target_reset_ms) and
+                    (($target.activeInternalSquads // [] | map(.uuid) | sort) ==
+                     ($source.activeInternalSquads // [] | sort))
+                ' "$response" >/dev/null 2>&1; then
+                    err "$(_users_msg "A target record matching $value was found, but its user data differs from the source. Automatic continuation is blocked." "На целевой панели найден $value, но данные пользователя отличаются от исходных. Автоматическое продолжение запрещено.")"
+                    return 1
+                fi
+                source_id=$(printf '%s' "$line" | jq -r '.sourceUserId')
+                target_id=$(jq -er '.response.id | select(type == "number" and . <= 9007199254740991)' "$response" 2>/dev/null) || {
+                    err "$(_users_msg "The target API did not return a numeric ID for $value." "Целевой API не вернул числовой ID для $value.")"; return 1;
+                }
+                jq -cn --arg source_user_id "$source_id" --argjson target_user_id "$target_id" \
+                    --arg username "$value" \
+                    '{source_user_id:$source_user_id,target_user_id:$target_user_id,username:$username}' >> "$target_matches"
+            elif [ "$check_code" = "404" ]; then
+                value=$(printf '%s' "$line" | jq -r '.shortUuid | @uri')
+                check_code=$(curl -sS --connect-timeout 8 --max-time 20 -o /dev/null -w '%{http_code}' \
+                    -K "$auth_config" "$target_url/api/users/by-short-uuid/$value") || check_code="000"
+                if [ "$check_code" != "404" ]; then
+                    err "$(_users_msg "The source user Short UUID is already in use or the check is unavailable (HTTP $check_code). No write was attempted." "Short UUID исходного пользователя уже занят или проверка недоступна (HTTP $check_code). Запись не начата.")"
+                    return 1
+                fi
+            else
+                err "$(_users_msg "Could not check the user on the target Panel (HTTP $check_code). No write was attempted." "Не удалось проверить пользователя на целевой панели (HTTP $check_code). Запись не начата.")"
+                return 1
+            fi
+        done < "$payloads"
+}
+
 remnawave_users_migrate() (
     header "$(_users_msg "Remnawave user migration" "Перенос пользователей Remnawave")"
     local panel_dir="${REMNAWAVE_DIR:-/opt/remnawave}"
@@ -36,92 +128,11 @@ remnawave_users_migrate() (
     local response="$tmpdir/response.json" body="$tmpdir/body.json" payloads="$tmpdir/payloads.ndjson"
     local target_matches="$tmpdir/target-matches.ndjson"
     local auth_config="$tmpdir/curl-auth.conf"
-    printf 'header = "Authorization: Bearer %s"\n' "$token" > "$auth_config"
-    chmod 600 "$auth_config"
-    unset token
-    trap 'rm -rf "$tmpdir"' EXIT
-
-    info "$(_users_msg "Checking the target Panel API..." "Проверяем API целевой панели...")"
-    local http_code
-    http_code=$(curl -sS --connect-timeout 8 --max-time 20 -o "$target_squads" -w '%{http_code}' \
-        -K "$auth_config" -H 'Accept: application/json' "$target_url/api/internal-squads") || {
-        err "$(_users_msg "Could not connect to the target Panel API." "Нет соединения с API целевой панели.")"; return 1;
-    }
-    [ "$http_code" = "200" ] || { err "$(_users_msg "API returned HTTP $http_code (check the URL and internal-squads:list scope)." "API вернул HTTP $http_code (проверьте URL и scopes internal-squads:list).")"; return 1; }
-    jq -e '.response.internalSquads | type == "array"' "$target_squads" >/dev/null 2>&1 || {
-        err "$(_users_msg "Unexpected response from the internal-squads API." "Неожиданный ответ API internal-squads.")"; return 1;
-    }
-
-    info "$(_users_msg "Exporting source accounts..." "Экспортируем исходные учётные записи...")"
-    local sql pg_user pg_db
-    pg_user=$(grep -m1 '^POSTGRES_USER=' "$panel_dir/.env" 2>/dev/null | cut -d= -f2- | tr -d "\"'\\r")
-    pg_db=$(grep -m1 '^POSTGRES_DB=' "$panel_dir/.env" 2>/dev/null | cut -d= -f2- | tr -d "\"'\\r")
-    pg_user="${pg_user:-postgres}"
-    pg_db="${pg_db:-postgres}"
-    sql="SELECT json_build_object('users', COALESCE((
-      SELECT json_agg((to_jsonb(u) || jsonb_build_object('id',u.id::text,'traffic_limit_bytes',u.traffic_limit_bytes::text,'telegram_id',u.telegram_id::text,'hwid_device_limit',u.hwid_device_limit::text,'active_squad_names',
-        COALESCE((SELECT json_agg(s.name ORDER BY s.name)
-          FROM internal_squad_members m JOIN internal_squads s ON s.uuid=m.internal_squad_uuid
-          WHERE m.user_id=u.id), '[]'::json))) ORDER BY u.id) FROM users u
-    ), '[]'::json))::text;"
-    if ! (cd "$panel_dir" && docker compose exec -T remnawave-db psql -X -U "$pg_user" -d "$pg_db" -Atqc "$sql") > "$source_json"; then
-        err "$(_users_msg "Could not export users from the database." "Не удалось экспортировать пользователей из БД.")"; return 1;
+    printf 'header = "Autho    if ! remnawave_users_reconcile_target "$target_url" "$auth_config" "$payloads" "$response" "$target_matches"; then
+        return 1
     fi
-    jq -e '.users | type == "array"' "$source_json" >/dev/null 2>&1 || { err "$(_users_msg "Invalid database export." "Некорректный экспорт БД.")"; return 1; }
-    local user_count squad_count
-    user_count=$(jq '.users | length' "$source_json")
-    squad_count=$(jq '.response.internalSquads | length' "$target_squads" 2>/dev/null || echo 0)
-    [ "$user_count" -gt 0 ] || { warn "$(_users_msg "The source Panel has no users." "В исходной панели нет пользователей.")"; return 0; }
 
-    # Prepare and validate every request before the first write.
-    : > "$payloads"
-    local failed=0 username
-    while IFS= read -r username; do
-        if ! jq -c --arg username "$username" --slurpfile target "$target_squads" '
-          .users[] | select(.username == $username) as $u |
-          ($u.active_squad_names // []) as $names |
-          [ $names[] as $n | ($target[0].response.internalSquads[] | select(.name == $n) | .uuid) ] as $mapped |
-          if ($u.username|test("^[A-Za-z0-9_-]{3,36}$")|not) then error("invalid username")
-          elif (($u.tag // "") != "" and (($u.tag|length)>16 or ($u.tag|test("^[A-Z0-9_]+$")|not))) then error("invalid tag")
-          elif (($u.id|type) != "string") or (($u.id|test("^[0-9]+$")|not)) then error("invalid source user id")
-          elif $u.expire_at == null then error("missing expiration")
-          elif ($u.short_uuid == null or $u.short_uuid == "") then error("missing short UUID")
-          elif ($u.traffic_limit_bytes != null and (($u.traffic_limit_bytes|test("^[0-9]+$")|not) or (($u.traffic_limit_bytes|tonumber) > 9007199254740991))) then error("invalid or unsafe traffic limit")
-          elif ($u.telegram_id != null and (($u.telegram_id|test("^[0-9]+$")|not) or (($u.telegram_id|tonumber) > 9007199254740991))) then error("invalid or unsafe telegram id")
-          elif ($u.hwid_device_limit != null and (($u.hwid_device_limit|test("^[0-9]+$")|not) or (($u.hwid_device_limit|tonumber) > 9007199254740991))) then error("invalid or unsafe HWID device limit")
-          elif ($u.trojan_password != null and (($u.trojan_password|length)<8 or ($u.trojan_password|length)>32)) then error("invalid trojan password")
-          elif ($u.ss_password != null and (($u.ss_password|length)<8 or ($u.ss_password|length)>32)) then error("invalid shadowsocks password")
-          elif ($mapped|length) != ($names|length) then error("target squad missing") else
-          {
-            sourceUserId:$u.id,
-            username:$u.username, status:$u.status, shortUuid:$u.short_uuid,
-            trojanPassword:$u.trojan_password, vlessUuid:$u.vless_uuid, ssPassword:$u.ss_password,
-            trafficLimitBytes:($u.traffic_limit_bytes|if . == null then null else tonumber end),
-            trafficLimitStrategy:$u.traffic_limit_strategy, expireAt:$u.expire_at,
-            createdAt:$u.created_at, lastTrafficResetAt:$u.last_traffic_reset_at,
-            description:$u.description, tag:($u.tag | if . == "" then null else . end),
-            telegramId:($u.telegram_id|if . == null then null else tonumber end),
-            email:$u.email, hwidDeviceLimit:($u.hwid_device_limit|if . == null then null else tonumber end),
-            activeInternalSquads:$mapped
-          } | with_entries(select(.value != null)) end
-        ' "$source_json" >> "$payloads" 2>/dev/null; then
-            warn "$(_users_msg "Could not prepare $username: check squad mapping and API field constraints (username/tag/password)." "Не удалось подготовить $username: проверьте squad mapping и ограничения полей API (username/tag/password).")"
-            failed=1
-        fi
-    done < <(jq -r '.users[].username' "$source_json")
-    if [ "$failed" -ne 0 ]; then err "$(_users_msg "Preflight stopped before writing: not all squads are mapped." "Проверка прервана до записи: не все squad сопоставлены.")"; return 1; fi
-    [ "$(wc -l < "$payloads" | tr -d ' ')" = "$user_count" ] || { err "$(_users_msg "The prepared record count does not match the source user count." "Число подготовленных записей не совпало.")"; return 1; }
-
-    # Reject duplicate source identifiers before querying or writing to the target.
-    local duplicate_key duplicates duplicate_count
-    for duplicate_key in username shortUuid vlessUuid; do
-        duplicates=$(jq -s -r --arg key "$duplicate_key" '
-          [.[] | select(.[$key] != null and .[$key] != "")] |
-          group_by(.[$key]) | map(select(length > 1) | .[0][$key]) | .[]
-        ' "$payloads")
-        if [ -n "$duplicates" ]; then
-            duplicate_count=$(printf '%s\n' "$duplicates" | wc -l | tr -d ' ')
-            err "$(_users_msg "Duplicate $duplicate_key values were found in source data (groups: $duplicate_count)." "В исходных данных найдены дубликаты $duplicate_key (групп: $duplicate_count).")"
+e found in source data (groups: $duplicate_count)." "В исходных данных найдены дубликаты $duplicate_key (групп: $duplicate_count).")"
             err "$(_users_msg "Identifier values are hidden to avoid exposing credentials." "Значения идентификаторов не выводятся, чтобы не раскрывать credentials.")"
             err "$(_users_msg "Migration stopped before writing to the target Panel." "Перенос остановлен до записи на целевую панель.")"
             return 1
@@ -254,6 +265,29 @@ remnawave_users_migrate() (
     if ! install -d -m 700 "$journal_dir"; then
         err "$(_users_msg "Could not create the migration journal directory." "Не удалось создать каталог журнала миграции.")"; return 1
     fi
+    local lock_file lock_fd
+    lock_file="${journal}.lock"
+    if ! command -v flock >/dev/null 2>&1; then
+        err "$(_users_msg "The util-linux flock command is required for safe Apply." "Для безопасного Apply требуется команда flock из util-linux.")"; return 1
+    fi
+    if ! touch "$lock_file" || ! chmod 600 "$lock_file"; then
+        err "$(_users_msg "Could not prepare the migration lock file." "Не удалось подготовить lock-файл миграции.")"; return 1
+    fi
+    exec {lock_fd}>>"$lock_file" || {
+        err "$(_users_msg "Could not open the migration lock file." "Не удалось открыть lock-файл миграции.")"; return 1
+    }
+    if ! flock -n "$lock_fd"; then
+        err "$(_users_msg "Another Apply is already running for this target Panel. Retry later; no changes were made." "Другой процесс Apply уже выполняет перенос для этой целевой панели. Повторите позже; изменений не выполнено.")"
+        return 1
+    fi
+    info "$(_users_msg "Apply lock acquired; concurrent migrations for this target are serialized." "Блокировка Apply получена; параллельные переносы для этой цели сериализованы.")"
+    # Refresh the target snapshot after the operator confirmation while holding
+    # the lock; a waiting process must not POST from a stale preflight snapshot.
+    if ! remnawave_users_reconcile_target "$target_url" "$auth_config" "$payloads" "$response" "$target_matches"; then
+        err "$(_users_msg "Target reconciliation under the Apply lock failed; no user creation was started." "Повторная сверка под блокировкой не пройдена; создание пользователей не начато.")"
+        return 1
+    fi
+
     if ! touch "$journal" || ! chmod 600 "$journal"; then
         err "$(_users_msg "Could not prepare the migration journal." "Не удалось подготовить журнал миграции.")"; return 1
     fi
