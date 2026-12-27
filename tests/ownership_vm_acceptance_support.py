@@ -23,10 +23,10 @@ from urllib.parse import urlparse
 EXPECTED_REPOSITORY = "brusvv/server-deployment"
 # Immutable source-under-test baseline for consolidated PR #70. The separate
 # harness checkout is pinned independently by the operator/reviewer.
-EXPECTED_ACCEPTANCE_COMMIT = "015c876726a37765d3cb93811f36e37cb9045838"
-EXPECTED_ACCEPTANCE_TREE = "9c8ff3847cd9800d1037451948e5fd4f8e475702"
+EXPECTED_ACCEPTANCE_COMMIT = "3ce02bdbb9d865514d593b4546a0e734b14af4b1"
+EXPECTED_ACCEPTANCE_TREE = "34c485b85da60eb4cc280a824d63c3f241198af4"
 EXPECTED_ACCEPTANCE_PARENTS = (
-    "311d4a46b0de6efe3484aea307f0b4a41e33ce8a",
+    "0b676d4dbf9a5cc1280bb181ecaebfc92fae8708",
 )
 EXPECTED_MARKER = "DISPOSABLE OWNERSHIP ACCEPTANCE VM — DO NOT USE ON PRODUCTION"
 MARKER_PATH = Path("/etc/server-deployment-ownership-disposable-vm")
