@@ -314,7 +314,6 @@ esac
         config.write_bytes(active_bytes)
 
         disabled = subprocess.run(
-        disabled = subprocess.run(
             ["bash", str(disable_module)], env=apply_env, text=True,
             capture_output=True, check=False,
         )
