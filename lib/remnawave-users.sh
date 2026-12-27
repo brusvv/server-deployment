@@ -10,6 +10,98 @@ _users_line() {
     _users_msg "$1" "$2"
     printf '\n'
 }
+remnawave_users_reconcile_target() {
+    local target_url="$1" auth_config="$2" payloads="$3" response="$4" target_matches="$5"
+        # Reconcile existing target users before writing. Exact protocol identifiers
+        # are required; username-only matches are never treated as migrated users.
+        info "$(_users_msg "Checking target users and reconciling ID mappings..." "Проверяем пользователей на целевой панели и восстанавливаем ID-сопоставления...")"
+        : > "$target_matches"
+        local value check_code line source_id target_id
+        while IFS= read -r line; do
+            value=$(printf '%s' "$line" | jq -r '.username | @uri')
+            check_code=$(curl -sS --connect-timeout 8 --max-time 20 -o "$response" -w '%{http_code}' \
+                -K "$auth_config" "$target_url/api/users/by-username/$value") || check_code="000"
+            if [ "$check_code" = "200" ]; then
+                # A username/protocol match is not enough for reconciliation: a
+                # prior partial/manual import may have different limits, expiry,
+                # status or squad membership. Compare every field sent to CreateUser.
+                local source_expire_ms target_expire_ms source_created_ms target_created_ms
+                local source_reset_ms target_reset_ms
+                source_expire_ms=$(date -u -d "$(printf '%s' "$line" | jq -r '.expireAt')" '+%s%3N') || {
+                    err "$(_users_msg "Could not parse source expireAt for $value." "Не удалось разобрать исходный expireAt для $value.")"; return 1;
+                }
+                target_expire_ms=$(date -u -d "$(jq -r '.response.expireAt // empty' "$response")" '+%s%3N') || {
+                    err "$(_users_msg "The target API returned an invalid expireAt for $value." "Целевой API вернул некорректный expireAt для $value.")"; return 1;
+                }
+                source_created_ms=""; target_created_ms=""
+                if printf '%s' "$line" | jq -e 'has("createdAt")' >/dev/null; then
+                    source_created_ms=$(date -u -d "$(printf '%s' "$line" | jq -r '.createdAt')" '+%s%3N') || {
+                        err "$(_users_msg "Could not parse source createdAt for $value." "Не удалось разобрать исходный createdAt для $value.")"; return 1;
+                    }
+                    target_created_ms=$(date -u -d "$(jq -r '.response.createdAt // empty' "$response")" '+%s%3N') || {
+                        err "$(_users_msg "The target API returned an invalid createdAt for $value." "Целевой API вернул некорректный createdAt для $value.")"; return 1;
+                    }
+                fi
+                source_reset_ms=""; target_reset_ms=""
+                if printf '%s' "$line" | jq -e 'has("lastTrafficResetAt")' >/dev/null; then
+                    source_reset_ms=$(date -u -d "$(printf '%s' "$line" | jq -r '.lastTrafficResetAt')" '+%s%3N') || {
+                        err "$(_users_msg "Could not parse source lastTrafficResetAt for $value." "Не удалось разобрать исходный lastTrafficResetAt для $value.")"; return 1;
+                    }
+                    target_reset_ms=$(date -u -d "$(jq -r '.response.lastTrafficResetAt // empty' "$response")" '+%s%3N') || {
+                        err "$(_users_msg "The target API returned an invalid lastTrafficResetAt for $value." "Целевой API вернул некорректный lastTrafficResetAt для $value.")"; return 1;
+                    }
+                fi
+                if ! jq -e --argjson source "$line" \
+                    --arg source_expire_ms "$source_expire_ms" --arg target_expire_ms "$target_expire_ms" \
+                    --arg source_created_ms "$source_created_ms" --arg target_created_ms "$target_created_ms" \
+                    --arg source_reset_ms "$source_reset_ms" --arg target_reset_ms "$target_reset_ms" '
+                    def same_if_sent($key; $source; $target):
+                        (($source | has($key)) | not) or ($target[$key] == $source[$key]);
+                    .response as $target |
+                    same_if_sent("username"; $source; $target) and
+                    same_if_sent("shortUuid"; $source; $target) and
+                    same_if_sent("vlessUuid"; $source; $target) and
+                    same_if_sent("trojanPassword"; $source; $target) and
+                    same_if_sent("ssPassword"; $source; $target) and
+                    same_if_sent("status"; $source; $target) and
+                    same_if_sent("trafficLimitBytes"; $source; $target) and
+                    same_if_sent("trafficLimitStrategy"; $source; $target) and
+                    same_if_sent("telegramId"; $source; $target) and
+                    same_if_sent("email"; $source; $target) and
+                    same_if_sent("description"; $source; $target) and
+                    same_if_sent("tag"; $source; $target) and
+                    same_if_sent("hwidDeviceLimit"; $source; $target) and
+                    ($source_expire_ms == $target_expire_ms) and
+                    ($source_created_ms == "" or $source_created_ms == $target_created_ms) and
+                    ($source_reset_ms == "" or $source_reset_ms == $target_reset_ms) and
+                    (($target.activeInternalSquads // [] | map(.uuid) | sort) ==
+                     ($source.activeInternalSquads // [] | sort))
+                ' "$response" >/dev/null 2>&1; then
+                    err "$(_users_msg "A target record matching $value was found, but its user data differs from the source. Automatic continuation is blocked." "На целевой панели найден $value, но данные пользователя отличаются от исходных. Автоматическое продолжение запрещено.")"
+                    return 1
+                fi
+                source_id=$(printf '%s' "$line" | jq -r '.sourceUserId')
+                target_id=$(jq -er '.response.id | select(type == "number" and . <= 9007199254740991)' "$response" 2>/dev/null) || {
+                    err "$(_users_msg "The target API did not return a numeric ID for $value." "Целевой API не вернул числовой ID для $value.")"; return 1;
+                }
+                jq -cn --arg source_user_id "$source_id" --argjson target_user_id "$target_id" \
+                    --arg username "$value" \
+                    '{source_user_id:$source_user_id,target_user_id:$target_user_id,username:$username}' >> "$target_matches"
+            elif [ "$check_code" = "404" ]; then
+                value=$(printf '%s' "$line" | jq -r '.shortUuid | @uri')
+                check_code=$(curl -sS --connect-timeout 8 --max-time 20 -o /dev/null -w '%{http_code}' \
+                    -K "$auth_config" "$target_url/api/users/by-short-uuid/$value") || check_code="000"
+                if [ "$check_code" != "404" ]; then
+                    err "$(_users_msg "The source user Short UUID is already in use or the check is unavailable (HTTP $check_code). No write was attempted." "Short UUID исходного пользователя уже занят или проверка недоступна (HTTP $check_code). Запись не начата.")"
+                    return 1
+                fi
+            else
+                err "$(_users_msg "Could not check the user on the target Panel (HTTP $check_code). No write was attempted." "Не удалось проверить пользователя на целевой панели (HTTP $check_code). Запись не начата.")"
+                return 1
+            fi
+        done < "$payloads"
+}
+
 remnawave_users_migrate() (
     header "$(_users_msg "Remnawave user migration" "Перенос пользователей Remnawave")"
     local panel_dir="${REMNAWAVE_DIR:-/opt/remnawave}"
@@ -128,94 +220,9 @@ remnawave_users_migrate() (
         fi
     done
 
-    # Reconcile existing target users before writing. Exact protocol identifiers
-    # are required; username-only matches are never treated as migrated users.
-    info "$(_users_msg "Checking target users and reconciling ID mappings..." "Проверяем пользователей на целевой панели и восстанавливаем ID-сопоставления...")"
-    : > "$target_matches"
-    local value check_code line source_id target_id
-    while IFS= read -r line; do
-        value=$(printf '%s' "$line" | jq -r '.username | @uri')
-        check_code=$(curl -sS --connect-timeout 8 --max-time 20 -o "$response" -w '%{http_code}' \
-            -K "$auth_config" "$target_url/api/users/by-username/$value") || check_code="000"
-        if [ "$check_code" = "200" ]; then
-            # A username/protocol match is not enough for reconciliation: a
-            # prior partial/manual import may have different limits, expiry,
-            # status or squad membership. Compare every field sent to CreateUser.
-            local source_expire_ms target_expire_ms source_created_ms target_created_ms
-            local source_reset_ms target_reset_ms
-            source_expire_ms=$(date -u -d "$(printf '%s' "$line" | jq -r '.expireAt')" '+%s%3N') || {
-                err "$(_users_msg "Could not parse source expireAt for $value." "Не удалось разобрать исходный expireAt для $value.")"; return 1;
-            }
-            target_expire_ms=$(date -u -d "$(jq -r '.response.expireAt // empty' "$response")" '+%s%3N') || {
-                err "$(_users_msg "The target API returned an invalid expireAt for $value." "Целевой API вернул некорректный expireAt для $value.")"; return 1;
-            }
-            source_created_ms=""; target_created_ms=""
-            if printf '%s' "$line" | jq -e 'has("createdAt")' >/dev/null; then
-                source_created_ms=$(date -u -d "$(printf '%s' "$line" | jq -r '.createdAt')" '+%s%3N') || {
-                    err "$(_users_msg "Could not parse source createdAt for $value." "Не удалось разобрать исходный createdAt для $value.")"; return 1;
-                }
-                target_created_ms=$(date -u -d "$(jq -r '.response.createdAt // empty' "$response")" '+%s%3N') || {
-                    err "$(_users_msg "The target API returned an invalid createdAt for $value." "Целевой API вернул некорректный createdAt для $value.")"; return 1;
-                }
-            fi
-            source_reset_ms=""; target_reset_ms=""
-            if printf '%s' "$line" | jq -e 'has("lastTrafficResetAt")' >/dev/null; then
-                source_reset_ms=$(date -u -d "$(printf '%s' "$line" | jq -r '.lastTrafficResetAt')" '+%s%3N') || {
-                    err "$(_users_msg "Could not parse source lastTrafficResetAt for $value." "Не удалось разобрать исходный lastTrafficResetAt для $value.")"; return 1;
-                }
-                target_reset_ms=$(date -u -d "$(jq -r '.response.lastTrafficResetAt // empty' "$response")" '+%s%3N') || {
-                    err "$(_users_msg "The target API returned an invalid lastTrafficResetAt for $value." "Целевой API вернул некорректный lastTrafficResetAt для $value.")"; return 1;
-                }
-            fi
-            if ! jq -e --argjson source "$line" \
-                --arg source_expire_ms "$source_expire_ms" --arg target_expire_ms "$target_expire_ms" \
-                --arg source_created_ms "$source_created_ms" --arg target_created_ms "$target_created_ms" \
-                --arg source_reset_ms "$source_reset_ms" --arg target_reset_ms "$target_reset_ms" '
-                def same_if_sent($key; $source; $target):
-                    (($source | has($key)) | not) or ($target[$key] == $source[$key]);
-                .response as $target |
-                same_if_sent("username"; $source; $target) and
-                same_if_sent("shortUuid"; $source; $target) and
-                same_if_sent("vlessUuid"; $source; $target) and
-                same_if_sent("trojanPassword"; $source; $target) and
-                same_if_sent("ssPassword"; $source; $target) and
-                same_if_sent("status"; $source; $target) and
-                same_if_sent("trafficLimitBytes"; $source; $target) and
-                same_if_sent("trafficLimitStrategy"; $source; $target) and
-                same_if_sent("telegramId"; $source; $target) and
-                same_if_sent("email"; $source; $target) and
-                same_if_sent("description"; $source; $target) and
-                same_if_sent("tag"; $source; $target) and
-                same_if_sent("hwidDeviceLimit"; $source; $target) and
-                ($source_expire_ms == $target_expire_ms) and
-                ($source_created_ms == "" or $source_created_ms == $target_created_ms) and
-                ($source_reset_ms == "" or $source_reset_ms == $target_reset_ms) and
-                (($target.activeInternalSquads // [] | map(.uuid) | sort) ==
-                 ($source.activeInternalSquads // [] | sort))
-            ' "$response" >/dev/null 2>&1; then
-                err "$(_users_msg "A target record matching $value was found, but its user data differs from the source. Automatic continuation is blocked." "На целевой панели найден $value, но данные пользователя отличаются от исходных. Автоматическое продолжение запрещено.")"
-                return 1
-            fi
-            source_id=$(printf '%s' "$line" | jq -r '.sourceUserId')
-            target_id=$(jq -er '.response.id | select(type == "number" and . <= 9007199254740991)' "$response" 2>/dev/null) || {
-                err "$(_users_msg "The target API did not return a numeric ID for $value." "Целевой API не вернул числовой ID для $value.")"; return 1;
-            }
-            jq -cn --arg source_user_id "$source_id" --argjson target_user_id "$target_id" \
-                --arg username "$value" \
-                '{source_user_id:$source_user_id,target_user_id:$target_user_id,username:$username}' >> "$target_matches"
-        elif [ "$check_code" = "404" ]; then
-            value=$(printf '%s' "$line" | jq -r '.shortUuid | @uri')
-            check_code=$(curl -sS --connect-timeout 8 --max-time 20 -o /dev/null -w '%{http_code}' \
-                -K "$auth_config" "$target_url/api/users/by-short-uuid/$value") || check_code="000"
-            if [ "$check_code" != "404" ]; then
-                err "$(_users_msg "The source user Short UUID is already in use or the check is unavailable (HTTP $check_code). No write was attempted." "Short UUID исходного пользователя уже занят или проверка недоступна (HTTP $check_code). Запись не начата.")"
-                return 1
-            fi
-        else
-            err "$(_users_msg "Could not check the user on the target Panel (HTTP $check_code). No write was attempted." "Не удалось проверить пользователя на целевой панели (HTTP $check_code). Запись не начата.")"
-            return 1
-        fi
-    done < "$payloads"
+    if ! remnawave_users_reconcile_target "$target_url" "$auth_config" "$payloads" "$response" "$target_matches"; then
+        return 1
+    fi
 
     local target_host journal_dir journal
     target_host="${target_url#https://}"
@@ -254,8 +261,53 @@ remnawave_users_migrate() (
     if ! install -d -m 700 "$journal_dir"; then
         err "$(_users_msg "Could not create the migration journal directory." "Не удалось создать каталог журнала миграции.")"; return 1
     fi
+    local lock_file lock_fd
+    lock_file="${journal}.lock"
+    if ! command -v flock >/dev/null 2>&1; then
+        err "$(_users_msg "The util-linux flock command is required for safe Apply." "Для безопасного Apply требуется команда flock из util-linux.")"; return 1
+    fi
+    if ! command -v sync >/dev/null 2>&1; then
+        err "$(_users_msg "The coreutils sync command is required to confirm journal durability." "Для подтверждения надёжной записи журнала требуется команда sync из coreutils.")"; return 1
+    fi
+    if ! touch "$lock_file" || ! chmod 600 "$lock_file"; then
+        err "$(_users_msg "Could not prepare the migration lock file." "Не удалось подготовить lock-файл миграции.")"; return 1
+    fi
+    exec {lock_fd}>>"$lock_file" || {
+        err "$(_users_msg "Could not open the migration lock file." "Не удалось открыть lock-файл миграции.")"; return 1
+    }
+    if ! flock -n "$lock_fd"; then
+        err "$(_users_msg "Another Apply is already running for this target Panel. Retry later; no changes were made." "Другой процесс Apply уже выполняет перенос для этой целевой панели. Повторите позже; изменений не выполнено.")"
+        return 1
+    fi
+    info "$(_users_msg "Apply lock acquired; concurrent migrations for this target are serialized." "Блокировка Apply получена; параллельные переносы для этой цели сериализованы.")"
+    # Refresh target state after confirmation while holding the lock.
+    if ! remnawave_users_reconcile_target "$target_url" "$auth_config" "$payloads" "$response" "$target_matches"; then
+        err "$(_users_msg "Target reconciliation under the Apply lock failed; no user creation was started." "Повторная сверка под блокировкой не пройдена; создание пользователей не начато.")"
+        return 1
+    fi
+
     if ! touch "$journal" || ! chmod 600 "$journal"; then
         err "$(_users_msg "Could not prepare the migration journal." "Не удалось подготовить журнал миграции.")"; return 1
+    fi
+
+    # Never append to a damaged JSONL journal. Require a terminating newline
+    # and validate every existing record; never truncate or repair operator data.
+    local journal_line journal_validation
+    if [ -s "$journal" ]; then
+        if [ "$(tail -c 1 "$journal" | wc -l | tr -d ' ')" != "1" ]; then
+            err "$(_users_msg "The migration journal has an incomplete final record (missing newline). The file was not changed; manual inspection is required." "Журнал миграции повреждён: последняя запись неполная (нет завершающего перевода строки). Файл не изменён; требуется ручная проверка.")"
+            return 1
+        fi
+        while IFS= read -r journal_line; do
+            if [ -z "$journal_line" ]; then
+                err "$(_users_msg "The migration journal contains an empty JSONL record. The file was not changed; manual inspection is required." "Журнал миграции повреждён: обнаружена пустая JSONL-запись. Файл не изменён; требуется ручная проверка.")"
+                return 1
+            fi
+            if ! journal_validation=$(printf '%s\n' "$journal_line" | jq -e 'type == "object"' 2>/dev/null) || [ "$journal_validation" != "true" ]; then
+                err "$(_users_msg "The migration journal contains an invalid JSONL record. The file was not changed; manual inspection is required." "Журнал миграции повреждён: обнаружена некорректная JSONL-запись. Файл не изменён; требуется ручная проверка.")"
+                return 1
+            fi
+        done < "$journal"
     fi
 
     local created=0 skipped=0 errors=0 journal_errors=0 timestamp result_status
@@ -274,7 +326,7 @@ remnawave_users_migrate() (
             if ! jq -cn --arg timestamp "$timestamp" --arg username "$username" \
                 --arg status "$result_status" --arg http_code "$http_code" \
                 --arg source_user_id "$source_user_id" --argjson target_user_id "$target_user_id_json" \
-                '{timestamp:$timestamp,username:$username,source_user_id:$source_user_id,target_user_id:$target_user_id,status:$status,http_code:$http_code}' >> "$journal"; then
+                '{timestamp:$timestamp,username:$username,source_user_id:$source_user_id,target_user_id:$target_user_id,status:$status,http_code:$http_code}' >> "$journal" || ! sync -d "$journal"; then
                 journal_errors=$((journal_errors+1)); warn "$(_users_msg "Could not write the reconciled mapping to the journal; processing stopped." "Не удалось записать сверенное соответствие в журнал; дальнейшая обработка остановлена.")"; break
             fi
             continue
@@ -291,6 +343,9 @@ remnawave_users_migrate() (
                 errors=$((errors+1)); result_status="CREATED_UNMAPPED"
                 warn "$(_users_msg "The API reported successful creation of $username, but response.id is missing; stopped for manual reconciliation." "API сообщил об успешном создании $username, но response.id отсутствует; остановка для ручной сверки.")"
             fi
+        elif [ "$http_code" = "000" ]; then
+            errors=$((errors+1)); result_status="AMBIGUOUS"
+            warn "$(_users_msg "No HTTP response was received for $username. The user may have been created on the target Panel; further POST requests are stopped until exact reconciliation." "Не получен HTTP-ответ при создании $username. Пользователь мог быть создан на целевой панели; дальнейшие POST остановлены до повторной точной сверки.")"
         else
             errors=$((errors+1)); result_status="FAILED"; warn "$(_users_msg "Failed to create $username (HTTP $http_code); response details are hidden." "Ошибка создания $username (HTTP $http_code); подробности ответа скрыты.")"
         fi
@@ -299,13 +354,20 @@ remnawave_users_migrate() (
             --arg status "$result_status" --arg http_code "$http_code" \
             --arg source_user_id "$source_user_id" \
             --argjson target_user_id "$target_user_id_json" \
-            '{timestamp:$timestamp,username:$username,source_user_id:$source_user_id,target_user_id:$target_user_id,status:$status,http_code:$http_code}' >> "$journal"; then
+            '{timestamp:$timestamp,username:$username,source_user_id:$source_user_id,target_user_id:$target_user_id,status:$status,http_code:$http_code}' >> "$journal" || ! sync -d "$journal"; then
             journal_errors=$((journal_errors+1))
-            warn "$(_users_msg "Could not write the result for $username to the journal; further creation stopped." "Не удалось записать результат $username в журнал; дальнейшее создание остановлено.")"
+            if [ "$result_status" = "CREATED" ]; then
+                warn "$(_users_msg "User $username was created on the target Panel, but local journal durability was not confirmed. Do not manually repeat creation; the next run must reconcile the exact target state." "Пользователь $username создан на целевой панели, но локальная запись журнала не подтверждена (надёжность записи не подтверждена). Не повторяйте создание вручную; следующий запуск должен выполнить точную сверку.")"
+            else
+                warn "$(_users_msg "Could not confirm the journal record for $username; further creation stopped." "Не удалось подтвердить запись журнала для $username; дальнейшее создание остановлено.")"
+            fi
             break
         fi
         if [ "$result_status" = "CREATED_UNMAPPED" ]; then
             warn "$(_users_msg "Further requests stopped; the created target record must be reconciled manually." "Дальнейшие запросы остановлены: требуется сверить созданную запись на целевой панели.")"
+            break
+        fi
+        if [ "$result_status" = "AMBIGUOUS" ]; then
             break
         fi
     done < "$payloads"

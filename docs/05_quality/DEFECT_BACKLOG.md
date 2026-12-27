@@ -243,9 +243,9 @@ PR #18 exact-head CI evidence:
 - PR #18 remains Draft and unmerged. Its base `feature/sni-cutover-manager-design` is intentional: the feature is stacked as #16 (`feature/mtproxyl-runtime-inspector`) → #17 (`feature/sni-cutover-manager-design`) → #18 (`feature/mtproxyl-haproxy-nginx-inspector`). Keep this dependency order. Downstream workstream PRs #32, #34, #35, #36, #40 and #41 separately target the #18 branch.
 
 **AUD-18 — mitigation implemented; finding remains OPEN for safe recovery.** The new read-only `egamesapi_install_state_check` gate runs before full-profile replay and before the direct eGamesAPI stage. It inspects the three pinned Compose roots (`/opt/remnawave`, `/opt/remnanode`, `/opt/subscription`), all Docker containers including stopped ones (`docker ps -a`), and matching persistent volume names. Any found state, or an unavailable/incomplete Docker inventory, returns `RECOVERY_REQUIRED` (exit 20) before upstream Git retrieval/installer execution. It does not stop containers, remove directories/volumes, change Compose files, or mutate Panel objects.
-  
+
 Fast/static and PTY regressions cover clean state, partial Compose directory with sentinel preservation, stopped containers, retained DB volume, Docker daemon unavailable and container inventory failure; PTY checks prove no upstream fetch or post-install action occurs when blocked. Exact-head CI is green above.
-  
+
 **Not implemented:** automatic resume, phase journal for the upstream eGamesAPI installer, idempotent Panel object reconciliation, or destructive recovery. Those remain OPEN and require fault injection after Compose startup, database initialization, Panel registration, Node creation and post-install hardening, plus disposable Ubuntu 24.04 VM evidence. Do not select upstream Reinstall as an automatic recovery path.
 
 Source-level disposition:
@@ -511,3 +511,164 @@ Keep all previously recorded P2 findings (including AUD-04/05/07/08/09/17,
 provider scope, HAProxy parser limits, MTProxyL operator handoff and
 archive/race review) in their existing states. Do not downgrade any existing
 finding during branch cleanup.
+
+---
+
+## Client Whitelist F-02 crash recovery — Agent 5 checkpoint, 2026-12-25
+
+**Implementation status: IMPLEMENTED / EXACT-HEAD CI VERIFIED; independent review and runtime gates remain separate.** The accepted source/test checkpoint is `f7d306d1dbf6140cc0bc0d5e4fe3b7b28b040475`, verified by Push #8957 (`51784944058`): Fast/static job `160092826790` SUCCESS; Integration/filesystem job `160092826406` SUCCESS. The exact source/test tree includes the raw same-JSON/different-byte THIRD recovery assertion, schema-v2 APPLY/DISABLE backup validation, raw-byte sidecar publication/restore and the full subprocess crash matrix. Later commits are documentation/manifest/checkpoint updates only; Push #8958, #8959 and #8960 also completed successfully. Do not conflate this with F-05 server-side CAS, independent review, Ubuntu Runtime Acceptance, integration or MUP.
+
+### Authoritative branch and preservation
+
+- Authoritative isolated candidate: `work/client-whitelist-recovery-audit-20261225`.
+- Audit baseline: `c605f66a0985e8d0dc4f3e9799c97d7e3c9df5ba`.
+- No merges to Canonical, PR #83, PR #70 or main; no branch deletion, force push, reset or rebase. All 13 refs remain present.
+- Agent 2's duplicate ADR requirements and Long recovery implementation/checkpoint changes have been reviewed and the normative raw-byte contract is carried in the canonical `ADR_CLIENT_WHITELIST_CRASH_RECOVERY.md`; do not maintain two competing ADRs.
+- F-01 `3e4231d7960647a4b02cbf66a80a8204cba9d9e8`, F-03 `718446f06b576e0d498e1884be40aa9c03c84945`, and F-04 `10e34693f168ee8484dae5574db31e21d889653e` remain in the common audit history. Their regression assertions were retained, not weakened.
+
+### Implemented transaction and recovery contract
+
+- Journal schema v2 stores exact sidecar PRESENT/ABSENT identity, canonical payload SHA, raw-byte SHA-256 and exact raw bytes (base64). Existing before-images are never reconstructed from parsed JSON. Key order, whitespace, newline and UTF-8 byte variations classify THIRD even if parsed JSON is equal.
+- APPLY/UPDATE and DISABLE write private schema-v2 before-image backups before durable transaction intent. Journal binds backup path and raw SHA. Recovery validates backup bytes/schema, exact template UUID set, template before-images and sidecar raw before/after images before Panel inventory or compensation. Corrupt/missing/mismatched backups are UNKNOWN; no Panel PATCH is attempted.
+- Existing sidecar publication uses Linux `renameat2(RENAME_EXCHANGE)`, verifies captured previous inode/raw SHA, fsyncs file and parent directory, and verifies exact published bytes. Absent sidecar publication uses `RENAME_NOREPLACE`. Sidecar removal uses an atomically captured tombstone. No unconditional replace fallback is permitted; unavailable `renameat2` fails closed.
+- Raw-byte recovery compensation has durable sidecar intent and verified events. A fresh process can resume after SIGKILL immediately after exchange using the persisted journal and actual file bytes.
+- Corrupt lifecycle/journal/backup evidence-write failures fail closed. Existing corrupt state bytes are preserved; diagnostic evidence is adjacent and explicit.
+- BEFORE/AFTER/BOTH/THIRD/UNKNOWN classification is exact. BOTH is accepted only when all semantic and raw-byte before/after images are identical. THIRD/UNKNOWN blocks automatic modification.
+- DISABLE performs final full-resource GET/read-back after sidecar restore and before COMMIT_INTENT. Late third-party Panel/sidecar changes block OFF and are preserved.
+
+### Fault-injection and subprocess evidence in the checked code/test checkpoint
+
+- Raw-byte tests cover whitespace, key order, newline, UTF-8 differences, PRESENT/ABSENT, exact restore, corrupt backup, concurrent existing-file replacement, concurrent create, file fsync failure, directory fsync failure after publication/exchange, and missing renameat2 with no fallback.
+- Sidecar safety covers symlink, hardlink, owner, mode and private parent checks, atomic replacement failure, directory fsync and concurrent modification.
+- Real child processes receive SIGKILL with a file-backed Panel mock. Recovery runs in a new interpreter and reloads the durable journal and fixture files; no parent in-memory Panel/lifecycle state is reused.
+- APPLY from OFF: SIGKILL after every one of five template PATCHes; exact PATCH_INTENT/PATCH_VERIFIED counts; recovery returns OFF and restores every before-image.
+- UPDATE from ACTIVE: SIGKILL after the third template PATCH; fresh recovery restores the prior ACTIVE managed images, not OFF.
+- APPLY windows: after PATCH before read-back; after read-back before PATCH_VERIFIED journal update; after raw sidecar publication before fsync/read-back; and after COMMIT_INTENT/archive before ACTIVE checkpoint write.
+- DISABLE: SIGKILL after backup before journal; after durable PREPARED journal before first PATCH; after each of five template PATCHes; after raw sidecar restore exchange; after full participant restore/read-back but before durable COMMIT_INTENT; and after COMMIT_INTENT/archive before OFF checkpoint write.
+- Repeated preview/recovery, corrupt APPLY and DISABLE backup, corrupt journal, evidence-write failure, third-party raw sidecar drift and late operator edit are explicitly checked.
+- The raw same-JSON/different-byte THIRD recovery assertion is included in `f7d306d...` and passed Push #8957; recovery preserves exact third-party bytes, issues no Panel PATCH and leaves the transaction `RECOVERY_REQUIRED`.
+
+### CI evidence
+
+- Push #8953, run `51783834592`, source/test SHA `9f87c678bd3df0f9e9b3e053e201c6078f8a9422`: Fast/static and Integration/filesystem SUCCESS. Includes schema-v2 backups, raw-byte implementation, five-by-five PATCH SIGKILL matrix, UPDATE and terminal/sidecar boundaries.
+- Push #8955, run `51784278659`, docs SHA `1251e79e65e5f0b68b49b431fdd63e0478d91992`: both CI jobs SUCCESS.
+- Push #8956, run `51784628637`, code/test SHA `296a422fe5a2fbf93a108ba1cbc11d34ac9b3bf8`: Fast/static `160091898153` SUCCESS; Integration/filesystem `160091897872` SUCCESS. This includes the added DISABLE durable-journal-before-first-PATCH and before-COMMIT_INTENT subprocess boundaries.
+- Push #8957, run `51784944058`, source/test SHA `f7d306d1dbf6140cc0bc0d5e4fe3b7b28b040475`: Fast/static `160092826790` SUCCESS; Integration/filesystem `160092826406` SUCCESS.
+- Push #8958, run `51785112702`, documentation/backlog checkpoint: SUCCESS.
+- Push #8959, run `51785254501`, manifest checkpoint `51d283d210a95e0a9b21589aebe79c8639508d62`: Fast/static and Integration/filesystem SUCCESS.
+- Push #8960, run `51785539292`, DELIVERY_CONTROL checkpoint `d7634097ec3fde6058bf5a98d5a07fe676ba8cbf`: Fast/static and Integration/filesystem SUCCESS.
+- Branch consolidation checkpoint document added at commit `e5eea45ddc08e3d19f2ad85f26774aeeb51f5fa8`; Push #8961 is pending for that documentation-only commit at this update.
+
+
+Branch/PR disposition and all 13 ref snapshots are recorded in `docs/07_repository_audit/BRANCH_CONSOLIDATION_CHECKPOINT_2026-12-25.md`. It distinguishes KEEP from ARCHIVE CANDIDATE and DELETE CANDIDATE; no branches were deleted or archived.
+
+### Remaining separate gates
+
+1. **Independent Code Review:** pending. The implementation and local CI evidence are ready for review; do not self-certify independent review.
+2. **Security Review:** pending.
+3. **Runtime Acceptance:** NOT_RUN. No separate disposable Ubuntu Server 24.04 VM was used. Production VPS and live Panel were not touched. Live Panel acceptance remains NOT_RUN and prohibited without permission.
+4. **F-05 server-side CAS:** OPEN. Reviewed backend path still provides no demonstrated server-enforced ETag/If-Match/revision predicate/lock; local flock and GET/compare/PATCH are not server-side CAS.
+5. **Integration:** not performed. The recovery branch remains isolated and no PR/Canonical/main merge is authorized.
+6. **MUP:** NOT READY; do not infer MUP from Client Whitelist CI.
+
+### F-05 source review reference
+
+Reviewed Remnawave backend main snapshot: `6853666801d6d1925b6aec55824106100485777a`. Controller passes PATCH body UUID/name/template fields without revision header; contract schema has no version/revision; service calls findByUUID then update; repository uses Prisma update filtered only by UUID. File snapshots: controller `68e8b492c61923a6e5a1e81ae7a93568022ce6b0`, command `0a7e8eddd647960462b4386a42147fd4c15a29c6`, service `7cf9f07470b46e39c0ffbe940f6209c738a486b5`, repository `c3303ab260b4f7d8d7dc81062fa656dcc31772d9`. Latest public Panel release checked: 3.4.11 (2026-11-14); deployed Panel build was not live-pinned.
+
+
+## 2026-12-26 — F-02 P1 Sidecar TOCTOU
+
+**Status: PARTIALLY MITIGATED / exact-head acceptance pending.** Root cause:
+raw bytes and semantic JSON were read independently, and COMMIT_INTENT
+terminalization reused initial inventory. The candidate adds descriptor-backed
+single-snapshot classification and fresh full-participant terminal revalidation.
+Deterministic tests cover pathname replacement, in-place mutation and same-JSON
+raw-byte drift between initial inventory and terminal check.
+
+Residual: privileged independent writers can mutate the file after final
+revalidation and before state publication unless all writers obey a shared
+enforced lock. Do not mark P1 CLOSED until exact-head CI and concurrency
+contract are reviewed and accepted.
+
+## 2026-12-26 — Agent 8 final adversarial verification
+
+**F-02 P1: PARTIALLY MITIGATED — not closed.** Agent 8 added deterministic adversarial scenarios and found two additional snapshot acquisition gaps: an ABSENT Sidecar was accepted without checking its parent privacy, and pathname replacement during JSON parsing was not detected by the earlier pre-parse identity check. Both were fixed in 6dd619417dd33cf5107a502da6fea693e8089081. Run #8975 passed both Fast/static and Integration/filesystem at that source/test SHA and logged the new adversarial block.
+
+The added expected-PRESENT/missing-path regression is in 4557e78eb4c7a8c59e8691ab0dd7c4ed2cf7d63d; Run #8976 is the exact-head CI for that additional test. Run #8974 is intentionally recorded as a reproduction: it failed on the missing-file/private-parent assertion before the fix.
+
+The final concurrency proof is deliberately limited: cooperative lifecycle writers sharing the same state lock are serialized; Sidecar publication/removal has raw-byte compare/exchange; an independent privileged writer is not constrained by flock. The deterministic after-final-revalidation race reproduces both COMMIT_INTENT → ACTIVE and COMMIT_INTENT → OFF finalizing despite a third-party Sidecar replacement before journal archival/state publication. No global terminal CAS exists. Keep this residual as P1; do not call the recovery terminal boundary fully atomic.
+
+Normal APPLY/UPDATE/DISABLE and compensation paths still include some separate raw-byte and semantic Sidecar reads. Their later exact raw-byte CAS prevents blind overwrite at publication, but inconsistent observations can fail closed or produce false drift; they are not claimed as single-snapshot readers. Keep under follow-up review unless a dedicated destructive reproduction proves a separate overwrite path.
+
+- **F-05:** OPEN; Panel PATCH has no demonstrated server-side revision/ETag predicate.
+- **Runtime Acceptance:** NOT_RUN; no disposable Ubuntu Server 24.04 VM used.
+- **Integration:** BLOCKED pending a clean minimal diff; the remediation branch contains unrelated ancestors.
+- **MUP:** NOT READY.
+
+## Agent 8 final source/test gate update — 2026-12-26
+
+The final source/test SHA is 6289ce7ead0fe42a95efe4973bab751f6ba6150f. Run #8984 (51872939164) passed exact-head Fast/static job 160374553305 and Integration/filesystem job 160374553842. The final change adds O_NONBLOCK to the snapshot descriptor flags and a FIFO non-blocking fail-closed regression. Agent 8's acquisition checks also cover parser-time pathname replacement, missing Sidecar under a non-private parent, expected-PRESENT but missing file, corrupt JSON, symlink, hardlink, owner/mode, non-regular objects and duplicate JSON keys.
+
+Run #8974 remains the recorded pre-fix reproduction; #8975 and #8976 verified intermediate fixes. The final #8984 result is the exact current source/test acceptance.
+
+P1 remains PARTIALLY MITIGATED: a privileged writer can replace Sidecar after terminal revalidation and before journal archive/state publication, allowing APPLY recovery to publish ACTIVE and DISABLE recovery to publish OFF against changed bytes. The deterministic test reproduces both. Do not mark the terminal gates PASS.
+
+## 2026-12-26 — Agent 9 terminal-state Sidecar concurrency
+
+**Disposition: terminal-state P1 is closed only within the declared supported-writer trust model; it remains unprotected against arbitrary host root or same-service-UID code deliberately bypassing the protocol.** The previous replaceable .client-whitelist-lifecycle.lock file was not a sufficient terminal barrier. New code uses exclusive flock on pinned private directory inodes containing lifecycle state and the lifecycle Sidecar. The lease is held from before lifecycle work through the final journal archive and ACTIVE/OFF fsync.
+
+All supported in-repository Sidecar writers are routed through enable_or_update, disable, recover_interrupted_lifecycle or their Action Registry wrappers. Low-level Sidecar writers _atomic_private_bytes, _remove_private_file_expected, _restore_sidecar_bytes and _apply_plan are internal helpers in these paths. The old _restore_sidecar helper has no active call site. The generated artifact .manifest.json writer in whitelist/dlc.py is a distinct, journaled provenance pair, not the lifecycle Sidecar.
+
+The lease opens all participating directories first, validates service UID and exact mode 0700, pins their device/inode identity, acquires locks in device/inode order, revalidates the pathnames, and retains descriptors through terminal publication. This avoids stale lock-file inode replacement and avoids lock-order deadlock when callers provide multiple directories in different path orders. Process death releases the lock when the last descriptor closes. The old lock-file pathname is left inert.
+
+**Trust boundary:** unrelated non-root UIDs are excluded by the 0700 directories; supported application writers must use the same service identity, same lifecycle state path and public lifecycle protocol. Root/capability-equivalent administrators and same-UID programs that intentionally bypass the API remain trusted principals. flock is advisory and does not stop them. No claim of absolute root protection is made. If the deployment requires protection from hostile host root, P1 remains OPEN and requires a stronger external administration boundary; no Python filesystem check can remove that capability.
+
+Run #9004 (51876618467) passed exact source/test SHA 88c13a6165a36eb19ffbbd3010416ff88ffa77d4: Fast/static 160386317917 SUCCESS; Integration/filesystem 160386317643 SUCCESS. Fast log contains crash-recovery, Agent 8 adversarial, Agent 9 directory-inode, and Agent 9 multi-directory/SIGKILL lock-release pass markers. Earlier Agent 9 intermediate CI failures were fixed before this accepted SHA: the duplicate decorator was removed, and test fixtures with a custom temporary lifecycle state and absent default Sidecar directory no longer try to inspect a nonexistent system path.
+
+- **F-01/F-03/F-04:** existing rollback/operator-drift/raw-byte drift assertions remain enabled and passed as part of the Fast/static suite.
+- **Runtime Acceptance:** NOT_RUN (no disposable Ubuntu Server 24.04 VM with isolated filesystem and mock Panel).
+- **F-05:** OPEN; Panel conditional PATCH/ETag remains a separate issue.
+- **Canonical/main:** untouched; no merge; PR #70/#83 untouched.
+
+## Final Agent 9 P1 disposition — 2026-12-26
+
+**Terminal-state P1: CLOSED WITHIN THE DECLARED TRUST MODEL.** The supported-writer race is closed by a pinned directory-inode flock spanning the final Sidecar snapshot through terminal journal archive and ACTIVE/OFF state fsync. Both terminal paths are included in deterministic two-process contention tests. The test suite also demonstrates that a same-service-UID writer which intentionally bypasses flock can still mutate the file. That principal is explicitly outside the trust boundary; if root/same-UID bypass is adversarial, P1 remains OPEN.
+
+Exact source/test SHA 793c1dfffe38ca7d8bcbe78bd5747dc84de3ae58 passed Run #9013: Fast/static job 160389601301 SUCCESS and Integration/filesystem job 160389601554 SUCCESS. Fast log contains all Agent 9 directory, terminal-state SIGKILL, file operation matrix and lock-bypass markers.
+
+**F-02:** READY FOR INDEPENDENT REVIEW, not accepted/released. **Runtime Acceptance:** NOT_RUN. **F-05:** OPEN.
+
+## Agent 9 additional pre-publication crash boundary — 2026-12-26
+
+The previously untested SIGKILL interval after Sidecar temp preparation/fsync but before renameat2 publication is now covered. Child process exits via SIGKILL after the staging inode is fully written and fsynced. Fresh-interpreter recovery restores Panel before-images, preserves exact ABSENT live Sidecar state, retains the private backup and orphan stage bytes, and completes OFF only after full read-back. Run #9027 (51878923841) on SHA 466a2d4ea0a616a94bae8d500454ac5c35b5127b passed Fast/static job 160393873205 and Integration/filesystem job 160393872897; the new fast log marker is Agent 9 Sidecar pre-publication temp-stage SIGKILL recovery test passed.
+
+This changes that specific crash row from NOT_RUN to PASS. It does not change the declared root/same-UID bypass trust boundary, the remaining untested pairwise lifecycle orchestration cases, Runtime Acceptance NOT_RUN, or F-05 OPEN.
+
+
+## Agent 11 F-02 remediation checkpoint — 2026-12-26
+
+- A10-01 — RESOLVED IN CODE / EXECUTED PASS: stable Sidecar pathname-derived resource-lock identity, persistent state-path registry, positional/keyword signature binding, and C-09 absent-parent/different-state-path plus ABSENT-to-PRESENT stability proof.
+- A10-02 — RESOLVED IN CODE / EXECUTED PASS: no explicit LOCK_UN, close-only lease cleanup, enforced Python fork-child exit code 125, and C-11 inherited-FD subprocess proof.
+- A10-03 — RESOLVED IN CODE / EXECUTED PASS: C-01…C-14 full subprocess matrix and partial-acquisition/exception/cancellation fault injection.
+- A10-04 — RESOLVED FOR THIS CHECKPOINT: source/test SHA and exact Push Run #9066/job IDs recorded in manifest and linked documents.
+- F-05 — OPEN / OUT OF SCOPE: Panel GET/PATCH remains without proven server-side conditional update/revision CAS.
+- Runtime Acceptance — NOT_RUN: disposable Ubuntu Server 24.04 VM not available; production VPS not used.
+- Independent Agent 12 review — PENDING.
+
+Exact source/test baseline: `197427741621008d0458e21a98da153989c51dc2`; Push Run #9066 (`51899825228`), Fast/static `160460540404` SUCCESS, Integration/filesystem `160460540516` SUCCESS. This status is READY FOR INDEPENDENT RE-AUDIT only, not ACCEPTED.
+
+## 2026-12-26 — Claude F-02 findings N-1…N-7 and final Agent 11 verification
+
+Exact source/test SHA: 662fe050d98c3ea7c5f445baae428bf3f18e302a. Push Run #9081 (51905195675): Fast/static 160477793002 SUCCESS; Integration/filesystem 160477792532 SUCCESS.
+
+| Finding | Resolution | Evidence | Disposition |
+|---|---|---|---|
+| N-1 DISABLE timeout after Panel/Sidecar commit | Preserve tx ID before journal removal; terminal state and archive share exact ID. | Timeout after each of five committed Panel PATCHes and after committed Sidecar exchange; exact before-images restored; repeat Recovery NOT_REQUIRED. | CLOSED / PASS |
+| N-2 terminal archive retry | Immutable transaction/image/backup comparison with append-only recovery-evidence prefix semantics. | Unit retry/idempotence test and R2 end-to-end crash after durable archive; repeat Recovery succeeds without rewriting archive bytes. | CLOSED / PASS |
+| N-3 terminal APPLY state persistence | Build ACTIVE terminal state from copy; keep COMMIT_INTENT journal until terminal persistence; failures retain RECOVERY_REQUIRED + journal. | Pre-write, payload write, file fsync, atomic replace and post-replace directory fsync fault injection; fresh Recovery completes ACTIVE. | CLOSED / PASS |
+| N-4 canonical identity | Bidirectional Sidecar→state and state→Sidecar registries, state lock serialization, strict canonical validation and one-way-registry migration. | Concurrent one-winner registration, corruption fail-closed, legacy migration with prior binding and unbound legacy refusal. | CLOSED / PASS |
+| N-5 Recovery Sidecar path | Schema-v3 journal contains exact normalized Sidecar path; mismatch rejected before Panel API. | Alternate-path preview and Recovery with zero Panel calls. | CLOSED / PASS |
+| N-6 arbitrary directory chmod | Existing state, generic JSON and backup directories retain mode; only newly created directories receive 0700. | Existing 0755 negative fixtures for each path. | CLOSED / PASS |
+| N-7 path replacement | Supported second writer remains serialized across rename/recreate by stable resource lock; pre-entry replacement rejected. Direct same-UID bypass remains outside trust model. | C-13, historical R8 supported-writer contention and explicit same-UID bypass trust-boundary regression. | EXECUTED / PASS WITH DECLARED TRUST LIMIT |
+
+A10-01…A10-04 and C-01…C-14 are executed/pass on the same SHA. F-01/F-03/F-04 existing assertions remain enabled. F-05 remains OPEN. Runtime Acceptance remains NOT_RUN. Independent Agent 12 review pending.

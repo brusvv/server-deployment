@@ -31,7 +31,8 @@ def record() -> dict:
             "unit_name": "mtproxyl-haproxy.service",
             "fragment_path": "/etc/systemd/system/mtproxyl-haproxy.service",
             "fragment_sha256": DIGEST,
-            "exec_start_sha256": DIGEST,
+            "directive_name": "ExecStart",
+            "directive_sha256": DIGEST,
         },
         "ownership": {
             "method": "CREATED",
@@ -120,9 +121,42 @@ class OwnershipSchemaTests(unittest.TestCase):
         value["resources"][0]["evidence"] = []
         self.assertEqual(validate_ledger(value), value)
 
+    def test_recovery_required_resource_may_have_no_readback_evidence(self) -> None:
+        value = ledger()
+        value["resources"][0]["lifecycle"] = "RECOVERY_REQUIRED"
+        self.assertEqual(validate_ledger(value), value)
+
     def test_rejects_active_resource_without_evidence(self) -> None:
         value = ledger()
         value["resources"][0]["evidence"] = []
+        with self.assertRaises(OwnershipError):
+            validate_ledger(value)
+
+    def test_accepts_legacy_schema_v1_service_identity(self) -> None:
+        value = ledger()
+        value["resources"][0]["identity"] = {
+            "unit_name": "mtproxyl-haproxy.service",
+            "fragment_path": "/etc/systemd/system/mtproxyl-haproxy.service",
+            "fragment_sha256": DIGEST,
+            "exec_start_sha256": DIGEST,
+        }
+        self.assertEqual(validate_ledger(value), value)
+
+    def test_accepts_timer_identity_with_oncalendar_directive(self) -> None:
+        value = ledger()
+        value["resources"][0]["identity"] = {
+            "unit_name": "server-deployment-routing-sources.timer",
+            "fragment_path": "/etc/systemd/system/server-deployment-routing-sources.timer",
+            "fragment_sha256": DIGEST,
+            "directive_name": "OnCalendar",
+            "directive_sha256": DIGEST,
+        }
+        self.assertEqual(validate_ledger(value), value)
+
+    def test_rejects_unit_directive_mismatch(self) -> None:
+        value = ledger()
+        value["resources"][0]["identity"]["unit_name"] = "server-deployment-routing-sources.timer"
+        value["resources"][0]["identity"]["fragment_path"] = "/etc/systemd/system/server-deployment-routing-sources.timer"
         with self.assertRaises(OwnershipError):
             validate_ledger(value)
 

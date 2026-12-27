@@ -974,3 +974,16 @@ ownership checks, rollback и файловую транзакцию, но не �
 ifupdown hook после reboot и не доказывают фильтрацию реальных пакетов. Для
 live acceptance потребуется disposable VPS на целевом Ubuntu/kernel/nftables
 version, актуальный verified ru.zone и тестирование output/forward packets.
+
+
+## 22. Client Whitelist typed enable contract and Protection scope binding
+
+The Client Whitelist enable path is a typed action-registry workflow. Public API, CLI, Extended+ and active source synchronization reach `routing.clientwhitelist.enable`; they do not call a parallel template writer. The Response Rules compatibility preview owns the canonical effective scope field `protection_scope.mode`. The dispatcher must read that exact key; a missing or empty value is an invalid preview and is rejected rather than defaulted.
+
+The enable ActionPlan binds the exact generated artifact and its provenance separately, the managed Sing-box sidecar as PRESENT + SHA or ABSENT, Lifecycle state as PRESENT + SHA or ABSENT, the template-plan SHA, the Subscription Settings delivery fingerprint and the resolved scope mode. Apply repeats the preview and rejects a different target fingerprint, template plan, delivery fingerprint or scope before entering Lifecycle. Lifecycle still performs its own state/sidecar revalidation and Panel read-back immediately before mutation.
+
+The active Response Rules path requires its dedicated Subscription Settings API token. CI uses a temporary valid token and a mock Panel transport, while running the real typed dispatcher preview/apply contract. Missing token remains a fail-closed error. The Extended+ installation path remains explicitly scoped to all five supported formats and binds the `EXPLICIT_ALL_FIVE_FORMATS` delivery marker; it is not inferred from Response Rules.
+
+Client Whitelist changes Subscription Templates. Server Xray RU Guard changes the server Config Profile. nftables RU Guard changes host firewall state. These remain independent protection planes with separate plans, credentials, backups and recovery. No Client Whitelist dispatcher change authorizes a firewall mutation.
+
+The current WL branch CI evidence and the pending Ownership integration boundary are recorded in `docs/07_repository_audit/CLIENT_WHITELIST_REFACTORING_CHECKPOINT.md` and `CLIENT_WHITELIST_WRITER_PATH_AUDIT.md`. PR #35 must merge before the shared source-updater/Ownership files are reconciled; both `lib/routing/source_auto_update.py` and `tests/source-provider.py` require semantic preservation of the two branches.

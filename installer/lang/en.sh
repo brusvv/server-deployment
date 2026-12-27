@@ -139,6 +139,7 @@ declare -gA MENU_TEXT=(
   [manage_client_whitelist_disable_preview]="Preview disable and template restore"
   [manage_client_whitelist_disable]="Disable Whitelist and restore original templates"
   [manage_client_whitelist_reconcile]="Reconcile Whitelist state with current templates"
+  [manage_client_whitelist_preserve_third]="Record explicit preservation of a third-party Panel/Sidecar value"
   [manage_client_rules_status]="Inspect Response Rules (read-only)"
   [manage_client_rules_configure]="Manage Response Rules, HWID and subscription delivery settings"
   [manage_client_hwid]="HWID device-limit settings"

@@ -33,7 +33,7 @@ GeoIP transaction lifecycle уже завершён в рамках этого w
 
 ## 1. Agent 1 — Ownership provenance / lifecycle
 
-**Рабочая ветка:** feature/ownership-provenance-lifecycle  
+**Рабочая ветка:** feature/ownership-provenance-lifecycle\
 **Стартовый HEAD:** 762ad4eff77e848574586807f0e0071542355ddf
 
 Ветка уже создана от актуального integration HEAD.
@@ -82,9 +82,9 @@ GeoIP transaction lifecycle уже завершён в рамках этого w
 
 ## 2. Agent 2 — Client Whitelist transaction lifecycle
 
-**Рабочая ветка:** feature/client-whitelist-transaction-lifecycle  
-**Текущий branch HEAD:** cccdd805446c00e2e8344a526f9ae7322524cc46  
-**Старый baseline этой ветки:** 7e55e49f06ba66af46ebbed71ef15cd4091fd4eb  
+**Рабочая ветка:** feature/client-whitelist-transaction-lifecycle\
+**Текущий branch HEAD:** cccdd805446c00e2e8344a526f9ae7322524cc46\
+**Старый baseline этой ветки:** 7e55e49f06ba66af46ebbed71ef15cd4091fd4eb\
 **Новый integration baseline:** 762ad4eff77e848574586807f0e0071542355ddf
 
 **CI на текущем HEAD до синхронизации:**
@@ -135,10 +135,10 @@ WL-01..WL-03 foundation: immutable persisted candidate, точные input/outpu
 
 ## 3. Agent 3 — Backup / Restore transaction lifecycle
 
-**Рабочая ветка:** feature/backup-restore-transaction-lifecycle  
-**PR:** #32  
-**Текущий branch HEAD:** 710d448c52109434c495b519e8b5f745907bfb32  
-**Старый recorded baseline:** 7e55e49f06ba66af46ebbed71ef15cd4091fd4eb  
+**Рабочая ветка:** feature/backup-restore-transaction-lifecycle\
+**PR:** #32\
+**Текущий branch HEAD:** 710d448c52109434c495b519e8b5f745907bfb32\
+**Старый recorded baseline:** 7e55e49f06ba66af46ebbed71ef15cd4091fd4eb\
 **Новый integration baseline:** 762ad4eff77e848574586807f0e0071542355ddf
 
 **CI на текущем HEAD до синхронизации:**

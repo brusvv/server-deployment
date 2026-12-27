@@ -253,15 +253,46 @@ def load_source_manifest(
         raise DLCExpansionError("Client Whitelist source manifest must not be a symlink")
     try:
         if manifest_raw is _READ_FROM_PATH:
-            if manifest_path.stat().st_size > 256 * 1024:
-                raise DLCExpansionError("Client Whitelist source manifest exceeds 256 KiB")
-            manifest_text = manifest_path.read_text(encoding="utf-8")
+            if manifest_path.is_symlink():
+                raise DLCExpansionError("Client Whitelist source manifest must not be a symlink")
+            descriptor = os.open(
+                manifest_path,
+                os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0),
+            )
+            try:
+                info_before = os.fstat(descriptor)
+                if not stat.S_ISREG(info_before.st_mode) or info_before.st_size > 256 * 1024:
+                    raise DLCExpansionError("Client Whitelist source manifest must be a regular file up to 256 KiB")
+                chunks = []
+                total = 0
+                while True:
+                    block = os.read(descriptor, min(65536, 256 * 1024 + 1 - total))
+                    if not block:
+                        break
+                    chunks.append(block)
+                    total += len(block)
+                    if total > 256 * 1024:
+                        raise DLCExpansionError("Client Whitelist source manifest exceeds 256 KiB")
+                manifest_bytes = b"".join(chunks)
+                info_after = os.fstat(descriptor)
+                if (
+                    info_before.st_dev != info_after.st_dev
+                    or info_before.st_ino != info_after.st_ino
+                    or info_before.st_size != info_after.st_size
+                    or info_before.st_mtime_ns != info_after.st_mtime_ns
+                    or info_before.st_ctime_ns != info_after.st_ctime_ns
+                    or len(manifest_bytes) != info_after.st_size
+                ):
+                    raise DLCExpansionError("Client Whitelist source manifest changed while being read")
+            finally:
+                os.close(descriptor)
         else:
             if not isinstance(manifest_raw, bytes):
                 raise DLCExpansionError("source manifest raw content must be bytes")
             if len(manifest_raw) > 256 * 1024:
                 raise DLCExpansionError("Client Whitelist source manifest exceeds 256 KiB")
-            manifest_text = manifest_raw.decode("utf-8")
+            manifest_bytes = manifest_raw
+        manifest_text = manifest_bytes.decode("utf-8")
         document = yaml.load(manifest_text, Loader=_UniqueSafeLoader)
     except DLCExpansionError:
         raise
@@ -425,12 +456,21 @@ def load_source_manifest(
             if isinstance(exc, DLCExpansionError):
                 raise
             raise DLCExpansionError(f"invalid operator source overrides: {exc}") from exc
+    override_raw_digest = effective.get("_source_overrides_sha256")
+    effective["_source_manifest_path"] = str(manifest_path.expanduser().absolute())
+    effective["_source_manifest_sha256"] = hashlib.sha256(manifest_bytes).hexdigest()
+    effective["_source_repository_root"] = str(source_root.expanduser().absolute())
+    effective["_source_provider_config_path"] = str(Path(provider_config_path).expanduser().absolute())
+    effective["_source_provider_raw_sha256"] = provider_digest
+    effective["_source_override_path"] = (
+        str(Path(overrides_path).expanduser().absolute()) if overrides_path is not None else None
+    )
+    effective["_source_override_raw_sha256"] = override_raw_digest
     if provider_config is not None:
         effective["_source_provider_id"] = provider_config["provider_id"]
         effective["_source_provider_sha256"] = provider_digest
-        existing_digest = effective.get("_source_overrides_sha256")
         effective["_source_overrides_sha256"] = hashlib.sha256(
-            (provider_digest + ":" + str(existing_digest or "")).encode("ascii")
+            (provider_digest + ":" + str(override_raw_digest or "")).encode("ascii")
         ).hexdigest()
     return effective
 
@@ -465,6 +505,7 @@ def expand_dlc_tags(
     data_dir: str | Path,
     *,
     reject_unsupported: bool = False,
+    observed_files: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Expand recursive include directives, failing on missing tags and cycles."""
     root = Path(data_dir)
@@ -483,7 +524,18 @@ def expand_dlc_tags(
         active.append(tag)
         try:
             try:
-                lines = path.read_text(encoding="utf-8").splitlines()
+                raw_bytes = path.read_bytes()
+                if len(raw_bytes) > 8 * 1024 * 1024:
+                    raise DLCExpansionError(f"DLC tag file exceeds 8 MiB: {tag}")
+                lines = raw_bytes.decode("utf-8").splitlines()
+                if observed_files is not None:
+                    observed_files[tag] = {
+                        "path": str(path),
+                        "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+                        "size_bytes": len(raw_bytes),
+                    }
+            except DLCExpansionError:
+                raise
             except (OSError, UnicodeError) as exc:
                 raise DLCExpansionError(f"cannot read DLC tag {tag}: {exc}") from exc
             for line_number, raw in enumerate(lines, start=1):
@@ -617,12 +669,14 @@ def expand_client_whitelist(
     *,
     ru_zone_path: str | Path | None = None,
     pinned_checkout_verified: bool = False,
+    observed_dlc_files: dict[str, dict[str, Any]] | None = None,
 ) -> ExpandedClientList:
     client = manifest["client_whitelist"]
     dlc = manifest["dlc"]
     suffix, exact = expand_dlc_tags(
         dlc["tags"], data_dir,
         reject_unsupported=manifest.get("_source_provider_id", "v2fly") != "v2fly",
+        observed_files=observed_dlc_files,
     )
     has_source_overrides = isinstance(manifest.get("_source_overrides_sha256"), str)
 
@@ -676,6 +730,13 @@ def expand_client_whitelist(
         "source_provider_id": manifest.get("_source_provider_id", "v2fly"),
         "source_repository": manifest["dlc"]["repository"],
         "dlc_tags_sha256": _selected_dlc_tags_sha256(dlc["tags"]),
+        "dlc_tag_files": (
+            {
+                key: observed_dlc_files[key]
+                for key in sorted(observed_dlc_files)
+            }
+            if observed_dlc_files is not None else {}
+        ),
         "manual_sources": manifest["client_whitelist"]["_manual_sources"],
         "generation_source": manifest.get("_generation_source", {
             "source": "local", "label": "Локальная копия",
@@ -782,6 +843,7 @@ def _validate_expansion_provenance(
     exact_count: int,
     cidr_count: int,
     overrides_path: str | Path = DEFAULT_OVERRIDE_FILE,
+    provider_config_path: str | Path = DEFAULT_PROVIDER_FILE,
     expected_manifest: dict | None = None,
     enforce_current_sources: bool = True,
 ) -> None:
@@ -789,15 +851,27 @@ def _validate_expansion_provenance(
         raise DLCExpansionError("generated whitelist source provenance is not an object")
     if source.get("dlc_checkout_verified") is not True:
         raise DLCExpansionError("generated whitelist was not expanded from a verified pinned DLC checkout")
-    current = expected_manifest or load_source_manifest(overrides_path=overrides_path)
+    current = (
+        expected_manifest
+        if expected_manifest is not None
+        else load_source_manifest(
+            overrides_path=overrides_path,
+            provider_config_path=provider_config_path,
+        )
+        if enforce_current_sources
+        else None
+    )
     expected_fields = {
-        "archive_sha256": current["source"]["archive_sha256"],
-        "guide_sha256": current["guide"]["sha256"],
-        "dlc_release": current["dlc"]["release"],
-        "dlc_commit": current["dlc"]["commit"],
-        "dlc_tags_sha256": _selected_dlc_tags_sha256(current["dlc"]["tags"]),
-        "manual_sources": current["client_whitelist"]["_manual_sources"],
-        "renderer_tags": {"xray_proxy": current["client_whitelist"]["proxy_tag"], "xray_direct": current["client_whitelist"]["direct_tag"]},
+        "archive_sha256": current["source"]["archive_sha256"] if current is not None else None,
+        "guide_sha256": current["guide"]["sha256"] if current is not None else None,
+        "dlc_release": current["dlc"]["release"] if current is not None else None,
+        "dlc_commit": current["dlc"]["commit"] if current is not None else None,
+        "dlc_tags_sha256": _selected_dlc_tags_sha256(current["dlc"]["tags"]) if current is not None else None,
+        "manual_sources": current["client_whitelist"]["_manual_sources"] if current is not None else None,
+        "renderer_tags": (
+            {"xray_proxy": current["client_whitelist"]["proxy_tag"], "xray_direct": current["client_whitelist"]["direct_tag"]}
+            if current is not None else None
+        ),
     }
     if enforce_current_sources:
         if source.get("source_overrides_sha256") != current.get("_source_overrides_sha256"):
@@ -830,7 +904,10 @@ def _validate_expansion_provenance(
     ru = source.get("ru_zone")
     if not isinstance(ru, dict) or ru.get("overlap_check") != "passed" or not isinstance(ru.get("sha256"), str) or not _SHA256_RE.fullmatch(ru["sha256"]):
         raise DLCExpansionError("generated whitelist lacks valid RU-zone overlap evidence")
-    minimum = current["validation"]["minimum_ru_zone_records"] if enforce_current_sources else 1000
+    minimum = (
+        current["validation"]["minimum_ru_zone_records"]
+        if enforce_current_sources and current is not None else 1000
+    )
     if type(ru.get("raw_record_count")) is not int or ru["raw_record_count"] < minimum or type(ru.get("unique_network_count")) is not int or ru["unique_network_count"] < minimum or ru.get("checked_proxy_cidr_count") != cidr_count:
         raise DLCExpansionError("generated whitelist RU-zone evidence is incomplete")
 
@@ -918,47 +995,185 @@ def _tx_journal_read(path: Path, output: Path, sidecar: Path) -> dict[str, Any] 
 def _tx_matches(path: Path, digest: str) -> bool: return _tx_digest(_tx_read(path,"whitelist transaction target"))==digest
 
 def _tx_restore(target: Path, entry: dict[str, Any]) -> None:
-    before=entry["before_sha256"]
-    if before==_TX_ABSENT:
-        try: target.unlink()
-        except FileNotFoundError: pass
+    before = entry["before_sha256"]
+    after = entry["after_sha256"]
+    current = _tx_digest(_tx_read(target, "whitelist transaction target"))
+    if current == before:
+        return
+    if current != after:
+        raise WhitelistArtifactRecoveryRequired(
+            f"refusing to overwrite drifted whitelist transaction target: {target}"
+        )
+
+    if before == _TX_ABSENT:
+        # Re-observe immediately before unlink. The ordered artifact lock
+        # serializes cooperating writers; this check also narrows races with
+        # an uncoordinated path replacement.
+        current = _tx_digest(_tx_read(target, "whitelist transaction target"))
+        if current == before:
+            return
+        if current != after:
+            raise WhitelistArtifactRecoveryRequired(
+                f"whitelist transaction target drifted during rollback: {target}"
+            )
+        try:
+            target.unlink()
+        except FileNotFoundError:
+            pass
         _tx_fsync_dir(target.parent)
     else:
-        name=entry.get("backup_name")
-        if not name: raise WhitelistArtifactRecoveryRequired(f"missing rollback backup: {target}")
-        raw=_tx_read(target.parent/name,"whitelist transaction backup")
-        if raw is None or _tx_digest(raw)!=before: raise WhitelistArtifactRecoveryRequired(f"rollback backup verification failed: {target}")
-        stage=_tx_stage(target.parent,target.name,raw)
-        try: os.replace(stage,target); os.chmod(target,0o600); _tx_fsync_dir(target.parent)
+        name = entry.get("backup_name")
+        if not name:
+            raise WhitelistArtifactRecoveryRequired(f"missing rollback backup: {target}")
+        raw = _tx_read(target.parent / name, "whitelist transaction backup")
+        if raw is None or _tx_digest(raw) != before:
+            raise WhitelistArtifactRecoveryRequired(
+                f"rollback backup verification failed: {target}"
+            )
+        stage = _tx_stage(target.parent, target.name, raw)
+        try:
+            # Do not publish the before-image if the target changed while the
+            # backup/stage was being prepared.
+            current = _tx_digest(_tx_read(target, "whitelist transaction target"))
+            if current == before:
+                return
+            if current != after:
+                raise WhitelistArtifactRecoveryRequired(
+                    f"whitelist transaction target drifted during rollback: {target}"
+                )
+            os.replace(stage, target)
+            os.chmod(target, 0o600)
+            _tx_fsync_dir(target.parent)
         finally:
-            try: stage.unlink()
-            except FileNotFoundError: pass
-    if not _tx_matches(target,before): raise WhitelistArtifactRecoveryRequired(f"rollback read-back failed: {target}")
+            try:
+                stage.unlink()
+            except FileNotFoundError:
+                pass
+    if not _tx_matches(target, before):
+        raise WhitelistArtifactRecoveryRequired(f"rollback read-back failed: {target}")
+
 
 def _tx_cleanup(journal: Path, doc: dict[str, Any], output: Path, sidecar: Path) -> None:
-    for key,target in (("artifact",output),("sidecar",sidecar)):
-        for field in ("backup_name","stage_name"):
-            name=doc[key].get(field)
+    for key, target in (("artifact", output), ("sidecar", sidecar)):
+        for field in ("backup_name", "stage_name"):
+            name = doc[key].get(field)
             if name:
-                try: (target.parent/name).unlink()
-                except FileNotFoundError: pass
-    try: journal.unlink()
-    except FileNotFoundError: pass
+                try:
+                    (target.parent / name).unlink()
+                except FileNotFoundError:
+                    pass
+    try:
+        journal.unlink()
+    except FileNotFoundError:
+        pass
     _tx_fsync_dir(output.parent)
 
+
 def _tx_recover_locked(output: Path, sidecar: Path, journal: Path) -> None:
+    doc: dict[str, Any] | None = None
     try:
-        doc=_tx_journal_read(journal,output,sidecar)
-        if doc is None: return
-        if doc["phase"]=="COMMITTED" and _tx_matches(output,doc["artifact"]["after_sha256"]) and _tx_matches(sidecar,doc["sidecar"]["after_sha256"]): _tx_cleanup(journal,doc,output,sidecar); return
-        if doc["phase"]=="ROLLED_BACK" and _tx_matches(output,doc["artifact"]["before_sha256"]) and _tx_matches(sidecar,doc["sidecar"]["before_sha256"]): _tx_cleanup(journal,doc,output,sidecar); return
-        _tx_restore(output,doc["artifact"]); _tx_restore(sidecar,doc["sidecar"]); doc["phase"]="ROLLED_BACK"; _tx_journal_write(journal,doc); _tx_cleanup(journal,doc,output,sidecar)
-    except WhitelistArtifactRecoveryRequired: raise
+        doc = _tx_journal_read(journal, output, sidecar)
+        if doc is None:
+            return
+
+        phase = doc["phase"]
+        artifact = doc["artifact"]
+        sidecar_entry = doc["sidecar"]
+        artifact_live = _tx_digest(_tx_read(output, "whitelist transaction artifact"))
+        sidecar_live = _tx_digest(_tx_read(sidecar, "whitelist transaction sidecar"))
+        before_pair = (
+            artifact["before_sha256"],
+            sidecar_entry["before_sha256"],
+        )
+        after_pair = (
+            artifact["after_sha256"],
+            sidecar_entry["after_sha256"],
+        )
+        live_pair = (artifact_live, sidecar_live)
+
+        if phase == "COMMITTED":
+            if live_pair == after_pair:
+                _tx_cleanup(journal, doc, output, sidecar)
+                return
+            raise WhitelistArtifactRecoveryRequired(
+                f"committed whitelist artifact pair drifted; preserving both targets and journal: {journal}"
+            )
+
+        if phase == "ROLLED_BACK":
+            if live_pair == before_pair:
+                _tx_cleanup(journal, doc, output, sidecar)
+                return
+            raise WhitelistArtifactRecoveryRequired(
+                f"rolled-back whitelist artifact pair drifted; preserving both targets and journal: {journal}"
+            )
+
+        if phase == "PREPARED":
+            if live_pair != before_pair:
+                raise WhitelistArtifactRecoveryRequired(
+                    f"prepared whitelist artifact pair changed before apply; preserving both targets and journal: {journal}"
+                )
+        elif phase in {"APPLYING", "RECOVERY_REQUIRED"}:
+            # Validate BOTH targets before the first compensating write. A
+            # third fingerprint on either member must not cause the other
+            # member to be restored over an operator's concurrent change.
+            for target, label, entry, live, before, after in (
+                (output, "artifact", artifact, artifact_live, artifact["before_sha256"], artifact["after_sha256"]),
+                (sidecar, "sidecar", sidecar_entry, sidecar_live, sidecar_entry["before_sha256"], sidecar_entry["after_sha256"]),
+            ):
+                if live not in {before, after}:
+                    raise WhitelistArtifactRecoveryRequired(
+                        f"{label} has foreign drift; preserving the complete whitelist artifact pair: {target}"
+                    )
+                if live == after and before != _TX_ABSENT:
+                    backup_name = entry.get("backup_name")
+                    if not backup_name:
+                        raise WhitelistArtifactRecoveryRequired(
+                            f"missing {label} rollback backup; preserving the complete whitelist artifact pair: {target}"
+                        )
+                    backup_raw = _tx_read(target.parent / backup_name, "whitelist transaction backup")
+                    if backup_raw is None or _tx_digest(backup_raw) != before:
+                        raise WhitelistArtifactRecoveryRequired(
+                            f"invalid {label} rollback backup; preserving the complete whitelist artifact pair: {target}"
+                        )
+        else:
+            raise WhitelistArtifactRecoveryRequired(
+                f"unsupported whitelist artifact transaction phase: {phase}"
+            )
+
+        _tx_restore(output, artifact)
+        _tx_restore(sidecar, sidecar_entry)
+        doc["phase"] = "ROLLED_BACK"
+        doc.pop("recovery_error", None)
+        _tx_journal_write(journal, doc)
+        _tx_cleanup(journal, doc, output, sidecar)
+    except WhitelistArtifactRecoveryRequired as exc:
+        # Terminal records remain terminal: never turn a drifted COMMITTED or
+        # ROLLED_BACK transaction into a rollback instruction.
+        if (
+            doc is not None
+            and doc.get("phase") not in {"COMMITTED", "ROLLED_BACK"}
+        ):
+            try:
+                doc["phase"] = "RECOVERY_REQUIRED"
+                doc["recovery_error"] = str(exc)
+                _tx_journal_write(journal, doc)
+            except Exception:
+                pass
+        raise
     except Exception as exc:
-        try:
-            if "doc" in locals() and isinstance(doc,dict): doc["phase"]="RECOVERY_REQUIRED"; _tx_journal_write(journal,doc)
-        except Exception: pass
-        raise WhitelistArtifactRecoveryRequired(f"Client Whitelist artifact transaction needs recovery; inspect {journal}") from exc
+        if (
+            doc is not None
+            and doc.get("phase") not in {"COMMITTED", "ROLLED_BACK"}
+        ):
+            try:
+                doc["phase"] = "RECOVERY_REQUIRED"
+                doc["recovery_error"] = str(exc)
+                _tx_journal_write(journal, doc)
+            except Exception:
+                pass
+        raise WhitelistArtifactRecoveryRequired(
+            f"Client Whitelist artifact transaction needs recovery; inspect {journal}"
+        ) from exc
 
 def _tx_lock(output: Path) -> int:
     for component in (output,*output.parents):
@@ -977,6 +1192,212 @@ def recover_expansion_transaction(path: str | Path) -> dict[str, Any]:
     finally: fcntl.flock(fd,fcntl.LOCK_UN); os.close(fd)
 
 
+def render_expansion_candidate(
+    expanded: ExpandedClientList,
+    *,
+    overrides_path: str | Path = DEFAULT_OVERRIDE_FILE,
+    expected_manifest: dict | None = None,
+    generated_at: str | None = None,
+) -> tuple[bytes, bytes]:
+    """Render the exact artifact/provenance bytes without publishing either file."""
+    counts = {
+        "suffix_domains": len(expanded.suffix_domains),
+        "exact_domains": len(expanded.exact_domains),
+        "cidrs": len(expanded.networks),
+    }
+    _validate_expansion_provenance(
+        expanded.source_metadata,
+        suffix_count=counts["suffix_domains"],
+        exact_count=counts["exact_domains"],
+        cidr_count=counts["cidrs"],
+        overrides_path=overrides_path,
+        expected_manifest=expected_manifest,
+        enforce_current_sources=expected_manifest is not None,
+    )
+    content = expanded.render().encode("utf-8")
+    digest = hashlib.sha256(content).hexdigest()
+    metadata = {
+        "schema_version": 1,
+        "kind": "server-deployment-client-whitelist",
+        "generated_at": generated_at or datetime.now(timezone.utc).isoformat(),
+        "output_sha256": digest,
+        "counts": counts,
+        "source": expanded.source_metadata,
+    }
+    sidecar_raw = (
+        json.dumps(metadata, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+    ).encode("utf-8")
+    if len(content) > _TX_MAX_BYTES or len(sidecar_raw) > _TX_MAX_BYTES:
+        raise DLCExpansionError("generated whitelist artifact or provenance exceeds the 16 MiB transaction bound")
+    return content, sidecar_raw
+
+
+def publish_expansion_candidate(
+    path: str | Path,
+    artifact_bytes: bytes,
+    sidecar_bytes: bytes,
+    *,
+    expected_before: dict[str, str] | None = None,
+    operation_id: str | None = None,
+    lock_held: bool = False,
+) -> str:
+    """Publish exact preview bytes through the existing journaled artifact transaction.
+
+    expected_before is checked under the artifact lock and must contain the
+    observed pre-preview digests for both the artifact and sidecar. This is a
+    content CAS; callers must additionally revalidate the candidate's richer
+    path fingerprints while holding the ordered source locks.
+    """
+    if not isinstance(artifact_bytes, bytes) or not artifact_bytes:
+        raise DLCExpansionError("Client Whitelist candidate artifact must be non-empty bytes")
+    if not isinstance(sidecar_bytes, bytes) or not sidecar_bytes:
+        raise DLCExpansionError("Client Whitelist candidate sidecar must be non-empty bytes")
+    if len(artifact_bytes) > _TX_MAX_BYTES or len(sidecar_bytes) > _TX_MAX_BYTES:
+        raise DLCExpansionError("Client Whitelist candidate exceeds the 16 MiB transaction bound")
+    try:
+        metadata = json.loads(sidecar_bytes.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise DLCExpansionError("Client Whitelist candidate sidecar is not valid UTF-8 JSON") from exc
+    artifact_digest = hashlib.sha256(artifact_bytes).hexdigest()
+    if (
+        not isinstance(metadata, dict)
+        or metadata.get("schema_version") != 1
+        or metadata.get("kind") != "server-deployment-client-whitelist"
+        or metadata.get("output_sha256") != artifact_digest
+        or not isinstance(metadata.get("source"), dict)
+        or not isinstance(metadata.get("counts"), dict)
+        or not isinstance(metadata.get("generated_at"), str)
+    ):
+        raise DLCExpansionError("Client Whitelist candidate sidecar does not bind the exact artifact bytes")
+    sidecar_digest = hashlib.sha256(sidecar_bytes).hexdigest()
+    if expected_before is not None:
+        if (
+            not isinstance(expected_before, dict)
+            or set(expected_before) != {"artifact", "sidecar"}
+            or any(
+                not isinstance(value, str)
+                or (value != _TX_ABSENT and not _SHA256_RE.fullmatch(value))
+                for value in expected_before.values()
+            )
+        ):
+            raise DLCExpansionError("Client Whitelist candidate has an invalid pre-publication fingerprint")
+    operation = operation_id or secrets.token_hex(16)
+    if not isinstance(operation, str) or not re.fullmatch(r"[0-9a-f]{32}", operation):
+        raise DLCExpansionError("Client Whitelist candidate operation ID is invalid")
+
+    output = Path(path).expanduser().absolute()
+    try:
+        output.relative_to(_ROOT.resolve())
+    except ValueError:
+        pass
+    else:
+        raise DLCExpansionError("generated whitelist output must be outside the tracked repository")
+    sidecar = Path(str(output) + ".manifest.json")
+    for candidate in (output, sidecar):
+        for component in (candidate, *candidate.parents):
+            if component.is_symlink():
+                raise DLCExpansionError(f"symlink in output path is not allowed: {component}")
+    output.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(output.parent, 0o700)
+    fd = None if lock_held else _tx_lock(output)
+    journal = _tx_journal_path(output)
+    try:
+        _tx_recover_locked(output, sidecar, journal)
+        old_artifact = _tx_read(output, "generated whitelist")
+        old_sidecar = _tx_read(sidecar, "whitelist provenance")
+        if old_artifact == artifact_bytes and old_sidecar == sidecar_bytes:
+            return artifact_digest
+        if expected_before is not None and (
+            _tx_digest(old_artifact) != expected_before["artifact"]
+            or _tx_digest(old_sidecar) != expected_before["sidecar"]
+        ):
+            raise DLCExpansionError(
+                "Client Whitelist artifact or provenance changed after candidate preview; refusing stale publication"
+            )
+
+        entries = {}
+        for key, target, old, candidate_bytes in (
+            ("artifact", output, old_artifact, artifact_bytes),
+            ("sidecar", sidecar, old_sidecar, sidecar_bytes),
+        ):
+            backup_name = None
+            if old is not None:
+                backup_name = f".{target.name}.{operation}.backup"
+                backup = _tx_stage(target.parent, target.name, old)
+                os.replace(backup, target.parent / backup_name)
+                _tx_fsync_dir(target.parent)
+            stage_name = f".{target.name}.{operation}.stage"
+            staged = _tx_stage(target.parent, target.name, candidate_bytes)
+            os.replace(staged, target.parent / stage_name)
+            _tx_fsync_dir(target.parent)
+            entries[key] = {
+                "before_sha256": _tx_digest(old),
+                "after_sha256": _tx_digest(candidate_bytes),
+                "backup_name": backup_name,
+                "stage_name": stage_name,
+            }
+        doc = {
+            "schema_version": 1,
+            "kind": "client-whitelist-artifact-transaction",
+            "operation_id": operation,
+            "phase": "PREPARED",
+            "output_path": str(output),
+            "sidecar_path": str(sidecar),
+            "artifact": entries["artifact"],
+            "sidecar": entries["sidecar"],
+        }
+        _tx_journal_write(journal, doc)
+        doc["phase"] = "APPLYING"
+        _tx_journal_write(journal, doc)
+        try:
+            for key, target in (("artifact", output), ("sidecar", sidecar)):
+                staged = target.parent / doc[key]["stage_name"]
+                os.replace(staged, target)
+                os.chmod(target, 0o600)
+                _tx_fsync_dir(target.parent)
+                doc[key]["stage_name"] = None
+                _tx_journal_write(journal, doc)
+            if (
+                not _tx_matches(output, artifact_digest)
+                or not _tx_matches(sidecar, sidecar_digest)
+            ):
+                raise DLCExpansionError("artifact/sidecar publication read-back mismatch")
+            doc["phase"] = "COMMITTED"
+            _tx_journal_write(journal, doc)
+            try:
+                _tx_cleanup(journal, doc, output, sidecar)
+            except Exception as exc:
+                raise WhitelistArtifactRecoveryRequired(
+                    f"artifact pair committed but cleanup is pending; inspect {journal}"
+                ) from exc
+        except WhitelistArtifactRecoveryRequired:
+            raise
+        except Exception as exc:
+            try:
+                _tx_restore(output, doc["artifact"])
+                _tx_restore(sidecar, doc["sidecar"])
+                doc["phase"] = "ROLLED_BACK"
+                _tx_journal_write(journal, doc)
+                _tx_cleanup(journal, doc, output, sidecar)
+            except Exception as recovery_exc:
+                doc["phase"] = "RECOVERY_REQUIRED"
+                try:
+                    _tx_journal_write(journal, doc)
+                except Exception:
+                    pass
+                raise WhitelistArtifactRecoveryRequired(
+                    f"Client Whitelist artifact pair could not be restored; inspect {journal}"
+                ) from recovery_exc
+            raise DLCExpansionError(
+                f"Client Whitelist artifact transaction failed; original pair restored: {exc}"
+            ) from exc
+        return artifact_digest
+    finally:
+        if fd is not None:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+
+
 def write_expansion(
     path: str | Path,
     expanded: ExpandedClientList,
@@ -984,58 +1405,22 @@ def write_expansion(
     overrides_path: str | Path = DEFAULT_OVERRIDE_FILE,
     expected_manifest: dict | None = None,
 ) -> str:
-    """Publish artifact and sidecar together as a journaled recoverable resource."""
-    output=Path(path).expanduser().absolute()
-    try: output.relative_to(_ROOT.resolve())
-    except ValueError: pass
-    else: raise DLCExpansionError("generated whitelist output must be outside the tracked repository")
-    sidecar=Path(str(output)+".manifest.json")
-    for candidate in (output,sidecar):
-        for component in (candidate,*candidate.parents):
-            if component.is_symlink(): raise DLCExpansionError(f"symlink in output path is not allowed: {component}")
-    counts={"suffix_domains":len(expanded.suffix_domains),"exact_domains":len(expanded.exact_domains),"cidrs":len(expanded.networks)}
-    _validate_expansion_provenance(expanded.source_metadata,suffix_count=counts["suffix_domains"],exact_count=counts["exact_domains"],cidr_count=counts["cidrs"],overrides_path=overrides_path,expected_manifest=expected_manifest,enforce_current_sources=expected_manifest is not None)
-    content=expanded.render().encode("utf-8"); digest=hashlib.sha256(content).hexdigest()
-    metadata={"schema_version":1,"kind":"server-deployment-client-whitelist","generated_at":datetime.now(timezone.utc).isoformat(),"output_sha256":digest,"counts":counts,"source":expanded.source_metadata}
-    sidecar_raw=(json.dumps(metadata,ensure_ascii=False,sort_keys=True,indent=2)+"\n").encode("utf-8")
-    output.parent.mkdir(parents=True,exist_ok=True,mode=0o700); os.chmod(output.parent,0o700)
-    fd=_tx_lock(output); journal=_tx_journal_path(output)
-    try:
-        _tx_recover_locked(output,sidecar,journal)
-        old_artifact=_tx_read(output,"generated whitelist"); old_sidecar=_tx_read(sidecar,"whitelist provenance"); op=secrets.token_hex(16)
-        entries={}
-        for key,target,old,candidate in (("artifact",output,old_artifact,content),("sidecar",sidecar,old_sidecar,sidecar_raw)):
-            backup_name=None
-            if old is not None:
-                backup_name=f".{target.name}.{op}.backup"; backup=_tx_stage(target.parent,target.name,old); os.replace(backup,target.parent/backup_name); _tx_fsync_dir(target.parent)
-            stage_name=f".{target.name}.{op}.stage"; staged=_tx_stage(target.parent,target.name,candidate); os.replace(staged,target.parent/stage_name); _tx_fsync_dir(target.parent)
-            entries[key]={"before_sha256":_tx_digest(old),"after_sha256":_tx_digest(candidate),"backup_name":backup_name,"stage_name":stage_name}
-        doc={"schema_version":1,"kind":"client-whitelist-artifact-transaction","operation_id":op,"phase":"PREPARED","output_path":str(output),"sidecar_path":str(sidecar),"artifact":entries["artifact"],"sidecar":entries["sidecar"]}
-        _tx_journal_write(journal,doc); doc["phase"]="APPLYING"; _tx_journal_write(journal,doc)
-        try:
-            for key,target in (("artifact",output),("sidecar",sidecar)):
-                staged=target.parent/doc[key]["stage_name"]; os.replace(staged,target); os.chmod(target,0o600); _tx_fsync_dir(target.parent); doc[key]["stage_name"]=None; _tx_journal_write(journal,doc)
-            if not _tx_matches(output,digest) or not _tx_matches(sidecar,hashlib.sha256(sidecar_raw).hexdigest()): raise DLCExpansionError("artifact/sidecar publication read-back mismatch")
-            doc["phase"]="COMMITTED"; _tx_journal_write(journal,doc)
-            try: _tx_cleanup(journal,doc,output,sidecar)
-            except Exception as exc: raise WhitelistArtifactRecoveryRequired(f"artifact pair committed but cleanup is pending; inspect {journal}") from exc
-        except WhitelistArtifactRecoveryRequired: raise
-        except Exception as exc:
-            try:
-                _tx_restore(output,doc["artifact"]); _tx_restore(sidecar,doc["sidecar"]); doc["phase"]="ROLLED_BACK"; _tx_journal_write(journal,doc); _tx_cleanup(journal,doc,output,sidecar)
-            except Exception as recovery_exc:
-                doc["phase"]="RECOVERY_REQUIRED"
-                try: _tx_journal_write(journal,doc)
-                except Exception: pass
-                raise WhitelistArtifactRecoveryRequired(f"Client Whitelist artifact pair could not be restored; inspect {journal}") from recovery_exc
-            raise DLCExpansionError(f"Client Whitelist artifact transaction failed; original pair restored: {exc}") from exc
-        return digest
-    finally: fcntl.flock(fd,fcntl.LOCK_UN); os.close(fd)
+    """Render and publish the current expansion using the recoverable file-pair transaction."""
+    artifact_bytes, sidecar_bytes = render_expansion_candidate(
+        expanded,
+        overrides_path=overrides_path,
+        expected_manifest=expected_manifest,
+    )
+    return publish_expansion_candidate(path, artifact_bytes, sidecar_bytes)
 
 def load_generated_expansion(
     path: str | Path,
     *,
     overrides_path: str | Path = DEFAULT_OVERRIDE_FILE,
+    provider_config_path: str | Path = DEFAULT_PROVIDER_FILE,
+    expected_artifact_sha256: str | None = None,
+    expected_sidecar_sha256: str | None = None,
+    enforce_current_sources: bool = True,
 ) -> ExpandedClientList:
     """Load only a checksum-matched, provenance-bearing, RU-validated output."""
     output = Path(path).expanduser().absolute()
@@ -1054,9 +1439,20 @@ def load_generated_expansion(
                 raise DLCExpansionError(f"{label} parent must have mode 0700: {candidate.parent}")
         except OSError as exc:
             raise DLCExpansionError(f"cannot inspect {label}: {exc}") from exc
+    if expected_artifact_sha256 is not None and not _SHA256_RE.fullmatch(expected_artifact_sha256):
+        raise DLCExpansionError("expected candidate artifact SHA-256 is invalid")
+    if expected_sidecar_sha256 is not None and not _SHA256_RE.fullmatch(expected_sidecar_sha256):
+        raise DLCExpansionError("expected candidate provenance SHA-256 is invalid")
     try:
-        raw = output.read_bytes()
-        manifest = json.loads(sidecar.read_text(encoding="utf-8"))
+        raw = _tx_read(output, "generated whitelist")
+        sidecar_raw = _tx_read(sidecar, "whitelist provenance")
+        if raw is None or sidecar_raw is None:
+            raise DLCExpansionError("generated whitelist or provenance is missing")
+        if expected_artifact_sha256 is not None and hashlib.sha256(raw).hexdigest() != expected_artifact_sha256:
+            raise DLCExpansionError("generated whitelist differs from the confirmed Client Whitelist candidate")
+        if expected_sidecar_sha256 is not None and hashlib.sha256(sidecar_raw).hexdigest() != expected_sidecar_sha256:
+            raise DLCExpansionError("generated provenance differs from the confirmed Client Whitelist candidate")
+        manifest = json.loads(sidecar_raw.decode("utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise DLCExpansionError(f"cannot read generated whitelist or provenance: {exc}") from exc
     if not isinstance(manifest, dict) or manifest.get("schema_version") != 1:
@@ -1139,6 +1535,8 @@ def load_generated_expansion(
         exact_count=len(exact),
         cidr_count=len(networks),
         overrides_path=overrides_path,
+        provider_config_path=provider_config_path,
+        enforce_current_sources=enforce_current_sources,
     )
     if not suffix and not exact and not networks:
         raise DLCExpansionError("generated whitelist is empty")
@@ -1176,6 +1574,38 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
+        if args.apply:
+            # The standalone writer is a legacy low-level entrypoint. Route
+            # publication through the same ordered resource lease as the
+            # candidate-backed manager so it cannot race preview/apply or a
+            # source promotion. A build-only write is refused while the
+            # Panel lifecycle is ACTIVE.
+            from routing.protection_manager import build_whitelist_artifact
+
+            result = build_whitelist_artifact(
+                repo_dir=args.repo_dir,
+                ru_zone=args.ru_zone,
+                output=args.output,
+                manifest_path=args.manifest,
+                require_lifecycle_off=True,
+            )
+            print(json.dumps({
+                "mode": "applied",
+                "sha256": result["sha256"],
+                "sidecar_sha256": result["sidecar_sha256"],
+                "dlc_repository": result["dlc_repository"],
+                "dlc_release": result["dlc_release"],
+                "dlc_commit": result["dlc_commit"],
+                "suffix_domains": result["suffix_domains"],
+                "exact_domains": result["exact_domains"],
+                "cidrs": result["ipv4_cidrs"],
+                "ru_zone": result["ru_zone"],
+                "output": result["output"],
+                "panel_changed": False,
+                "firewall_changed": False,
+            }, ensure_ascii=False, indent=2))
+            return 0
+
         manifest = load_source_manifest(args.manifest)
         data_dir = verify_dlc_checkout(args.repo_dir, manifest)
         expanded = expand_client_whitelist(
@@ -1193,13 +1623,12 @@ def main(argv: list[str] | None = None) -> int:
             "ru_zone": expanded.source_metadata["ru_zone"],
             "output": str(Path(args.output)),
         }
-        if args.dry_run:
-            print(json.dumps({"mode": "dry-run", **summary}, ensure_ascii=False, indent=2))
-            return 0
-        digest = write_expansion(args.output, expanded)
-        print(json.dumps({"mode": "applied", **summary, "sha256": digest}, ensure_ascii=False, indent=2))
+        print(json.dumps({"mode": "dry-run", **summary}, ensure_ascii=False, indent=2))
         return 0
     except (DLCExpansionError, RoutingDataError) as exc:
+        print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
+        return 1
+    except Exception as exc:
         print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
         return 1
 

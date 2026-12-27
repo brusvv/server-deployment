@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Discover, preview and transactionally apply Client Whitelist templates.
+"""Discover and apply Client Whitelist templates with client-side compensation.
+
+Panel PATCH is not a server-side transaction or compare-and-swap; see the F-05 contract for the remote GET/PATCH race and upstream requirement.
 
 This module uses the unified Server Deployment API token and validates the
 subscription-template consumer scope before making Panel requests. It never
@@ -11,6 +13,8 @@ from __future__ import annotations
 
 import argparse
 import base64
+import ctypes
+import errno
 from collections import defaultdict
 from copy import deepcopy
 from dataclasses import dataclass
@@ -33,6 +37,8 @@ if str(_LIB) not in sys.path:
 
 import remnawave_api  # noqa: E402
 from routing.whitelist.dlc import (  # noqa: E402
+    DEFAULT_OVERRIDE_FILE,
+    DEFAULT_PROVIDER_FILE,
     DLCExpansionError,
     ExpandedClientList,
     load_generated_expansion,
@@ -189,6 +195,459 @@ def _sha256(value: Any) -> str:
     return hashlib.sha256(_canonical_json(value).encode("utf-8")).hexdigest()
 
 
+def _raw_sha256(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def _private_json_bytes(data: dict[str, Any]) -> bytes:
+    """Return the exact UTF-8 bytes emitted by the private JSON writer."""
+    try:
+        return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise WhitelistAPIError(f"value is not JSON serializable: {exc}") from exc
+
+
+def _renameat2(source: Path, destination: Path, flags: int) -> None:
+    """Linux atomic rename primitive used for no-replace and compare/exchange."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    function = getattr(libc, "renameat2", None)
+    if function is None:
+        raise WhitelistAPIError("filesystem does not expose renameat2; refusing non-CAS sidecar publication")
+    function.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    function.restype = ctypes.c_int
+    result = function(
+        -100, os.fsencode(source), -100, os.fsencode(destination), flags
+    )
+    if result != 0:
+        error_number = ctypes.get_errno()
+        raise OSError(error_number, os.strerror(error_number), str(source), str(destination))
+
+
+def _renameat2_at(directory_fd: int, source_name: str, destination_name: str, flags: int) -> None:
+    """Descriptor-relative Linux rename primitive for a pinned private directory."""
+    if (
+        not isinstance(source_name, str) or not source_name or source_name in {".", ".."}
+        or "/" in source_name or "\\" in source_name
+        or not isinstance(destination_name, str) or not destination_name
+        or destination_name in {".", ".."} or "/" in destination_name or "\\" in destination_name
+    ):
+        raise WhitelistAPIError("descriptor-relative rename requires plain directory-entry names")
+    libc = ctypes.CDLL(None, use_errno=True)
+    function = getattr(libc, "renameat2", None)
+    if function is None:
+        raise WhitelistAPIError("filesystem does not expose renameat2; refusing non-CAS sidecar publication")
+    function.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    function.restype = ctypes.c_int
+    result = function(
+        directory_fd, os.fsencode(source_name),
+        directory_fd, os.fsencode(destination_name), flags,
+    )
+    if result != 0:
+        error_number = ctypes.get_errno()
+        if flags == 1 and error_number == errno.EEXIST:
+            raise FileExistsError(error_number, os.strerror(error_number), destination_name)
+        raise OSError(error_number, os.strerror(error_number), source_name, destination_name)
+
+
+def _read_private_bytes_at(parent_fd: int, name: str, label: str) -> bytes:
+    descriptor = os.open(
+        name,
+        os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
+        dir_fd=parent_fd,
+    )
+    try:
+        info = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.geteuid()
+            or info.st_nlink != 1
+            or stat.S_IMODE(info.st_mode) != 0o600
+        ):
+            raise WhitelistAPIError(f"{label} is not a private regular file")
+        result = bytearray()
+        while True:
+            chunk = os.read(descriptor, 1024 * 1024)
+            if not chunk:
+                break
+            result.extend(chunk)
+        return bytes(result)
+    finally:
+        os.close(descriptor)
+
+
+def _fsync_directory(path: Path) -> None:
+    directory_fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(directory_fd)
+    finally:
+        os.close(directory_fd)
+
+
+def _read_sidecar_raw(path: str | Path) -> tuple[bool, bytes | None]:
+    target = Path(path)
+    _reject_symlink_components(target)
+    if not target.exists():
+        return False, None
+    _require_private_file(target, "sing-box ownership sidecar")
+    try:
+        return True, target.read_bytes()
+    except OSError as exc:
+        raise WhitelistAPIError(f"cannot read raw sing-box sidecar bytes {target}: {exc}") from exc
+
+
+def _read_sidecar_snapshot(path: str | Path) -> dict[str, Any]:
+    """Return raw and semantic identity from one opened file descriptor.
+
+    The opened object and pathname are checked before returning. These checks
+    detect replacement and in-place mutation during acquisition; they do not
+    provide a kernel CAS against writes after the final check.
+    """
+    target = Path(path)
+    _reject_symlink_components(target)
+
+    def private_parent_identity() -> tuple[int, int]:
+        try:
+            parent = target.parent.stat(follow_symlinks=False)
+        except OSError as exc:
+            raise WhitelistAPIError(f"cannot inspect Sidecar parent: {exc}") from exc
+        if (
+            not stat.S_ISDIR(parent.st_mode)
+            or parent.st_uid != os.geteuid()
+            or stat.S_IMODE(parent.st_mode) & 0o077
+        ):
+            raise WhitelistAPIError(
+                "Sidecar parent must be an operator-owned private directory"
+            )
+        return parent.st_dev, parent.st_ino
+
+    parent_identity = private_parent_identity()
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(target, flags)
+    except FileNotFoundError:
+        _reject_symlink_components(target)
+        if private_parent_identity() != parent_identity:
+            raise WhitelistAPIError("Sidecar parent changed during absent snapshot")
+        try:
+            target.lstat()
+        except FileNotFoundError:
+            empty = {"schema_version": 1, "templates": {}}
+            return {"exists": False, "raw_bytes": None, "raw_sha256": None, "payload": empty, "semantic_sha256": _sha256(empty), "identity": None}
+        except OSError as exc:
+            raise WhitelistAPIError(f"cannot verify absent Sidecar path: {exc}") from exc
+        raise WhitelistAPIError("Sidecar appeared during absent snapshot")
+    except OSError as exc:
+        raise WhitelistAPIError(f"cannot open Sidecar snapshot: {exc}") from exc
+    try:
+        if private_parent_identity() != parent_identity:
+            raise WhitelistAPIError("Sidecar parent changed while opening snapshot")
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode):
+            raise WhitelistAPIError("Sidecar snapshot must be a regular file")
+        if before.st_uid != os.geteuid() or before.st_nlink != 1 or stat.S_IMODE(before.st_mode) != 0o600:
+            raise WhitelistAPIError("Sidecar snapshot violates owner/mode/hardlink policy")
+        if private_parent_identity() != parent_identity:
+            raise WhitelistAPIError("Sidecar parent changed during snapshot read")
+        chunks = []
+        while True:
+            chunk = os.read(fd, 1024 * 1024)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        raw = b"".join(chunks)
+        after = os.fstat(fd)
+        fields = ("st_dev", "st_ino", "st_mode", "st_uid", "st_gid", "st_nlink", "st_size", "st_mtime_ns", "st_ctime_ns")
+        if any(getattr(before, field) != getattr(after, field) for field in fields):
+            raise WhitelistAPIError("Sidecar inode changed while being read")
+        if len(raw) != after.st_size:
+            raise WhitelistAPIError("Sidecar byte count differs from opened file size")
+        try:
+            path_fd = os.open(target, flags)
+        except OSError as exc:
+            raise WhitelistAPIError("Sidecar pathname changed during snapshot read") from exc
+        try:
+            path_info = os.fstat(path_fd)
+            if (path_info.st_dev, path_info.st_ino) != (after.st_dev, after.st_ino):
+                raise WhitelistAPIError("Sidecar pathname now identifies a different file")
+        finally:
+            os.close(path_fd)
+        try:
+            payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_pairs)
+        except (UnicodeError, json.JSONDecodeError, WhitelistAPIError) as exc:
+            raise WhitelistAPIError("Sidecar snapshot is not valid unambiguous UTF-8 JSON") from exc
+        if not isinstance(payload, dict) or set(payload) != {"schema_version", "templates"}:
+            raise WhitelistAPIError("Sidecar snapshot schema is invalid")
+        if type(payload["schema_version"]) is not int or payload["schema_version"] != 1:
+            raise WhitelistAPIError("Sidecar snapshot schema_version is unsupported")
+        if not isinstance(payload["templates"], dict):
+            raise WhitelistAPIError("Sidecar snapshot templates is not an object")
+        for template_uuid, rules in payload["templates"].items():
+            if not isinstance(template_uuid, str) or not _UUID_RE.fullmatch(template_uuid):
+                raise WhitelistAPIError("Sidecar snapshot contains an invalid UUID")
+            if str(uuidlib.UUID(template_uuid)) != template_uuid.lower():
+                raise WhitelistAPIError("Sidecar snapshot UUID is not canonical")
+            if not isinstance(rules, list) or any(not isinstance(rule, dict) for rule in rules):
+                raise WhitelistAPIError("Sidecar snapshot contains invalid managed rules")
+        final_info = os.fstat(fd)
+        if any(getattr(after, field) != getattr(final_info, field) for field in fields):
+            raise WhitelistAPIError("Sidecar inode changed during snapshot validation")
+        if private_parent_identity() != parent_identity:
+            raise WhitelistAPIError("Sidecar parent changed during snapshot validation")
+        try:
+            final_path_fd = os.open(target, flags)
+        except OSError as exc:
+            raise WhitelistAPIError("Sidecar pathname changed during snapshot validation") from exc
+        try:
+            final_path_info = os.fstat(final_path_fd)
+            if (final_path_info.st_dev, final_path_info.st_ino) != (after.st_dev, after.st_ino):
+                raise WhitelistAPIError("Sidecar pathname no longer identifies the snapshot inode")
+        finally:
+            os.close(final_path_fd)
+        return {"exists": True, "raw_bytes": raw, "raw_sha256": _raw_sha256(raw), "payload": payload, "semantic_sha256": _sha256(payload), "identity": (after.st_dev, after.st_ino)}
+    finally:
+        os.close(fd)
+
+def _atomic_private_bytes(
+    path: str | Path,
+    raw_bytes: bytes,
+    *,
+    expected_current_exists: bool,
+    expected_current_sha256: str | None,
+) -> str:
+    """Publish exact bytes with an atomic filesystem compare/exchange precondition.
+
+    All reads, temporary files, renames, and cleanup are relative to one pinned
+    private parent directory. Existing targets are exchanged with a fsynced
+    temp inode and the captured previous inode is verified before disposal.
+    Absent targets use RENAME_NOREPLACE.
+    """
+    target = Path(path).expanduser().absolute()
+    if not isinstance(raw_bytes, bytes):
+        raise WhitelistAPIError("private byte publication requires bytes")
+    if type(expected_current_exists) is not bool:
+        raise WhitelistAPIError("expected sidecar existence must be a boolean")
+    if expected_current_exists:
+        if not isinstance(expected_current_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_current_sha256):
+            raise WhitelistAPIError("expected existing sidecar requires a raw SHA-256")
+    elif expected_current_sha256 is not None:
+        raise WhitelistAPIError("absent sidecar precondition must not include a raw SHA-256")
+
+    _reject_symlink_components(target)
+    parent = target.parent
+    try:
+        parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    except OSError as exc:
+        raise WhitelistAPIError(f"cannot prepare private sidecar directory {parent}: {exc}") from exc
+
+    parent_fd, parent_identity = _open_private_directory_fd(parent)
+    temporary_name = f".{target.name}.{uuidlib.uuid4().hex}.tmp"
+    descriptor: int | None = None
+    temporary_created = False
+    preserve_temporary = False
+    try:
+        _assert_private_directory_identity(parent, parent_fd, parent_identity)
+        before = _private_state_target_identity(parent_fd, target.name)
+        if expected_current_exists:
+            if before is None:
+                raise WhitelistAPIError("sing-box sidecar disappeared before publication")
+            current_raw = _read_private_bytes_at(parent_fd, target.name, "sing-box sidecar publication target")
+            if _raw_sha256(current_raw) != expected_current_sha256:
+                raise WhitelistAPIError("sing-box sidecar changed concurrently before publication")
+        elif before is not None:
+            raise WhitelistAPIError("sing-box sidecar was created concurrently before publication")
+
+        descriptor = os.open(
+            temporary_name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
+            0o600,
+            dir_fd=parent_fd,
+        )
+        temporary_created = True
+        os.fchmod(descriptor, 0o600)
+        offset = 0
+        while offset < len(raw_bytes):
+            written = os.write(descriptor, raw_bytes[offset:])
+            if written <= 0:
+                raise OSError("short write while publishing private sidecar bytes")
+            offset += written
+        os.fsync(descriptor)
+        candidate_info = os.fstat(descriptor)
+        os.close(descriptor)
+        descriptor = None
+
+        _assert_private_directory_identity(parent, parent_fd, parent_identity)
+        if _private_state_target_identity(parent_fd, target.name) != before:
+            raise WhitelistAPIError("sing-box sidecar changed concurrently before atomic publication")
+
+        if expected_current_exists:
+            # The exchange may complete before a fault hook raises or the
+            # process is killed. Preserve the temp name until its inode proves
+            # whether it contains the candidate or the captured before-image.
+            preserve_temporary = True
+            try:
+                _renameat2_at(parent_fd, temporary_name, target.name, 2)  # RENAME_EXCHANGE
+            except Exception:
+                try:
+                    staged_info = os.stat(temporary_name, dir_fd=parent_fd, follow_symlinks=False)
+                    if (staged_info.st_dev, staged_info.st_ino) == (
+                        candidate_info.st_dev, candidate_info.st_ino
+                    ):
+                        preserve_temporary = False
+                except OSError:
+                    pass
+                raise
+            captured = _read_private_bytes_at(parent_fd, temporary_name, "captured prior sing-box sidecar")
+            if _raw_sha256(captured) != expected_current_sha256:
+                current_info = os.stat(target.name, dir_fd=parent_fd, follow_symlinks=False)
+                if (current_info.st_dev, current_info.st_ino) == (
+                    candidate_info.st_dev, candidate_info.st_ino
+                ):
+                    _renameat2_at(parent_fd, temporary_name, target.name, 2)
+                    _fsync_directory_fd(parent_fd)
+                    preserve_temporary = False
+                raise WhitelistAPIError(
+                    "sing-box sidecar changed concurrently at atomic publication; replacement was refused"
+                )
+            preserve_temporary = False
+            os.unlink(temporary_name, dir_fd=parent_fd)
+            temporary_created = False
+        else:
+            _renameat2_at(parent_fd, temporary_name, target.name, 1)  # RENAME_NOREPLACE
+            temporary_created = False
+
+        _fsync_directory_fd(parent_fd)
+        _private_state_target_identity(parent_fd, target.name)
+        published = _read_private_bytes_at(parent_fd, target.name, "published sing-box sidecar")
+        digest = _raw_sha256(published)
+        if published != raw_bytes:
+            raise WhitelistAPIError("published sing-box sidecar raw-byte read-back mismatch")
+        _assert_private_directory_identity(parent, parent_fd, parent_identity)
+        return digest
+    except Exception:
+        if temporary_created and not preserve_temporary:
+            try:
+                info = os.stat(temporary_name, dir_fd=parent_fd, follow_symlinks=False)
+                if (
+                    stat.S_ISREG(info.st_mode)
+                    and info.st_uid == os.geteuid()
+                    and info.st_nlink == 1
+                    and stat.S_IMODE(info.st_mode) == 0o600
+                ):
+                    os.unlink(temporary_name, dir_fd=parent_fd)
+                    _fsync_directory_fd(parent_fd)
+            except OSError:
+                pass
+        raise
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        os.close(parent_fd)
+
+
+def _remove_private_file_expected(
+    path: str | Path,
+    *,
+    expected_current_exists: bool,
+    expected_current_sha256: str | None,
+) -> None:
+    """Remove a sidecar only after atomically capturing and verifying its inode.
+
+    The containing directory stays pinned for the complete rename, verification,
+    unlink, and fsync sequence. A captured file is retained as recovery evidence
+    whenever its identity cannot be safely restored or discarded.
+    """
+    target = Path(path).expanduser().absolute()
+    _reject_symlink_components(target)
+    if type(expected_current_exists) is not bool:
+        raise WhitelistAPIError("expected sidecar existence must be a boolean")
+    if expected_current_exists:
+        if not isinstance(expected_current_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_current_sha256):
+            raise WhitelistAPIError("sidecar removal requires an expected raw SHA-256")
+    elif expected_current_sha256 is not None:
+        raise WhitelistAPIError("absent sidecar precondition must not include a raw SHA-256")
+
+    parent_fd, parent_identity = _open_private_directory_fd(target.parent)
+    tombstone_name = f".{target.name}.remove.{uuidlib.uuid4().hex}"
+    try:
+        _assert_private_directory_identity(target.parent, parent_fd, parent_identity)
+        before = _private_state_target_identity(parent_fd, target.name)
+        if not expected_current_exists:
+            if before is not None:
+                raise WhitelistAPIError("sidecar was created concurrently before removal")
+            return
+        if before is None:
+            raise WhitelistAPIError("sidecar disappeared before removal")
+        current_raw = _read_private_bytes_at(parent_fd, target.name, "sing-box sidecar removal target")
+        if _raw_sha256(current_raw) != expected_current_sha256:
+            raise WhitelistAPIError("sidecar changed concurrently before removal")
+        _assert_private_directory_identity(target.parent, parent_fd, parent_identity)
+        if _private_state_target_identity(parent_fd, target.name) != before:
+            raise WhitelistAPIError("sidecar changed concurrently before removal publication")
+
+        _renameat2_at(parent_fd, target.name, tombstone_name, 1)  # RENAME_NOREPLACE
+        _fsync_directory_fd(parent_fd)
+        captured = _read_private_bytes_at(parent_fd, tombstone_name, "captured sing-box sidecar removal target")
+        if _raw_sha256(captured) != expected_current_sha256:
+            if _private_state_target_identity(parent_fd, target.name) is not None:
+                raise WhitelistAPIError(
+                    f"sidecar changed concurrently during removal; captured file retained as {tombstone_name}"
+                )
+            _renameat2_at(parent_fd, tombstone_name, target.name, 1)
+            _fsync_directory_fd(parent_fd)
+            raise WhitelistAPIError("sidecar changed concurrently during removal; original file restored")
+
+        if _private_state_target_identity(parent_fd, target.name) is not None:
+            raise WhitelistAPIError(
+                f"sidecar was recreated concurrently during removal; captured file retained as {tombstone_name}"
+            )
+        os.unlink(tombstone_name, dir_fd=parent_fd)
+        _fsync_directory_fd(parent_fd)
+        if _private_state_target_identity(parent_fd, target.name) is not None:
+            raise WhitelistAPIError("sidecar was recreated concurrently during removal")
+        _assert_private_directory_identity(target.parent, parent_fd, parent_identity)
+    finally:
+        # A tombstone left by an interrupted/uncertain operation is evidence;
+        # never delete it from a generic cleanup path.
+        os.close(parent_fd)
+
+
+def _restore_sidecar_bytes(
+    path: str | Path,
+    raw_bytes: bytes | None,
+    *,
+    existed_before: bool,
+    expected_current_exists: bool,
+    expected_current_sha256: str | None,
+) -> None:
+    """Restore a journaled sidecar image using its exact original bytes."""
+    if existed_before:
+        if not isinstance(raw_bytes, bytes):
+            raise WhitelistAPIError("journal has no raw-byte before-image for an existing sidecar")
+        try:
+            parsed = json.loads(raw_bytes.decode("utf-8"), object_pairs_hook=_json_pairs)
+        except (UnicodeError, json.JSONDecodeError) as exc:
+            raise WhitelistAPIError("journaled raw sidecar before-image is corrupt") from exc
+        if not isinstance(parsed, dict) or set(parsed) != {"schema_version", "templates"}:
+            raise WhitelistAPIError("journaled raw sidecar before-image has an invalid schema")
+        _atomic_private_bytes(
+            path,
+            raw_bytes,
+            expected_current_exists=expected_current_exists,
+            expected_current_sha256=expected_current_sha256,
+        )
+        loaded = load_singbox_sidecar(path)
+        if loaded != parsed:
+            raise WhitelistAPIError("restored sidecar JSON read-back mismatch")
+    else:
+        _remove_private_file_expected(
+            path,
+            expected_current_exists=expected_current_exists,
+            expected_current_sha256=expected_current_sha256,
+        )
+
+
 def _reject_symlink_components(path: Path) -> None:
     for component in (path, *path.parents):
         if component.is_symlink():
@@ -198,12 +657,19 @@ def _reject_symlink_components(path: Path) -> None:
 def _require_private_file(path: Path, label: str) -> None:
     _reject_symlink_components(path)
     try:
-        info = path.stat()
+        info = path.lstat()
+        parent_info = path.parent.stat()
         if not stat.S_ISREG(info.st_mode):
             raise WhitelistAPIError(f"{label} must be a regular file: {path}")
+        if info.st_uid != os.geteuid():
+            raise WhitelistAPIError(f"{label} must be owned by the current service user: {path}")
+        if info.st_nlink != 1:
+            raise WhitelistAPIError(f"{label} must have exactly one hard link: {path}")
         if stat.S_IMODE(info.st_mode) != 0o600:
             raise WhitelistAPIError(f"{label} must have mode 0600: {path}")
-        if stat.S_IMODE(path.parent.stat().st_mode) & 0o077:
+        if not stat.S_ISDIR(parent_info.st_mode) or parent_info.st_uid != os.geteuid():
+            raise WhitelistAPIError(f"{label} parent must be a directory owned by the current service user: {path.parent}")
+        if stat.S_IMODE(parent_info.st_mode) & 0o077:
             raise WhitelistAPIError(f"{label} parent must be private (0700): {path.parent}")
     except OSError as exc:
         raise WhitelistAPIError(f"cannot inspect {label} {path}: {exc}") from exc
@@ -222,37 +688,230 @@ def _read_private_json(path: Path, label: str) -> dict[str, Any]:
     return data
 
 
-def _atomic_private_json(path: Path, data: dict[str, Any]) -> None:
+def _open_private_directory_fd(path: Path) -> tuple[int, tuple[int, int]]:
     _reject_symlink_components(path)
-    parent = path.parent
+    try:
+        fd = os.open(
+            path,
+            os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+            | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
+        )
+    except OSError as exc:
+        raise WhitelistAPIError(f"cannot pin private state directory {path}: {exc}") from exc
+    info = os.fstat(fd)
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != os.geteuid()
+        or stat.S_IMODE(info.st_mode) != 0o700
+    ):
+        os.close(fd)
+        raise WhitelistAPIError(
+            f"private state directory must be service-owned and mode 0700: {path}"
+        )
+    return fd, (info.st_dev, info.st_ino)
+
+
+def _assert_private_directory_identity(path: Path, fd: int, identity: tuple[int, int]) -> None:
+    try:
+        opened = os.fstat(fd)
+        current = path.stat(follow_symlinks=False)
+    except OSError as exc:
+        raise WhitelistAPIError(f"cannot revalidate private state directory {path}: {exc}") from exc
+    if (
+        not stat.S_ISDIR(current.st_mode)
+        or (opened.st_dev, opened.st_ino) != identity
+        or (current.st_dev, current.st_ino) != identity
+    ):
+        raise WhitelistAPIError(f"private state parent changed during operation: {path}")
+
+
+def _private_state_target_identity(parent_fd: int, name: str) -> tuple[int, ...] | None:
+    try:
+        info = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_uid != os.geteuid()
+        or info.st_nlink != 1
+        or stat.S_IMODE(info.st_mode) != 0o600
+    ):
+        raise WhitelistAPIError(f"protected state destination is unsafe: {name}")
+    return (
+        info.st_dev, info.st_ino, info.st_uid, info.st_mode, info.st_nlink,
+        info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+    )
+
+
+def _fsync_directory_fd(directory_fd: int) -> None:
+    os.fsync(directory_fd)
+
+
+def _unlink_private_file(path: Path) -> bool:
+    target = Path(path).expanduser().absolute()
+    _reject_symlink_components(target)
+    parent_fd, identity = _open_private_directory_fd(target.parent)
+    try:
+        _assert_private_directory_identity(target.parent, parent_fd, identity)
+        try:
+            info = os.stat(target.name, dir_fd=parent_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.geteuid()
+            or info.st_nlink != 1
+            or stat.S_IMODE(info.st_mode) != 0o600
+        ):
+            raise WhitelistAPIError(f"protected state file is unsafe to remove: {target}")
+        _assert_private_directory_identity(target.parent, parent_fd, identity)
+        os.unlink(target.name, dir_fd=parent_fd)
+        _fsync_directory_fd(parent_fd)
+        _assert_private_directory_identity(target.parent, parent_fd, identity)
+        return True
+    except OSError as exc:
+        raise WhitelistAPIError(f"cannot durably remove private state file {target}: {exc}") from exc
+    finally:
+        os.close(parent_fd)
+
+
+def _atomic_private_json(path: Path, data: dict[str, Any]) -> None:
+    target = Path(path).expanduser().absolute()
+    _reject_symlink_components(target)
+    parent = target.parent
     try:
         parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(parent, 0o700)
     except OSError as exc:
         raise WhitelistAPIError(f"cannot create private state directory {parent}: {exc}") from exc
-    if path.exists() and not path.is_file():
-        raise WhitelistAPIError(f"protected state destination is not a regular file: {path}")
-    descriptor, temporary = tempfile.mkstemp(prefix="." + path.name + ".", dir=str(parent))
+
+    parent_fd, identity = _open_private_directory_fd(parent)
+    temporary_name = f".{target.name}.{uuidlib.uuid4().hex}.tmp"
+    descriptor: int | None = None
+    temporary_created = False
     try:
+        _assert_private_directory_identity(parent, parent_fd, identity)
+        before = _private_state_target_identity(parent_fd, target.name)
+        payload = (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        descriptor = os.open(
+            temporary_name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
+            0o600,
+            dir_fd=parent_fd,
+        )
+        temporary_created = True
         os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-            json.dump(data, output, ensure_ascii=False, indent=2)
-            output.write("\n")
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(temporary, path)
-        os.chmod(path, 0o600)
-        directory_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        offset = 0
+        while offset < len(payload):
+            written = os.write(descriptor, payload[offset:])
+            if written <= 0:
+                raise OSError("short write while publishing private state JSON")
+            offset += written
+        os.fsync(descriptor)
+        os.close(descriptor)
+        descriptor = None
+
+        _assert_private_directory_identity(parent, parent_fd, identity)
+        if _private_state_target_identity(parent_fd, target.name) != before:
+            raise WhitelistAPIError(f"protected state destination changed during atomic write: {target}")
+        os.replace(
+            temporary_name,
+            target.name,
+            src_dir_fd=parent_fd,
+            dst_dir_fd=parent_fd,
+        )
+        temporary_created = False
+        _fsync_directory_fd(parent_fd)
+        after = _private_state_target_identity(parent_fd, target.name)
+        if after is None:
+            raise WhitelistAPIError(f"private state destination disappeared after publication: {target}")
+        read_fd = os.open(
+            target.name,
+            os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
+            dir_fd=parent_fd,
+        )
         try:
-            os.fsync(directory_fd)
+            actual = bytearray()
+            while True:
+                chunk = os.read(read_fd, 1024 * 1024)
+                if not chunk:
+                    break
+                actual.extend(chunk)
         finally:
-            os.close(directory_fd)
-    except Exception:
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
+            os.close(read_fd)
+        if bytes(actual) != payload:
+            raise WhitelistAPIError(f"private state read-back mismatch after publication: {target}")
+        _assert_private_directory_identity(parent, parent_fd, identity)
+    except WhitelistAPIError:
         raise
+    except OSError:
+        raise
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        if temporary_created:
+            try:
+                os.unlink(temporary_name, dir_fd=parent_fd)
+                _fsync_directory_fd(parent_fd)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                pass
+        os.close(parent_fd)
+
+
+def _create_private_json_exclusive(path: Path, data: dict[str, Any]) -> None:
+    """Create a private JSON file without replacing a concurrent publisher."""
+    target = Path(path).expanduser().absolute()
+    _reject_symlink_components(target)
+    parent = target.parent
+    parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    parent_fd, identity = _open_private_directory_fd(parent)
+    temporary_name = f".{target.name}.{uuidlib.uuid4().hex}.tmp"
+    descriptor: int | None = None
+    temporary_created = False
+    try:
+        _assert_private_directory_identity(parent, parent_fd, identity)
+        if _private_state_target_identity(parent_fd, target.name) is not None:
+            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(target))
+        payload = (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        descriptor = os.open(
+            temporary_name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
+            0o600,
+            dir_fd=parent_fd,
+        )
+        temporary_created = True
+        os.fchmod(descriptor, 0o600)
+        offset = 0
+        while offset < len(payload):
+            written = os.write(descriptor, payload[offset:])
+            if written <= 0:
+                raise OSError("short write while creating private JSON archive")
+            offset += written
+        os.fsync(descriptor)
+        os.close(descriptor)
+        descriptor = None
+        _assert_private_directory_identity(parent, parent_fd, identity)
+        _renameat2_at(parent_fd, temporary_name, target.name, 1)  # RENAME_NOREPLACE
+        temporary_created = False
+        _fsync_directory_fd(parent_fd)
+        _private_state_target_identity(parent_fd, target.name)
+        actual = _read_private_bytes_at(parent_fd, target.name, "published private JSON archive")
+        if actual != payload:
+            raise WhitelistAPIError(f"private JSON archive read-back mismatch: {target}")
+        _assert_private_directory_identity(parent, parent_fd, identity)
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        if temporary_created:
+            try:
+                os.unlink(temporary_name, dir_fd=parent_fd)
+                _fsync_directory_fd(parent_fd)
+            except OSError:
+                pass
+        os.close(parent_fd)
 
 
 def load_template_selectors(
@@ -1018,27 +1677,101 @@ def build_plan(
     return WhitelistPlan(tuple(operations), sidecar, next_sidecar)
 
 
-def _backup_path(backup_dir: str | Path) -> Path:
+def _write_unique_backup(backup_dir: str | Path, document: dict[str, Any]) -> Path:
+    """Durably publish a private backup under a collision-free name.
+
+    The final name is claimed with renameat2(RENAME_NOREPLACE), which moves the
+    fully fsynced temporary file atomically and never replaces an existing backup.
+    """
     directory = Path(backup_dir)
     _reject_symlink_components(directory)
     try:
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(directory, 0o700)
+        directory_fd, identity = _open_private_directory_fd(directory)
     except OSError as exc:
-        raise WhitelistAPIError(f"cannot prepare private Subscription Template backup directory: {exc}") from exc
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    candidate = directory / f"client-whitelist-{timestamp}.json"
-    suffix = 1
-    while candidate.exists():
-        candidate = directory / f"client-whitelist-{timestamp}-{suffix}.json"
-        suffix += 1
-    return candidate
+        raise WhitelistAPIError(
+            f"cannot prepare private Subscription Template backup directory: {exc}"
+        ) from exc
+    except WhitelistAPIError:
+        raise
+
+    temporary_name = f".client-whitelist-backup.{uuidlib.uuid4().hex}.tmp"
+    descriptor = None
+    temporary_created = False
+    try:
+        _assert_private_directory_identity(directory, directory_fd, identity)
+        descriptor = os.open(
+            temporary_name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0),
+            0o600,
+            dir_fd=directory_fd,
+        )
+        temporary_created = True
+        os.fchmod(descriptor, 0o600)
+        payload = json.dumps(document, ensure_ascii=False, indent=2).encode("utf-8") + b"\n"
+        view = memoryview(payload)
+        while view:
+            written = os.write(descriptor, view)
+            if written <= 0:
+                raise WhitelistAPIError("short write while creating Subscription Template backup")
+            view = view[written:]
+        os.fsync(descriptor)
+        temporary_info = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(temporary_info.st_mode)
+            or temporary_info.st_uid != os.geteuid()
+            or temporary_info.st_nlink != 1
+            or stat.S_IMODE(temporary_info.st_mode) != 0o600
+        ):
+            raise WhitelistAPIError("temporary Subscription Template backup violates private-file policy")
+
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        for suffix in range(10000):
+            suffix_text = "" if suffix == 0 else f"-{suffix}"
+            candidate_name = f"client-whitelist-{timestamp}{suffix_text}.json"
+            try:
+                _renameat2_at(directory_fd, temporary_name, candidate_name, 1)
+            except FileExistsError:
+                continue
+            temporary_name = ""
+            temporary_created = False
+            os.fsync(directory_fd)
+            final_info = os.stat(candidate_name, dir_fd=directory_fd, follow_symlinks=False)
+            if (
+                (final_info.st_dev, final_info.st_ino)
+                != (temporary_info.st_dev, temporary_info.st_ino)
+                or not stat.S_ISREG(final_info.st_mode)
+                or final_info.st_uid != os.geteuid()
+                or final_info.st_nlink != 1
+                or stat.S_IMODE(final_info.st_mode) != 0o600
+            ):
+                raise WhitelistAPIError("published Subscription Template backup failed identity verification")
+            _assert_private_directory_identity(directory, directory_fd, identity)
+            return directory / candidate_name
+        raise WhitelistAPIError("could not reserve a unique Subscription Template backup name")
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        if temporary_created and temporary_name:
+            try:
+                os.unlink(temporary_name, dir_fd=directory_fd)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                pass
+        os.close(directory_fd)
 
 
-def _write_backup(backup_dir: str | Path, plan: WhitelistPlan) -> Path:
-    backup = _backup_path(backup_dir)
+def _write_backup(
+    backup_dir: str | Path,
+    plan: WhitelistPlan,
+    *,
+    sidecar_existed: bool,
+    sidecar_raw_bytes: bytes | None,
+) -> Path:
     document = {
-        "schema_version": 1,
+        "schema_version": 2,
         "kind": "server-deployment-client-whitelist",
         "created_at": datetime.now(timezone.utc).isoformat(),
         "templates": [
@@ -1053,9 +1786,79 @@ def _write_backup(backup_dir: str | Path, plan: WhitelistPlan) -> Path:
             for item in plan.operations
         ],
         "singbox_sidecar": plan.previous_sidecar,
+        "singbox_sidecar_existed": sidecar_existed,
+        "singbox_sidecar_raw_sha256": (
+            _raw_sha256(sidecar_raw_bytes) if sidecar_raw_bytes is not None else None
+        ),
+        "singbox_sidecar_raw_bytes_b64": (
+            base64.b64encode(sidecar_raw_bytes).decode("ascii")
+            if sidecar_raw_bytes is not None else None
+        ),
     }
-    _atomic_private_json(backup, document)
-    return backup
+    return _write_unique_backup(backup_dir, document)
+
+
+def _verify_apply_backup(
+    backup_path: str | Path,
+    plan: WhitelistPlan,
+    *,
+    sidecar_existed: bool,
+    sidecar_raw_bytes: bytes | None,
+) -> str:
+    """Verify an existing APPLY backup against the exact plan and raw sidecar."""
+    target = Path(backup_path)
+    _require_private_file(target, "Client Whitelist APPLY recovery backup")
+    raw = target.read_bytes()
+    try:
+        document = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_json_pairs,
+        )
+    except (UnicodeError, json.JSONDecodeError, WhitelistAPIError) as exc:
+        raise WhitelistAPIError("Client Whitelist APPLY backup is not valid unambiguous JSON") from exc
+    if (
+        not isinstance(document, dict)
+        or document.get("schema_version") != 2
+        or document.get("kind") != "server-deployment-client-whitelist"
+    ):
+        raise WhitelistAPIError("Client Whitelist APPLY backup schema is invalid")
+
+    expected_raw_digest = _raw_sha256(sidecar_raw_bytes) if sidecar_raw_bytes is not None else None
+    expected_raw_b64 = (
+        base64.b64encode(sidecar_raw_bytes).decode("ascii")
+        if sidecar_raw_bytes is not None else None
+    )
+    if (
+        document.get("singbox_sidecar") != plan.previous_sidecar
+        or document.get("singbox_sidecar_existed") is not sidecar_existed
+        or document.get("singbox_sidecar_raw_sha256") != expected_raw_digest
+        or document.get("singbox_sidecar_raw_bytes_b64") != expected_raw_b64
+    ):
+        raise WhitelistAPIError("Client Whitelist APPLY backup raw sidecar image does not match the plan")
+
+    saved_templates = document.get("templates")
+    if not isinstance(saved_templates, list):
+        raise WhitelistAPIError("Client Whitelist APPLY backup template inventory is malformed")
+    saved_by_uuid = {
+        item.get("uuid"): item for item in saved_templates
+        if isinstance(item, dict) and isinstance(item.get("uuid"), str)
+    }
+    expected_by_uuid = {item.target.uuid: item for item in plan.operations}
+    if len(saved_by_uuid) != len(saved_templates) or set(saved_by_uuid) != set(expected_by_uuid):
+        raise WhitelistAPIError("Client Whitelist APPLY backup template targets do not match the plan")
+    for template_uuid, operation in expected_by_uuid.items():
+        saved = saved_by_uuid[template_uuid]
+        if (
+            saved.get("format") != operation.target.format
+            or saved.get("template_type") != operation.target.template_type
+            or saved.get("name") != operation.target.name
+            or saved.get("payload") != operation.before_payload
+            or saved.get("sha256") != operation.before_sha256
+        ):
+            raise WhitelistAPIError(
+                "Client Whitelist APPLY backup before-image does not match the plan"
+            )
+    return _raw_sha256(raw)
 
 
 def _rollback(
@@ -1063,22 +1866,45 @@ def _rollback(
     attempted: list[TemplateOperation],
     *,
     api_call_fn: Callable | None,
+    transaction_event_fn: Callable[[str, TemplateOperation], None] | None = None,
 ) -> list[str]:
     errors: list[str] = []
     for operation in reversed(attempted):
         body = {"uuid": operation.target.uuid, **operation.before_payload}
-        read_error: Exception | None = None
         try:
             current = _get_template(panel, operation.target, api_call_fn=api_call_fn)
-        except Exception as exc:  # noqa: BLE001 - still attempt idempotent restore PATCH
-            current = None
-            read_error = exc
-        if current is not None and all(
+        except Exception as exc:  # noqa: BLE001 - fail closed when live state is unknown
+            errors.append(
+                f"{operation.target.format}/{operation.target.uuid}: "
+                "current Panel state could not be read after an ambiguous Client Whitelist PATCH; "
+                f"refusing a compensating PATCH to avoid overwriting newer operator state "
+                f"({type(exc).__name__})"
+            )
+            continue
+
+        if all(
             current.get(key) == value
             for key, value in operation.before_payload.items()
         ):
             continue
+
+        # Compensation is a content-CAS: restore only when the exact managed
+        # fields still contain the after-image sent by this operation. A
+        # third value may be an independent operator edit and must be kept.
+        if not all(
+            current.get(key) == value
+            for key, value in operation.after_payload.items()
+        ):
+            errors.append(
+                f"{operation.target.format}/{operation.target.uuid}: "
+                "Panel template changed after the Client Whitelist PATCH; "
+                "refusing to overwrite state that does not match the operation after-image"
+            )
+            continue
+
         try:
+            if transaction_event_fn is not None:
+                transaction_event_fn("COMPENSATION_INTENT", operation)
             _api_call(
                 panel,
                 "PATCH",
@@ -1092,11 +1918,13 @@ def _rollback(
                 for key, value in operation.before_payload.items()
             ):
                 raise WhitelistAPIError("restore read-back did not match the saved original")
+            if transaction_event_fn is not None:
+                transaction_event_fn("COMPENSATION_VERIFIED", operation)
         except Exception as exc:  # noqa: BLE001 - attempt every reverse operation
-            details = f"{exc}"
-            if read_error is not None:
-                details = f"pre-restore read failed ({read_error}); restore failed ({exc})"
-            errors.append(f"{operation.target.format}/{operation.target.uuid}: {details}")
+            errors.append(
+                f"{operation.target.format}/{operation.target.uuid}: "
+                f"compensating PATCH/read-back failed ({type(exc).__name__})"
+            )
     return errors
 
 
@@ -1112,11 +1940,20 @@ def _restore_sidecar(
         return
     try:
         if path.exists():
-            if not path.is_file():
-                raise WhitelistAPIError("sing-box sidecar restore target is not a regular file")
+            _require_private_file(path, "sing-box ownership sidecar restore target")
             path.unlink()
+            # Persist the unlink itself. A successful read-back of absence is
+            # not a durability guarantee until the containing directory fsyncs.
+            directory_fd = os.open(
+                path.parent,
+                os.O_RDONLY | getattr(os, "O_DIRECTORY", 0),
+            )
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
     except OSError as exc:
-        raise WhitelistAPIError(f"cannot remove newly created sing-box sidecar: {exc}") from exc
+        raise WhitelistAPIError(f"cannot remove newly created sing-box sidecar durably: {exc}") from exc
 
 
 def _apply_plan(
@@ -1128,12 +1965,45 @@ def _apply_plan(
     backup_dir: str | Path,
     api_call_fn: Callable | None,
     before_apply_check: Callable[[], None] | None = None,
+    transaction_event_fn: Callable[[str, TemplateOperation | None], None] | None = None,
+    backup_path: str | Path | None = None,
 ) -> dict[str, Any]:
     if not plan.changed and plan.next_sidecar == plan.previous_sidecar:
         return {**plan.summary(), "applied": False, "reason": "already_current"}
 
-    backup = _write_backup(backup_dir, plan)
     sidecar_path = Path(sidecar_file)
+    sidecar_before_exists, sidecar_before_raw = _read_sidecar_raw(sidecar_path)
+    if sidecar_before_exists is not sidecar_existed:
+        raise WhitelistAPIError("sing-box ownership sidecar existence changed before apply backup")
+    if load_singbox_sidecar(sidecar_path) != plan.previous_sidecar:
+        raise WhitelistAPIError("sing-box ownership sidecar payload changed before apply backup")
+    sidecar_before_sha256 = (
+        _raw_sha256(sidecar_before_raw) if sidecar_before_raw is not None else None
+    )
+    sidecar_after_exists = sidecar_existed or plan.next_sidecar != plan.previous_sidecar
+    if plan.next_sidecar != plan.previous_sidecar:
+        sidecar_after_raw = _private_json_bytes(plan.next_sidecar)
+    else:
+        sidecar_after_raw = sidecar_before_raw
+    sidecar_after_sha256 = (
+        _raw_sha256(sidecar_after_raw) if sidecar_after_raw is not None else None
+    )
+    backup = (
+        _write_backup(
+            backup_dir,
+            plan,
+            sidecar_existed=sidecar_before_exists,
+            sidecar_raw_bytes=sidecar_before_raw,
+        )
+        if backup_path is None
+        else Path(backup_path)
+    )
+    _verify_apply_backup(
+        backup,
+        plan,
+        sidecar_existed=sidecar_before_exists,
+        sidecar_raw_bytes=sidecar_before_raw,
+    )
     attempted: list[TemplateOperation] = []
     sidecar_conflict = False
     try:
@@ -1164,8 +2034,11 @@ def _apply_plan(
                     f"{operation.target.format} template changed after preflight; no stale overwrite was attempted"
                 )
 
-            # Add before PATCH: a timeout may happen after the Panel commits it.
+            # Persist an operation-scoped intent before the remote side effect.
+            # A timeout or SIGKILL after the Panel commits is reconciled from read-back.
             attempted.append(operation)
+            if transaction_event_fn is not None:
+                transaction_event_fn("PATCH_INTENT", operation)
             body = {"uuid": operation.target.uuid, **operation.after_payload}
             _api_call(
                 panel,
@@ -1182,23 +2055,50 @@ def _apply_plan(
                 raise WhitelistAPIError(
                     f"{operation.target.format} template read-back does not match rendered payload"
                 )
+            if transaction_event_fn is not None:
+                transaction_event_fn("PATCH_VERIFIED", operation)
 
         # Refuse to overwrite an ownership file changed by another process
         # while the Panel operations were in flight.
+        current_sidecar_existed, current_sidecar_raw = _read_sidecar_raw(sidecar_path)
         current_sidecar = load_singbox_sidecar(sidecar_path)
-        if current_sidecar != plan.previous_sidecar:
+        if (
+            current_sidecar != plan.previous_sidecar
+            or current_sidecar_existed != sidecar_before_exists
+            or current_sidecar_raw != sidecar_before_raw
+        ):
             sidecar_conflict = True
             raise WhitelistAPIError(
                 "sing-box ownership sidecar changed during apply; refusing to overwrite newer state"
             )
         # Commit sing-box ownership state only after all Panel writes/read-backs.
         if plan.next_sidecar != plan.previous_sidecar:
-            _atomic_private_json(sidecar_path, plan.next_sidecar)
+            if transaction_event_fn is not None:
+                transaction_event_fn("SIDECAR_INTENT", None)
+            if not isinstance(sidecar_after_raw, bytes):
+                raise WhitelistAPIError("sing-box sidecar after-image raw bytes are unavailable")
+            _atomic_private_bytes(
+                sidecar_path,
+                sidecar_after_raw,
+                expected_current_exists=sidecar_before_exists,
+                expected_current_sha256=sidecar_before_sha256,
+            )
+            published_exists, published_raw = _read_sidecar_raw(sidecar_path)
+            if (
+                load_singbox_sidecar(sidecar_path) != plan.next_sidecar
+                or published_exists != sidecar_after_exists
+                or published_raw != sidecar_after_raw
+                or (published_raw is not None and _raw_sha256(published_raw) != sidecar_after_sha256)
+            ):
+                raise WhitelistAPIError("sing-box ownership sidecar raw-byte publication read-back mismatch")
+            if transaction_event_fn is not None:
+                transaction_event_fn("SIDECAR_VERIFIED", None)
     except Exception as original:  # noqa: BLE001 - every partial update is compensated
         rollback_errors = _rollback(
             panel,
             attempted,
             api_call_fn=api_call_fn,
+            transaction_event_fn=transaction_event_fn,
         )
         sidecar_errors: list[str] = []
         if sidecar_conflict:
@@ -1207,13 +2107,37 @@ def _apply_plan(
             )
         else:
             try:
-                _restore_sidecar(
-                    sidecar_path,
-                    plan.previous_sidecar,
-                    existed_before=sidecar_existed,
+                current_sidecar_existed, current_sidecar_raw = _read_sidecar_raw(sidecar_path)
+                current_sidecar = load_singbox_sidecar(sidecar_path)
+                if (
+                    current_sidecar == plan.previous_sidecar
+                    and current_sidecar_existed == sidecar_before_exists
+                    and current_sidecar_raw == sidecar_before_raw
+                ):
+                    pass
+                elif (
+                    plan.next_sidecar != plan.previous_sidecar
+                    and current_sidecar == plan.next_sidecar
+                    and current_sidecar_existed == sidecar_after_exists
+                    and current_sidecar_raw == sidecar_after_raw
+                ):
+                    # Restore only while both the semantic payload and exact
+                    # transaction AFTER bytes are still present.
+                    _restore_sidecar_bytes(
+                        sidecar_path,
+                        sidecar_before_raw,
+                        existed_before=sidecar_before_exists,
+                        expected_current_exists=sidecar_after_exists,
+                        expected_current_sha256=sidecar_after_sha256,
+                    )
+                else:
+                    sidecar_errors.append(
+                        "sing-box ownership sidecar changed after apply; refusing to overwrite newer or unknown state"
+                    )
+            except Exception as exc:  # noqa: BLE001 - unknown state is never overwritten
+                sidecar_errors.append(
+                    f"sing-box ownership sidecar could not be verified; refusing compensation ({type(exc).__name__})"
                 )
-            except Exception as exc:  # noqa: BLE001
-                sidecar_errors.append(str(exc))
         if rollback_errors or sidecar_errors:
             details = "; ".join(rollback_errors + sidecar_errors)
             raise WhitelistAPIError(
@@ -1242,10 +2166,22 @@ def preview_client_whitelist(
     selectors_file: str | Path = DEFAULT_SELECTORS_FILE,
     sidecar_file: str | Path = DEFAULT_SIDECAR_FILE,
     api_call_fn: Callable | None = None,
+    overrides_path: str | Path = DEFAULT_OVERRIDE_FILE,
+    provider_config_path: str | Path = DEFAULT_PROVIDER_FILE,
+    expected_candidate_artifact_sha256: str | None = None,
+    expected_candidate_sidecar_sha256: str | None = None,
+    enforce_current_sources: bool = True,
 ) -> dict[str, Any]:
     """Read-only discovery and local render for all or selected formats."""
     requested_formats = _normalize_formats(formats)
-    data = load_generated_expansion(expanded_list_path)
+    data = load_generated_expansion(
+        expanded_list_path,
+        overrides_path=overrides_path,
+        provider_config_path=provider_config_path,
+        expected_artifact_sha256=expected_candidate_artifact_sha256,
+        expected_sidecar_sha256=expected_candidate_sidecar_sha256,
+        enforce_current_sources=enforce_current_sources,
+    )
     panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
     selectors = load_template_selectors(selectors_file)
     discovered = discover_templates(
@@ -1270,47 +2206,112 @@ def apply_client_whitelist(
     confirmed: bool = False,
     formats: Iterable[str] | None = None,
     state_file: str | Path = remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE,
+    lifecycle_state_file: str | Path | None = None,
     host_state_file: str | Path = DEFAULT_HOST_INSPECTOR_STATE_FILE,
     selectors_file: str | Path = DEFAULT_SELECTORS_FILE,
     sidecar_file: str | Path = DEFAULT_SIDECAR_FILE,
     backup_dir: str | Path = DEFAULT_BACKUP_DIR,
     api_call_fn: Callable | None = None,
     before_apply_check: Callable[[], None] | None = None,
+    overrides_path: str | Path = DEFAULT_OVERRIDE_FILE,
+    provider_config_path: str | Path = DEFAULT_PROVIDER_FILE,
+    expected_candidate_artifact_sha256: str | None = None,
+    expected_candidate_sidecar_sha256: str | None = None,
+    enforce_current_sources: bool = True,
 ) -> dict[str, Any]:
-    """Backup, PATCH, read back and compensate every attempted template."""
+    """Compatibility API routed through the typed Client Whitelist action registry."""
     if confirmed is not True:
         raise WhitelistApplyCancelled(
             "apply requires explicit operator confirmation; preview is read-only"
         )
-    requested_formats = _normalize_formats(formats)
-    data = load_generated_expansion(expanded_list_path)
-    panel = _load_panel_credentials(state_file, api_call_fn=api_call_fn)
-    selectors = load_template_selectors(selectors_file)
-    discovered = discover_templates(
-        panel, selectors=selectors, formats=requested_formats, api_call_fn=api_call_fn
-    )
-    sidecar_path = Path(sidecar_file)
-    sidecar_existed = sidecar_path.exists()
-    plan = build_plan(
-        panel,
-        data,
-        discovered,
-        formats=requested_formats,
-        sidecar_file=sidecar_path,
-        host_state_file=host_state_file,
-        xray_proxy_tag=load_xray_proxy_tag(selectors_file),
-        api_call_fn=api_call_fn,
-    )
-    return _apply_plan(
-        panel,
-        plan,
-        sidecar_file=sidecar_path,
-        sidecar_existed=sidecar_existed,
-        backup_dir=backup_dir,
-        api_call_fn=api_call_fn,
-        before_apply_check=before_apply_check,
-    )
+    from routing import client_whitelist_lifecycle
+    from routing import client_whitelist_actions as actions
 
+    requested_formats = _normalize_formats(formats)
+    if lifecycle_state_file is None:
+        if (
+            Path(state_file).expanduser().absolute()
+            == Path(remnawave_api.DEFAULT_CLIENT_WHITELIST_STATE_FILE).expanduser().absolute()
+        ):
+            lifecycle_state_file = client_whitelist_lifecycle.DEFAULT_STATE_FILE
+        else:
+            lifecycle_state_file = (
+                Path(state_file).expanduser().absolute().parent
+                / "client-whitelist-lifecycle.json"
+            )
+
+    try:
+        preview = actions.dispatch(
+            "routing.clientwhitelist.enable",
+            "preview",
+            expanded_list_path=expanded_list_path,
+            formats=list(requested_formats),
+            scope_mode="EXPLICIT_API_FORMAT_SCOPE",
+            client_whitelist_state_file=state_file,
+            host_inspector_state_file=host_state_file,
+            selectors_file=selectors_file,
+            sidecar_file=sidecar_file,
+            lifecycle_state_file=lifecycle_state_file,
+            template_api_call_fn=api_call_fn,
+            overrides_path=overrides_path,
+            provider_config_path=provider_config_path,
+            expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+            expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+            enforce_current_sources=enforce_current_sources,
+        )
+        if preview.get("status") != "READY":
+            raise WhitelistAPIError(
+                "Client Whitelist action preview is not READY: "
+                + str(preview.get("status", "UNKNOWN"))
+            )
+
+        result = actions.dispatch(
+            "routing.clientwhitelist.enable",
+            "apply",
+            confirmed=True,
+            action_plan=preview["action_plan"],
+            expected_plan_sha256=preview["plan_sha256"],
+            expanded_list_path=expanded_list_path,
+            formats=list(requested_formats),
+            scope_mode="EXPLICIT_API_FORMAT_SCOPE",
+            client_whitelist_state_file=state_file,
+            host_inspector_state_file=host_state_file,
+            selectors_file=selectors_file,
+            sidecar_file=sidecar_file,
+            lifecycle_state_file=lifecycle_state_file,
+            backup_dir=backup_dir,
+            template_api_call_fn=api_call_fn,
+            before_apply_check=before_apply_check,
+            overrides_path=overrides_path,
+            provider_config_path=provider_config_path,
+            expected_candidate_artifact_sha256=expected_candidate_artifact_sha256,
+            expected_candidate_sidecar_sha256=expected_candidate_sidecar_sha256,
+            enforce_current_sources=enforce_current_sources,
+        )
+    except actions.ClientWhitelistDispatchError as exc:
+        raise WhitelistAPIError(str(exc)) from exc
+
+    typed = result.get("action_result", {})
+    if typed.get("status") != "verified":
+        diagnostic = result.get("error") or typed.get("message")
+        raise WhitelistAPIError(
+            str(diagnostic or "Client Whitelist Lifecycle did not verify the apply result")
+        )
+
+    template_result = result.get("template_apply", {})
+    return {
+        **template_result,
+        "applied": bool(template_result.get("applied")),
+        "changed_templates": result.get("changed_templates", template_result.get("changed_templates", 0)),
+        "lifecycle": {
+            "status": result.get("status"),
+            "scope_mode": result.get("scope_mode"),
+            "state_file": result.get("state_file"),
+        },
+        "action_id": result.get("action_id"),
+        "operation_id": result.get("operation_id"),
+        "action_result": typed,
+    }
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=_operator_text(

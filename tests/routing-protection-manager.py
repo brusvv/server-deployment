@@ -25,6 +25,7 @@ sys.modules[spec.name] = pm
 spec.loader.exec_module(pm)
 
 from routing.whitelist.dlc import ExpandedClientList  # noqa: E402
+from routing.whitelist import dlc as dlc_module  # noqa: E402
 
 MANIFEST = {
     "dlc": {
@@ -188,23 +189,220 @@ with tempfile.TemporaryDirectory() as temp:
     assert result["panel_changed"] is False
 
 
-# Local artifact build writes the generated list/sidecar but never calls the Panel.
+# Local build captures all sources under the shared lock lease and publishes
+# exact rendered artifact/provenance bytes through the journaled pair publisher.
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     repo_dir = root / "dlc"
     repo_dir.mkdir()
     output_path = root / "generated" / "client-whitelist.txt"
-    with patch.object(pm, "load_source_manifest", return_value=MANIFEST), \
-         patch.object(pm, "verify_dlc_checkout", return_value=repo_dir / "data"), \
-         patch.object(pm, "expand_client_whitelist", return_value=EXPANDED), \
-         patch.object(pm, "write_expansion", return_value="b" * 64) as write:
+    data_dir = repo_dir / "data"
+    lifecycle_path = root / "state" / "routing" / "client-whitelist-lifecycle.json"
+    manifest_path = root / "repo" / "config" / "routing" / "sources" / "client-whitelist.yaml"
+    context = {
+        "generation.config_path": "<none>",
+        "generation.snapshot_path": "<none>",
+        "generation.repository_root": str(root / "repo"),
+        "generation.selection_root": str(root / "repo"),
+        "source.provider_path": str(root / "state" / "sources" / "provider.yaml"),
+        "source.override_path": str(root / "state" / "sources" / "overrides.yaml"),
+        "dlc.checkout_path": str(repo_dir),
+        "artifact.path": str(output_path),
+        "lifecycle.state_path": str(lifecycle_path),
+        "ru_zone.path": str(root / "ru.zone"),
+        "ru_zone.lock_path": str(root / "state" / "routing" / "locks" / ".ru-zone.lock"),
+        "ru_zone.ipv6.path": str(root / "state" / "ru6.zone"),
+        "ru_zone.ipv6_lock_path": str(root / "state" / "routing" / "locks" / ".ru6-zone.lock"),
+    }
+    generation_context = {
+        "source": "local",
+        "label": "Local",
+        "repository_root": str(root / "repo"),
+        "manifest_path": str(manifest_path),
+        "snapshot_path": None,
+        "branch": None,
+        "commit": None,
+    }
+    artifact_bytes = b"domain:example.com\n"
+    sidecar_bytes = b'{"kind":"server-deployment-client-whitelist"}\n'
+    lock_path = root / "locks" / ".candidate.lock"
+    fake_absent = SimpleNamespace(state="absent", sha256=None)
+
+    with patch.object(pm.generation_source_module, "read_source_config", return_value={"schema_version": 1, "source": "local"}), \
+         patch.object(pm, "_load_generation_manifest", return_value=(MANIFEST, generation_context)), \
+         patch.object(pm, "_client_whitelist_candidate_context", return_value=context), \
+         patch.object(pm, "_client_whitelist_lock_paths", return_value=(lock_path,)) as lock_plan, \
+         patch.object(pm.whitelist_candidate_module, "ordered_lock_lease", side_effect=lambda _paths: contextlib.nullcontext()) as lease, \
+         patch.object(pm.client_whitelist_lifecycle, "status", return_value={"status": "OFF"}), \
+         patch.object(pm, "load_source_manifest", return_value=MANIFEST), \
+         patch.object(pm, "_active_dlc_repo_dir", return_value=repo_dir), \
+         patch.object(pm, "_client_whitelist_git_context", return_value={
+             "origin": "https://github.com/v2fly/domain-list-community.git",
+             "head": MANIFEST["dlc"]["commit"],
+             "branch": "<detached>",
+             "worktree": "clean",
+         }), \
+         patch.object(pm, "verify_dlc_checkout", return_value=data_dir) as verify, \
+         patch.object(pm, "expand_client_whitelist", return_value=EXPANDED) as expand, \
+         patch.object(pm.whitelist_dlc_module, "render_expansion_candidate", return_value=(artifact_bytes, sidecar_bytes)) as render, \
+         patch.object(pm.whitelist_candidate_module, "observe_file", return_value=(fake_absent, None)), \
+         patch.object(pm.whitelist_dlc_module, "publish_expansion_candidate", return_value="b" * 64) as publish:
         result = pm.build_whitelist_artifact(
             repo_dir=repo_dir, ru_zone=root / "ru.zone", output=output_path
         )
-    write.assert_called_once_with(output_path, EXPANDED)
+
+    lock_plan.assert_called_once()
+    lease.assert_called_once_with((lock_path,))
+    verify.assert_called_once_with(repo_dir, MANIFEST)
+    expand.assert_called_once_with(
+        MANIFEST,
+        data_dir,
+        ru_zone_path=Path(root / "ru.zone"),
+        pinned_checkout_verified=True,
+        observed_dlc_files={},
+    )
+    render.assert_called_once()
+    publish.assert_called_once()
+    assert publish.call_args.args == (output_path.absolute(), artifact_bytes, sidecar_bytes)
+    assert publish.call_args.kwargs["lock_held"] is True
+    assert publish.call_args.kwargs["expected_before"] == {
+        "artifact": pm.whitelist_dlc_module._TX_ABSENT,
+        "sidecar": pm.whitelist_dlc_module._TX_ABSENT,
+    }
     assert result["mode"] == "LOCAL_ARTIFACT_BUILT"
     assert result["sha256"] == "b" * 64
     assert result["panel_changed"] is False
+    assert result["firewall_changed"] is False
+
+
+# Build-only publication is refused while the managed Panel lifecycle is ACTIVE.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    repo_dir = root / "dlc"
+    repo_dir.mkdir()
+    manifest_path = root / "repo" / "config" / "routing" / "sources" / "client-whitelist.yaml"
+    lifecycle_path = root / "state" / "routing" / "client-whitelist-lifecycle.json"
+    context = {
+        "generation.config_path": "<none>",
+        "generation.snapshot_path": "<none>",
+        "generation.repository_root": str(root / "repo"),
+        "generation.selection_root": str(root / "repo"),
+        "source.provider_path": str(root / "state" / "sources" / "provider.yaml"),
+        "source.override_path": str(root / "state" / "sources" / "overrides.yaml"),
+        "dlc.checkout_path": str(repo_dir),
+        "artifact.path": str(root / "generated" / "client-whitelist.txt"),
+        "lifecycle.state_path": str(lifecycle_path),
+        "ru_zone.path": str(root / "ru.zone"),
+        "ru_zone.lock_path": str(root / "state" / "routing" / "locks" / ".ru-zone.lock"),
+        "ru_zone.ipv6.path": str(root / "state" / "ru6.zone"),
+        "ru_zone.ipv6_lock_path": str(root / "state" / "routing" / "locks" / ".ru6-zone.lock"),
+    }
+    generation_context = {
+        "source": "local", "label": "Local",
+        "repository_root": str(root / "repo"),
+        "manifest_path": str(manifest_path),
+        "snapshot_path": None, "branch": None, "commit": None,
+    }
+    lock_path = root / "locks" / ".candidate.lock"
+    with patch.object(pm.generation_source_module, "read_source_config", return_value={"schema_version": 1, "source": "local"}), \
+         patch.object(pm, "_load_generation_manifest", return_value=(MANIFEST, generation_context)), \
+         patch.object(pm, "_client_whitelist_candidate_context", return_value=context), \
+         patch.object(pm, "_client_whitelist_lock_paths", return_value=(lock_path,)), \
+         patch.object(pm.whitelist_candidate_module, "ordered_lock_lease", side_effect=lambda _paths: contextlib.nullcontext()), \
+         patch.object(pm.client_whitelist_lifecycle, "status", return_value={"status": "ACTIVE"}), \
+         patch.object(pm.whitelist_dlc_module, "publish_expansion_candidate") as publish:
+        try:
+            pm.build_whitelist_artifact(
+                repo_dir=repo_dir,
+                ru_zone=root / "ru.zone",
+                output=root / "generated" / "client-whitelist.txt",
+            )
+        except pm.ProtectionManagerError as exc:
+            assert "use client-update" in str(exc)
+        else:
+            raise AssertionError("build-only path was allowed while Client Whitelist lifecycle was ACTIVE")
+        publish.assert_not_called()
+
+
+# The standalone --apply entrypoint delegates to the shared lock-aware builder.
+with patch.dict(sys.modules, {
+    "routing.protection_manager": SimpleNamespace(
+        build_whitelist_artifact=lambda **kwargs: {
+            "sha256": "a" * 64,
+            "sidecar_sha256": "b" * 64,
+            "dlc_repository": MANIFEST["dlc"]["repository"],
+            "dlc_release": MANIFEST["dlc"]["release"],
+            "dlc_commit": MANIFEST["dlc"]["commit"],
+            "suffix_domains": 2,
+            "exact_domains": 1,
+            "ipv4_cidrs": 1,
+            "ru_zone": {"overlap_check": "passed"},
+            "output": kwargs["output"],
+            "panel_changed": False,
+            "firewall_changed": False,
+        }
+    )
+}):
+    output = io.StringIO()
+    with patch.object(dlc_module.sys, "stdout", output):
+        exit_code = dlc_module.main([
+            "--repo-dir", "/tmp/dlc",
+            "--output", "/tmp/generated/client-whitelist.txt",
+            "--manifest", "/tmp/client-whitelist.yaml",
+            "--ru-zone", "/tmp/ru.zone",
+            "--apply",
+        ])
+    assert exit_code == 0
+    applied = json.loads(output.getvalue())
+    assert applied["mode"] == "applied"
+    assert applied["sha256"] == "a" * 64
+    assert applied["sidecar_sha256"] == "b" * 64
+    assert applied["panel_changed"] is False
+
+
+# A prepared GitHub Generation snapshot is revalidated against its exact
+# origin, commit and clean worktree after acquiring the snapshot lock.
+github_generation_context = {
+    "source": "github",
+    "repository_root": "/tmp/generation-snapshot",
+    "snapshot_path": "/tmp/generation-snapshot",
+    "repository": "https://github.com/brusvv/server-deployment.git",
+    "commit": "a" * 40,
+}
+with patch.object(pm, "_client_whitelist_git_context", return_value={
+    "origin": "https://github.com/brusvv/server-deployment.git",
+    "head": "a" * 40,
+    "branch": "<detached>",
+    "worktree": "clean",
+}):
+    pm._verify_generation_snapshot_identity(github_generation_context)
+with patch.object(pm, "_client_whitelist_git_context", return_value={
+    "origin": "https://github.com/brusvv/server-deployment.git",
+    "head": "b" * 40,
+    "branch": "<detached>",
+    "worktree": "clean",
+}):
+    try:
+        pm._verify_generation_snapshot_identity(github_generation_context)
+    except pm.ProtectionManagerError as exc:
+        assert "snapshot changed after preparation" in str(exc)
+    else:
+        raise AssertionError("a newer Generation snapshot was accepted with the old preparation context")
+
+
+# Candidate state preparation must not chmod a shared sticky/world-writable
+# directory (for example /tmp) as a side effect of a custom output path.
+with tempfile.TemporaryDirectory() as temp:
+    shared_dir = Path(temp) / "shared"
+    shared_dir.mkdir()
+    shared_dir.chmod(0o1777)
+    try:
+        pm._ensure_private_candidate_directory(shared_dir)
+    except pm.ProtectionManagerError as exc:
+        assert "shared or world-writable" in str(exc)
+    else:
+        raise AssertionError("shared world-writable candidate directory was accepted")
+    assert stat.S_IMODE(shared_dir.stat().st_mode) == 0o777 | stat.S_ISVTX
 
 
 # DLC preparation checks out exactly the pinned commit. It never resets an existing directory.
@@ -481,39 +679,391 @@ with contextlib.redirect_stderr(io.StringIO()):
         raise AssertionError("Protection manager unexpectedly exposed an apply action")
 
 
-# The unified manager workflow builds first, then syncs the already-active templates.
-with patch.object(pm, "build_whitelist_artifact", return_value={
-    "mode": "LOCAL_ARTIFACT_BUILT",
-    "output": "/tmp/generated/client-whitelist.txt",
-    "sha256": "a" * 64,
-    "panel_changed": False,
-}) as build, \
-     patch.object(pm.client_protection, "sync_active_client_whitelist", return_value={
-         "mode": "SYNCHRONIZED",
-         "status": "ACTIVE",
-         "changed_templates": 2,
-         "panel_changed": True,
-     }) as sync:
+# The candidate CLI alias resolves to the same registered action. The
+# dispatcher validates a typed immutable plan before it accepts confirmation.
+from routing import client_whitelist_actions as whitelist_actions  # noqa: E402
+
+def registered_test_plan():
+    return pm.ActionPlan.build(
+        "routing.clientwhitelist.apply",
+        targets=(
+            pm.PlanTarget("client_whitelist.artifact_pair", "managed", "c" * 64),
+            pm.PlanTarget("remnawave.subscription_templates", "managed", "d" * 64),
+        ),
+        preconditions=("candidate fingerprint: " + "b" * 64,),
+        expected_effects=("publish exact candidate artifact pair", "sync confirmed Panel plan"),
+        confirmation_required=True,
+        operation_id="a" * 32,
+    ).to_dict()
+
+assert whitelist_actions.resolve_action("client-update").action_id == "routing.clientwhitelist.apply"
+assert whitelist_actions.resolve_action("routing.client_whitelist.update").action_id == "routing.clientwhitelist.apply"
+
+
+def typed_test_action_result(status: str) -> dict:
+    plan = pm.action_contracts_module.action_plan_from_dict(registered_test_plan())
+    enum_status = {
+        "verified": pm.ActionStatus.VERIFIED,
+        "partial": pm.ActionStatus.PARTIAL,
+        "recovery_required": pm.ActionStatus.RECOVERY_REQUIRED,
+        "failed": pm.ActionStatus.FAILED,
+    }[status]
+    kwargs = {
+        "message_code": "CLIENT_WHITELIST_TEST_RESULT",
+        "message": "Client Whitelist test action result.",
+        "changed": False,
+    }
+    if enum_status == pm.ActionStatus.VERIFIED:
+        kwargs["verified_checks"] = ("candidate_pair_verified",)
+    elif enum_status == pm.ActionStatus.PARTIAL:
+        kwargs["changed"] = True
+        kwargs["resource_outcomes"] = (
+            pm.ResourceOutcome("client_whitelist.artifact_pair", "succeeded", True, "ARTIFACT_PAIR_VERIFIED"),
+            pm.ResourceOutcome("remnawave.subscription_templates", "failed", False, "PANEL_SYNC_NOT_COMPLETED"),
+        )
+    elif enum_status == pm.ActionStatus.RECOVERY_REQUIRED:
+        kwargs["recovery_reference"] = "/tmp/client-whitelist-recovery.json"
+    return pm.ActionResult.build(plan, enum_status, **kwargs).to_dict()
+
+
+try:
+    whitelist_actions.resolve_action("routing.client-whitelist.unknown")
+except whitelist_actions.ClientWhitelistDispatchError:
+    pass
+else:
+    raise AssertionError("unregistered Client Whitelist action was accepted")
+
+# Explicit-format and active-Response-Rules enables share the action registry.
+from routing import client_whitelist_lifecycle as lifecycle_actions  # noqa: E402
+from routing import client_protection as client_protection_actions  # noqa: E402
+from routing.whitelist import api as whitelist_api_actions  # noqa: E402
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    artifact = root / "client-whitelist.txt"
+    provenance = Path(str(artifact) + ".manifest.json")
+    sidecar = root / "state" / "routing" / "singbox-sidecar.json"
+    lifecycle_state = root / "client-whitelist-lifecycle.json"
+    artifact.write_bytes(b"domain:registry-candidate.example\\n")
+    provenance.write_bytes(b'{"kind":"registry-test"}\\n')
+
+    explicit_template_plan = {
+        "plan_sha256": "a" * 64,
+        "total_templates": 1,
+        "changed_templates": 1,
+        "templates": [{"format": "singbox", "name": "registry-fixture"}],
+    }
+    lifecycle_report = {"status": "OFF"}
+    with (
+        patch.object(lifecycle_actions, "status", return_value=lifecycle_report),
+        patch.object(
+            whitelist_api_actions,
+            "preview_client_whitelist",
+            return_value=explicit_template_plan,
+        ) as explicit_preview,
+    ):
+        enable_preview = whitelist_actions.dispatch(
+            "routing.clientwhitelist.enable",
+            "preview",
+            expanded_list_path=artifact,
+            formats=["singbox"],
+            scope_mode="EXPLICIT_API_FORMAT_SCOPE",
+            client_whitelist_state_file=root / "client-whitelist-api.json",
+            host_inspector_state_file=root / "host-inspector.json",
+            selectors_file=root / "selectors.json",
+            sidecar_file=sidecar,
+            lifecycle_state_file=lifecycle_state,
+        )
+        assert enable_preview["status"] == "READY"
+        assert enable_preview["action_plan"]["action_id"] == "routing.clientwhitelist.enable"
+        assert enable_preview["lifecycle_state_absent"] is True
+        explicit_preview.assert_called_once()
+
+    with (
+        patch.object(lifecycle_actions, "status", return_value=lifecycle_report),
+        patch.object(
+            whitelist_api_actions,
+            "preview_client_whitelist",
+            return_value=explicit_template_plan,
+        ),
+        patch.object(
+            lifecycle_actions,
+            "enable_or_update",
+            return_value={
+                "mode": "CLIENT_WHITELIST_ENABLED",
+                "status": "ACTIVE",
+                "formats": ["singbox"],
+                "scope_mode": "EXPLICIT_API_FORMAT_SCOPE",
+                "state_file": str(lifecycle_state),
+                "template_apply": {"applied": True, "changed_templates": 1},
+                "panel_changed": True,
+            },
+        ) as lifecycle_apply,
+    ):
+        enable_result = whitelist_actions.dispatch(
+            "routing.clientwhitelist.enable",
+            "apply",
+            confirmed=True,
+            action_plan=enable_preview["action_plan"],
+            expected_plan_sha256=enable_preview["plan_sha256"],
+            expanded_list_path=artifact,
+            formats=["singbox"],
+            scope_mode="EXPLICIT_API_FORMAT_SCOPE",
+            client_whitelist_state_file=root / "client-whitelist-api.json",
+            host_inspector_state_file=root / "host-inspector.json",
+            selectors_file=root / "selectors.json",
+            sidecar_file=sidecar,
+            lifecycle_state_file=lifecycle_state,
+            backup_dir=root / "backups",
+        )
+        lifecycle_apply.assert_called_once()
+        assert lifecycle_apply.call_args.kwargs["expected_lifecycle_state_absent"] is True
+        assert lifecycle_apply.call_args.kwargs["expected_managed_sidecar_absent"] is True
+        assert lifecycle_apply.call_args.kwargs["expected_plan_fingerprint"] == "a" * 64
+        assert enable_result["action_result"]["status"] == "verified"
+        assert enable_result["action_result"]["action_id"] == "routing.clientwhitelist.enable"
+
+    # A changed artifact after preview is rejected before the Lifecycle writer.
+    artifact.write_bytes(b"domain:external-mutation.example\\n")
+    with (
+        patch.object(lifecycle_actions, "status", return_value=lifecycle_report),
+        patch.object(
+            whitelist_api_actions,
+            "preview_client_whitelist",
+            return_value=explicit_template_plan,
+        ),
+        patch.object(
+            lifecycle_actions,
+            "enable_or_update",
+            side_effect=AssertionError("stale candidate must not reach Lifecycle"),
+        ),
+    ):
+        try:
+            whitelist_actions.dispatch(
+                "routing.clientwhitelist.enable",
+                "apply",
+                confirmed=True,
+                action_plan=enable_preview["action_plan"],
+                expected_plan_sha256=enable_preview["plan_sha256"],
+                expanded_list_path=artifact,
+                formats=["singbox"],
+                scope_mode="EXPLICIT_API_FORMAT_SCOPE",
+                client_whitelist_state_file=root / "client-whitelist-api.json",
+                host_inspector_state_file=root / "host-inspector.json",
+                selectors_file=root / "selectors.json",
+                sidecar_file=sidecar,
+                lifecycle_state_file=lifecycle_state,
+            )
+        except whitelist_actions.ClientWhitelistDispatchError as exc:
+            assert "changed after preview" in str(exc)
+        else:
+            raise AssertionError("artifact changed after preview was accepted")
+
+# Active Response Rules preview is also represented by the same typed enable action.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    artifact = root / "client-whitelist.txt"
+    sidecar = root / "sidecar.json"
+    artifact.write_bytes(b"domain:active-scope.example\\n")
+    Path(str(artifact) + ".manifest.json").write_bytes(b'{"kind":"active-scope-provenance"}\\n')
+    sidecar.write_bytes(b'{"kind":"active-scope-managed"}\\n')
+    active_preview = {
+        "status": "READY",
+        "delivery_fingerprint": "b" * 64,
+        "protection_scope": {
+            "mode": "RESPONSE_RULES",
+            "formats_to_protect": ["singbox"],
+            "apply_allowed": True,
+            "manual_review_reasons": [],
+        },
+        "client_whitelist_preview": {
+            "plan_sha256": "c" * 64,
+            "total_templates": 1,
+            "changed_templates": 1,
+        },
+    }
+    with (
+        patch.object(lifecycle_actions, "status", return_value={"status": "ACTIVE"}),
+        patch.object(
+            client_protection_actions,
+            "preview_active_client_protection",
+            return_value=active_preview,
+        ),
+    ):
+        active_action_preview = whitelist_actions.dispatch(
+            "routing.clientwhitelist.enable",
+            "preview",
+            expanded_list_path=artifact,
+            formats=None,
+            client_whitelist_state_file=root / "client-whitelist-api.json",
+            host_inspector_state_file=root / "host-inspector.json",
+            selectors_file=root / "selectors.json",
+            sidecar_file=sidecar,
+            lifecycle_state_file=root / "lifecycle.json",
+        )
+    assert active_action_preview["status"] == "READY"
+    assert active_action_preview["scope_mode"] == "RESPONSE_RULES"
+    assert active_action_preview["template_plan_sha256"] == "c" * 64
+
+
+# Disable and reconcile are registered lifecycle actions, not separate CLI writers.
+with patch.object(
+    lifecycle_actions,
+    "preview_disable",
+    return_value={
+        "status": "READY",
+        "can_disable": True,
+        "state_sha256": "e" * 64,
+        "templates": [{"format": "singbox", "name": "fixture"}],
+        "conflicts": [],
+    },
+):
+    disable_preview = whitelist_actions.dispatch(
+        "client-disable",
+        "preview",
+        state_file="/tmp/lifecycle-disable.json",
+    )
+assert disable_preview["action_plan"]["action_id"] == "routing.clientwhitelist.disable"
+with patch.object(
+    lifecycle_actions,
+    "disable",
+    return_value={
+        "mode": "CLIENT_WHITELIST_DISABLED",
+        "status": "OFF",
+        "panel_changed": True,
+    },
+) as disable_apply:
+    disable_result = whitelist_actions.dispatch(
+        "routing.clientwhitelist.disable",
+        "apply",
+        confirmed=True,
+        action_plan=disable_preview["action_plan"],
+        expected_plan_sha256=disable_preview["plan_sha256"],
+        state_file="/tmp/lifecycle-disable.json",
+    )
+    disable_apply.assert_called_once_with(
+        confirmed=True,
+        expected_state_sha256="e" * 64,
+        state_file="/tmp/lifecycle-disable.json",
+    )
+assert disable_result["action_result"]["status"] == "verified"
+assert disable_result["action_result"]["action_id"] == "routing.clientwhitelist.disable"
+
+with patch.object(
+    lifecycle_actions,
+    "preview_managed_state_reconcile",
+    return_value={
+        "status": "READY",
+        "state_sha256": "f" * 64,
+        "reconcile_sha256": "1" * 64,
+        "conflicts": [],
+    },
+):
+    reconcile_preview = whitelist_actions.dispatch(
+        "client-reconcile-state",
+        "preview",
+        state_file="/tmp/lifecycle-reconcile.json",
+    )
+assert reconcile_preview["action_plan"]["action_id"] == "routing.clientwhitelist.reconcile"
+with patch.object(
+    lifecycle_actions,
+    "reconcile_managed_state",
+    return_value={
+        "mode": "CLIENT_WHITELIST_LIFECYCLE_RECONCILED",
+        "status": "ACTIVE",
+        "panel_changed": False,
+    },
+) as reconcile_apply:
+    reconcile_result = whitelist_actions.dispatch(
+        "routing.clientwhitelist.reconcile",
+        "apply",
+        confirmed=True,
+        action_plan=reconcile_preview["action_plan"],
+        expected_plan_sha256=reconcile_preview["plan_sha256"],
+        state_file="/tmp/lifecycle-reconcile.json",
+    )
+    reconcile_apply.assert_called_once_with(
+        confirmed=True,
+        expected_state_sha256="f" * 64,
+        expected_reconcile_sha256="1" * 64,
+        state_file="/tmp/lifecycle-reconcile.json",
+    )
+assert reconcile_result["action_result"]["status"] == "verified"
+assert reconcile_result["action_result"]["action_id"] == "routing.clientwhitelist.reconcile"
+
+
+# The legacy client-update backend entrypoint is now preview-first and fail-closed.
+candidate_preview = {
+    "mode": "READ_ONLY_CLIENT_WHITELIST_CANDIDATE",
+    "status": "READY",
+    "operation_id": "a" * 32,
+    "plan_sha256": "b" * 64,
+    "action_plan": registered_test_plan(),
+    "artifact_sha256": "c" * 64,
+    "sidecar_sha256": "d" * 64,
+    "candidate_file": "/tmp/candidates/" + "a" * 32 + ".json",
+    "input_count": 12,
+    "panel_preview": {"active": False, "lifecycle_status": "OFF"},
+}
+with patch.object(pm, "preview_whitelist_candidate", return_value=candidate_preview) as preview, \
+     patch.object(pm, "_apply_whitelist_candidate", side_effect=AssertionError("must not mutate before confirmation")):
     result = pm.update_whitelist_and_templates(
         ru_zone="/tmp/ru.zone",
         output="/tmp/generated/client-whitelist.txt",
         whitelist_api_state="/tmp/whitelist-api.json",
     )
-    build.assert_called_once_with(
+    preview.assert_called_once_with(
         repo_dir=None,
         ru_zone="/tmp/ru.zone",
         output="/tmp/generated/client-whitelist.txt",
-    )
-    sync.assert_called_once_with(
-        "/tmp/generated/client-whitelist.txt",
-        client_whitelist_state_file="/tmp/whitelist-api.json",
+        whitelist_api_state="/tmp/whitelist-api.json",
         lifecycle_state_file=pm.client_whitelist_lifecycle.DEFAULT_STATE_FILE,
-        confirm_fn=None,
+        subscription_api_call_fn=None,
+        template_api_call_fn=None,
     )
-    assert result["mode"] == "CLIENT_WHITELIST_UPDATED_AND_TEMPLATES_SYNCED"
-    assert result["panel_changed"] is True
+    assert result["mode"] == "CONFIRMATION_REQUIRED"
+    assert result["plan_sha256"] == candidate_preview["plan_sha256"]
+    assert result["candidate_file"] == candidate_preview["candidate_file"]
+    assert result["panel_changed"] is False
     assert result["firewall_changed"] is False
 
+# Explicit rejection does not publish the artifact or synchronize Panel.
+with patch.object(pm, "preview_whitelist_candidate", return_value=candidate_preview), \
+     patch.object(pm, "_apply_whitelist_candidate", side_effect=AssertionError("cancelled candidate was applied")):
+    result = pm.update_whitelist_and_templates(confirm_fn=lambda _preview: False)
+    assert result["mode"] == "CANCELLED"
+    assert result["plan_sha256"] == candidate_preview["plan_sha256"]
+    assert result["panel_changed"] is False
+
+# Only a positive callback tied to the displayed preview digest reaches apply.
+with patch.object(pm, "preview_whitelist_candidate", return_value=candidate_preview), \
+     patch.object(pm, "_apply_whitelist_candidate", return_value={
+         "mode": "CLIENT_WHITELIST_ARTIFACT_PUBLISHED",
+         "status": "VERIFIED",
+         "operation_id": "a" * 32,
+         "plan_sha256": "b" * 64,
+         "action_result": typed_test_action_result("verified"),
+         "panel_changed": False,
+         "firewall_changed": False,
+     }) as apply:
+    seen = []
+    result = pm.update_whitelist_and_templates(
+        whitelist_api_state="/tmp/whitelist-api.json",
+        lifecycle_state_file="/tmp/lifecycle.json",
+        confirm_fn=lambda preview: seen.append(preview["plan_sha256"]) or True,
+    )
+    apply.assert_called_once_with(
+        candidate_file=candidate_preview["candidate_file"],
+        confirmed=True,
+        expected_plan_sha256=candidate_preview["plan_sha256"],
+        whitelist_api_state="/tmp/whitelist-api.json",
+        lifecycle_state_file="/tmp/lifecycle.json",
+        subscription_api_call_fn=None,
+        template_api_call_fn=None,
+    )
+    assert seen == [candidate_preview["plan_sha256"]]
+    assert result["status"] == "VERIFIED"
+    assert result["preview"]["plan_sha256"] == candidate_preview["plan_sha256"]
 
 # Source auto-update promotion records the result of active template synchronization.
 source_spec = importlib.util.spec_from_file_location(
@@ -576,7 +1126,7 @@ with patch.object(source_auto_update, "synchronize_active_client_templates", ret
     "panel_changed": None,
 }):
     result = source_auto_update.attach_template_sync({"mode": "PREPARED"})
-    assert result["mode"] == "TEMPLATE_SYNC_FAILED"
+    assert result["mode"] == "RECOVERY_REQUIRED"
     assert result["source_update_mode"] == "PREPARED"
     assert result["panel_changed"] is None
     assert result["template_sync_required"] is True
@@ -587,47 +1137,86 @@ with patch.object(source_auto_update, "synchronize_active_client_templates", ret
     assert "Panel changed: None" in report
 
 
-# A successful local artifact build plus an ordinary Panel sync failure is partial.
-with patch.object(pm, "build_whitelist_artifact", return_value={
-    "mode": "LOCAL_ARTIFACT_BUILT",
-    "output": "/tmp/generated/client-whitelist.txt",
-    "sha256": "b" * 64,
-    "panel_changed": False,
-}), \
-     patch.object(pm.client_protection, "sync_active_client_whitelist",
-                  side_effect=RuntimeError("Panel API unavailable")), \
-     patch.object(pm.client_whitelist_lifecycle, "status",
-                  return_value={"status": "ACTIVE"}):
+# The legacy direct menu action now orchestrates an exact candidate preview,
+# typed confirmation and one candidate apply; it must not rebuild on a second read.
+candidate_preview = {
+    "mode": "READ_ONLY_CLIENT_WHITELIST_CANDIDATE",
+    "status": "READY",
+    "operation_id": "a" * 32,
+    "plan_sha256": "b" * 64,
+    "action_plan": registered_test_plan(),
+    "artifact_sha256": "c" * 64,
+    "sidecar_sha256": "d" * 64,
+    "candidate_file": "/tmp/candidate.json",
+    "input_count": 17,
+    "panel_preview": {"active": False, "lifecycle_status": "OFF"},
+}
+with patch.object(pm, "preview_whitelist_candidate", return_value=candidate_preview) as preview, \
+     patch.object(pm, "_apply_whitelist_candidate") as apply:
     result = pm.update_whitelist_and_templates(
         output="/tmp/generated/client-whitelist.txt",
     )
-    assert result["mode"] == "PARTIAL"
-    assert result["artifact"]["mode"] == "LOCAL_ARTIFACT_BUILT"
-    assert result["template_sync"]["mode"] == "FAILED"
-    assert result["template_sync"]["status"] == "ACTIVE"
-    assert result["panel_changed"] is False
-    assert "artifact is already updated" in result["follow_up"]
+    assert result["mode"] == "CONFIRMATION_REQUIRED"
+    assert result["candidate_file"] == candidate_preview["candidate_file"]
+    assert result["plan_sha256"] == candidate_preview["plan_sha256"]
+    apply.assert_not_called()
+    preview.assert_called_once()
 
-# A locally generated artifact is reported separately from an unsuccessful Panel sync.
-with patch.object(pm, "build_whitelist_artifact", return_value={
-    "mode": "LOCAL_ARTIFACT_BUILT",
-    "output": "/tmp/generated/client-whitelist.txt",
-    "sha256": "b" * 64,
-    "panel_changed": False,
-}), \
-     patch.object(pm.client_protection, "sync_active_client_whitelist",
-                  side_effect=RuntimeError("Panel read-back failed")), \
-     patch.object(pm.client_whitelist_lifecycle, "status",
-                  return_value={"status": "RECOVERY_REQUIRED"}):
+with patch.object(pm, "preview_whitelist_candidate", return_value=candidate_preview), \
+     patch.object(pm, "_apply_whitelist_candidate") as apply:
     result = pm.update_whitelist_and_templates(
         output="/tmp/generated/client-whitelist.txt",
+        confirm_fn=lambda _preview: False,
     )
-    assert result["mode"] == "RECOVERY_REQUIRED"
-    assert result["artifact"]["mode"] == "LOCAL_ARTIFACT_BUILT"
-    assert result["template_sync"]["status"] == "RECOVERY_REQUIRED"
-    assert result["panel_changed"] is None
-    assert result["firewall_changed"] is False
-    assert "before any retry" in result["follow_up"]
+    assert result["mode"] == "CANCELLED"
+    apply.assert_not_called()
+
+for candidate_result in (
+    {
+        "mode": "CLIENT_WHITELIST_UPDATED_AND_TEMPLATES_SYNCED",
+        "status": "VERIFIED",
+        "operation_id": "a" * 32,
+        "action_result": typed_test_action_result("verified"),
+    },
+    {
+        "mode": "PARTIAL",
+        "status": "PARTIAL",
+        "operation_id": "a" * 32,
+        "action_result": typed_test_action_result("partial"),
+    },
+    {
+        "mode": "RECOVERY_REQUIRED",
+        "status": "RECOVERY_REQUIRED",
+        "operation_id": "a" * 32,
+        "action_result": typed_test_action_result("recovery_required"),
+    },
+    {
+        "mode": "FAILED",
+        "status": "FAILED",
+        "operation_id": "a" * 32,
+        "action_result": typed_test_action_result("failed"),
+    },
+):
+    with patch.object(pm, "preview_whitelist_candidate", return_value=candidate_preview), \
+         patch.object(pm, "_apply_whitelist_candidate", return_value=candidate_result) as apply:
+        result = pm.update_whitelist_and_templates(
+            output="/tmp/generated/client-whitelist.txt",
+            whitelist_api_state="/tmp/whitelist-api.json",
+            lifecycle_state_file="/tmp/lifecycle.json",
+            confirm_fn=lambda value: value["plan_sha256"] == candidate_preview["plan_sha256"],
+        )
+        assert result["mode"] == candidate_result["mode"]
+        assert result["status"] == candidate_result["status"]
+        assert result["preview"]["operation_id"] == candidate_preview["operation_id"]
+        apply.assert_called_once_with(
+            candidate_file=candidate_preview["candidate_file"],
+            confirmed=True,
+            expected_plan_sha256=candidate_preview["plan_sha256"],
+            whitelist_api_state="/tmp/whitelist-api.json",
+            lifecycle_state_file="/tmp/lifecycle.json",
+            subscription_api_call_fn=None,
+            template_api_call_fn=None,
+        )
 
 # Interactive provider prompts share the same RU/EN language contract.
 _original_language = pm.os.environ.get("SD_LANGUAGE")

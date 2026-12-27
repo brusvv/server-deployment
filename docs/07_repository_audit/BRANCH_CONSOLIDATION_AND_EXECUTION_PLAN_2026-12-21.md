@@ -1258,3 +1258,31 @@ both exact-head CI workflows pass. Keep Draft until then.
 
 PR #70 remains Draft with VM-01…VM-08 and joint disposable-host acceptance
 outstanding. Integrated readiness remains 54%; no candidate work is counted.
+
+
+## PR #70 reconciliation handoff — 2026-12-24
+
+- Current Canonical Integration at reconciliation start: `d87d0604994d71f1f21bcc5ab03ce5015a40a248`.
+- Preserved source PR #70 HEAD: `6e3228cce58895b26492aac6255eb3a950564f23`; its common base is `fd20e82d9c4c3113288413d65ba59bbdc16f8645`, compare 599 ahead / 190 behind / 64 paths.
+- A separate clean reconciliation branch is based directly on the Canonical SHA. It transfers 56 PR #70-only paths and semantically reconciles eight overlapping files; no force-push/rebase/reset or merge of #70 is used.
+- #35 and #36 remain closed without merge and their source refs are preserved.
+- The reconciliation keeps current Canonical versions of the roadmap, installer profile checks, DLC action flow, Subscription evidence, AUD-06, Optional Proxy acceptance and Xray Guard CAS fix. In particular, do not overwrite newer #75 profile guards or #80–#82 test coverage with older #70 snapshots.
+- Newer Canonical runners and manifest coverage are the base. Ownership, updater recovery, immutable Client Whitelist candidate/artifact-pair tests and Routing Sources menu PTY test are added explicitly; exact reconciliation CI is required before review.
+- PR #70 remains OPEN / Draft until every unique source change is either integrated via the new PR or explicitly dispositioned. Do not delete source branches #35/#36/#70 or the reconciliation branch.
+- Disposable Ubuntu 24.04 Ownership VM-01…VM-08, live systemd, live Panel/Node, joint Client Whitelist acceptance and production acceptance remain separate gates. No production changes were made.
+
+
+## PR #83 CI checkpoint — 2026-12-24
+
+- Exact source/test HEAD `4c65c4b873aab5ebedc85904bd1efcff9f21fdbf` passed Push [51609714922](https://github.com/brusvv/server-deployment/actions/runs/51609714922), PR [51609721069](https://github.com/brusvv/server-deployment/actions/runs/51609721069) and candidate [51609721021](https://github.com/brusvv/server-deployment/actions/runs/51609721021). Both shell jobs passed in Push and PR; the candidate workflow passed all steps.
+- These runs validate source/test HEAD `4c65c4b...` only. Any subsequent commit needs its own exact-head validation.
+- The independent Codex Code Review request is blocked by the configured usage limit; a separate Security Review is still outstanding. PR #83 remains Draft; do not merge on CI alone.
+- Ownership VM-01…VM-08, systemd/Panel and joint disposable-host acceptance remain NOT_RUN. Runtime/MUP are not achieved. No production operation was performed.
+
+
+## PR #83 latest current-head validation — 2026-12-24
+
+- Product/source/test SHA `4c65c4b873aab5ebedc85904bd1efcff9f21fdbf`: Push #8811 and PR #8812 passed Fast/static and Integration/filesystem; candidate #387 passed.
+- Current PR HEAD at this checkpoint `2c374e214a598476143616b85dbadd020c431e8a`: Push #8813 [51610590693](https://github.com/brusvv/server-deployment/actions/runs/51610590693) and PR #8814 [51610601044](https://github.com/brusvv/server-deployment/actions/runs/51610601044) both passed Fast/static and Integration/filesystem; candidate #388 [51610600999](https://github.com/brusvv/server-deployment/actions/runs/51610600999) passed.
+- The branch is conflict-free against Canonical and remains Draft. The configured Code Review service is blocked by usage limits; no independent Code Review or separate Security Review has approved the current head.
+- Ownership VM-01…VM-08, live systemd/Panel and joint disposable-host acceptance remain NOT_RUN. No production operation was performed.

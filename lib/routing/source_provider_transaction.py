@@ -162,6 +162,15 @@ def _lock_files(provider_path: Path, override_path: Path) -> list[int]:
     if override_path.parent != parent:
         raise ProviderTransactionError("provider config and override must share one state directory")
     _ensure_parent(parent)
+    parent_info = parent.stat()
+    if (
+        not stat.S_ISDIR(parent_info.st_mode)
+        or parent_info.st_uid != os.geteuid()
+        or stat.S_IMODE(parent_info.st_mode) != 0o700
+    ):
+        raise ProviderTransactionError(
+            "provider transaction lock directory must be owned by the current operator with mode 0700"
+        )
     lock_paths = sorted({
         parent / ("." + provider_path.name + ".lock"),
         parent / _OVERRIDE_LOCK_NAME,
@@ -170,14 +179,28 @@ def _lock_files(provider_path: Path, override_path: Path) -> list[int]:
     try:
         for path in lock_paths:
             _check_path(path, "provider transaction lock")
-            fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
-            info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode):
+            fd = os.open(
+                path,
+                os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+                | getattr(os, "O_CLOEXEC", 0),
+                0o600,
+            )
+            try:
+                info = os.fstat(fd)
+                if (
+                    not stat.S_ISREG(info.st_mode)
+                    or info.st_uid != os.geteuid()
+                    or info.st_nlink != 1
+                    or stat.S_IMODE(info.st_mode) != 0o600
+                ):
+                    raise ProviderTransactionError(
+                        f"provider transaction lock must be an operator-owned, private, single-link regular file: {path}"
+                    )
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                fds.append(fd)
+            except Exception:
                 os.close(fd)
-                raise ProviderTransactionError("provider transaction lock must be a regular file")
-            os.fchmod(fd, 0o600)
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            fds.append(fd)
+                raise
         return fds
     except Exception:
         for fd in reversed(fds):
@@ -248,8 +271,35 @@ def _current_matches(path: Path, expected_sha: str) -> bool:
 
 
 def _restore_entry(parent: Path, target: Path, entry: dict[str, Any]) -> None:
+    """Restore one resource only while its live bytes still match this transaction.
+
+    A before-image means this resource is already rolled back. An after-image
+    means this transaction published it and may compensate it. Any third
+    fingerprint is foreign drift and must never be overwritten automatically.
+    """
     backup = _entry_path(parent, entry.get("backup_name"))
     before_sha = entry["before_sha256"]
+    after_sha = entry["after_sha256"]
+
+    current_sha = _digest(_read_private(target, "provider transaction target"))
+    if current_sha == before_sha:
+        return
+    if current_sha != after_sha:
+        raise ProviderTransactionRecoveryRequired(
+            f"refusing to overwrite drifted provider transaction target: {target}"
+        )
+
+    # Re-observe immediately before publication/unlink. The ordered locks
+    # serialize cooperating writers; this second check also narrows the window
+    # for an uncoordinated path replacement.
+    current_sha = _digest(_read_private(target, "provider transaction target"))
+    if current_sha == before_sha:
+        return
+    if current_sha != after_sha:
+        raise ProviderTransactionRecoveryRequired(
+            f"provider transaction target drifted during rollback: {target}"
+        )
+
     if before_sha == _ABSENT_SHA256:
         try:
             target.unlink()
@@ -265,7 +315,6 @@ def _restore_entry(parent: Path, target: Path, entry: dict[str, Any]) -> None:
         _atomic_bytes(target, raw)
     if not _current_matches(target, before_sha):
         raise ProviderTransactionRecoveryRequired(f"rollback read-back failed for {target}")
-
 
 def _cleanup_journal(parent: Path, journal_path: Path, doc: dict[str, Any]) -> None:
     for key in ("provider", "override"):
@@ -287,14 +336,22 @@ def _cleanup_journal(parent: Path, journal_path: Path, doc: dict[str, Any]) -> N
 def _recover_locked(provider_path: Path, override_path: Path) -> None:
     parent = provider_path.parent
     journal = _journal_path(parent)
+    doc: dict[str, Any] | None = None
     try:
         doc = _read_journal(journal, provider_path, override_path)
         if doc is None:
             return
-        if doc["phase"] == "COMMITTED":
+
+        phase = doc["phase"]
+        provider_before = doc["provider"]["before_sha256"]
+        override_before = doc["override"]["before_sha256"]
+        provider_after = doc["provider"]["after_sha256"]
+        override_after = doc["override"]["after_sha256"]
+
+        if phase == "COMMITTED":
             if (
-                _current_matches(provider_path, doc["provider"]["after_sha256"])
-                and _current_matches(override_path, doc["override"]["after_sha256"])
+                _current_matches(provider_path, provider_after)
+                and _current_matches(override_path, override_after)
             ):
                 try:
                     _cleanup_journal(parent, journal, doc)
@@ -303,10 +360,17 @@ def _recover_locked(provider_path: Path, override_path: Path) -> None:
                         f"committed provider transaction cleanup is pending; inspect {journal}"
                     ) from exc
                 return
-        if doc["phase"] == "ROLLED_BACK":
+            # COMMITTED is a terminal state. If either live resource no longer
+            # matches its after-image, do not reinterpret that drift as a
+            # request to roll back the committed transaction.
+            raise ProviderTransactionRecoveryRequired(
+                f"committed provider transaction drifted; preserving live files and inspecting {journal}"
+            )
+
+        if phase == "ROLLED_BACK":
             if (
-                _current_matches(provider_path, doc["provider"]["before_sha256"])
-                and _current_matches(override_path, doc["override"]["before_sha256"])
+                _current_matches(provider_path, provider_before)
+                and _current_matches(override_path, override_before)
             ):
                 try:
                     _cleanup_journal(parent, journal, doc)
@@ -315,24 +379,54 @@ def _recover_locked(provider_path: Path, override_path: Path) -> None:
                         f"rolled-back provider transaction cleanup is pending; inspect {journal}"
                     ) from exc
                 return
+            # ROLLED_BACK is terminal too. Never overwrite an edit made after
+            # the transaction had already restored its before-image.
+            raise ProviderTransactionRecoveryRequired(
+                f"rolled-back provider transaction drifted; preserving live files and inspecting {journal}"
+            )
+
+        if phase not in {"PREPARED", "APPLYING", "RECOVERY_REQUIRED"}:
+            raise ProviderTransactionRecoveryRequired(
+                f"provider transaction has an unsupported recovery phase: {phase}"
+            )
+
+        if phase == "PREPARED" and (
+            not _current_matches(provider_path, provider_before)
+            or not _current_matches(override_path, override_before)
+        ):
+            raise ProviderTransactionRecoveryRequired(
+                f"prepared provider transaction has unexpected live state; preserving files and inspecting {journal}"
+            )
+
         _restore_entry(parent, provider_path, doc["provider"])
         _restore_entry(parent, override_path, doc["override"])
         doc["phase"] = "ROLLED_BACK"
+        doc.pop("recovery_error", None)
         _write_journal(journal, doc)
         _cleanup_journal(parent, journal, doc)
-    except ProviderTransactionRecoveryRequired:
+    except ProviderTransactionRecoveryRequired as exc:
+        # Keep terminal COMMITTED/ROLLED_BACK phases intact so a later retry can
+        # only re-check their terminal image and clean the journal, never roll
+        # them back. Interrupted APPLYING/PREPARED work records a recovery gate.
+        if doc is not None and doc.get("phase") not in {"COMMITTED", "ROLLED_BACK"}:
+            try:
+                doc["phase"] = "RECOVERY_REQUIRED"
+                doc["recovery_error"] = str(exc)
+                _write_journal(journal, doc)
+            except Exception:
+                pass
         raise
     except Exception as exc:
-        try:
-            if "doc" in locals() and isinstance(doc, dict):
+        if doc is not None and doc.get("phase") not in {"COMMITTED", "ROLLED_BACK"}:
+            try:
                 doc["phase"] = "RECOVERY_REQUIRED"
+                doc["recovery_error"] = str(exc)
                 _write_journal(journal, doc)
-        except Exception:
-            pass
+            except Exception:
+                pass
         raise ProviderTransactionRecoveryRequired(
             f"provider selection transaction needs manual recovery; inspect {journal}, {provider_path}, and {override_path}"
         ) from exc
-
 
 def read_provider_selection_state(
     provider_path: str | Path,
