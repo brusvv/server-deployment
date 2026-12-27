@@ -741,21 +741,7 @@ def build_xray_guard_config(
     return result
 
 
-def _api_call(
-    panel: dict[str, Any],
-    method: str,
-    path: str,
-    body: dict[str, Any] | None = None,
-    *,
-    api_call_fn: Callable | None = None,
-) -> Any:
-    if api_call_fn is not None:
-        if body is None:
-            return api_call_fn(panel, method, path)
-        return api_call_fn(panel, method, path, body)
-    if body is None:
-        return remnawave_api.api_call(panel, method, path)
-    return remnawave_api.api_call(panel, method, path, body)
+_api_call = remnawave_api.dispatch_api_call
 
 
 def _load_panel_credentials(

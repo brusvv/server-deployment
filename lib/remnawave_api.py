@@ -15,7 +15,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Any, Callable, Iterable
 
 DEFAULT_API_URL = "http://127.0.0.1:3000"
 DEFAULT_STATE_DIR = Path(os.environ.get("STATE_DIR", "/var/lib/server-deployment"))
@@ -310,6 +310,21 @@ def api_call(
     return unwrap_response(
         http_json_fn(url + path, method, api_headers(url, token), body)
     )
+
+
+def dispatch_api_call(
+    panel: dict[str, Any],
+    method: str,
+    path: str,
+    body: dict[str, Any] | None = None,
+    *,
+    api_call_fn: Callable | None = None,
+) -> Any:
+    """Call the injected transport or ``api_call``, omitting an absent body."""
+    transport = api_call if api_call_fn is None else api_call_fn
+    if body is None:
+        return transport(panel, method, path)
+    return transport(panel, method, path, body)
 
 
 def admin_api_headers(url: str, admin_access_token: str) -> dict[str, str]:
