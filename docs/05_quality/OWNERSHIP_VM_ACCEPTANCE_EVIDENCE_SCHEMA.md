@@ -1,6 +1,6 @@
 # Ownership VM Acceptance Evidence Schema
 
-Current immutable source-under-test pin: PR #84 snapshot `3ce02bdbb9d865514d593b4546a0e734b14af4b1` / tree `34c485b85da60eb4cc280a824d63c3f241198af4` (2026-12-27). Runtime acceptance remains NOT_RUN.
+Current immutable source-under-test pin: PR #84 snapshot `3ce02bdbb9d865514d593b4546a0e734b14af4b1` / tree `34c485b85da60eb4cc280a824d63c3f241198af4` (2026-12-27). Current trusted harness pin: `29e9165aea34404fcc3370e1ae270fea25ab326a` / tree `589a384ff668fbcc3d973147721ea9a792c803ac`. Runtime acceptance remains NOT_RUN.
 
 **Schema version: 1.** A JSON file by itself is never PASS evidence.
 
