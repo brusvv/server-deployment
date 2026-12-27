@@ -2426,7 +2426,9 @@ import json, sys, time
 from pathlib import Path
 data = Path(sys.argv[1]); gate = Path(sys.argv[2]); name = sys.argv[3]
 observed = json.loads(data.read_text())
-(gate / (name + ".read")).write_text(json.dumps(observed))
+staged = gate / (name + ".tmp")
+staged.write_text(json.dumps(observed))
+staged.replace(gate / (name + ".read"))  # the parent polls for a complete file
 while not (gate / "go").exists():
     time.sleep(0.01)
 data.write_text(json.dumps({"writer": name, "based_on": observed["value"]}))

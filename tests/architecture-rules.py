@@ -36,8 +36,6 @@ NETWORK_MODULES = {
 UNSYNCED_PUBLISHERS = {
     # geoip_fs exposes fsync_directory separately; the cache transaction calls it.
     ("routing.geoip_fs", "replace"),
-    # Known debt: the pending-candidate directory rename is not fsynced.
-    ("routing.source_auto_update", "run_update"),
 }
 
 

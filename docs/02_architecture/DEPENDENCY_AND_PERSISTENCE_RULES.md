@@ -22,12 +22,18 @@ functions only, not `Path.replace`, `shutil.move` or module-level code.
 file, rename (or link without overwriting), then fsync the directory. Callers
 own path validation, locking, schema and error types.
 
+`ensure_directory` creates missing directories and syncs each new entry into
+its parent; it does not set or check permissions on existing ones.
+`publish_directory` syncs every file and directory of a finished tree, renames
+it into place, then syncs the target and source parents. The updater publishes
+its pending source candidate this way.
+
 If the final directory fsync fails, `OSError` is raised although the new content
 is already visible. Callers must not read the error as "nothing changed".
 
 Used by: Subscription Settings backups, HAProxy/Xray inbound state and backups,
 Server Guard selector and backups, Panel API state, staged provider config,
-`services.env` and the RemnaNode Compose secret.
+`services.env`, the RemnaNode Compose secret and the pending source candidate.
 
 ## Specialized writers that stay separate
 
@@ -36,12 +42,28 @@ transaction, updater (`source_auto_update.atomic`), provider transaction,
 Extended+ journal, ownership ledger, nftables, Backup/Restore. They add pinned
 parent inodes, compare-and-exchange or journalled recovery.
 
+## Failure behavior of the callers
+
+- HAProxy/Xray inbound: a `PENDING` record that cannot be made durable is
+  withdrawn and no `PATCH` is sent. If withdrawing also fails, `PENDING` may
+  remain and the error says to check the state file. After a `PATCH` was sent,
+  `PENDING` stays unless the result is verified and recorded.
+- HAProxy guard flags: a failed enable restores the previous flags. A failed
+  disable does not restore them. A restore that leaves changed flags behind
+  names the backup in its error.
+
 ## Known limitations
 
-- If the directory fsync fails while the inbound manager writes its `PENDING`
-  state, no `PATCH` is sent but `PENDING` stays, as after a crash at that point.
-- A newly created parent directory is not itself fsynced into its parent.
-- The updater's pending-candidate directory rename is not fsynced.
+- If the state write after a verified `PATCH` fails, the Panel is changed but
+  the local record may still read `PENDING`; `apply` then finds an untracked
+  inbound and `remove` finds no `ACTIVE` record, so recovery is manual.
+- Power loss while preparing a source candidate can leave a
+  `.routing-refresh-*` directory under the state directory. It is never read as
+  a candidate.
+- Removal of a promoted candidate (`shutil.rmtree`) is not synced. A leftover or
+  partial `pending/source-update` is rejected by bundle verification but blocks
+  the next update until an operator removes it.
+- `ensure_directory` does not resync a directory that already exists.
 - `generation_source`, `domain_sources`, `geoip_provider`,
   `configuration.writer` and `warp_masque` keep equivalent local writers.
 - Durability is tested by syscall ordering, not by real power loss.

@@ -88,7 +88,7 @@ def _reject_symlink_components(path: Path) -> None:
 def _ensure_private_dir(path: Path) -> None:
     _reject_symlink_components(path)
     try:
-        path.mkdir(parents=True, exist_ok=True, mode=0o700)
+        durable_fs.ensure_directory(path, 0o700)
         os.chmod(path, 0o700)
         info = path.stat()
         if not stat.S_ISDIR(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o700:

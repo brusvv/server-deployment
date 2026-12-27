@@ -234,7 +234,7 @@ def write_provider_config(
             "write_provider_config is reserved for staged candidate files"
         )
     _private_path(target)
-    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    durable_fs.ensure_directory(target.parent, 0o700)
     os.chmod(target.parent, 0o700)
     raw = yaml.safe_dump(validated, allow_unicode=True, sort_keys=False).encode("utf-8")
     lock_path = target.parent / ("." + target.name + ".lock")

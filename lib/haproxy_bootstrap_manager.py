@@ -260,18 +260,34 @@ def update_flags(path: pathlib.Path, enabled: bool) -> pathlib.Path:
         ))
     try:
         atomic_write(path, "".join(output), reference=path)
-    except OSError:
-        # The new flags may already be visible; the caller gets no backup path.
-        try:
-            restore_backup(path, backup)
-        except OSError:
-            pass
+    except OSError as exc:
+        # The new flags may already be visible and the caller gets no backup
+        # path. Only an enable is undone: putting "1" back after a disable
+        # would report protection that is no longer there.
+        if enabled:
+            try:
+                restore_backup(path, backup)
+            except OSError as restore_error:
+                try:
+                    unchanged = path.read_text(encoding="utf-8") == original
+                except OSError:
+                    unchanged = False
+                if not unchanged:
+                    raise restore_error from exc
         raise
     return backup
 
 
 def restore_backup(path: pathlib.Path, backup: pathlib.Path) -> None:
-    atomic_write(path, backup.read_text(encoding="utf-8"), reference=backup)
+    try:
+        # The backup is private; keep the live file's own mode and owner.
+        reference = path if path.is_file() else backup
+        atomic_write(path, backup.read_text(encoding="utf-8"), reference=reference)
+    except OSError as exc:
+        raise OSError(_operator_text(
+            f"could not durably restore {path}; check the guard flags and restore it from {backup}: {exc}",
+            f"не удалось надёжно восстановить {path}; проверьте защитные флаги и восстановите файл из {backup}: {exc}"
+        )) from exc
 
 
 def ask_profile_confirmation() -> bool:

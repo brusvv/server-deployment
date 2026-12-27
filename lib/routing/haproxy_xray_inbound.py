@@ -333,7 +333,7 @@ def _secure_directory(path: Path) -> None:
     for component in (path, *path.parents):
         if component.is_symlink():
             raise InboundError(f"В защищённом пути состояния обнаружена символическая ссылка: {component}")
-    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    durable_fs.ensure_directory(path, 0o700)
     os.chmod(path, 0o700)
     info = path.stat()
     if not path.is_dir() or info.st_uid != os.geteuid():
@@ -346,6 +346,52 @@ def _atomic_json(path: Path, document: dict[str, Any]) -> None:
     _secure_directory(path.parent)
     text = json.dumps(document, ensure_ascii=False, indent=2) + "\n"
     durable_fs.replace_bytes(path, text.encode("utf-8"))
+
+
+def _backup_error(path: Path, error: OSError) -> InboundError:
+    return InboundError(_operator_text(
+        f"Could not durably save the backup {path}; no PATCH was sent: {error}",
+        f"Не удалось надёжно сохранить резервную копию {path}; PATCH не отправлялся: {error}",
+    ))
+
+
+def _mark_pending(path: Path, document: dict[str, Any]) -> None:
+    """Record PENDING before the PATCH; take it back if it cannot be made durable."""
+    try:
+        previous = path.read_bytes() if path.is_file() else None
+        try:
+            _atomic_json(path, document)
+        except OSError:
+            # No PATCH follows, so the earlier record is still the truthful one.
+            try:
+                if previous is None:
+                    path.unlink(missing_ok=True)
+                    durable_fs.sync_directory(path.parent)
+                else:
+                    durable_fs.replace_bytes(path, previous)
+            except OSError:
+                pass
+            raise
+    except OSError as exc:
+        raise InboundError(_operator_text(
+            f"Could not durably record the pending operation in {path}; no PATCH was sent. "
+            f"Check the state file before retrying: {exc}",
+            f"Не удалось надёжно записать незавершённую операцию в {path}; PATCH не отправлялся. "
+            f"Перед повтором проверьте файл состояния: {exc}",
+        )) from exc
+
+
+def _record_outcome(path: Path, document: dict[str, Any], backup: Path) -> None:
+    """Save the state that follows a verified PATCH."""
+    try:
+        _atomic_json(path, document)
+    except OSError as exc:
+        raise InboundError(_operator_text(
+            f"The Panel profile was changed and verified, but {path} could not be saved durably. "
+            f"Do not repeat the operation; check the status and the Panel. Backup: {backup}. Cause: {exc}",
+            f"Профиль в панели изменён и проверен, но {path} не удалось надёжно сохранить. "
+            f"Не повторяйте операцию; проверьте статус и панель. Копия: {backup}. Причина: {exc}",
+        )) from exc
 
 
 def read_state(path: str | Path = DEFAULT_STATE_FILE) -> dict[str, Any] | None:
@@ -373,7 +419,10 @@ def write_backup(backup_dir: str | Path, *, operation: str, profile_uuid: str,
                  profile_name: str, before_config: dict[str, Any],
                  after_config: dict[str, Any]) -> Path:
     directory = Path(backup_dir)
-    _secure_directory(directory)
+    try:
+        _secure_directory(directory)
+    except OSError as exc:
+        raise _backup_error(directory, exc) from exc
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     stem = f"haproxy-xray-inbound-{operation}-{timestamp}"
     path = directory / f"{stem}.json"
@@ -394,7 +443,10 @@ def write_backup(backup_dir: str | Path, *, operation: str, profile_uuid: str,
         "config": before_config,
     }
     text = json.dumps(document, ensure_ascii=False, indent=2) + "\n"
-    durable_fs.create_bytes(path, text.encode("utf-8"))
+    try:
+        durable_fs.create_bytes(path, text.encode("utf-8"))
+    except OSError as exc:
+        raise _backup_error(path, exc) from exc
     return path
 
 
@@ -539,14 +591,14 @@ def apply(panel: dict[str, Any], plan: dict[str, Any], *, state_file: str | Path
         before=plan["before_config"], after=plan["after_config"],
         backup_dir=backup_dir, operation="add", api_call_fn=api_call_fn,
         backup_path=backup,
-        before_patch=lambda: _atomic_json(Path(state_file), pending),
+        before_patch=lambda: _mark_pending(Path(state_file), pending),
     )
     active = _state_document(
         status="ACTIVE", plan=plan, target_tag=target_tag,
         loopback_host=loopback_host, loopback_port=loopback_port,
         source_tag=source_tag, backup=backup,
     )
-    _atomic_json(Path(state_file), active)
+    _record_outcome(Path(state_file), active, backup)
     return {"applied": True, "status": "ACTIVE", "backup": str(backup),
             "profile_name": plan["profile_name"], "port": loopback_port}
 
@@ -608,12 +660,12 @@ def remove(panel: dict[str, Any], *, state_file: str | Path = DEFAULT_STATE_FILE
         panel, profile_uuid=profile_uuid, profile_name=profile_name,
         before=before, after=after, backup_dir=backup_dir,
         operation="remove", api_call_fn=api_call_fn,
-        before_patch=lambda: _atomic_json(Path(state_file), pending_state),
+        before_patch=lambda: _mark_pending(Path(state_file), pending_state),
     )
     state["status"] = "REMOVED"
     state["updated_at"] = datetime.now(timezone.utc).isoformat()
     state["last_backup_path"] = str(backup)
-    _atomic_json(Path(state_file), state)
+    _record_outcome(Path(state_file), state, backup)
     return {"removed": True, "status": "REMOVED", "backup": str(backup),
             "profile_name": profile_name}
 

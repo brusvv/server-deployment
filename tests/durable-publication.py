@@ -6,11 +6,12 @@ import base64
 import importlib.util
 import io
 import os
+import shutil
 import stat
 import sys
 import tempfile
 import unittest
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -47,6 +48,27 @@ def recorded_syscalls():
     with mock.patch.object(os, "fsync", fsync), \
          mock.patch.object(os, "replace", publisher("replace")), \
          mock.patch.object(os, "link", publisher("link")):
+        yield events
+
+
+@contextmanager
+def recorded_publication(fail_on=None):
+    """Log syncs and renames with their paths; optionally fail one of them."""
+    events: list[tuple[str, str]] = []
+    real = (durable_fs.sync_file, durable_fs.sync_directory, os.rename)
+
+    def step(kind, path, call):
+        if fail_on == (kind, str(path)):
+            raise OSError("disk")
+        call()
+        events.append((kind, str(path)))
+
+    with mock.patch.object(durable_fs, "sync_file",
+                           lambda p: step("file", p, lambda: real[0](p))), \
+         mock.patch.object(durable_fs, "sync_directory",
+                           lambda p: step("dir", p, lambda: real[1](p))), \
+         mock.patch.object(os, "rename",
+                           lambda a, b: step("rename", b, lambda: real[2](a, b))):
         yield events
 
 
@@ -121,6 +143,49 @@ class PublicationDurabilityTests(unittest.TestCase):
             manager.update_flags(env, True)
         self.assertEqual(env.read_text(encoding="utf-8"), original)
 
+    def guard_env(self, value):
+        manager = load_script("haproxy_bootstrap_manager")
+        env = self.root / "services.env"
+        env.write_text("".join(f'{key}="{value}"\n' for key in manager.FLAG_KEYS), encoding="utf-8")
+        os.chmod(env, 0o640)
+        return manager, env
+
+    def test_restore_keeps_the_live_file_mode(self):
+        manager, env = self.guard_env("0")
+        backup = manager.update_flags(env, True)
+        manager.restore_backup(env, backup)
+        self.assertIn('="0"', env.read_text(encoding="utf-8"))
+        self.assertEqual(stat.S_IMODE(env.stat().st_mode), 0o640)
+
+    def test_flags_that_could_not_be_restored_are_reported(self):
+        manager, env = self.guard_env("0")
+        real = manager.durable_fs.replace_bytes
+        calls = []
+
+        def publish_once_then_fail(*args, **kwargs):
+            calls.append(args)
+            if len(calls) == 1:
+                real(*args, **kwargs)
+            raise OSError("disk")
+
+        with mock.patch.object(manager.durable_fs, "replace_bytes", publish_once_then_fail), \
+             self.assertRaisesRegex(OSError, "before-haproxy-bootstrap"):
+            manager.update_flags(env, True)
+        self.assertIn('="1"', env.read_text(encoding="utf-8"))
+
+    def test_failed_disable_does_not_turn_the_guard_flags_back_on(self):
+        manager, env = self.guard_env("1")
+        real = manager.durable_fs.replace_bytes
+
+        def publish_then_fail(*args, **kwargs):
+            real(*args, **kwargs)
+            raise OSError("disk")
+
+        with mock.patch.object(manager.durable_fs, "replace_bytes", publish_then_fail), \
+             self.assertRaises(OSError):
+            manager.update_flags(env, False)
+        self.assertNotIn('="1"', env.read_text(encoding="utf-8"))
+
     def test_compose_secret_and_its_backup(self):
         module = load_script("remnanode-secret")
         compose = self.root / "docker-compose.yml"
@@ -143,6 +208,140 @@ class PublicationDurabilityTests(unittest.TestCase):
             durable_fs.replace_bytes(target, b"new")
         self.assertEqual(target.read_bytes(), b"old")
         self.assertEqual(os.listdir(self.root), ["state"])
+
+    def test_new_directories_are_synced_into_their_parents(self):
+        leaf = self.root / "a" / "b"
+        with recorded_publication() as events:
+            durable_fs.ensure_directory(leaf, 0o700)
+        self.assertEqual(events, [("dir", str(self.root)), ("dir", str(self.root / "a"))])
+        self.assertEqual(stat.S_IMODE(leaf.stat().st_mode), 0o700)
+        with recorded_publication() as events:
+            durable_fs.ensure_directory(leaf, 0o700)
+        self.assertEqual(events, [])
+
+    def test_unsynced_new_directory_is_removed_for_the_retry(self):
+        with recorded_publication(fail_on=("dir", str(self.root))), \
+             self.assertRaises(OSError):
+            durable_fs.ensure_directory(self.root / "a", 0o700)
+        self.assertFalse((self.root / "a").exists())
+
+    def test_ensure_directory_refuses_a_file_in_the_way(self):
+        (self.root / "a").write_bytes(b"")
+        with self.assertRaises(OSError):
+            durable_fs.ensure_directory(self.root / "a", 0o700)
+
+    def build_tree(self):
+        source = self.root / "work" / "candidate"
+        (source / "checkout" / "data").mkdir(parents=True)
+        (source / "report.json").write_text("{}", encoding="utf-8")
+        (source / "checkout" / "data" / "list").write_text("x", encoding="utf-8")
+        os.symlink("data/list", source / "checkout" / "link")
+        (self.root / "pending").mkdir()
+        return source, self.root / "pending" / "source-update"
+
+    def test_directory_contents_are_durable_before_the_rename(self):
+        source, target = self.build_tree()
+        with recorded_publication() as events:
+            durable_fs.publish_directory(source, target)
+        published = events.index(("rename", str(target)))
+        self.assertCountEqual(events[:published], [
+            ("file", str(source / "report.json")),
+            ("file", str(source / "checkout" / "data" / "list")),
+            ("dir", str(source / "checkout" / "data")),
+            ("dir", str(source / "checkout")),
+            ("dir", str(source)),
+        ])
+        self.assertEqual(events[published - 1], ("dir", str(source)))
+        self.assertEqual(events[published + 1:],
+                         [("dir", str(target.parent)), ("dir", str(source.parent))])
+
+    def test_unsynced_content_is_never_published(self):
+        source, target = self.build_tree()
+        failing = ("file", str(source / "checkout" / "data" / "list"))
+        with recorded_publication(fail_on=failing), self.assertRaises(OSError):
+            durable_fs.publish_directory(source, target)
+        self.assertFalse(target.exists())
+
+    def test_failed_parent_sync_is_reported_and_the_tree_is_complete(self):
+        source, target = self.build_tree()
+        with recorded_publication(fail_on=("dir", str(target.parent))), \
+             self.assertRaises(OSError):
+            durable_fs.publish_directory(source, target)
+        self.assertEqual((target / "checkout" / "data" / "list").read_text(), "x")
+
+    def run_source_update(self, *, fail_sync_of=None):
+        """Drive run_update up to the review checkpoint with fake collaborators."""
+        from routing import source_auto_update as updater
+
+        state = self.root / "state"
+        state.mkdir(exist_ok=True)
+        pending = state / "routing" / "pending" / "source-update"
+        commit = "a" * 40
+        zone = {"sha256": "1" * 64}
+
+        def clone(_repository, _commit, repo):
+            (repo / "data").mkdir(parents=True)
+            (repo / "data" / "list").write_text("x", encoding="utf-8")
+
+        def fetch(path, *_args):
+            path.write_text("z", encoding="utf-8")
+            return zone
+
+        def expand(output, _expanded, **_kwargs):
+            output.write_text("a", encoding="utf-8")
+            Path(str(output) + ".manifest.json").write_text("{}", encoding="utf-8")
+            return "2" * 64
+
+        base = {"dlc": {"repository": "r", "commit": "b" * 40, "tags": []},
+                "validation": {"minimum_ru_zone_records": 1}}
+        provider = {"provider_id": "p", "repository": "r", "ref": "main", "tags": []}
+        bundle = {"bundle_sha256": "3" * 64, "panel_binding": {}, "files": {
+            "client-whitelist.txt": "4" * 64, "client-whitelist.txt.manifest.json": "5" * 64}}
+        fakes = {
+            "state_lock": lambda: nullcontext(), "read_config": lambda: {"enabled": True},
+            "_capture_active_source_inputs": lambda: ({}, {}),
+            "recover_incomplete_promotions": lambda: None,
+            "_load_active_source_snapshot": lambda _s: (provider, base),
+            "_assert_active_source_inputs_match": lambda _b: None,
+            "resolve_remote_commit": lambda *_a: commit, "clone": clone,
+            "download_zone": fetch, "download_ipv6_zone": fetch,
+            "write_provider_config": lambda _d, path: path.write_text("p", encoding="utf-8"),
+            "_load_candidate_source_manifest": lambda *_a: {},
+            "expand_verified_source": lambda *_a: object(), "write_expansion": expand,
+            "compare": lambda _e: {"review_required": True, "baseline_available": False},
+            "copy_private": shutil.copyfile,
+            "_preview_source_candidate_panel": lambda _c: {},
+            "_seal_candidate_bundle": lambda _c, **_k: bundle,
+            "atomic": lambda path, data: path.write_bytes(data),
+            "persist": lambda _r: None,
+        }
+        fail_on = ("dir", str(fail_sync_of(pending))) if fail_sync_of else None
+        with mock.patch.multiple(updater, STATE=state, PENDING=pending, **fakes), \
+             mock.patch.object(updater.os, "geteuid", return_value=0), \
+             recorded_publication(fail_on) as events:
+            result = updater.run_update()
+        return result, events, pending
+
+    def test_source_update_publishes_a_durable_pending_candidate(self):
+        result, events, pending = self.run_source_update()
+        self.assertEqual(result["mode"], "REVIEW_REQUIRED")
+        published = events.index(("rename", str(pending)))
+        before = {Path(path).name for kind, path in events[:published] if kind == "file"}
+        self.assertLessEqual({"report.json", "client-whitelist.txt", "list"}, before)
+        self.assertIn(("dir", str(pending.parent)), events[published:])
+        self.assertEqual((pending / "checkout" / "data" / "list").read_text(), "x")
+
+    def test_source_update_does_not_report_an_unsynced_candidate(self):
+        with self.assertRaises(OSError):
+            self.run_source_update(fail_sync_of=lambda pending: pending.parent)
+
+    def test_create_drops_the_staging_name_before_the_directory_sync(self):
+        seen = []
+        real = durable_fs.sync_directory
+        with mock.patch.object(durable_fs, "sync_directory",
+                               lambda p: (seen.append(os.listdir(p)), real(p))):
+            durable_fs.create_bytes(self.root / "backup", b"x")
+        self.assertEqual(seen, [["backup"]])
 
     def test_create_refuses_to_overwrite(self):
         target = self.root / "backup"

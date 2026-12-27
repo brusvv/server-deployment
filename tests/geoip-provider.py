@@ -1173,9 +1173,9 @@ with tempfile.TemporaryDirectory() as temp:
 
     worker = threading.Thread(target=concurrent_recovery, daemon=True)
     released = False
-    worker.start()
     try:
         with patch.object(geoip_cache_module.fcntl, "flock", side_effect=observe_lock_attempt):
+            worker.start()  # only now can its lock attempt be observed
             assert lock_attempted.wait(5), "concurrent recovery did not attempt the transaction lock"
             assert not recovery_finished.is_set(), "recovery bypassed an already-held transaction lock"
             real_flock(held_lock_fd, geoip_cache_module.fcntl.LOCK_UN)

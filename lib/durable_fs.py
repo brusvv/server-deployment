@@ -11,6 +11,7 @@ Whitelist, updater, journals, ownership ledger, nftables) keep their own.
 from __future__ import annotations
 
 import os
+import stat
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -30,6 +31,66 @@ def sync_file(path: str | Path) -> None:
 
 def sync_directory(path: str | Path) -> None:
     _sync_path(Path(path), os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+
+
+def ensure_directory(path: str | os.PathLike[str], mode: int = 0o777) -> None:
+    """``mkdir -p`` whose newly created entries are synced into their parents.
+
+    ``mode`` applies to the last component only, as with ``Path.mkdir``.  An
+    existing directory is left untouched.  If a parent cannot be synced, the
+    directory just created is removed so that a retry syncs it again.
+    """
+    target = Path(path)
+    missing = []
+    for component in (target, *target.parents):
+        if component.is_dir():
+            break
+        missing.append(component)
+    if not missing:
+        return
+    for component in reversed(missing):
+        try:
+            component.mkdir(mode=mode if component == target else 0o777)
+        except FileExistsError:
+            if not component.is_dir():
+                raise
+        try:
+            sync_directory(component.parent)
+        except OSError:
+            try:
+                component.rmdir()
+            except OSError:
+                pass
+            raise
+
+
+def _sync_tree(root: Path) -> None:
+    """Fsync every regular file and directory below ``root``, children first."""
+
+    def fail(error: OSError) -> None:
+        raise error
+
+    for directory, _subdirectories, names in os.walk(root, topdown=False, onerror=fail):
+        for name in names:
+            entry = Path(directory, name)
+            # A symlink has no content; syncing its directory persists it.
+            if stat.S_ISREG(entry.lstat().st_mode):
+                sync_file(entry)
+        sync_directory(directory)
+
+
+def publish_directory(source: str | os.PathLike[str], target: str | os.PathLike[str]) -> None:
+    """Move a finished directory tree to ``target``, contents durable first.
+
+    Both paths must be on one filesystem.  ``target`` must not be a non-empty
+    directory.  A failure before the rename leaves ``target`` absent; a failure
+    syncing afterwards raises although the complete tree is already visible.
+    """
+    source_path, target_path = Path(source), Path(target)
+    _sync_tree(source_path)
+    os.rename(source_path, target_path)
+    sync_directory(target_path.parent)
+    sync_directory(source_path.parent)
 
 
 @contextmanager
@@ -72,4 +133,5 @@ def create_bytes(path: str | Path, data: bytes, *, mode: int = 0o600) -> None:
     target = Path(path)
     with _staged(target, data, mode, None) as temporary:
         os.link(temporary, target)
+        os.unlink(temporary)  # one directory sync then covers both entries
     sync_directory(target.parent)

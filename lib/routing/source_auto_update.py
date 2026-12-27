@@ -30,6 +30,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lib"))
 
+import durable_fs  # noqa: E402
+
 from routing.server_guard import (  # noqa: E402
     DEFAULT_IPV6_ZONE_FILE, DEFAULT_ZONE_FILE, load_ru_ipv6_zone, load_ru_zone,
 )
@@ -3007,8 +3009,8 @@ def run_update(scheduled: bool = False) -> dict:
                 "panel_changed": False, "firewall_changed": False,
             }
             atomic(candidate / "report.json", (json.dumps(result, indent=2) + "\n").encode())
-            PENDING.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            os.replace(candidate, PENDING)
+            durable_fs.ensure_directory(PENDING.parent, 0o700)
+            durable_fs.publish_directory(candidate, PENDING)
 
         if result["mode"] == "REVIEW_REQUIRED":
             result["pending_candidate"] = str(PENDING)

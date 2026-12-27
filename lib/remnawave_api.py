@@ -480,7 +480,7 @@ def save_config(config: dict, path: Path | str = DEFAULT_STATE_FILE) -> None:
     target = Path(path)
     if target.is_symlink():
         raise RemnawaveAPIError(f"Refusing to overwrite a symlinked API state file: {target}")
-    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    durable_fs.ensure_directory(target.parent, 0o700)
     os.chmod(target.parent, 0o700)
     text = json.dumps(config, ensure_ascii=False, indent=2) + "\n"
     durable_fs.replace_bytes(target, text.encode("utf-8"))
@@ -496,9 +496,7 @@ def _call(
     http_json_fn: Callable = http_json,
 ):
     if api_call_fn is not None:
-        if body is None:
-            return api_call_fn(panel, method, path)
-        return api_call_fn(panel, method, path, body)
+        return dispatch_api_call(panel, method, path, body, api_call_fn=api_call_fn)
     return api_call(panel, method, path, body, http_json_fn=http_json_fn)
 
 

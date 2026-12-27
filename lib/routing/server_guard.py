@@ -1202,7 +1202,7 @@ def _write_server_profile_selector(
             raise ServerGuardAPIError(f"symlink in Config Profile selector path: {component}")
     parent = target.parent
     try:
-        parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        durable_fs.ensure_directory(parent, 0o700)
         os.chmod(parent, 0o700)
         if target.exists() and not target.is_file():
             raise ServerGuardAPIError("Config Profile selector destination is not a regular file")
@@ -1434,7 +1434,7 @@ def _write_private_backup(backup_dir: str | Path, plan: GuardPlan) -> Path:
         if component.is_symlink():
             raise ServerGuardAPIError(f"symlink in backup path: {component}")
     try:
-        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        durable_fs.ensure_directory(directory, 0o700)
         os.chmod(directory, 0o700)
     except OSError as exc:
         raise ServerGuardAPIError(f"cannot create Config Profile backup directory: {exc}") from exc
@@ -1753,7 +1753,7 @@ def _write_rollback_recovery_backup(
     original_backup: dict[str, Any],
 ) -> Path:
     directory = _validate_private_backup_directory(backup_dir)
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    durable_fs.ensure_directory(directory, 0o700)
     os.chmod(directory, 0o700)
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     path = directory / f"server-ru-guard-recovery-{timestamp}.json"

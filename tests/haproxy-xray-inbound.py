@@ -86,6 +86,73 @@ def expect_error(message: str, fn, *args, **kwargs) -> None:
         raise AssertionError(f"expected InboundError containing {message!r}")
 
 
+def check_persistence_failures(panel: dict, original: dict) -> None:
+    """A state or backup write that fails must not mislead about the PATCH."""
+    real_replace = manager.durable_fs.replace_bytes
+    real_create = manager.durable_fs.create_bytes
+
+    def fresh(temp: str):
+        fake = FakePanel(original)
+        plan = manager.prepare(
+            panel, profile_uuid=PROFILE_UUID, profile_name=PROFILE_NAME,
+            api_call_fn=fake, xray_validator=fake_xray,
+        )
+        paths = {"state_file": Path(temp) / "state" / "s.json", "backup_dir": Path(temp) / "backups"}
+        return fake, plan, paths
+
+    def fail_on_status(status: str):
+        def replace(path, data, **kwargs):
+            real_replace(path, data, **kwargs)  # visible, then the directory sync fails
+            if json.loads(data)["status"] == status:
+                raise OSError("disk")
+        return replace
+
+    def patched(fake: FakePanel) -> bool:
+        return any(call[0] == "PATCH" for call in fake.calls)
+
+    try:
+        with tempfile.TemporaryDirectory() as temp:
+            fake, plan, paths = fresh(temp)
+            manager.durable_fs.replace_bytes = fail_on_status("PENDING")
+            expect_error("PATCH", manager.apply, panel, plan, api_call_fn=fake, **paths)
+            assert not patched(fake)
+            assert manager.read_state(paths["state_file"]) is None, "no PATCH, so no PENDING"
+
+        with tempfile.TemporaryDirectory() as temp:
+            fake, plan, paths = fresh(temp)
+            manager.durable_fs.replace_bytes = real_replace
+            manager.apply(panel, plan, api_call_fn=fake, **paths)
+            recorded = paths["state_file"].read_bytes()
+            fake.calls.clear()
+            manager.durable_fs.replace_bytes = fail_on_status("PENDING")
+            expect_error("PATCH", manager.remove, panel, api_call_fn=fake,
+                         xray_validator=fake_xray, **paths)
+            assert not patched(fake)
+            assert paths["state_file"].read_bytes() == recorded, "ACTIVE record must survive"
+
+        with tempfile.TemporaryDirectory() as temp:
+            fake, plan, paths = fresh(temp)
+            manager.durable_fs.replace_bytes = fail_on_status("ACTIVE")
+            expect_error(str(paths["backup_dir"]), manager.apply, panel, plan,
+                         api_call_fn=fake, **paths)
+            assert patched(fake) and fake.profile["config"] == plan["after_config"]
+
+        with tempfile.TemporaryDirectory() as temp:
+            fake, plan, paths = fresh(temp)
+            manager.durable_fs.replace_bytes = real_replace
+
+            def refuse(*_args, **_kwargs):
+                raise OSError("disk")
+
+            manager.durable_fs.create_bytes = refuse
+            expect_error("PATCH", manager.apply, panel, plan, api_call_fn=fake, **paths)
+            assert not patched(fake)
+            assert manager.read_state(paths["state_file"]) is None
+    finally:
+        manager.durable_fs.replace_bytes = real_replace
+        manager.durable_fs.create_bytes = real_create
+
+
 def main() -> None:
     original = base_config()
     before, candidate, changed = manager.build_candidate(original)
@@ -227,6 +294,8 @@ def main() -> None:
         assert fake.profile["config"]["log"]["loglevel"] == "debug"
         assert not any(call[0] == "PATCH" for call in fake.calls)
         assert manager.read_state(state_file) is None
+
+    check_persistence_failures(panel, original)
 
     # The command-line helper uses the shared operator language and real ANSI escapes.
     original_language = manager.os.environ.get("SD_LANGUAGE")
