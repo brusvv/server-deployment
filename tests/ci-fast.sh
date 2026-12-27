@@ -224,6 +224,7 @@ python3 tests/remnawave-api.py
 python3 tests/config-profile-inspector.py
 python3 tests/remnawave-api-dispatch.py
 python3 tests/client-whitelist-import-graph.py
+python3 tests/architecture-rules.py
 python3 tests/durable-publication.py
 python3 tests/profile-acceptance.py
 bash tests/network-adapter-manual.sh

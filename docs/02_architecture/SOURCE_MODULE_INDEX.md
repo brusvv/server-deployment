@@ -129,6 +129,7 @@
 | `tests/bootstrap-refresh.sh` | Bootstrap refresh and branch safety |
 | `tests/cascade-config.sh` | Cascade configuration validation |
 | `checks/backup-archive-tests.py` | Compatibility shim to canonical `tests/backup-archive-validation.py` suite |
+| `tests/architecture-rules.py` | Dependency-direction, network-adapter and publisher durability rules for `lib/` |
 | `tests/durable-publication.py` | fsync/publish ordering for recovery state and backups |
 
 > Migration module `modules/09-remnawave-user-migration.sh` and `lib/remnawave-users.sh` exist in another feature branch, but are not present in this baseline.
