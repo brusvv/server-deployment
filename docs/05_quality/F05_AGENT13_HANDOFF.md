@@ -1,6 +1,6 @@
 # Agent 13 — F-05 handoff and Runtime Acceptance preparation
 
-**Workstream status: F-05 DESIGN COMPLETE — BLOCKED BY PANEL API.**  
+**Workstream status: F-05 DESIGN COMPLETE — BLOCKED BY PANEL API.**
 **Runtime package: PREPARED — NOT RUN.**
 
 ## Branch and isolation
