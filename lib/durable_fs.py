@@ -10,6 +10,7 @@ Whitelist, updater, journals, ownership ledger, nftables) keep their own.
 """
 from __future__ import annotations
 
+import errno
 import os
 import stat
 import tempfile
@@ -37,8 +38,9 @@ def ensure_directory(path: str | os.PathLike[str], mode: int = 0o777) -> None:
     """``mkdir -p`` whose newly created entries are synced into their parents.
 
     ``mode`` applies to the last component only, as with ``Path.mkdir``.  An
-    existing directory is left untouched.  If a parent cannot be synced, the
-    directory just created is removed so that a retry syncs it again.
+    existing directory is left untouched.  If a parent cannot be synced, a
+    directory created by this call is removed so that a retry syncs it again;
+    one created concurrently by someone else is never removed.
     """
     target = Path(path)
     missing = []
@@ -49,18 +51,21 @@ def ensure_directory(path: str | os.PathLike[str], mode: int = 0o777) -> None:
     if not missing:
         return
     for component in reversed(missing):
+        created = False
         try:
             component.mkdir(mode=mode if component == target else 0o777)
+            created = True
         except FileExistsError:
             if not component.is_dir():
                 raise
         try:
             sync_directory(component.parent)
         except OSError:
-            try:
-                component.rmdir()
-            except OSError:
-                pass
+            if created:
+                try:
+                    component.rmdir()
+                except OSError:
+                    pass
             raise
 
 
@@ -85,12 +90,28 @@ def publish_directory(source: str | os.PathLike[str], target: str | os.PathLike[
     Both paths must be on one filesystem.  ``target`` must not be a non-empty
     directory.  A failure before the rename leaves ``target`` absent; a failure
     syncing afterwards raises although the complete tree is already visible.
+    Both parents are attempted even if one fails; the rename is not undone.
     """
     source_path, target_path = Path(source), Path(target)
     _sync_tree(source_path)
     os.rename(source_path, target_path)
-    sync_directory(target_path.parent)
-    sync_directory(source_path.parent)
+    parents = [target_path.parent]
+    if source_path.parent != target_path.parent:
+        parents.append(source_path.parent)
+    failures: list[OSError] = []
+    for parent in parents:
+        try:
+            sync_directory(parent)
+        except OSError as exc:
+            failures.append(exc)
+    if len(failures) == 1:
+        raise failures[0]
+    if failures:
+        raise OSError(
+            failures[0].errno or errno.EIO,
+            "both parent directory syncs failed after rename: "
+            + "; ".join(str(failure) for failure in failures),
+        ) from failures[0]
 
 
 @contextmanager

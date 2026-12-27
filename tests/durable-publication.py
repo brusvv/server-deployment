@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import errno
 import importlib.util
 import io
 import os
@@ -225,6 +226,34 @@ class PublicationDurabilityTests(unittest.TestCase):
             durable_fs.ensure_directory(self.root / "a", 0o700)
         self.assertFalse((self.root / "a").exists())
 
+    def test_concurrently_created_directory_is_never_removed(self):
+        leaf = self.root / "a"
+        real_mkdir = Path.mkdir
+
+        def lose_the_race(path, *args, **kwargs):
+            real_mkdir(path, *args, **kwargs)  # the other process wins
+            raise FileExistsError(errno.EEXIST, "exists", str(path))
+
+        with mock.patch.object(Path, "mkdir", lose_the_race), \
+             mock.patch.object(Path, "rmdir", autospec=True) as rmdir, \
+             recorded_publication(fail_on=("dir", str(self.root))), \
+             self.assertRaises(OSError):
+            durable_fs.ensure_directory(leaf, 0o700)
+        rmdir.assert_not_called()
+        self.assertTrue(leaf.is_dir())
+
+    def test_concurrently_created_directory_is_still_synced(self):
+        real_mkdir = Path.mkdir
+
+        def lose_the_race(path, *args, **kwargs):
+            real_mkdir(path, *args, **kwargs)
+            raise FileExistsError(errno.EEXIST, "exists", str(path))
+
+        with mock.patch.object(Path, "mkdir", lose_the_race), \
+             recorded_publication() as events:
+            durable_fs.ensure_directory(self.root / "a", 0o700)
+        self.assertEqual(events, [("dir", str(self.root))])
+
     def test_ensure_directory_refuses_a_file_in_the_way(self):
         (self.root / "a").write_bytes(b"")
         with self.assertRaises(OSError):
@@ -268,6 +297,57 @@ class PublicationDurabilityTests(unittest.TestCase):
              self.assertRaises(OSError):
             durable_fs.publish_directory(source, target)
         self.assertEqual((target / "checkout" / "data" / "list").read_text(), "x")
+
+    def publish_with_failing_syncs(self, source, target, failing):
+        """Publish while the parent syncs named in ``failing`` raise."""
+        attempts = []
+        real = durable_fs.sync_directory
+        parents = {str(source.parent), str(target.parent)}
+
+        def sync(path):
+            if str(path) in parents and target.exists():
+                attempts.append(str(path))
+                if str(path) in failing:
+                    raise OSError(errno.EIO, "injected", str(path))
+            real(path)
+
+        with mock.patch.object(durable_fs, "sync_directory", sync), \
+             self.assertRaises(OSError) as caught:
+            durable_fs.publish_directory(source, target)
+        # The rename stands: nothing is rolled back.
+        self.assertTrue((target / "report.json").is_file())
+        self.assertFalse(source.exists())
+        return attempts, caught.exception
+
+    def test_source_parent_is_synced_when_target_parent_sync_fails(self):
+        source, target = self.build_tree()
+        attempts, error = self.publish_with_failing_syncs(source, target, {str(target.parent)})
+        self.assertEqual(attempts, [str(target.parent), str(source.parent)])
+        self.assertEqual(error.filename, str(target.parent))
+
+    def test_source_parent_sync_failure_is_reported(self):
+        source, target = self.build_tree()
+        attempts, error = self.publish_with_failing_syncs(source, target, {str(source.parent)})
+        self.assertEqual(attempts, [str(target.parent), str(source.parent)])
+        self.assertEqual(error.filename, str(source.parent))
+
+    def test_both_parent_sync_failures_are_reported(self):
+        source, target = self.build_tree()
+        failing = {str(source.parent), str(target.parent)}
+        attempts, error = self.publish_with_failing_syncs(source, target, failing)
+        self.assertEqual(attempts, [str(target.parent), str(source.parent)])
+        self.assertEqual(error.errno, errno.EIO)
+        self.assertIn(str(source.parent), str(error))
+        self.assertIn(str(target.parent), str(error))
+        self.assertEqual(error.__cause__.filename, str(target.parent))
+
+    def test_shared_parent_is_synced_once(self):
+        source, _ = self.build_tree()
+        target = source.parent / "published"
+        with recorded_publication() as events:
+            durable_fs.publish_directory(source, target)
+        after = events[events.index(("rename", str(target))) + 1:]
+        self.assertEqual(after, [("dir", str(source.parent))])
 
     def run_source_update(self, *, fail_sync_of=None):
         """Drive run_update up to the review checkpoint with fake collaborators."""
