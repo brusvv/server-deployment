@@ -672,4 +672,3 @@ with tempfile.TemporaryDirectory() as temporary:
     assert not list(directory.glob(".client-whitelist-backup.*.tmp"))
 
 print("Client Whitelist candidate preview/apply transaction and concurrent backup tests passed.")
-
