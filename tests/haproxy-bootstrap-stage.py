@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import os
 import pathlib
+import pty
+import select
 import subprocess
 import tempfile
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODULE = ROOT / "modules" / "13-haproxy-bootstrap.sh"
@@ -175,6 +178,46 @@ def run(module: pathlib.Path, env: dict[str, str]):
     )
 
 
+
+
+def run_interactive(module: pathlib.Path, env: dict[str, str]) -> tuple[int, str]:
+    """Run an apply-stage fixture with a controlling TTY, without prompting."""
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execvpe("bash", ["bash", str(module)], env)
+    output = bytearray()
+    status = None
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        remaining = max(0.0, deadline - time.monotonic())
+        if select.select([fd], [], [], min(0.1, remaining))[0]:
+            try:
+                chunk = os.read(fd, 65536)
+            except OSError:
+                chunk = b""
+            if chunk:
+                output.extend(chunk)
+        waited, child_status = os.waitpid(pid, os.WNOHANG)
+        if waited == pid:
+            status = child_status
+            while time.monotonic() < deadline and select.select(
+                [fd], [], [], min(0.1, max(0.0, deadline - time.monotonic()))
+            )[0]:
+                try:
+                    chunk = os.read(fd, 65536)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                output.extend(chunk)
+            break
+    if status is None:
+        os.kill(pid, 9)
+        os.waitpid(pid, 0)
+        raise AssertionError("interactive HAProxy fixture timed out")
+    return os.waitstatus_to_exitcode(status), output.decode("utf-8", errors="replace")
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="haproxy-bootstrap-stage-") as directory:
         root = pathlib.Path(directory)
@@ -300,20 +343,18 @@ esac
         apply_env.update(SD_MODE="run", SD_ASSUME_YES="1")
         # Enabling must refuse a config edited while the confirmation is open.
         config.write_bytes(original_config)
-        enable_edit = subprocess.run(
-            ["bash", str(module)], env={**apply_env, "EDIT_DURING_CONFIRM": "1"},
-            text=True, capture_output=True, check=False,
+        enable_code, enable_output = run_interactive(
+            module, {**apply_env, "EDIT_DURING_CONFIRM": "1"}
         )
-        assert enable_edit.returncode != 0, enable_edit.stdout + enable_edit.stderr
+        assert enable_code != 0, enable_output
         assert config.read_bytes() == original_config + b"# operator edit\n", "enable overwrote a concurrent operator edit"
         assert not list(root.glob("haproxy-custom.cfg.before-sni-bootstrap.*"))
         config.write_bytes(active_bytes)
 
-        edited = subprocess.run(
-            ["bash", str(disable_module)], env={**apply_env, "EDIT_DURING_CONFIRM": "1"},
-            text=True, capture_output=True, check=False,
+        disable_code, disable_output = run_interactive(
+            disable_module, {**apply_env, "EDIT_DURING_CONFIRM": "1"}
         )
-        assert edited.returncode != 0, edited.stdout + edited.stderr
+        assert disable_code != 0, disable_output
         assert config.read_bytes() == active_bytes + b"# operator edit\n", "disable overwrote a concurrent operator edit"
         assert not list(root.glob("haproxy-custom.cfg.before-sni-bootstrap-disable.*"))
         config.write_bytes(active_bytes)
