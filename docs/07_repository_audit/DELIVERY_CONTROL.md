@@ -1,3 +1,5 @@
+> **Historical snapshot — not the live branch/PR inventory.** This document was last refreshed on 2026-12-24 and contains appended Client Whitelist checkpoints through 2026-12-26. Its PR #70 OPEN status, older Canonical SHA, branch classifications and VM pins are superseded. Current integration direction as of 2026-12-27: PR #84 (`work/pr83-remediation-20261227`) → Canonical `d87d0604994d71f1f21bcc5ab03ce5015a40a248`; PR #70 is closed as superseded and not merged. Use the current PR #84 description and the repinned Ownership VM runbook for live disposition. Runtime acceptance remains NOT_RUN.
+
 # Delivery Control — Extended Runtime Acceptance / MUP
 
 **Обновлено:** 2026-12-24  
