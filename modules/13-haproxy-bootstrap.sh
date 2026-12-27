@@ -119,6 +119,7 @@ tmp="$(mktemp "${config}.bootstrap.XXXXXX")"
 cleanup(){ rm -f -- "$tmp" "${new_file:-}" "${restore_file:-}"; }
 trap cleanup EXIT
 
+source_sha="$(sha256sum < "$config")"
 python3 "$SD_ROOT/lib/haproxy_bootstrap_config.py" "$config" "$tmp" \
  --settings "$settings" \
  --port "$bootstrap_port" \
@@ -149,6 +150,9 @@ confirm "$(sd_msg "Add the temporary SNI bootstrap listener on TCP/$bootstrap_po
  info "$(sd_msg "Bootstrap SNI change cancelled; active config was not changed." "Изменение SNI bootstrap отменено. Активная конфигурация не изменена.")"
  exit 10
 }
+
+[[ "$(sha256sum < "$config")" == "$source_sha" ]] ||
+ die "$(sd_msg "HAProxy config changed while this stage was preparing it; nothing was written. Review the change and retry." "Конфигурация HAProxy изменилась во время подготовки; ничего не записано. Проверьте изменения и повторите.")"
 
 backup="${config}.before-sni-bootstrap.$(date -u +%Y%m%dT%H%M%SZ).${BASHPID}"
 cp -a -- "$config" "$backup"

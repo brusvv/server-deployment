@@ -1,31 +1,33 @@
-name: Propose pinned DLC update
+name: Report pinned DLC update
 
+# Report only: this workflow never commits, pushes or opens a Pull Request.
+# GitHub offers schedule and workflow_dispatch only for workflow files that
+# exist on the default branch.
 on:
   schedule:
     - cron: "23 4 * * 1"
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
-  group: propose-dlc-update
+  group: report-dlc-update
   cancel-in-progress: false
 
 jobs:
-  update-proposal:
-    name: Compare upstream DLC and open review PR
+  update-report:
+    name: Compare upstream DLC and publish a report
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Checkout default branch
-        uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0, Node 24
         with:
           python-version: "3.x"
 
@@ -34,31 +36,27 @@ jobs:
 
       - name: Compare the pinned commit with upstream HEAD
         id: update
-        run: python3 scripts/update-dlc-pin.py
-
-      - name: Commit proposal branch and create or update Pull Request
-        if: steps.update.outputs.updated == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BASE_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -Eeuo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -B automation/dlc-update
-          git add config/routing/sources/client-whitelist.yaml docs/dlc-update-report.md
-          git commit -m "chore(routing): update pinned DLC source"
-          git push --force origin automation/dlc-update
-
-          pr_number="$(gh pr list --head automation/dlc-update --base "$BASE_BRANCH" --json number --jq '.[0].number // empty')"
-          if [[ -z "$pr_number" ]]; then
-            gh pr create \
-              --base "$BASE_BRANCH" \
-              --head automation/dlc-update \
-              --title "chore(routing): update pinned Domain List Community" \
-              --body-file docs/dlc-update-report.md
-          else
-            gh pr edit "$pr_number" \
-              --title "chore(routing): update pinned Domain List Community" \
-              --body-file docs/dlc-update-report.md
+          out="$RUNNER_TEMP/dlc-report"
+          mkdir -p "$out"
+          python3 scripts/update-dlc-pin.py --report "$out/dlc-update-report.md"
+          git diff -- config/routing/sources/client-whitelist.yaml > "$out/proposed-pin.patch"
+          if [[ ! -f "$out/dlc-update-report.md" ]]; then
+            printf '# DLC update report\n\nThe pinned DLC source matches upstream HEAD.\n' > "$out/dlc-update-report.md"
           fi
+          {
+            printf '\n## Provenance\n\n'
+            printf -- '- Upstream: https://github.com/v2fly/domain-list-community\n'
+            printf -- '- Repository commit compared: %s\n' "$(git rev-parse HEAD)"
+            printf -- '- Workflow run: %s\n' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          } >> "$out/dlc-update-report.md"
+          cat "$out/dlc-update-report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dlc-update-report
+          path: ${{ runner.temp }}/dlc-report/
+          if-no-files-found: error
+          retention-days: 30

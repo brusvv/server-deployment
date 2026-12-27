@@ -401,7 +401,31 @@ def _warp_update(local_cfg, remote, api_call, get_profile_fn):
         wm.update_profile({"url": "fixture"}, remote["uuid"], creds, local_cfg, "none", [])
 
 
-# Normal update commits managed state only after read-back and clears its journal.
+# A Panel edit made while the operator confirms must not be overwritten.
+with tempfile.TemporaryDirectory() as temp:
+    local_cfg = dict(wm.DEFAULTS)
+    local_cfg["WARP_MASQUE_STATE_DIR"] = str(Path(temp) / "state")
+    local_cfg["WARP_MASQUE_BACKUP_DIR"] = str(Path(temp) / "backup")
+    remote = _warp_transaction_fixture(local_cfg)
+    api, calls = _warp_fake_api(remote)
+    reads = {"count": 0}
+    def edited_after_first_read(panel, uuid):
+        reads["count"] += 1
+        snapshot = _warp_deepcopy(remote)
+        if reads["count"] == 1:
+            remote["config"]["outbounds"].append({"tag": "operator-added"})
+        return snapshot
+    try:
+        _warp_update(local_cfg, remote, api, edited_after_first_read)
+    except wm.WarpError as exc:
+        assert "since it was read" in str(exc) or "изменился" in str(exc), exc
+    else:
+        raise AssertionError("stale Config Profile snapshot was published")
+    assert calls == [] and remote["config"]["outbounds"] == [{"tag": "operator-added"}]
+    assert not wm._profile_transaction_paths(local_cfg, remote["uuid"])[0].exists()
+
+
+# Normal update commits managed state only after read-back and clears its journal.# Normal update commits managed state only after read-back and clears its journal.
 with tempfile.TemporaryDirectory() as temp:
     local_cfg = dict(wm.DEFAULTS)
     local_cfg["WARP_MASQUE_STATE_DIR"] = str(Path(temp) / "state")
@@ -439,7 +463,7 @@ with tempfile.TemporaryDirectory() as temp:
     reads = {"count": 0}
     def transient_read(panel, uuid):
         reads["count"] += 1
-        if reads["count"] == 1:
+        if reads["count"] <= 2:  # initial snapshot and pre-write recheck
             return _warp_deepcopy(remote)
         raise wm.WarpError("simulated GET timeout")
     try:

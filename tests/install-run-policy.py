@@ -94,6 +94,7 @@ egamesapi_install_state_check() { :; }
             os.write(master_fd, b"n\n")
             deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
+                exited = process.poll() is not None
                 readable, _, _ = select.select([master_fd], [], [], 0.1)
                 if readable:
                     try:
@@ -103,9 +104,11 @@ egamesapi_install_state_check() { :; }
                     if not chunk:
                         break
                     chunks.append(chunk)
-                if process.poll() is not None and not readable:
+                elif exited:
                     break
-            if process.poll() is None:
+            try:
+                process.wait(timeout=max(0.0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
                 os.close(master_fd)

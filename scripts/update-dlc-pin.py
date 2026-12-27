@@ -2,8 +2,8 @@
 """Propose a reviewed update to the pinned v2fly/domain-list-community source.
 
 This script never changes a live Panel, server firewall or generated production
-artifact. It updates only the tracked pin/counts and writes a review report for
-a GitHub Actions Pull Request.
+artifact. It updates only the pin in the local checkout and writes a review
+report; it does not commit, push or open a Pull Request.
 """
 from __future__ import annotations
 
@@ -190,7 +190,7 @@ def render_report(
         f"- Proposed commit: {new_commit}",
         f"- Proposed release marker: {release}",
         "",
-        "This PR updates only the tracked DLC pin and derived count baselines. It does not",
+        "This report proposes a new tracked DLC pin; nothing has been committed. It does not",
         "apply Subscription Templates, patch a Config Profile, or change nftables.",
         "",
         "## Proposed expansion",
@@ -209,7 +209,7 @@ def render_report(
         "",
         "- [ ] Review newly added and removed suffix/exact entries.",
         "- [ ] Confirm no full-host entry was broadened into a suffix.",
-        "- [ ] Merge this pin update only after CI passes.",
+        "- [ ] Apply the pin change to Canonical Integration only after review, then confirm CI passes.",
         "- [ ] On each VPS, refresh the clean pinned DLC checkout and regenerate the local artifact.",
         "- [ ] Re-run RU-zone overlap validation and the five-template preview before any live apply.",
         "",

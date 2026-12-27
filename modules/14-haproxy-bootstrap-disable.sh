@@ -91,6 +91,7 @@ restore_file=""
 cleanup(){ rm -f -- "$tmp" "${new_file:-}" "${restore_file:-}"; }
 trap cleanup EXIT
 
+source_sha="$(sha256sum < "$config")"
 python3 "$SD_ROOT/lib/haproxy_bootstrap_config.py" "$config" "$tmp" --remove-bootstrap ||
  die "$(sd_msg "Could not remove the managed SNI bootstrap block." "Не удалось удалить управляемый блок SNI bootstrap.")"
 "$binary" -c -q -f "$tmp" || die "$(sd_msg "HAProxy rejected the config without the SNI block; active config was not changed." "HAProxy отклонил конфигурацию без блока SNI. Активная конфигурация не изменена.")"
@@ -105,6 +106,9 @@ confirm "$(sd_msg "Remove the managed SNI bootstrap listener on TCP/$bootstrap_p
  info "$(sd_msg "Disable cancelled; active config was not changed." "Отключение отменено. Активная конфигурация не изменена.")"
  exit 10
 }
+
+[[ "$(sha256sum < "$config")" == "$source_sha" ]] ||
+ die "$(sd_msg "HAProxy config changed while this stage was preparing it; nothing was written. Review the change and retry." "Конфигурация HAProxy изменилась во время подготовки; ничего не записано. Проверьте изменения и повторите.")"
 
 backup="${config}.before-sni-bootstrap-disable.$(date -u +%Y%m%dT%H%M%SZ).${BASHPID}"
 cp -a -- "$config" "$backup"

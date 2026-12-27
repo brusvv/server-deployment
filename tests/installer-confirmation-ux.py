@@ -49,6 +49,18 @@ def run_case(
         waited, child_status = os.waitpid(pid, os.WNOHANG)
         if waited == pid:
             status = child_status
+            # Drain bytes already buffered by the PTY, but keep the original deadline.
+            while time.monotonic() < deadline:
+                remaining = max(0.0, deadline - time.monotonic())
+                if not select.select([fd], [], [], min(0.1, remaining))[0]:
+                    break
+                try:
+                    chunk = os.read(fd, 4096)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                output.extend(chunk)
             break
     if status is None:
         os.kill(pid, 9)

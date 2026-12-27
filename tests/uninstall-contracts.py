@@ -25,6 +25,7 @@ assert 'if [[ -e "$path" || -L "$path" ]]; then' in components
 assert '  return 0' in components.split('add_path() {', 1)[1].split('\n}', 1)[0]
 assert 'Type the exact word DELETE to remove only Server Deployment files:' in self_remove
 assert '/var/backups/server-deployment' in self_remove
+assert 'State data and transaction journals will be PRESERVED.' in self_remove
 assert 'Installed services and Docker data will NOT be touched.' in self_remove
 assert '/var/backups/server-deployment' not in components.split('rm -rf', 1)[-1]
 assert '[[ "$STATE_DIR" == "/var/lib/server-deployment" ]]' in self_remove
@@ -33,8 +34,10 @@ assert '[[ ! -L "$protected_path" ]]' in self_remove
 assert 'mountpoint -q -- "$protected_path"' in self_remove
 assert 'findmnt --kernel=mountinfo --submounts --noheadings --raw --output TARGET --target "$removal_root"' in self_remove
 assert self_remove.count('verify_removal_paths || exit 1') == 2
+assert '/usr/bin/rm -rf --one-file-system -- "$STATE_DIR"' not in self_remove
+assert '/var/log/server-deployment "$STATE_DIR"' not in self_remove
 assert 'nested mount point detected below removal root' in self_remove
 assert 'unable to enumerate nested mounts below' in self_remove
 assert 'mount inventory returned no targets below' in self_remove
-assert 'for protected_path in /var /var/lib /var/lib/server-deployment /var/log /var/log/server-deployment /opt /opt/server-deployment;' in self_remove
+assert 'for protected_path in /var /var/lib /var/log /var/log/server-deployment /opt /opt/server-deployment;' in self_remove
 print("Uninstall source contracts passed.")

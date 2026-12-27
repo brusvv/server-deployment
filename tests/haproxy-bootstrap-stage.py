@@ -56,7 +56,7 @@ sd_msg() {
   if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
 }
 require_root() { :; }
-confirm() { [[ "${SD_MODE:-check}" == "run" && "${SD_ASSUME_YES:-0}" == "1" ]]; }
+confirm() { [[ -z "${EDIT_DURING_CONFIRM:-}" ]] || printf '# operator edit\\n' >> "$HAPROXY_CONFIG"; [[ "${SD_MODE:-check}" == "run" && "${SD_ASSUME_YES:-0}" == "1" ]]; }
 """,
         encoding="utf-8",
     )
@@ -293,6 +293,27 @@ esac
 
         apply_env = env.copy()
         apply_env.update(SD_MODE="run", SD_ASSUME_YES="1")
+        # Enabling must refuse a config edited while the confirmation is open.
+        config.write_bytes(original_config)
+        enable_edit = subprocess.run(
+            ["bash", str(module)], env={**apply_env, "EDIT_DURING_CONFIRM": "1"},
+            text=True, capture_output=True, check=False,
+        )
+        assert enable_edit.returncode != 0, enable_edit.stdout + enable_edit.stderr
+        assert config.read_bytes() == original_config + b"# operator edit\n", "enable overwrote a concurrent operator edit"
+        assert not list(root.glob("haproxy-custom.cfg.before-sni-bootstrap.*"))
+        config.write_bytes(active_bytes)
+
+        edited = subprocess.run(
+            ["bash", str(disable_module)], env={**apply_env, "EDIT_DURING_CONFIRM": "1"},
+            text=True, capture_output=True, check=False,
+        )
+        assert edited.returncode != 0, edited.stdout + edited.stderr
+        assert config.read_bytes() == active_bytes + b"# operator edit\n", "disable overwrote a concurrent operator edit"
+        assert not list(root.glob("haproxy-custom.cfg.before-sni-bootstrap-disable.*"))
+        config.write_bytes(active_bytes)
+
+        disabled = subprocess.run(
         disabled = subprocess.run(
             ["bash", str(disable_module)], env=apply_env, text=True,
             capture_output=True, check=False,

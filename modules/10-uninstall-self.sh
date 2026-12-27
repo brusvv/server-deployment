@@ -116,7 +116,7 @@ STATE_DIR="${STATE_DIR:-/var/lib/server-deployment}"
 }
 verify_removal_paths() {
   local protected_path removal_root mount_targets mount_target
-  for protected_path in /var /var/lib /var/lib/server-deployment /var/log /var/log/server-deployment /opt /opt/server-deployment; do
+  for protected_path in /var /var/lib /var/log /var/log/server-deployment /opt /opt/server-deployment; do
     [[ ! -L "$protected_path" ]] || {
       printf '%s\n' "$(_sd_msg "ERROR: refusing removal through symlink path: $protected_path" "ОШИБКА: отказ от удаления через символьную ссылку: $protected_path")" >&2
       return 1
@@ -127,7 +127,7 @@ verify_removal_paths() {
     fi
   done
 
-  for removal_root in "$ROOT_DIR" /var/log/server-deployment "$STATE_DIR"; do
+  for removal_root in "$ROOT_DIR" /var/log/server-deployment; do
     [[ -e "$removal_root" ]] || continue
     if ! mount_targets="$(/usr/bin/findmnt --kernel=mountinfo --submounts --noheadings --raw --output TARGET --target "$removal_root" 2>/dev/null)"; then
       printf '%s\n' "$(_sd_msg "ERROR: unable to enumerate nested mounts below $removal_root; refusing automatic removal." "ОШИБКА: не удалось проверить вложенные точки монтирования под $removal_root; автоматическое удаление запрещено.")" >&2
@@ -154,16 +154,16 @@ verify_removal_paths || exit 1
 if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
   printf '\nSERVER DEPLOYMENT — УДАЛЕНИЕ ФАЙЛОВ ПРОЕКТА\n'
   printf 'Каталог проекта: %s\n' "$ROOT_DIR"
-  printf 'Журналы: /var/log/server-deployment\nСостояние: %s (включая WARP и общий API-токен Remnawave)\n' "$STATE_DIR"
+  printf 'Журналы: /var/log/server-deployment\nСостояние: %s (будет СОХРАНЕНО вместе с журналами транзакций и API-данными)\n' "$STATE_DIR"
   printf 'Резервные копии: /var/backups/server-deployment (БУДУТ СОХРАНЕНЫ)\n'
-  printf '\nУстановленные службы и данные Docker НЕ будут затронуты.\n'
+  printf '\nДанные STATE_DIR и журналы транзакций будут СОХРАНЕНЫ. Установленные службы и данные Docker НЕ будут затронуты.\n'
   read -e -r -p "$(_ui_prompt_text "Введи точное слово DELETE, чтобы удалить только файлы Server Deployment: ")" answer </dev/tty
 else
   printf '\nSERVER DEPLOYMENT — SELF REMOVAL\n'
   printf 'Project directory: %s\n' "$ROOT_DIR"
-  printf 'Logs: /var/log/server-deployment\nState: %s (including WARP and shared Remnawave API credentials)\n' "$STATE_DIR"
+  printf 'Logs: /var/log/server-deployment\nState: %s (will be PRESERVED, including transaction journals and API data)\n' "$STATE_DIR"
   printf 'Backups: /var/backups/server-deployment (will be PRESERVED)\n'
-  printf '\nInstalled services and Docker data will NOT be touched.\n'
+  printf '\nState data and transaction journals will be PRESERVED. Installed services and Docker data will NOT be touched.\n'
   read -e -r -p "$(_ui_prompt_text "Type the exact word DELETE to remove only Server Deployment files: ")" answer </dev/tty
 fi
 [[ "$answer" == DELETE ]] || { printf '%s\n' "$(_sd_msg "Cancelled." "Отменено.")"; exit 0; }
@@ -175,5 +175,5 @@ fi
 # Revalidate after the interactive prompt; do not rely on the earlier scan.
 verify_removal_paths || exit 1
 /usr/bin/rm -rf --one-file-system -- "$ROOT_DIR"
-/usr/bin/rm -rf --one-file-system -- /var/log/server-deployment "$STATE_DIR"
-printf '%s\n' "$(_sd_msg "Server Deployment files removed. Backups in /var/backups/server-deployment were preserved." "Файлы Server Deployment удалены. Резервные копии в /var/backups/server-deployment сохранены.")"
+/usr/bin/rm -rf --one-file-system -- /var/log/server-deployment
+printf '%s\n' "$(_sd_msg "Project files and logs removed. STATE_DIR and backups were preserved for manual review." "Файлы проекта и журналы удалены. STATE_DIR и резервные копии сохранены для ручной проверки.")"

@@ -53,6 +53,7 @@ def resolve_language(environ=None):
 
 
 _RU = {
+    "Config Profile changed in Panel since it was read; no PATCH was sent. Review the profile and retry": "Config Profile изменился в Panel после чтения; PATCH не отправлен. Проверьте профиль и повторите",
     "Cloudflare WARP / MASQUE manager": "Управление Cloudflare WARP / MASQUE",
     "Configure Remnawave API": "Настроить API Remnawave",
     "Register / re-register WARP device": "Зарегистрировать / перерегистрировать WARP",
@@ -731,6 +732,10 @@ def patch_profile(panel, profile, config, cfg, managed_before, managed_after, op
     journal_path, _ = _profile_transaction_paths(cfg, profile_uuid)
     if journal_path.exists() or journal_path.is_symlink():
         raise WarpError(tr("A pending WARP profile transaction must be reconciled before another change"))
+    # The snapshot predates an interactive prompt. Panel has no compare-and-swap,
+    # so this narrows the lost-update window but cannot close it.
+    if get_profile(panel, profile_uuid).get("config") != profile["config"]:
+        raise WarpError(tr("Config Profile changed in Panel since it was read; no PATCH was sent. Review the profile and retry"))
     backup_profile(profile, cfg)
     journal = {
         "schemaVersion": 1,

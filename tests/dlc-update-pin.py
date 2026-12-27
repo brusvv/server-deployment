@@ -118,4 +118,14 @@ for language, expected in (
     assert updated is False
     assert expected in output.getvalue(), output.getvalue()
 
+# The workflow is report-only: no write scope, branch, commit, push or PR.
+workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "dlc-update.yml").read_text(encoding="utf-8"))
+assert workflow["permissions"] == {"contents": "read"}, workflow["permissions"]
+assert all("permissions" not in job for job in workflow["jobs"].values())
+steps = [step for job in workflow["jobs"].values() for step in job["steps"]]
+scripts = "\n".join(step.get("run", "") for step in steps)
+for forbidden in ("git commit", "git push", "git checkout -B", "gh pr", "gh api"):
+    assert forbidden not in scripts, forbidden
+assert any(step.get("uses", "").startswith("actions/upload-artifact@") for step in steps)
+
 print("Reviewed DLC update proposal tests passed.")

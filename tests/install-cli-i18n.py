@@ -60,6 +60,7 @@ def run(language: str, env_language: str | None = None) -> tuple[str, str]:
             sent = False
             while time.monotonic() < deadline:
                 remaining = max(0.0, deadline - time.monotonic())
+                exited = process.poll() is not None
                 readable, _, _ = select.select([master], [], [], min(0.1, remaining))
                 if readable:
                     try:
@@ -78,9 +79,11 @@ def run(language: str, env_language: str | None = None) -> tuple[str, str]:
                     continue
                 # A child may exit without producing another byte; stop only
                 # after the PTY has been drained, but never block past deadline.
-                if process.poll() is not None:
+                if exited:
                     break
-            if process.poll() is None:
+            try:
+                process.wait(timeout=max(0.0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
                 rendered_so_far = output.decode("utf-8", errors="replace")
                 process.kill()
                 process.wait()

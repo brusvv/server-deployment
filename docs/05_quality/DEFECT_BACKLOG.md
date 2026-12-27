@@ -10,6 +10,28 @@
 4. После batch исправлений повторяем исходный сценарий и связанные регрессионные тесты.
 5. Дефект считается закрытым только после проверки на актуальном commit. Само изменение кода не является доказательством исправления.
 
+## Current P1 status — 2026-12-27 (authoritative; supersedes dated checkpoints below)
+
+Source reviewed at `e2efb63d`. "Unit" means fixtures or mocks only. Nothing below is closed without disposable-VM or live external-system evidence.
+
+| ID | Source implementation | Unit / fixture tests | Disposable VM | Live external system | Status |
+|---|---|---|---|---|---|
+| AUD-03 | Partial: configuration/file backup; Restore is disabled in the menu; no application/database/volume restore | PASS | NOT_RUN | Not applicable | OPEN |
+| AUD-06 | Partial: eGamesAPI stage runs the digest lock and runtime read-back; APT snapshots and Telemt pinning not verified as complete | PASS | NOT_RUN | NOT_RUN | OPEN |
+| AUD-10 | `server_tokens` check with `nginx -t`; effective include context is not verified | PASS | NOT_RUN | Not applicable | ACCEPTANCE REQUIRED |
+| AUD-11 | Token creation implemented | PASS (mocked Panel) | NOT_RUN | NOT_RUN | ACCEPTANCE REQUIRED |
+| AUD-14 | No proof of Node rollout; validation says so explicitly | None can prove rollout | NOT_RUN | NOT_RUN | ACCEPTANCE REQUIRED |
+| AUD-18 | Unsafe re-entry is blocked; automatic resume not implemented | PASS | NOT_RUN | Not applicable | OPEN (mitigated) |
+
+### Findings from the 2026-12-27 targeted source review
+
+| ID | Priority | Finding | Status |
+|---|---|---|---|
+| AUD-20 | P1 | WARP PATCHed a whole Config Profile from a snapshot taken before operator confirmation, losing concurrent Panel edits | SOURCE FIXED — regression added; GET-to-PATCH window remains (no Panel compare-and-swap); live Panel pending |
+| AUD-21 | P2 | HAProxy SNI bootstrap stages replaced a config edited after the candidate was built | SOURCE FIXED — enable and disable regressions added; a small check-to-rename window remains |
+| AUD-22 | P1 | `modules/10-uninstall-self.sh` deleted STATE_DIR and could destroy pending WARP, Client Whitelist or backup journals | SOURCE FIXED — self-uninstall now preserves the entire STATE_DIR; exact-head CI pending |
+| AUD-23 | P2 | One mismatched entry in the shared Client Whitelist lock registry blocks unrelated lifecycle operations (fails closed) | OPEN — requires a safe isolation design; corrupt identity records must not be silently ignored |
+
 ## Открытые дефекты
 
 ### UI-003 — Повторный ввод языка и доменов при запуске eGamesAPI
@@ -169,7 +191,7 @@ The following items remain open for implementation or acceptance; they are not c
 | AUD-03 | P1 | Backup archive is configuration/file-only; not full VPS/application recovery | PR #32 source hardening PASS: descriptor-bound, bounded staging hash and hostile staging recovery regressions; full application/DB/volume restore remains OPEN |
 | AUD-04 | P2 | Cascade A is host preparation, not Entry Node deployment | DOCUMENTATION / SCOPE FOLLOW-UP |
 | AUD-05 | P2 | Optional HAProxy skip must remain distinct from PASS | OPEN |
-| AUD-06 | P1 | Dependency selection and reproducibility: Latest/Pinned/Custom | LOCK SCHEMA + VALIDATOR + OCI RESOLVER + ATOMIC COMMON PRODUCER + READ-ONLY COMPOSE DIGEST GATE implemented; installer resolution/wiring, digest-bound rendering, APT snapshots, Telemt pinning and post-install RepoDigest read-back still OPEN |
+| AUD-06 | P1 | Dependency selection and reproducibility: Latest/Pinned/Custom | Digest lock and runtime read-back are wired into the eGamesAPI stage; remaining gaps and evidence levels are in the current P1 status table |
 | AUD-07 | P2 | Review archive validation/extraction race assumptions; not a confirmed vulnerability | REVIEW REQUIRED |
 | AUD-08 | P2 | HAProxy parser supports a constrained config structure | OPEN |
 | AUD-09 | P2 | MTProxyL installer is operator-supplied hand-off | OPEN |
