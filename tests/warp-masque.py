@@ -552,7 +552,7 @@ with tempfile.TemporaryDirectory() as temp:
     reads = {"count": 0}
     def third_party_read(panel, uuid):
         reads["count"] += 1
-        if reads["count"] == 1:
+        if reads["count"] <= 2:  # initial snapshot and pre-write recheck
             return _warp_deepcopy(remote)
         result = _warp_deepcopy(remote)
         result["config"]["thirdPartyChange"] = True

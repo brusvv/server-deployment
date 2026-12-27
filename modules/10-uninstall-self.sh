@@ -96,9 +96,9 @@ if [[ -f "$ROOT_DIR/config/services.env" && ! -L "$ROOT_DIR/config/services.env"
   set +a
 fi
 STATE_DIR="${STATE_DIR:-/var/lib/server-deployment}"
-# Self-removal is intentionally narrower than ordinary configuration: only the
-# canonical project state directory may be deleted. A custom path is preserved
-# for manual review instead of being treated as an authorized recursive target.
+# Self-removal never deletes STATE_DIR: it may contain API credentials, durable
+# transaction journals and recovery evidence. Preserve it for manual review.
+# A custom path is still rejected rather than treated as an authorized target.
 [[ "$STATE_DIR" == "/var/lib/server-deployment" ]] || {
   printf '%s\n' "$(_sd_msg "ERROR: refusing automatic removal of non-canonical STATE_DIR: $STATE_DIR" "ОШИБКА: автоматическое удаление нестандартного STATE_DIR запрещено: $STATE_DIR")" >&2
   exit 1

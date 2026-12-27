@@ -12,7 +12,7 @@
 
 ## Current P1 status — 2026-12-27 (authoritative; supersedes dated checkpoints below)
 
-Source reviewed at `e2efb63d`. "Unit" means fixtures or mocks only. Nothing below is closed without disposable-VM or live external-system evidence.
+Baseline source reviewed at `e2efb63d`; follow-up hardening applied at `9a1df57`. "Unit" means fixtures or mocks only. Nothing below is closed without disposable-VM or live external-system evidence.
 
 | ID | Source implementation | Unit / fixture tests | Disposable VM | Live external system | Status |
 |---|---|---|---|---|---|
