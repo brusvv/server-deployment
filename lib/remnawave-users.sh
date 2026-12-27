@@ -266,6 +266,9 @@ remnawave_users_migrate() (
     if ! command -v flock >/dev/null 2>&1; then
         err "$(_users_msg "The util-linux flock command is required for safe Apply." "Для безопасного Apply требуется команда flock из util-linux.")"; return 1
     fi
+    if ! command -v sync >/dev/null 2>&1; then
+        err "$(_users_msg "The coreutils sync command is required to confirm journal durability." "Для подтверждения надёжной записи журнала требуется команда sync из coreutils.")"; return 1
+    fi
     if ! touch "$lock_file" || ! chmod 600 "$lock_file"; then
         err "$(_users_msg "Could not prepare the migration lock file." "Не удалось подготовить lock-файл миграции.")"; return 1
     fi
@@ -287,6 +290,26 @@ remnawave_users_migrate() (
         err "$(_users_msg "Could not prepare the migration journal." "Не удалось подготовить журнал миграции.")"; return 1
     fi
 
+    # Never append to a damaged JSONL journal. Require a terminating newline
+    # and validate every existing record; never truncate or repair operator data.
+    local journal_line journal_validation
+    if [ -s "$journal" ]; then
+        if [ "$(tail -c 1 "$journal" | wc -l | tr -d ' ')" != "1" ]; then
+            err "$(_users_msg "The migration journal has an incomplete final record (missing newline). The file was not changed; manual inspection is required." "Журнал миграции повреждён: последняя запись неполная (нет завершающего перевода строки). Файл не изменён; требуется ручная проверка.")"
+            return 1
+        fi
+        while IFS= read -r journal_line; do
+            if [ -z "$journal_line" ]; then
+                err "$(_users_msg "The migration journal contains an empty JSONL record. The file was not changed; manual inspection is required." "Журнал миграции повреждён: обнаружена пустая JSONL-запись. Файл не изменён; требуется ручная проверка.")"
+                return 1
+            fi
+            if ! journal_validation=$(printf '%s\n' "$journal_line" | jq -e 'type == "object"' 2>/dev/null) || [ "$journal_validation" != "true" ]; then
+                err "$(_users_msg "The migration journal contains an invalid JSONL record. The file was not changed; manual inspection is required." "Журнал миграции повреждён: обнаружена некорректная JSONL-запись. Файл не изменён; требуется ручная проверка.")"
+                return 1
+            fi
+        done < "$journal"
+    fi
+
     local created=0 skipped=0 errors=0 journal_errors=0 timestamp result_status
     while IFS= read -r line; do
         printf '%s\n' "$line" | jq 'del(.sourceUserId)' > "$body"
@@ -303,7 +326,7 @@ remnawave_users_migrate() (
             if ! jq -cn --arg timestamp "$timestamp" --arg username "$username" \
                 --arg status "$result_status" --arg http_code "$http_code" \
                 --arg source_user_id "$source_user_id" --argjson target_user_id "$target_user_id_json" \
-                '{timestamp:$timestamp,username:$username,source_user_id:$source_user_id,target_user_id:$target_user_id,status:$status,http_code:$http_code}' >> "$journal"; then
+                '{timestamp:$timestamp,username:$username,source_user_id:$source_user_id,target_user_id:$target_user_id,status:$status,http_code:$http_code}' >> "$journal" || ! sync -d "$journal"; then
                 journal_errors=$((journal_errors+1)); warn "$(_users_msg "Could not write the reconciled mapping to the journal; processing stopped." "Не удалось записать сверенное соответствие в журнал; дальнейшая обработка остановлена.")"; break
             fi
             continue
@@ -320,6 +343,9 @@ remnawave_users_migrate() (
                 errors=$((errors+1)); result_status="CREATED_UNMAPPED"
                 warn "$(_users_msg "The API reported successful creation of $username, but response.id is missing; stopped for manual reconciliation." "API сообщил об успешном создании $username, но response.id отсутствует; остановка для ручной сверки.")"
             fi
+        elif [ "$http_code" = "000" ]; then
+            errors=$((errors+1)); result_status="AMBIGUOUS"
+            warn "$(_users_msg "No HTTP response was received for $username. The user may have been created on the target Panel; further POST requests are stopped until exact reconciliation." "Не получен HTTP-ответ при создании $username. Пользователь мог быть создан на целевой панели; дальнейшие POST остановлены до повторной точной сверки.")"
         else
             errors=$((errors+1)); result_status="FAILED"; warn "$(_users_msg "Failed to create $username (HTTP $http_code); response details are hidden." "Ошибка создания $username (HTTP $http_code); подробности ответа скрыты.")"
         fi
@@ -328,13 +354,16 @@ remnawave_users_migrate() (
             --arg status "$result_status" --arg http_code "$http_code" \
             --arg source_user_id "$source_user_id" \
             --argjson target_user_id "$target_user_id_json" \
-            '{timestamp:$timestamp,username:$username,source_user_id:$source_user_id,target_user_id:$target_user_id,status:$status,http_code:$http_code}' >> "$journal"; then
+            '{timestamp:$timestamp,username:$username,source_user_id:$source_user_id,target_user_id:$target_user_id,status:$status,http_code:$http_code}' >> "$journal" || ! sync -d "$journal"; then
             journal_errors=$((journal_errors+1))
             warn "$(_users_msg "Could not write the result for $username to the journal; further creation stopped." "Не удалось записать результат $username в журнал; дальнейшее создание остановлено.")"
             break
         fi
         if [ "$result_status" = "CREATED_UNMAPPED" ]; then
             warn "$(_users_msg "Further requests stopped; the created target record must be reconciled manually." "Дальнейшие запросы остановлены: требуется сверить созданную запись на целевой панели.")"
+            break
+        fi
+        if [ "$result_status" = "AMBIGUOUS" ]; then
             break
         fi
     done < "$payloads"
