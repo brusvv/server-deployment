@@ -56,7 +56,12 @@ sd_msg() {
   if [[ "${SD_LANGUAGE:-en}" == "ru" ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
 }
 require_root() { :; }
-confirm() { [[ -z "${EDIT_DURING_CONFIRM:-}" ]] || printf '# operator edit\\n' >> "$HAPROXY_CONFIG"; [[ "${SD_MODE:-check}" == "run" && "${SD_ASSUME_YES:-0}" == "1" ]]; }
+confirm() {
+  if [[ -n "${EDIT_DURING_CONFIRM:-}" ]]; then
+    printf '%s\\n' '# operator edit' >> "$HAPROXY_CONFIG"
+  fi
+  [[ "${SD_MODE:-check}" == "run" && "${SD_ASSUME_YES:-0}" == "1" ]]
+}
 """,
         encoding="utf-8",
     )
