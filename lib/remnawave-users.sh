@@ -357,7 +357,7 @@ remnawave_users_migrate() (
             '{timestamp:$timestamp,username:$username,source_user_id:$source_user_id,target_user_id:$target_user_id,status:$status,http_code:$http_code}' >> "$journal" || ! sync -d "$journal"; then
             journal_errors=$((journal_errors+1))
             if [ "$result_status" = "CREATED" ]; then
-                warn "$(_users_msg "User $username was created on the target Panel, but local journal durability was not confirmed. Do not manually repeat creation; the next run must reconcile the exact target state." "Пользователь $username создан на целевой панели, но надёжность локальной записи журнала не подтверждена. Не повторяйте создание вручную; следующий запуск должен выполнить точную сверку.")"
+                warn "$(_users_msg "User $username was created on the target Panel, but local journal durability was not confirmed. Do not manually repeat creation; the next run must reconcile the exact target state." "Пользователь $username создан на целевой панели, но локальная запись журнала не подтверждена (надёжность записи не подтверждена). Не повторяйте создание вручную; следующий запуск должен выполнить точную сверку.")"
             else
                 warn "$(_users_msg "Could not confirm the journal record for $username; further creation stopped." "Не удалось подтвердить запись журнала для $username; дальнейшее создание остановлено.")"
             fi
