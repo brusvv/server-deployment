@@ -21,8 +21,8 @@ from typing import Any, Callable, Iterable
 from urllib.parse import urlparse
 
 EXPECTED_REPOSITORY = "brusvv/server-deployment"
-# Immutable source-under-test baseline for consolidated PR #70. The separate
-# harness checkout is pinned independently by the operator/reviewer.
+# Immutable source-under-test baseline for the consolidated PR #84 candidate.
+# The separate harness checkout is pinned independently by the operator/reviewer.
 EXPECTED_ACCEPTANCE_COMMIT = "3ce02bdbb9d865514d593b4546a0e734b14af4b1"
 EXPECTED_ACCEPTANCE_TREE = "34c485b85da60eb4cc280a824d63c3f241198af4"
 EXPECTED_ACCEPTANCE_PARENTS = (
