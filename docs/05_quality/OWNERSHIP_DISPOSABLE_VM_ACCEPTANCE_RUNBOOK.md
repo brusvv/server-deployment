@@ -59,9 +59,9 @@ harness and Integration refs immediately before any separately authorized VM
 execution; a moved branch is not permission to silently use a different SHA.
 
 PR #35 (Ownership source) and PR #36 (Client Whitelist source) are CLOSED
-without merge. Their source branches are retained because their commits are
-contained in the consolidated PR #84 candidate; do not treat their closure as
-evidence that the code has reached canonical Integration.
+without merge. Their former source branches are no longer present in the live
+remote branch inventory; their implementation content is represented in PR #84.
+Their closure does not mean the code has reached Canonical Integration.
 
 ## 1. Purpose and acceptance boundary
 
