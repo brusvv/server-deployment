@@ -34,9 +34,23 @@ def parents(name):
     return {".".join(parts[:i]) for i in range(1, len(parts))}
 
 
+def is_main_guard(node):
+    """Recognize the conventional script entry-point guard structurally."""
+    return (
+        isinstance(node, ast.If)
+        and isinstance(node.test, ast.Compare)
+        and isinstance(node.test.left, ast.Name)
+        and node.test.left.id == "__name__"
+        and len(node.test.ops) == 1
+        and isinstance(node.test.ops[0], ast.Eq)
+        and len(node.test.comparators) == 1
+        and isinstance(node.test.comparators[0], ast.Constant)
+        and node.test.comparators[0].value == "__main__"
+    )
+
+
 def import_nodes(tree, deferred):
-    pending = [n for n in tree.body if not (
-        isinstance(n, ast.If) and ast.unparse(n.test) == "__name__ == '__main__'")]
+    pending = [n for n in tree.body if not is_main_guard(n)]
     while pending:
         node = pending.pop()
         if isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -84,6 +98,16 @@ def cyclic(graph):
 
 
 class DependencyRules(unittest.TestCase):
+    def test_main_guard_detection_is_structural(self):
+        conventional = ast.parse('if __name__ == "__main__": pass').body[0]
+        reversed_operands = ast.parse('if "__main__" == __name__: pass').body[0]
+        different_value = ast.parse('if __name__ == "__test__": pass').body[0]
+        not_equal = ast.parse('if __name__ != "__main__": pass').body[0]
+        self.assertTrue(is_main_guard(conventional))
+        self.assertFalse(is_main_guard(reversed_operands))
+        self.assertFalse(is_main_guard(different_value))
+        self.assertFalse(is_main_guard(not_equal))
+
     def test_no_load_time_cycles(self):
         self.assertEqual(cyclic(build_graph(deferred=False)), set())
 
