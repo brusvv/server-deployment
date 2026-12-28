@@ -1752,7 +1752,8 @@
         "PyYAML"
       ],
       "notes": "Recorded fsync/publish ordering for recovery state and backups. Does not simulate real power loss."
-    }
+    },
+    {"id": "install-resume", "path": "tests/install-resume.py", "area": "installer", "lifecycle": "active", "suite": "fast", "evidence_level": "local_fixture", "requires": ["python3", "bash"], "notes": "Entrypoint mode, resume commands and Extended+ strict validation with a stubbed container audit."}
   ],
   "required_coverage": [
     {

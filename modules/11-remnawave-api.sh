@@ -45,7 +45,7 @@ if (( extended_plus_required )); then
     info "$(sd_msg "Extended+ API credentials setup completed." "Настройка учётных данных API для Extended+ завершена.")"
   else
     result=$?
-    warn "$(sd_msg "Extended+ API token setup failed. The profile stops before Routing & Protection; resolve the API issue and rerun Extended+." "Не удалось настроить API-токен Extended+. Профиль остановится до этапа «Маршрутизация и защита». Устрани проблему API и повторно запусти Extended+.")"
+    warn "$(sd_msg "Extended+ API token setup failed. The profile stops before Routing & Protection; resolve the API issue, then continue from the api stage; do not rerun the whole profile." "Не удалось настроить API-токен Extended+. Профиль остановится до этапа «Маршрутизация и защита». Устрани проблему API и продолжи с этапа api; весь профиль повторно не запускай.")"
     exit 11
   fi
 elif python3 "$SD_ROOT/lib/remnawave_api.py" initial --state-file "$state_file" </dev/tty >/dev/tty 2>/dev/tty; then
@@ -54,7 +54,7 @@ else
   result=$?
   if (( result == 10 )); then
     if (( extended_plus_required )); then
-      warn "$(sd_msg "Extended+ API setup was declined. The profile stops before Routing & Protection; configure the token from Manage server and rerun Extended+." "Настройка API для Extended+ отклонена. Профиль остановится до этапа «Маршрутизация и защита». Настрой токен через меню управления сервером и повторно запусти Extended+.")"
+      warn "$(sd_msg "Extended+ API setup was declined. The profile stops before Routing & Protection; configure the token from Manage server, then continue from the api stage; do not rerun the whole profile." "Настройка API для Extended+ отклонена. Профиль остановится до этапа «Маршрутизация и защита». Настрой токен через меню управления сервером и продолжи с этапа api; весь профиль повторно не запускай.")"
     else
       info "$(sd_msg "Shared Server Deployment API token setup skipped; it can be configured later from Manage server." "Настройка общего API-токена Server Deployment пропущена. Её можно выполнить позже через меню управления сервером.")"
       # Preserve the installer contract: 10 means an intentional optional skip.
@@ -62,7 +62,7 @@ else
     fi
   else
     if (( extended_plus_required )); then
-      warn "$(sd_msg "Extended+ API setup failed. The base Remnawave components remain installed, but the profile stops before Routing & Protection; resolve the API issue and rerun Extended+." "Не удалось настроить API Extended+. Базовые компоненты Remnawave остаются установленными, но профиль остановится до этапа «Маршрутизация и защита». Устрани проблему API и повторно запусти Extended+.")"
+      warn "$(sd_msg "Extended+ API setup failed. The base Remnawave components remain installed, but the profile stops before Routing & Protection; resolve the API issue, then continue from the api stage; do not rerun the whole profile." "Не удалось настроить API Extended+. Базовые компоненты Remnawave остаются установленными, но профиль остановится до этапа «Маршрутизация и защита». Устрани проблему API и продолжи с этапа api; весь профиль повторно не запускай.")"
     else
       warn "$(sd_msg "Shared Server Deployment API token setup did not complete. Base Remnawave installation remains intact; retry from Manage server." "Настройка общего API-токена Server Deployment не завершилась. Базовая установка Remnawave сохранена; повтори настройку через меню управления сервером.")"
     fi

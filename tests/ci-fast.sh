@@ -225,6 +225,7 @@ python3 tests/config-profile-inspector.py
 python3 tests/remnawave-api-dispatch.py
 python3 tests/architecture-dependencies.py
 python3 tests/whitelist-package-exports.py
+python3 tests/install-resume.py
 python3 tests/client-whitelist-import-graph.py
 python3 tests/architecture-rules.py
 python3 tests/durable-publication.py

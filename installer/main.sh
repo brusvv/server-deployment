@@ -130,6 +130,27 @@ _installer_stage_list() {
   printf '%s' "${labels[*]}"
 }
 
+# Once the Remnawave stage has completed, the whole profile cannot be rerun
+# (eGamesAPI state guard). Print the stage commands that do work.
+_installer_resume_hint() {
+  local failed="$1" stage installed=0 printing=0
+  for stage in "${PROFILE_STAGES[@]}"; do
+    if [[ "$stage" == "$failed" ]]; then
+      (( installed )) || return 0
+      printing=1
+      if [[ "${SD_LANGUAGE:-en}" == ru* ]]; then
+        printf '\n  Не запускай профиль целиком повторно. Устрани причину и выполни оставшиеся этапы по порядку:\n'
+      else
+        printf '\n  Do not rerun the whole profile. Fix the cause, then run the remaining stages in order:\n'
+      fi
+    fi
+    [[ "$stage" == remnawave ]] && installed=1
+    if (( printing )); then
+      printf '    sudo SD_INSTALL_PROFILE=%q bash %q --run --stage %q\n' "$PROFILE_ID" "$ROOT_DIR/install.sh" "$stage"
+    fi
+  done
+}
+
 while true; do
   if installer_menu_main; then
     while true; do
@@ -233,6 +254,7 @@ for stage in "${PROFILE_STAGES[@]}"; do
       continue
     fi
     _installer_stage_result error "$stage" "$result" >&2
+    _installer_resume_hint "$stage" >&2
     exit "$result"
   fi
 done
