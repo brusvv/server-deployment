@@ -367,25 +367,6 @@ def _locked(path: Path | str, *, shared: bool = False):
         os.close(directory_fd)
 
 
-def _read(path: Path) -> dict:
-    target = _normalized_path(path)
-    directory_fd = _open_parent_directory(target, create=True)
-    try:
-        _assert_parent_still_named(target, directory_fd)
-        data, _revision = _read_at(directory_fd, target.name)
-        return data
-    finally:
-        os.close(directory_fd)
-
-
-def _write(path: Path, data: dict) -> None:
-    target = _normalized_path(path)
-    with _locked(target) as directory_fd:
-        _assert_parent_still_named(target, directory_fd)
-        _current, revision = _read_at(directory_fd, target.name)
-        _write_at(directory_fd, target, data, revision)
-
-
 def _mutate(path: Path, callback):
     target = _normalized_path(path)
     with _locked(target) as directory_fd:

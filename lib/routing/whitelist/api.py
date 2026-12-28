@@ -207,22 +207,6 @@ def _private_json_bytes(data: dict[str, Any]) -> bytes:
         raise WhitelistAPIError(f"value is not JSON serializable: {exc}") from exc
 
 
-def _renameat2(source: Path, destination: Path, flags: int) -> None:
-    """Linux atomic rename primitive used for no-replace and compare/exchange."""
-    libc = ctypes.CDLL(None, use_errno=True)
-    function = getattr(libc, "renameat2", None)
-    if function is None:
-        raise WhitelistAPIError("filesystem does not expose renameat2; refusing non-CAS sidecar publication")
-    function.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-    function.restype = ctypes.c_int
-    result = function(
-        -100, os.fsencode(source), -100, os.fsencode(destination), flags
-    )
-    if result != 0:
-        error_number = ctypes.get_errno()
-        raise OSError(error_number, os.strerror(error_number), str(source), str(destination))
-
-
 def _renameat2_at(directory_fd: int, source_name: str, destination_name: str, flags: int) -> None:
     """Descriptor-relative Linux rename primitive for a pinned private directory."""
     if (
@@ -274,14 +258,6 @@ def _read_private_bytes_at(parent_fd: int, name: str, label: str) -> bytes:
         return bytes(result)
     finally:
         os.close(descriptor)
-
-
-def _fsync_directory(path: Path) -> None:
-    directory_fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-    try:
-        os.fsync(directory_fd)
-    finally:
-        os.close(directory_fd)
 
 
 def _read_sidecar_raw(path: str | Path) -> tuple[bool, bytes | None]:
@@ -1912,34 +1888,6 @@ def _rollback(
                 f"compensating PATCH/read-back failed ({type(exc).__name__})"
             )
     return errors
-
-
-def _restore_sidecar(
-    path: Path,
-    previous: dict[str, Any],
-    *,
-    existed_before: bool,
-) -> None:
-    _reject_symlink_components(path)
-    if existed_before:
-        _atomic_private_json(path, previous)
-        return
-    try:
-        if path.exists():
-            _require_private_file(path, "sing-box ownership sidecar restore target")
-            path.unlink()
-            # Persist the unlink itself. A successful read-back of absence is
-            # not a durability guarantee until the containing directory fsyncs.
-            directory_fd = os.open(
-                path.parent,
-                os.O_RDONLY | getattr(os, "O_DIRECTORY", 0),
-            )
-            try:
-                os.fsync(directory_fd)
-            finally:
-                os.close(directory_fd)
-    except OSError as exc:
-        raise WhitelistAPIError(f"cannot remove newly created sing-box sidecar durably: {exc}") from exc
 
 
 def _apply_plan(

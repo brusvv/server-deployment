@@ -88,23 +88,6 @@ def _paint(value: str, tone: str = "info", *, stream=None) -> str:
     return f"{escape}[{code}m{value}{escape}[0m" if enabled and code else value
 
 
-def _print_field(label: str, value: str) -> None:
-    print(f"{_paint(label, 'label')} {_paint(value, 'value')}")
-
-
-def _state_label(state: str) -> tuple[str, str]:
-    labels = {
-        "ACTIVE": ("АКТИВЕН", "success"),
-        "OFF": ("ВЫКЛЮЧЕН", "muted"),
-        "NOT_CONFIGURED": ("НЕ НАСТРОЕН", "warning"),
-        "PENDING": ("ТРЕБУЕТ ПРОВЕРКИ", "warning"),
-        "DRIFTED": ("ОБНАРУЖЕНО ОТКЛОНЕНИЕ", "error"),
-        "UNKNOWN": ("НЕИЗВЕСТНО", "error"),
-    }
-    return labels.get(state, (state, "muted"))
-
-
-
 def canonical_json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
