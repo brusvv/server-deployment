@@ -48,6 +48,8 @@ def build(base: pathlib.Path) -> None:
     (bin_dir / "install").write_text(
         "#!/usr/bin/env bash\na=(); while (($#)); do case $1 in -o|-g) shift 2;; *) a+=(\"$1\"); shift;; esac; done\n"
         f"exec {shutil.which('install')} \"${{a[@]}}\"\n")
+    (bin_dir / "chown").write_text(
+        "#!/usr/bin/env bash\nprintf 'chown %s\\n' \"$*\" >> \"$CALLS\"\n")
     for tool in bin_dir.iterdir():
         tool.chmod(0o755)
 
@@ -96,12 +98,15 @@ def main() -> None:
 
         code, log, calls = run_stage(base, 0)
         assert "уже актуальна" in log and not backups.exists(), log
+        assert any(c.startswith("chown root:root -- ") for c in calls), calls
 
         for dlc_exit in (1, 2, 3):
             code, log, calls = run_stage(base, dlc_exit)
             assert code != 0, log
             assert "Не удалось подготовить закреплённый источник" in log, log
-            assert calls == ["protection_manager.py prepare-dlc-stage"], calls
+            manager_calls = [c for c in calls if c.startswith("protection_manager.py")]
+            assert manager_calls == ["protection_manager.py prepare-dlc-stage"], calls
+            assert any(c.startswith("chown root:root -- ") for c in calls), calls
     print("routing-protection staged DLC preparation tests passed.")
 
 

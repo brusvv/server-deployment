@@ -88,6 +88,7 @@ print(
 PY
 
   if [[ -f "$ZONE_FILE" ]] && cmp -s -- "$temp_file" "$ZONE_FILE"; then
+    chown root:root -- "$ZONE_FILE"
     chmod 0644 "$ZONE_FILE"
     info "$(_sd_msg "RU-zone snapshot is already current: $ZONE_FILE" "Копия RU-zone уже актуальна: $ZONE_FILE")"
     rm -f -- "$temp_file"
