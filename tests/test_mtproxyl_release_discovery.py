@@ -13,8 +13,19 @@ import scripts.mtproxyl_release_discovery as release_discovery
 from scripts.mtproxyl_compatibility import CompatibilityRegistryError, load_registry, verified_version
 
 from scripts.mtproxyl_release_discovery import (
-    API_URL, discover, DiscoveryError, choose_verified_version, find_verified_version,
+    API_URL, discover, DiscoveryError, find_installable_version, select_version,
 )
+
+
+def _reader(typed):
+    lines = iter(typed.splitlines())
+
+    def read(*_args):
+        try:
+            return next(lines)
+        except StopIteration:
+            raise EOFError
+    return read
 
 
 def release(tag, assets, **extra):
@@ -173,7 +184,7 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         self.assertEqual(result[0]["release_commit"], commit)
         self.assertEqual(result[0]["digest"], digest)
 
-    def test_release_with_changed_bootstrap_installer_blob_is_available_but_denied(self):
+    def test_release_with_changed_bootstrap_installer_blob_stays_unverified_and_installable(self):
         digest = "sha256:" + "b" * 64
         commit = "0a236e5ad68688972b5c752cd8ba736ffd065dfd"
         payload = [release("v1.8.24", [asset("mtproxyl-1.8.24.tar.gz", digest)])]
@@ -188,9 +199,9 @@ class ReleaseDiscoveryTests(unittest.TestCase):
                 raise OSError("unexpected URL: " + url)
             return json.dumps(response).encode()
         result = discover(fetch)
-        self.assertEqual(result[0]["status"], "available_unverified")
-        self.assertEqual(result[0]["release_status"], "AVAILABLE_UNVERIFIED")
-        self.assertFalse(result[0]["install_allowed"])
+        self.assertEqual(result[0]["status"], "unverified")
+        self.assertEqual(result[0]["release_status"], "UNVERIFIED")
+        self.assertTrue(result[0]["install_allowed"])
         self.assertEqual(result[0]["release_commit"], commit)
 
     def test_unprefixed_release_tag_is_resolved_as_itself(self):
@@ -294,32 +305,51 @@ class ReleaseDiscoveryTests(unittest.TestCase):
             with self.assertRaises(CompatibilityRegistryError):
                 load_registry(path)
 
-    def test_menu_selection_only_accepts_verified_releases(self):
-        releases = [
-            {"version": "1.8.24", "status": "blocked"},
-            {"version": "1.8.21", "status": "verified"},
-        ]
-        self.assertEqual(choose_verified_version(releases, "2"), "1.8.21")
-        self.assertIsNone(choose_verified_version(releases, "0"))
-        with self.assertRaises(ValueError):
-            choose_verified_version(releases, "1")
-        with self.assertRaises(ValueError):
-            choose_verified_version(releases, "3")
+    MIXED = [
+        {"version": "1.9.6", "status": "unverified", "release_status": "UNVERIFIED"},
+        {"version": "1.9.5", "status": "blocked", "release_status": "BLOCKED"},
+        {"version": "1.8.24", "status": "verified", "release_status": "VERIFIED"},
+    ]
 
-    def test_manual_version_accepts_only_verified_stable_release(self):
-        releases = [
-            {"version": "1.8.24", "status": "verified"},
-            {"version": "1.8.23", "status": "blocked"},
-            {"version": "1.8.22", "status": "verified"},
-        ]
-        self.assertEqual(find_verified_version(releases, "1.8.24"), "1.8.24")
-        self.assertEqual(find_verified_version(releases, "v1.8.22"), "1.8.22")
-        with self.assertRaises(ValueError):
-            find_verified_version(releases, "1.8.23")
-        with self.assertRaises(ValueError):
-            find_verified_version(releases, "9.9.9")
-        with self.assertRaises(ValueError):
-            find_verified_version(releases, "latest")
+    def test_both_statuses_select_by_number_version_and_v_prefix(self):
+        shown = release_discovery._menu_releases(self.MIXED)
+        self.assertEqual([item["version"] for item in shown], ["1.9.6", "1.8.24"])
+        for choice, expected in (("1", "1.9.6"), ("2", "1.8.24"), ("1.9.6", "1.9.6"),
+                                 ("v1.9.6", "1.9.6"), ("1.8.24", "1.8.24"), ("v1.8.24", "1.8.24")):
+            with self.subTest(choice=choice):
+                self.assertEqual(select_version(shown, self.MIXED, choice), expected)
+        self.assertIsNone(select_version(shown, self.MIXED, "0"))
+
+    def test_invalid_number_unknown_and_blocked_versions_are_rejected(self):
+        shown = release_discovery._menu_releases(self.MIXED)
+        for choice in ("3", "99", "9.9.9", "1.9.5", "v1.9.5", "latest", "", "-1", "²"):
+            with self.subTest(choice=choice), self.assertRaises(ValueError):
+                select_version(shown, self.MIXED, choice)
+
+    def test_menu_keeps_an_older_verified_release_visible(self):
+        records = [{"version": f"1.9.{n}", "status": "unverified"} for n in range(9, 0, -1)]
+        records.append({"version": "1.8.24", "status": "verified"})
+        shown = release_discovery._menu_releases(records)
+        self.assertEqual([item["version"] for item in shown],
+                         ["1.9.9", "1.9.8", "1.9.7", "1.9.6", "1.9.5", "1.8.24"])
+        self.assertEqual(select_version(shown, records, "1.9.1"), "1.9.1")
+
+    def test_choose_output_statuses_cancel_and_eof(self):
+        for typed, code, printed in (("1\n", 0, "1.9.6"), ("1.9.6\n", 0, "1.9.6"), ("2\n", 0, "1.8.24"),
+                                     ("9.9.9\n1\n", 0, "1.9.6"), ("0\n", 10, ""), ("", 10, "")):
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with self.subTest(typed=typed), \
+                 patch.object(release_discovery, "discover", return_value=self.MIXED), \
+                 patch.object(release_discovery.sys, "stdin", _TTYInput(typed)), \
+                 patch("builtins.input", side_effect=_reader(typed)), \
+                 redirect_stdout(stdout), patch.object(release_discovery.sys, "stderr", stderr):
+                self.assertEqual(release_discovery.main(["--choose"]), code)
+            self.assertEqual(stdout.getvalue().strip(), printed)
+            self.assertIn("UNVERIFIED", stderr.getvalue())
+            self.assertNotIn("AVAILABLE_UNVERIFIED", stderr.getvalue())
+            self.assertNotIn("запрещена", stderr.getvalue())
+            if printed == "1.9.6":
+                self.assertIn("MTProxyL 1.9.6 — UNVERIFIED", stderr.getvalue())
 
     def test_resolve_version_accepts_new_discovered_release_outside_registry(self):
         commit = "a" * 40
@@ -346,29 +376,13 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         stdout = io.StringIO()
         with patch.object(release_discovery, "discover", return_value=[record]), \
              patch.object(release_discovery.sys, "stdin", _TTYInput("1\n")), \
+             patch("builtins.input", return_value="1"), \
              redirect_stdout(stdout):
             result = release_discovery.main(["--choose"])
         self.assertEqual(result, 0)
         self.assertEqual(stdout.getvalue().strip(), "1.8.25")
 
-    def test_choose_manual_version_can_select_new_discovered_release(self):
-        records = [
-            {"version": "1.8.25", "status": "verified",
-             "release_commit": "a" * 40, "digest": "sha256:" + "b" * 64},
-            {"version": "1.8.24", "status": "verified",
-             "release_commit": "c" * 40, "digest": "sha256:" + "d" * 64},
-        ]
-        stdout = io.StringIO()
-        with patch.object(release_discovery, "discover", return_value=records), \
-             patch.object(release_discovery.sys, "stdin", _TTYInput("3\n1.8.25\n")), \
-             redirect_stdout(stdout):
-            result = release_discovery.main(["--choose"])
-        self.assertEqual(result, 0)
-        self.assertEqual(stdout.getvalue().strip(), "1.8.25")
-
-
-
-    def test_v190_is_available_but_unreviewed_bootstrap_cannot_be_installed(self):
+    def test_v190_is_available_but_unreviewed_bootstrap_is_installable(self):
         digest = "sha256:b63bfbdeac2d96dfd02da89dc688cd54dea477e6d93ed42071c0e1b026c41802"
         commit = "e8bb2863f7799ea7cd33df4b2b2439ccbca4f858"
         payload = [release("v1.9.0", [asset("mtproxyl-1.9.0.tar.gz", digest, tag="v1.9.0")])]
@@ -386,19 +400,17 @@ class ReleaseDiscoveryTests(unittest.TestCase):
                 raise OSError("unexpected URL: " + url)
             return json.dumps(response).encode()
         record = discover(fetch)[0]
-        self.assertEqual(record["release_status"], "AVAILABLE_UNVERIFIED")
-        self.assertEqual(record["status"], "available_unverified")
-        self.assertFalse(record["install_allowed"])
+        self.assertEqual(record["release_status"], "UNVERIFIED")
+        self.assertEqual(record["status"], "unverified")
+        self.assertTrue(record["install_allowed"])
         self.assertEqual(record["release_commit"], commit)
         self.assertEqual(record["digest"], digest)
-        with self.assertRaises(ValueError):
-            find_verified_version([record], "1.9.0")
-        with self.assertRaises(ValueError):
-            choose_verified_version([record], "1")
+        self.assertEqual(find_installable_version([record], "1.9.0"), "1.9.0")
         stdout = io.StringIO()
         with patch.object(release_discovery, "discover", return_value=[record]), redirect_stdout(stdout):
-            self.assertEqual(release_discovery.main(["--resolve-version", "1.9.0"]), 2)
-        self.assertEqual(stdout.getvalue(), "")
+            self.assertEqual(release_discovery.main(["--resolve-version", "1.9.0"]), 0)
+        self.assertEqual(stdout.getvalue().strip(), commit + " " + digest.removeprefix("sha256:"))
+        self.assertEqual(record["release_status"], "UNVERIFIED")
 
     def test_malformed_digest_is_blocked(self):
         fetch, _ = self.fetch_payload([release("v1.8.21", [
@@ -443,10 +455,10 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         self.assertEqual(stdout.getvalue().strip(), "a" * 40 + " " + "b" * 64)
 
     def test_version_input_cannot_inject_shell_arguments(self):
-        record = {"version": "1.9.0", "status": "verified"}
+        record = {"version": "1.9.0", "status": "unverified"}
         for injected in ("1.9.0;touch /tmp/pwned", "1.9.0$(id)", "https://evil.invalid/x", "main", "a" * 40, "1.9.0 --force"):
             with self.subTest(value=injected), self.assertRaises(ValueError):
-                find_verified_version([record], injected)
+                find_installable_version([record], injected)
 
     def test_default_fetch_rejects_untrusted_redirect_host(self):
         class Response:
@@ -497,19 +509,64 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         self.assertEqual(result["release_status"], "BLOCKED")
         self.assertFalse(result["install_allowed"])
 
-    def test_menu_displays_blocked_stable_releases_and_reason(self):
-        blocked = {
-            "version": "1.9.1",
-            "status": "blocked",
-            "release_status": "BLOCKED",
-            "reason": "archive SHA-256 metadata is invalid",
-        }
-        stream = io.StringIO()
-        with patch.object(release_discovery.sys, "stderr", stream):
-            release_discovery._render_version_menu([blocked])
-        rendered = stream.getvalue()
-        self.assertIn("BLOCKED — установка запрещена", rendered)
-        self.assertIn("archive SHA-256 metadata is invalid", rendered)
+    def test_rest_quota_exhaustion_does_not_block_releases(self):
+        digest = "sha256:" + "a" * 64
+        payload = [release(f"v1.9.{n}", [asset(f"mtproxyl-1.9.{n}.tar.gz", digest)]) for n in (2, 1)]
+        calls = []
+
+        def fetch(url):
+            calls.append(url)
+            if url == API_URL:
+                return json.dumps(payload).encode()
+            if url.startswith("https://api.github.com/"):
+                raise urllib.error.HTTPError(url, 403, "rate limit exceeded", {}, None)
+            return b"#!/bin/bash\n"
+        commits = {"v1.9.2": "b" * 40, "v1.9.1": "c" * 40}
+        with patch.object(release_discovery, "_git_tag_commits", return_value=commits) as git:
+            records = discover(fetch)
+        self.assertEqual([item["release_status"] for item in records], ["UNVERIFIED"] * 2)
+        self.assertEqual([item["release_commit"] for item in records], ["b" * 40, "c" * 40])
+        git.assert_called_once()
+        self.assertEqual(sum(url.startswith("https://api.github.com/") for url in calls), 2)
+
+    def test_real_upstream_discovery_uses_one_rest_request(self):
+        digest = "sha256:" + "a" * 64
+        payload = [release("v1.9.1", [asset("mtproxyl-1.9.1.tar.gz", digest)])]
+        calls = []
+
+        def fetch(url):
+            calls.append(url)
+            return json.dumps(payload).encode() if url == API_URL else b"#!/bin/bash\n"
+        with patch.object(release_discovery, "_default_fetch", fetch), \
+             patch.object(release_discovery, "_git_tag_commits", return_value={"v1.9.1": "b" * 40}):
+            records = discover()
+        self.assertEqual(records[0]["release_status"], "UNVERIFIED")
+        self.assertEqual(sum(url.startswith("https://api.github.com/") for url in calls), 1)
+
+    def test_menu_never_offers_a_blocked_release(self):
+        blocked = {"version": "1.9.1", "status": "blocked", "release_status": "BLOCKED",
+                   "reason": "archive SHA-256 metadata is invalid"}
+        self.assertEqual(release_discovery._menu_releases([blocked]), [])
+        stderr = io.StringIO()
+        with patch.object(release_discovery, "discover", return_value=[blocked]), \
+             patch.object(release_discovery.sys, "stdin", _TTYInput("1\n")), \
+             patch.object(release_discovery.sys, "stderr", stderr):
+            self.assertEqual(release_discovery.main(["--choose"]), 2)
+
+    def test_tampered_asset_digest_or_tag_stays_blocked_at_resolution(self):
+        good = "sha256:" + "a" * 64
+        bad_url = asset("mtproxyl-1.8.21.tar.gz", good)
+        bad_url["browser_download_url"] = "https://evil.invalid/mtproxyl-1.8.21.tar.gz"
+        for label, assets in (("digest", [asset("mtproxyl-1.8.21.tar.gz", "sha256:nope")]),
+                              ("asset", [asset("other.tar.gz", good)]),
+                              ("url", [bad_url])):
+            with self.subTest(label=label):
+                fetch, _ = self.fetch_payload([release("v1.8.21", assets)])
+                records = discover(fetch)
+                self.assertEqual(records[0]["release_status"], "BLOCKED")
+                with self.assertRaises(ValueError):
+                    find_installable_version(records, "1.8.21")
+
 
     def test_api_failure_is_not_an_empty_release_list(self):
         def fail(_url):

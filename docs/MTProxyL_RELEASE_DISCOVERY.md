@@ -1,28 +1,23 @@
 # MTProxyL release discovery and install trust policy
 
-## 1. Separate release availability from installation trust
+## 1. Release status is information, not permission
 
-Release discovery reports three distinct trust/availability states:
+- `VERIFIED`: the release passed the project's verification checks, including
+  a root `install.sh` that matches the reviewed bootstrap.
+- `UNVERIFIED`: the release is available, but one or more verification checks
+  are incomplete or have not been performed (today: its `install.sh` differs
+  from the reviewed one or could not be read). It can be selected and
+  installed. The label does **not** mean the release is safe.
+- `BLOCKED`: an integrity or origin check failed (stable tag, immutable commit,
+  exact asset or SHA-256). It is not offered and cannot be installed.
 
-- `VERIFIED`: the stable release passed the project's immutable metadata and
-  reviewed bootstrap checks.
-- `AVAILABLE_UNVERIFIED`: the official stable release and exact archive are
-  discoverable and pinned (tag, commit, asset URL and SHA-256), but one or more
-  project trust/compatibility checks still require review. It is visible to the
-  operator but **cannot be selected for installation**.
-- `BLOCKED`: an integrity, origin, format or required metadata check failed.
-  The menu shows the reason, but the release cannot be selected.
+Topology compatibility is a separate field read from
+`config/mtproxyl-compatibility.json`. Selecting a release never marks it
+verified or compatible.
 
-Topology compatibility is a separate field. It is read from
-`config/mtproxyl-compatibility.json`; it is not collapsed into the release
-trust state and is not used as a hard-coded list of version numbers.
-An unknown topology is not silently treated as compatible.
-
-The installation permission is stricter than availability: the resolver used
-by the installer only returns a commit and archive digest for a
-`VERIFIED` release. The wrapper never starts an upstream `install.sh` from
-the selected release archive. It runs only the repository's reviewed,
-vendored bootstrap wrapper and the locally pinned installer source.
+The wrapper never starts the `install.sh` shipped with the selected release. It
+runs the vendored, reviewed bootstrap with the release's pinned commit and
+archive SHA-256. The installed MTProxyL code is still the selected release's.
 
 ## 2. Required checks
 
@@ -76,27 +71,23 @@ to an immutable commit and the release publishes an archive and SHA-256
 sidecar. However, the `install.sh` blob at that commit differs from the
 project's reviewed vendored bootstrap blob. Its tag is also unsigned.
 
-Therefore this release is represented as `AVAILABLE_UNVERIFIED`, not
-`VERIFIED`. It may be inspected in the release menu, but the current reviewed
-installer resolver denies installation until the changed bootstrap has been
-reviewed and the relevant compatibility policy is updated. This does not
-execute or replace the local reviewed installer.
+Therefore this release is `UNVERIFIED`: it can be installed, with a warning
+that its bootstrap installer has not been reviewed.
 
 ## 5. Operator behavior
 
-- The menu displays stable releases with their state and reason.
-- A `VERIFIED` release is selectable only after the resolver's full
-  install-time revalidation.
-- An `AVAILABLE_UNVERIFIED` release is visible but rejected by both menu and
-  manual version resolution.
-- A `BLOCKED` release is visible with its integrity/origin reason but cannot
-  be selected.
-- Manual entry accepts only a discovered, stable, exactly matched release that
-  is already `VERIFIED`; arbitrary shell arguments, URLs, branches and commit
-  strings are not accepted as versions.
-- The separate compatibility registry describes supported source/topology
-  combinations. It must not be silently expanded or used to enable WEB/SNI or
-  modify the public ingress.
+- The menu lists the five newest installable releases, plus the newest
+  `VERIFIED` one if it is older.
+- Enter a menu number or an exact version (`1.9.6` or `v1.9.6`), including
+  older releases that are not listed. `0` or end of input cancels.
+- Unknown or `BLOCKED` versions are rejected; nothing is substituted. URLs,
+  branches and commit strings are not versions.
+- The wrapper repeats discovery and re-checks the selection before installing.
+- Discovery uses one GitHub REST request; tags are resolved with `git
+  ls-remote` and `install.sh` is read from raw.githubusercontent.com.
+- Limitation: if the REST API refuses that one request (anonymous limit is 60
+  per hour), the Atom feed lists only recent releases, so an older version
+  cannot be resolved until the limit resets. The install stops without changes.
 
 ## 6. Tests
 
