@@ -12,6 +12,9 @@ PROTECTION_MANAGER="$SD_ROOT/lib/routing/protection_manager.py"
 CLIENT_PROTECTION="$SD_ROOT/lib/routing/client_protection.py"
 SERVER_GUARD="$SD_ROOT/lib/routing/server_guard.py"
 NFT_GUARD="$SD_ROOT/lib/routing/nft_guard.py"
+PROFILE_SELECTOR="$SD_ROOT/lib/routing/profile_selector.py"
+SOURCE_UPDATE="$SD_ROOT/lib/routing/source_auto_update.py"
+IPV6_ZONE_FILE="${SD_RU_IPV6_ZONE_FILE:-/etc/nftables.d/ru6.zone}"
 REMWAVE_API="$SD_ROOT/lib/remnawave_api.py"
 API_STATE_FILE="${SD_REMNAWAVE_API_STATE_FILE:-$STATE_ROOT/remnawave/api.json}"
 WHITELIST_API_STATE_FILE="${SD_CLIENT_WHITELIST_API_STATE_FILE:-$STATE_ROOT/remnawave/client-whitelist-api.json}"
@@ -115,6 +118,17 @@ PY
   trap - RETURN
 }
 
+prepare_ru_ipv6_zone() {
+  if STATE_DIR="$STATE_ROOT" SD_RU_IPV6_ZONE_FILE="$IPV6_ZONE_FILE" SD_RU_ZONE_FILE="$ZONE_FILE" \
+    python3 "$SOURCE_UPDATE" prepare-ipv6-zone; then
+    info "$(_sd_msg "IPv6 RU-zone is ready for the DNS overlap check. The nftables Guard does not enforce IPv6." "IPv6 RU-zone готова для проверки пересечений DNS. nftables Guard не применяет ограничения к IPv6.")"
+  elif [[ -e "$IPV6_ZONE_FILE" ]]; then
+    warn "$(_sd_msg "IPv6 RU-zone could not be refreshed; the previous snapshot $IPV6_ZONE_FILE is kept and may be outdated." "Не удалось обновить IPv6 RU-zone; сохранена предыдущая копия $IPV6_ZONE_FILE, она может быть устаревшей.")"
+  else
+    warn "$(_sd_msg "IPv6 RU-zone is unavailable: IPv6 overlap is NOT checked. Server Guard will stop if an ALLOW domain has AAAA answers." "IPv6 RU-zone недоступна: пересечения IPv6 НЕ проверяются. Server Guard остановится, если у домена ALLOW есть ответы AAAA.")"
+  fi
+}
+
 if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
   info "$(_sd_msg "Extended+ check-only mode: no DLC fetch, token setup, Panel write or firewall change." "Режим проверки Extended+: загрузка DLC, настройка токена, запись в Panel и изменение firewall не выполняются.")"
   python3 "$PROTECTION_MANAGER" status --ru-zone "$ZONE_FILE"
@@ -174,6 +188,8 @@ confirm "$(_sd_msg "I understand the host-wide nftables scope and want to prepar
 }
 
 prepare_ru_zone
+prepare_ru_ipv6_zone
+python3 -c 'import dns.query' 2>/dev/null || warn "$(_sd_msg "python3-dnspython is not installed: every ALLOW DNS check will be UNVERIFIED. Install it with: apt-get install python3-dnspython" "Пакет python3-dnspython не установлен: все DNS-проверки ALLOW будут UNVERIFIED. Установи: apt-get install python3-dnspython")"
 
 info "$(_sd_msg "Preparing the manifest-pinned Domain List Community checkout." "Подготавливается закреплённая в манифесте копия Domain List Community.")"
 python3 "$PROTECTION_MANAGER" prepare-dlc-stage --ru-zone "$ZONE_FILE" ||
@@ -187,52 +203,35 @@ info "$(_sd_msg "Validating the dedicated Client Whitelist API token created dur
 python3 "$REMWAVE_API" status-client-whitelist --state-file "$WHITELIST_API_STATE_FILE" >/dev/null ||
   die "$(_sd_msg "Client Whitelist API token is missing or invalid; rerun Extended+ API setup from Manage server." "API-токен Client Whitelist отсутствует или недействителен. Повтори настройку API для Extended+ через меню управления сервером.")"
 
-printf "\n"
-printf "%s\n" "$(_sd_msg "Config Profiles returned by the local Remnawave Panel:" "Список Config Profiles из локальной панели Remnawave:")"
-profile_output="$(python3 "$REMWAVE_API" list-config-profiles --state-file "$API_STATE_FILE")" ||
-  die "$(_sd_msg "Could not retrieve Config Profiles from the local Remnawave Panel." "Не удалось получить Config Profiles из локальной панели Remnawave.")"
-printf "%s\n" "$profile_output"
-
-profile_count=$(printf '%s\n' "$profile_output" | awk '/^[[:space:]]*[0-9]+[.] / { count++ } END { print count+0 }')
-(( profile_count > 0 )) || die "$(_sd_msg "The local Panel returned no selectable Config Profiles." "Локальная панель не вернула доступных для выбора Config Profiles.")"
-if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
-  printf "\nВыбери Config Profile, который использует RemnaNode на ЭТОМ VPS.\n"
-  printf "Не выбирай профиль, относящийся только к другому VPS.\n"
-else
-  printf "\nSelect the Config Profile active on the RemnaNode installed on THIS VPS.\n"
-  printf "Do not select a profile belonging only to another VPS.\n"
+selection_file="$(mktemp)"
+selection_status=0
+python3 "$PROFILE_SELECTOR" select --state-file "$API_STATE_FILE" --result-file "$selection_file" </dev/tty ||
+  selection_status=$?
+mapfile -t selection <"$selection_file"
+rm -f -- "$selection_file"
+if (( selection_status != 0 || ${#selection[@]} != 4 )); then
+  die "$(_sd_msg "No Config Profile was proven for the local RemnaNode; nothing was applied." "Не удалось подтвердить Config Profile локальной RemnaNode; ничего не применялось.")"
 fi
-while true; do
-  if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
-    read -e -r -p "$(_ui_prompt_text "Номер Config Profile [1-$profile_count]: ")" profile_choice </dev/tty
-  else
-    read -e -r -p "$(_ui_prompt_text "Config Profile number [1-$profile_count]: ")" profile_choice </dev/tty
-  fi
-  [[ "$profile_choice" =~ ^[0-9]+$ ]] || { warn "$(_sd_msg "Enter a number from 1 to $profile_count." "Введи номер от 1 до $profile_count.")"; continue; }
-  (( profile_choice >= 1 && profile_choice <= profile_count )) || { warn "$(_sd_msg "Enter a number from 1 to $profile_count." "Введи номер от 1 до $profile_count.")"; continue; }
-  PROFILE_NAME=$(printf '%s\n' "$profile_output" | sed -n "s/^[[:space:]]*${profile_choice}[.] //p")
-  [[ -n "$PROFILE_NAME" ]] || { warn "$(_sd_msg "The selected profile could not be resolved." "Не удалось определить выбранный профиль.")"; continue; }
-  profile_confirm=""
-  if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
-    read -e -r -p "$(_ui_prompt_text "Подтверди, что '$PROFILE_NAME' активен на локальной RemnaNode. Введи точное слово YES: ")" profile_confirm </dev/tty
-  else
-    read -e -r -p "$(_ui_prompt_text "Confirm '$PROFILE_NAME' is active on the local RemnaNode. Type the exact word YES: ")" profile_confirm </dev/tty
-  fi
-  [[ "$profile_confirm" == "YES" ]] && break
-  warn "$(_sd_msg "Profile selection was not confirmed; choose again." "Выбор профиля не подтверждён. Выбери его ещё раз.")"
-done
+PROFILE_UUID="${selection[0]}"
+PROFILE_NAME="${selection[1]}"
+PROFILE_FORMAT="${selection[2]}"
+PROFILE_CANDIDATES="${selection[3]}"
 
 info "$(_sd_msg "Single-server topology selected; VPS-A outbound selection is not required." "Выбрана топология одного сервера; выбирать исходящий узел VPS A не требуется.")"
 info "$(_sd_msg "The optional VPS-A selector remains available for a separate cascade deployment." "Выбор VPS A остаётся доступен для отдельного каскадного развёртывания.")"
 
 info "$(_sd_msg "Previewing all three components before any live apply." "Выполняется предварительная проверка всех трёх компонентов до внесения изменений.")"
 python3 "$CLIENT_PROTECTION" install-preview --expanded-list "$GENERATED_LIST"
-python3 "$SERVER_GUARD" preview --profile-name "$PROFILE_NAME" --ru-zone "$ZONE_FILE"
+python3 "$SERVER_GUARD" preview --state-file "$API_STATE_FILE" --profile-name "$PROFILE_UUID" --ru-zone "$ZONE_FILE" --ru-zone-ipv6 "$IPV6_ZONE_FILE"
 python3 "$NFT_GUARD" preview --ru-zone "$ZONE_FILE"
 
 printf '\n%s\n' "$(_sd_msg "All previews passed. Each apply below asks for the exact word APPLY." "Все предварительные проверки пройдены. Для каждого применения ниже потребуется ввести точное слово APPLY.")"
 
-RUN_ID="$(python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" begin --profile "$PROFILE_NAME" --owner-pid "$$")" || \
+python3 "$PROFILE_SELECTOR" verify --state-file "$API_STATE_FILE" --uuid "$PROFILE_UUID" \
+  --name "$PROFILE_NAME" --format "$PROFILE_FORMAT" --candidates "$PROFILE_CANDIDATES" ||
+  die "$(_sd_msg "Config Profile selection is stale; no component apply was started." "Выбор Config Profile устарел; применение компонентов не начиналось.")"
+
+RUN_ID="$(python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" begin --profile "$PROFILE_UUID" --owner-pid "$$")" || \
   die "Could not initialize the durable Extended+ execution journal; no component apply was started."
 info "$(_sd_msg "Extended+ execution journal initialized: $JOURNAL_FILE" "Журнал выполнения Extended+ инициализирован: $JOURNAL_FILE")"
 
@@ -240,7 +239,10 @@ run_tty "Client Whitelist" "$(_sd_msg "Client Whitelist apply" "Применен
   python3 "$CLIENT_PROTECTION" install-enable --expanded-list "$GENERATED_LIST"
 
 run_tty "Xray Server Guard" "$(_sd_msg "Xray Server Guard apply" "Применение Xray Server Guard")" \
-  python3 "$SERVER_GUARD" apply --profile-name "$PROFILE_NAME" --ru-zone "$ZONE_FILE"
+  python3 "$SERVER_GUARD" apply --profile-name "$PROFILE_UUID" --ru-zone "$ZONE_FILE" \
+  --ru-zone-ipv6 "$IPV6_ZONE_FILE" --state-file "$API_STATE_FILE" \
+  --expected-profile-name "$PROFILE_NAME" --expected-profile-format "$PROFILE_FORMAT" \
+  --expected-candidates "$PROFILE_CANDIDATES"
 
 run_tty "nftables Guard" "$(_sd_msg "nftables Guard apply" "Применение nftables Guard")" \
   python3 "$NFT_GUARD" apply --ru-zone "$ZONE_FILE"

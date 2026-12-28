@@ -185,8 +185,13 @@ warn() { printf 'WARN: %s\\n' "$*"; }
             """#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$FAKE_PY_LOG"
 case "$*" in
-  *"list-config-profiles"*)
-    printf 'CONFIG PROFILES\\n  1. Production\\n  2. StealConfig\\n'
+  *"profile_selector.py select"*)
+    while (($#)); do
+      if [[ "$1" == "--result-file" ]]; then
+        printf '22222222-2222-4222-8222-222222222222\\nStealConfig\\nXRAY_JSON\\n22222222-2222-4222-8222-222222222222\\n' > "$2"
+      fi
+      shift
+    done
     ;;
   *"extended_plus_journal.py"*)
     if [[ "$*" == *" begin "* ]]; then
@@ -298,8 +303,6 @@ exit 2
             read_until(marker)
             os.write(fd, (value + "\n").encode())
 
-        answer("Номер Config Profile [1-2]:", "2")
-        answer("Введи точное слово YES:", "YES")
         answer("не изменяются. [y/N]:", auto_answer)
         if auto_answer.lower() in {"y", "yes"}:
             answer("Периодичность [1/2]:", "1" if schedule == "1" else "2")
@@ -340,9 +343,9 @@ def assert_extended_plus_journal_sequence(commands):
     """The PTY fake journal must be called around, not after, component apply."""
     expected = [
         "install-preview",
-        "preview --profile-name StealConfig",
+        "server_guard.py preview",
         "nft_guard.py preview",
-        "begin --profile StealConfig",
+        "begin --profile 22222222-2222-4222-8222-222222222222",
         "component-start fixture-extended-plus-run --component Client Whitelist",
         "client_protection.py install-enable",
         "component-success fixture-extended-plus-run --component Client Whitelist",

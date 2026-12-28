@@ -47,7 +47,7 @@ jobs:
 
           sudo apt-get update
           sudo apt-get install --yes shellcheck
-          python3 -m pip install --disable-pip-version-check PyYAML
+          python3 -m pip install --disable-pip-version-check PyYAML dnspython
 
       - name: Prepare trusted ownership fixture root
         run: |

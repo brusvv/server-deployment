@@ -20,7 +20,7 @@ During Routing & Protection the installer:
 2. Prepares the exact DLC commit from the tracked manifest. A stale local DLC checkout may be advanced only when its origin is correct, its working tree is clean, and the new pin is a fast-forward.
 3. Runs Client Whitelist source preview and builds the local generated artifact plus provenance sidecar.
 4. Configures separate Client Whitelist and read-only Client Host Inspector API tokens. Both are separate from the shared Config Profile token and eGamesAPI's Subscription Page token.
-5. Collects the exact Config Profile name and requires explicit confirmation that it is active on the local Node.
+5. Selects the Config Profile from read-only Panel data: a Node whose address is assigned to this server, and that Node's `configProfile.activeConfigProfileUuid`. A name such as `Default` or the list position is never evidence. One proven candidate is selected automatically; several require a numbered choice; none stops the stage with the reason. Behind NAT, set `SD_LOCAL_NODE_UUID` to the exact local Node UUID. The UUID is used for preview and apply, and name, format, assignment and candidate set are checked again before apply.
 6. Previews Client Whitelist, Xray Server Guard and nftables Guard before any of the three apply steps.
 7. Runs the three guarded apply CLIs in order. Each independently requires typing `APPLY` and performs its own backup/read-back/rollback handling.
 
@@ -30,7 +30,9 @@ If a later component fails, earlier successful components are not rolled back as
 
 **Client Whitelist** updates the five supported Remnawave Subscription Templates (Xray JSON, sing-box, Mihomo, Stash and Clash). It changes templates on the Panel, not one individual user.
 
-**Xray Server RU Guard** changes root routing rules in the selected Config Profile. The generated rules are not scoped to a particular inbound; all traffic using that profile is affected. The operator must select the profile actually active on this VPS's local Node.
+**Xray Server RU Guard** changes root routing rules in the selected Config Profile. The generated rules are not scoped to a particular inbound; all traffic using that profile is affected. The profile is the one proven to be active on this VPS's local Node.
+
+**ALLOW DNS preflight** is an overlap diagnostic. It queries A and AAAA separately through the system resolvers plus `1.1.1.1` and `8.8.8.8` (override: `SD_DNS_RESOLVERS`, comma separated IPs), so the listed ALLOW names are sent to those resolvers. SERVFAIL, REFUSED, TIMEOUT, NETWORK_ERROR and conflicting answers are reported as `UNVERIFIED`, never as a pass or a missing name; the ALLOW rules are not changed. It needs the `python3-dnspython` package. The stage also prepares `/etc/nftables.d/ru6.zone` for the AAAA check; if AAAA answers exist without that file, Server Guard stops. This does not add IPv6 firewall enforcement.
 
 **nftables RU Guard** is host-wide. It affects new IPv4 connections in the host OUTPUT and FORWARD paths; it is not limited to Xray or MTProxyL. IPv6 is not managed by this guard. Review the impact on every service on the VPS before applying it.
 

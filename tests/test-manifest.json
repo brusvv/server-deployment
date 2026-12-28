@@ -1407,6 +1407,46 @@
       "notes": "Tests read-only Node, active Config Profile, Inbound and user catalog extraction. Panel API responses are mocked; no live Panel token or Node is contacted."
     },
     {
+      "id": "dns-preflight",
+      "path": "tests/dns-preflight.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3",
+        "PyYAML",
+        "dnspython"
+      ],
+      "notes": "Offline rcode classification over real DNS wire messages with an injected transport: NXDOMAIN, NODATA, SERVFAIL, REFUSED, timeout, network, malformed, truncated, referral, conflicts, bounded retries, ALLOW preservation and UNVERIFIED reporting. No live DNS."
+    },
+    {
+      "id": "profile-selector",
+      "path": "tests/profile-selector.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3",
+        "PyYAML"
+      ],
+      "notes": "Panel-shaped GET-only fixtures for local Node to Config Profile selection: duplicate names, format rejection, ambiguity, disabled Node, stale revalidation and apply ordering. No live Panel."
+    },
+    {
+      "id": "ipv6-zone-prepare",
+      "path": "tests/ipv6-zone-prepare.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3",
+        "PyYAML"
+      ],
+      "notes": "ru6.zone candidate validation, private backup, atomic promotion, read-back restore, foreign target and symlink refusal with a fake curl. No network or firewall."
+    },
+    {
       "id": "routing-protection-manager",
       "path": "tests/routing-protection-manager.py",
       "area": "routing",

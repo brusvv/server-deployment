@@ -76,6 +76,8 @@ python3 -m py_compile \
   lib/routing/client_protection.py \
   lib/routing/client_whitelist_lifecycle.py \
   lib/routing/server_guard.py \
+  lib/routing/dns_preflight.py \
+  lib/routing/profile_selector.py \
   lib/routing/nft_guard.py \
   lib/routing/protection_manager.py \
   lib/routing/extended_plus_journal.py \
@@ -143,6 +145,9 @@ python3 -m py_compile \
   tests/whitelist-api.py \
   tests/client-whitelist-crash-recovery.py \
   tests/server-guard.py \
+  tests/dns-preflight.py \
+  tests/profile-selector.py \
+  tests/ipv6-zone-prepare.py \
   tests/nft-guard.py \
   tests/routing-protection-manager.py \
   tests/domain-sources.py \
@@ -275,6 +280,9 @@ python3 tests/client-whitelist-transaction.py
 python3 tests/subscription-settings.py
 python3 tests/routing-source-data.py
 python3 tests/server-guard.py
+python3 tests/dns-preflight.py
+python3 tests/profile-selector.py
+python3 tests/ipv6-zone-prepare.py
 python3 tests/nft-guard.py
 python3 tests/extended-plus-journal.py
 python3 tests/routing-protection-manager.py

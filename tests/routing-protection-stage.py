@@ -3,6 +3,7 @@
 controlling TTY while stage output goes through a pipe to the log."""
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import pty
@@ -20,9 +21,25 @@ warn(){ printf 'WARN: %s\\n' "$*" >&2; }
 confirm(){ return 0; }
 _ui_prompt_text(){ printf '%s' "$1"; }
 '''
-STUB = '''import os, sys
+STUB = '''import json, os, sys
 with open(os.environ["CALLS"], "a") as log:
     log.write(" ".join([os.path.basename(__file__)] + sys.argv[1:2]) + "\\n")
+with open(os.environ["CALLS"] + ".argv", "a") as log:
+    log.write(json.dumps([os.path.basename(__file__)] + sys.argv[1:]) + "\\n")
+name, action = os.path.basename(__file__), (sys.argv[1:2] or [""])[0]
+if name == "extended_plus_journal.py" and "begin" in sys.argv:
+    print("run-1")
+if name == "profile_selector.py":
+    code = int(os.environ.get("SELECT_EXIT" if action == "select" else "VERIFY_EXIT", "0"))
+    if action == "select" and code == 0:
+        target = sys.argv[sys.argv.index("--result-file") + 1]
+        with open(target, "w") as out:
+            out.write("11111111-1111-4111-8111-111111111111\\nDefault\\nXRAY_JSON\\n11111111-1111-4111-8111-111111111111\\n")
+    sys.exit(code)
+if name == "source_auto_update.py" and action == "prepare-ipv6-zone":
+    sys.exit(int(os.environ.get("IPV6_EXIT", "0")))
+if action == os.environ.get("FAIL_ACTION") and name == os.environ.get("FAIL_NAME"):
+    sys.exit(int(os.environ.get("FAIL_EXIT", "1")))
 if sys.argv[1:2] == ["prepare-dlc-stage"]:
     print("stdout_is_tty=%s" % sys.stdout.isatty())
     sys.exit(int(os.environ.get("DLC_EXIT", "0")))
@@ -35,13 +52,15 @@ def build(base: pathlib.Path) -> None:
         path.mkdir(parents=True)
     shutil.copy(ROOT / "modules" / "12-routing-protection.sh", base / "modules")
     (lib / "common.sh").write_text(COMMON)
-    for name in ("protection_manager.py", "client_protection.py", "nft_guard.py", "extended_plus_journal.py"):
+    for name in ("protection_manager.py", "client_protection.py", "nft_guard.py", "extended_plus_journal.py",
+                 "profile_selector.py", "source_auto_update.py"):
         (routing / name).write_text(STUB)
     (lib / "remnawave_api.py").write_text(STUB)
     (routing / "__init__.py").write_text("")
     (routing / "server_guard.py").write_text(
         "class Z: raw_record_count = unique_network_count = 1; sha256 = 'x'\n"
-        "def load_ru_zone(path): return Z()\n")
+        "def load_ru_zone(path): return Z()\n"
+        "if __name__ == '__main__':\n" + "".join("    " + line + "\n" for line in STUB.splitlines()))
     # curl serves a fixed zone; install ignores ownership so the test needs no root.
     (bin_dir / "curl").write_text(
         "#!/usr/bin/env bash\nwhile (($#)); do [[ $1 == -o ]] && { echo 192.0.2.0/24 > \"$2\"; exit 0; }; shift; done\nexit 1\n")
@@ -54,16 +73,20 @@ def build(base: pathlib.Path) -> None:
         tool.chmod(0o755)
 
 
-def run_stage(base: pathlib.Path, dlc_exit: int) -> tuple[int, str, list[str]]:
+def run_stage(base: pathlib.Path, dlc_exit: int, **extra: str) -> tuple[int, str, list[str]]:
     calls = base / "calls"
     calls.write_text("")
+    (base / "calls.argv").write_text("")
     env = dict(os.environ, SD_ROOT=str(base), STATE_DIR=str(base / "state"), CALLS=str(calls),
                SD_RU_ZONE_FILE=str(base / "etc" / "ru.zone"), SD_LANGUAGE="ru", DLC_EXIT=str(dlc_exit),
-               SD_MODE="run", SD_DRY_RUN="0", PATH=f"{base / 'bin'}:{os.environ['PATH']}")
+               SD_MODE="run", SD_DRY_RUN="0", SD_RU_IPV6_ZONE_FILE=str(base / "etc" / "ru6.zone"),
+               PYTHONDONTWRITEBYTECODE="1", PATH=f"{base / 'bin'}:{os.environ['PATH']}")
+    env.update(extra)
     script = 'set -o pipefail; bash "$SD_ROOT/modules/12-routing-protection.sh" 2>&1 | tee "$SD_ROOT/run.log"'
     pid, fd = pty.fork()
     if pid == 0:
         os.execvpe("bash", ["bash", "-c", script], env)
+    os.write(fd, b"n\n")  # answer the final auto-update question on success
     output, status, deadline = bytearray(), None, time.monotonic() + 30
     while time.monotonic() < deadline and status is None:
         if select.select([fd], [], [], 0.1)[0]:
@@ -83,20 +106,74 @@ def run_stage(base: pathlib.Path, dlc_exit: int) -> tuple[int, str, list[str]]:
     return os.waitstatus_to_exitcode(status), log, calls.read_text().splitlines()
 
 
+UUID = "11111111-1111-4111-8111-111111111111"
+
+
+def argv_calls(base: pathlib.Path) -> list[list[str]]:
+    return [json.loads(line) for line in (base / "calls.argv").read_text().splitlines()]
+
+
+def steps(calls: list[list[str]]) -> list[str]:
+    wanted = {"preview", "install-preview", "apply", "install-enable", "select", "verify", "prepare-ipv6-zone"}
+    return [f"{c[0][:-3]}:{a}" for c in calls for a in c[1:] if a in wanted]
+
+
+def check_profile_flow(base: pathlib.Path) -> None:
+    previews = ["source_auto_update:prepare-ipv6-zone", "profile_selector:select",
+                "client_protection:install-preview", "server_guard:preview", "nft_guard:preview",
+                "profile_selector:verify"]
+    applies = ["client_protection:install-enable", "server_guard:apply", "nft_guard:apply"]
+
+    code, log, _ = run_stage(base, 0)
+    calls = argv_calls(base)
+    assert code == 0, log
+    assert steps(calls) == previews + applies, steps(calls)
+    for action in ("preview", "apply"):
+        call = next(c for c in calls if c[:2] == ["server_guard.py", action])
+        assert call[call.index("--profile-name") + 1] == UUID, call
+        assert "Default" not in call[:call.index("--profile-name") + 2], call
+        assert call[call.index("--ru-zone-ipv6") + 1] == str(base / "etc" / "ru6.zone")
+    apply_call = next(c for c in calls if c[:2] == ["server_guard.py", "apply"])
+    assert apply_call[apply_call.index("--expected-profile-name") + 1] == "Default"
+    assert apply_call[apply_call.index("--expected-candidates") + 1] == UUID
+    begin = next(c for c in calls if "begin" in c)
+    assert begin[begin.index("--profile") + 1] == UUID
+
+    # Selection refused or cancelled, stale verification or a failed preview: no journal, no apply.
+    for extra in ({"SELECT_EXIT": "1"}, {"SELECT_EXIT": "10"}, {"VERIFY_EXIT": "1"},
+                  {"FAIL_NAME": "nft_guard.py", "FAIL_ACTION": "preview"}):
+        code, log, _ = run_stage(base, 0, **extra)
+        calls = argv_calls(base)
+        assert code != 0, (extra, log)
+        assert not set(steps(calls)) & set(applies), (extra, steps(calls))
+        assert not any("begin" in c for c in calls), calls
+
+    # A declined apply stops the chain and is journalled.
+    code, log, _ = run_stage(base, 0, FAIL_NAME="server_guard.py", FAIL_ACTION="apply", FAIL_EXIT="130")
+    calls = argv_calls(base)
+    assert code == 130, log
+    assert steps(calls) == previews + applies[:2], steps(calls)
+    assert any("component-fail" in c for c in calls) and not any("finish" in c for c in calls)
+
+    # A missing IPv6 snapshot is stated, never presented as checked.
+    code, log, _ = run_stage(base, 0, IPV6_EXIT="1")
+    assert code == 0 and "пересечения IPv6 НЕ проверяются" in log, log
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as temp:
         base = pathlib.Path(temp)
         build(base)
-        code, log, calls = run_stage(base, 0)
+        code, log, calls = run_stage(base, 0, SELECT_EXIT="1")
         assert "stdout_is_tty=False" in log, log
         steps = [c.split()[1] for c in calls if c.startswith("protection_manager.py")]
         assert steps == ["prepare-dlc-stage", "client-source-preview", "client-build"], (calls, log)
-        # The stubbed Panel returns no profiles: the stage must fail, not succeed.
+        # No profile can be proven: the stage must fail, not succeed.
         assert code != 0, log
         assert not any(word in c for c in calls for word in ("apply", "install-enable")), calls
         backups = base / "state" / "routing" / "backups"
 
-        code, log, calls = run_stage(base, 0)
+        code, log, calls = run_stage(base, 0, SELECT_EXIT="1")
         assert "уже актуальна" in log and not backups.exists(), log
         assert any(c.startswith("chown root:root -- ") for c in calls), calls
 
@@ -107,6 +184,7 @@ def main() -> None:
             manager_calls = [c for c in calls if c.startswith("protection_manager.py")]
             assert manager_calls == ["protection_manager.py prepare-dlc-stage"], calls
             assert any(c.startswith("chown root:root -- ") for c in calls), calls
+        check_profile_flow(base)
     print("routing-protection staged DLC preparation tests passed.")
 
 

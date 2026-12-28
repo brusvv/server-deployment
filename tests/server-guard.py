@@ -8,7 +8,6 @@ import importlib
 import ipaddress
 import json
 from pathlib import Path
-import socket
 import stat
 import subprocess
 import sys
@@ -52,33 +51,13 @@ from routing.server_guard import (  # noqa: E402
 
 
 
-# EAI_NODATA for an allowlist apex is not a DNS outage: the suffix rule may
-# still match resolvable subdomains. Other resolver errors remain blocking.
-with patch(
-    "routing.server_guard.socket.getaddrinfo",
-    side_effect=socket.gaierror(socket.EAI_NODATA, "No address associated with hostname"),
-):
-    assert server_guard_cli._default_resolver("ggpht.ru") == set()
-with patch(
-    "routing.server_guard.socket.getaddrinfo",
-    side_effect=socket.gaierror(socket.EAI_NONAME, "Name or service not known"),
-):
-    try:
-        server_guard_cli._default_resolver("googleapis.ru")
-    except ServerGuardDNSNameNotFound:
-        pass
-    else:
-        raise AssertionError("EAI_NONAME must be classified as a missing apex warning")
-with patch(
-    "routing.server_guard.socket.getaddrinfo",
-    side_effect=socket.gaierror(socket.EAI_AGAIN, "Temporary failure in name resolution"),
-):
-    try:
-        server_guard_cli._default_resolver("ggpht.ru")
-    except ServerGuardError as exc:
-        assert not isinstance(exc, ServerGuardDNSNameNotFound)
-    else:
-        raise AssertionError("EAI_AGAIN must remain a blocking DNS error")
+# The default resolver is rcode-aware (classification is covered in
+# tests/dns-preflight.py). An unreachable resolver is UNVERIFIED, never "missing".
+with patch("routing.dns_preflight._exchange", side_effect=OSError("network unreachable")):
+    with patch.dict("os.environ", {"SD_DNS_RESOLVERS": "192.0.2.53"}):
+        unreachable = server_guard_cli._default_resolver("ggpht.ru")
+assert (unreachable.a_status, unreachable.aaaa_status) == ("NETWORK_ERROR", "NETWORK_ERROR")
+assert unreachable.status == "UNVERIFIED" and not unreachable.complete
 
 
 # APPLY/ROLLBACK confirmations are read as raw terminal bytes. Malformed UTF-8

@@ -32,7 +32,7 @@ else
 fi
 
 if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
-  required_packages=(ca-certificates curl git jq openssl socat iproute2 dnsutils gettext-base python3 python3-yaml)
+  required_packages=(ca-certificates curl git jq openssl socat iproute2 dnsutils gettext-base python3 python3-yaml python3-dnspython)
   missing_packages=()
   if command -v dpkg-query >/dev/null 2>&1; then
     for package in "${required_packages[@]}"; do
@@ -76,7 +76,7 @@ fi
 _ui_step "2/3" "$ui_step_install"
 if apt-get -o Dpkg::Use-Pty=0 install -y -qq \
   ca-certificates curl git jq openssl socat iproute2 dnsutils \
-  gettext-base python3 python3-yaml; then
+  gettext-base python3 python3-yaml python3-dnspython; then
   _ui_status success "$ui_install_ok"
 else
   result=$?

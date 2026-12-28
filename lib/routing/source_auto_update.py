@@ -994,6 +994,93 @@ def download_ipv6_zone(target: Path, minimum: int = MINIMUM_IPV6_ZONE_RECORDS) -
     }
 
 
+def _require_managed_zone_target(target: Path) -> bytes | None:
+    """Return the current snapshot bytes; refuse anything this project does not own."""
+    for component in (target, *target.parents):
+        if component.is_symlink():
+            raise UpdateError(f"symlink in IPv6 RU-zone path: {component}")
+    try:
+        info = target.lstat()
+    except FileNotFoundError:
+        return None
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_nlink != 1
+        or info.st_uid != os.geteuid()
+        or stat.S_IMODE(info.st_mode) & 0o022
+        or info.st_size > MAX_ZONE_BYTES
+    ):
+        raise UpdateError(f"refusing to replace an unexpected or foreign-owned IPv6 RU-zone file: {target}")
+    return target.read_bytes()
+
+
+def _refuse_unfinished_promotion() -> None:
+    """Recovery may touch the Panel, so this step only detects and refuses."""
+    if BACKUPS.is_symlink():
+        raise UpdateRecoveryRequired("source-update backup directory must not be a symlink")
+    for index_file in sorted(BACKUPS.glob("*/backup-index.json")):
+        index = _read_promotion_index(index_file.parent)
+        if index.get("schema_version") == 5 and index.get("phase") not in {"COMMITTED", "ROLLED_BACK"}:
+            raise UpdateRecoveryRequired(
+                f"an unfinished source promotion must be recovered first (run the source updater): {index_file.parent}"
+            )
+
+
+def prepare_ipv6_zone() -> dict:
+    """Download, validate and atomically publish ru6.zone. Touches no firewall state."""
+    target = IPV6_ZONE.expanduser().absolute()
+    lock_paths = _managed_resource_lock_paths()
+    with state_lock():
+        _refuse_unfinished_promotion()
+        with ordered_lock_lease(lock_paths):
+            previous = _require_managed_zone_target(target)
+            routing_dir = STATE / "routing"
+            with tempfile.TemporaryDirectory(prefix=".ru6-prepare-", dir=routing_dir) as temp:
+                candidate = Path(temp) / "ru6.zone"
+                info = download_ipv6_zone(candidate)
+                data = candidate.read_bytes()
+            if hashlib.sha256(data).hexdigest() != info["sha256"]:
+                raise UpdateError("IPv6 RU-zone candidate changed after validation")
+            backup = None
+            if previous is not None and previous != data:
+                backup_dir = STATE / "routing" / "backups" / "ru-zone"
+                durable_fs.ensure_directory(backup_dir, 0o700)
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+                backup = backup_dir / f"ru6.zone.{stamp}.bak"
+                durable_fs.create_bytes(backup, previous, mode=0o600)
+            owner = (os.geteuid(), os.getegid())
+            durable_fs.ensure_directory(target.parent, 0o755)
+            try:
+                durable_fs.replace_bytes(target, data, mode=0o644, owner=owner)
+                promoted = _require_managed_zone_target(target)
+                if promoted is None or hashlib.sha256(promoted).hexdigest() != info["sha256"]:
+                    raise UpdateError("promoted IPv6 RU-zone digest does not match the validated candidate")
+            except (OSError, UpdateError) as exc:
+                try:
+                    if previous is None:
+                        target.unlink(missing_ok=True)
+                        durable_fs.sync_directory(target.parent)
+                    else:
+                        durable_fs.replace_bytes(target, previous, mode=0o644, owner=owner)
+                except OSError as restore_error:
+                    raise UpdateRecoveryRequired(
+                        f"IPv6 RU-zone publication failed and restore failed: {restore_error}; previous copy: {backup}"
+                    ) from exc
+                raise UpdateError(f"IPv6 RU-zone publication failed; previous state restored: {exc}") from exc
+    return {
+        "mode": "IPV6_ZONE_PREPARED",
+        "changed": previous != data,
+        "path": str(target),
+        "sha256": info["sha256"],
+        "records": info["records"],
+        "unique_networks": info["unique_networks"],
+        "source": info["source"],
+        "backup": str(backup) if backup else None,
+        "firewall_changed": False,
+        "ipv6_firewall_enforced": False,
+    }
+
+
 def expand_verified_source(manifest: dict, checkout: Path, ru_zone: Path):
     """Expand only a checkout that passes the production pinned-checkout verifier."""
     data_dir = verify_dlc_checkout(checkout, manifest)
@@ -3922,6 +4009,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("status")
+    sub.add_parser("prepare-ipv6-zone")
     sub.add_parser("initialize-ownership-ledger")
     sub.add_parser("adopt-existing-units")
     recover_parser = sub.add_parser("recover-existing-units")
@@ -3939,6 +4027,14 @@ def main() -> int:
     sub.add_parser("approve-pending")
     sub.add_parser("rollback-latest")
     args = parser.parse_args()
+    if args.action == "prepare-ipv6-zone":
+        # An installer step: its outcome must not overwrite the updater's result.
+        try:
+            print(json.dumps(prepare_ipv6_zone(), ensure_ascii=False, indent=2))
+            return 0
+        except Exception as exc:
+            print(f"{_operator_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
+            return 1
     try:
         if args.action == "status":
             result = status()

@@ -46,7 +46,7 @@ grep -Fq 'component-fail "$RUN_ID" --component "$component"' "$routing_module"
 grep -Fq -- '--recovery-required' "$routing_module"
 grep -Fq 'finish "$RUN_ID"' "$routing_module"
 grep -Fq 'if "$@" </dev/tty >/dev/tty 2>/dev/tty; then' "$routing_module"
-journal_begin_line="$(grep -n 'begin --profile "$PROFILE_NAME"' "$routing_module" | cut -d: -f1)"
+journal_begin_line="$(grep -n 'begin --profile "$PROFILE_UUID"' "$routing_module" | cut -d: -f1)"
 first_apply_line="$(grep -n '^run_tty "Client Whitelist"' "$routing_module" | cut -d: -f1)"
 last_preview_line="$(grep -n 'python3 "$NFT_GUARD" preview' "$routing_module" | cut -d: -f1)"
 [[ -n "$journal_begin_line" && -n "$first_apply_line" && -n "$last_preview_line" ]]
