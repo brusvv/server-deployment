@@ -122,6 +122,13 @@ with patch.object(dp, "dns", None):
 
 with patch.dict(os.environ, {"SD_DNS_RESOLVERS": "192.0.2.7, bad, 192.0.2.7,2001:db8::7"}):
     assert dp.configured_resolvers() == ("192.0.2.7", "2001:db8::7")
+with patch.dict(os.environ, {"SD_DNS_RESOLVERS": "bad, also-not-an-ip"}):
+    assert dp.configured_resolvers() == ()
+    empty = dp.lookup("example.test")
+    assert empty.status == "UNVERIFIED" and not empty.complete
+    assert empty.a_status == empty.aaaa_status == "UNVERIFIED"
+    assert empty.resolver_results == ()
+assert dp.lookup("example.test", resolvers=()).status == "UNVERIFIED"
 with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"SD_DNS_RESOLVERS": ""}):
     conf = Path(temp) / "resolv.conf"
     conf.write_text("search x\nnameserver 127.0.0.53\nnameserver junk\n", encoding="utf-8")

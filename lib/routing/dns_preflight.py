@@ -157,6 +157,8 @@ def query_resolver(
 
 def _aggregate(results: Iterable[ResolverResult]) -> str:
     statuses = {item.status for item in results}
+    if not statuses:
+        return UNVERIFIED
     positive = RESOLVED in statuses
     negatives = statuses & {NXDOMAIN, NODATA}
     if positive:
