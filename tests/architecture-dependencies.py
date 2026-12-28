@@ -36,7 +36,7 @@ def parents(name):
 
 def import_nodes(tree, deferred):
     pending = [n for n in tree.body if not (
-        isinstance(n, ast.If) and ast.unparse(n.test) == "__name__ == '__main__')]
+        isinstance(n, ast.If) and ast.unparse(n.test) == "__name__ == '__main__'")]
     while pending:
         node = pending.pop()
         if isinstance(node, (ast.Import, ast.ImportFrom)):
