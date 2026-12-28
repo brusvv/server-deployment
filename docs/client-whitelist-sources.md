@@ -38,7 +38,7 @@
 cd /opt/server-deployment
 
 # Убедиться, что checkout DLC соответствует commit из manifest
-sudo python3 lib/routing/protection_manager.py prepare-dlc
+sudo python3 lib/routing/protection_manager.py prepare-dlc-stage
 
 # Проверить источники и RU-zone пересечения (без записи в Panel)
 sudo python3 lib/routing/protection_manager.py client-source-preview \
@@ -189,7 +189,7 @@ cd /opt/server-deployment
 git pull --ff-only
 
 # Безопасно подготовить ровно commit из manifest
-sudo python3 lib/routing/protection_manager.py prepare-dlc
+sudo python3 lib/routing/protection_manager.py prepare-dlc-stage
 
 # Проверить источники и пересечения CIDR с актуальным ru.zone
 sudo python3 lib/routing/protection_manager.py client-source-preview \
@@ -203,7 +203,7 @@ sudo python3 lib/routing/protection_manager.py client-update \
 sudo python3 lib/routing/protection_manager.py client-templates-preview
 ```
 
-`prepare-dlc` теперь может продвинуть существующий DLC checkout только при одновременном выполнении всех условий: origin совпадает с выбранным provider, рабочее дерево чистое, новый commit из manifest является fast-forward от текущего. При локальных изменениях, чужом origin или переписанной истории команда остановится и не будет делать reset/pull поверх неизвестного состояния.
+`prepare-dlc-stage` теперь может продвинуть существующий DLC checkout только при одновременном выполнении всех условий: origin совпадает с выбранным provider, рабочее дерево чистое, новый commit из manifest является fast-forward от текущего. При локальных изменениях, чужом origin или переписанной истории команда остановится и не будет делать reset/pull поверх неизвестного состояния.
 
 После обновления pin на VPS запусти `client-update`: она заново соберёт артефакт и синхронизирует уже активные Subscription Templates. Отдельная команда `preview` остаётся доступной для предварительного просмотра без записи; при обычном обновлении она не нужна. Новый DLC попадёт в шаблоны только после успешных проверок и явного запуска `client-update` либо после opt-in планового обновления источников.
 
@@ -245,7 +245,7 @@ sudo python3 lib/routing/protection_manager.py client-templates-preview
 cd /opt/server-deployment
 
 # Убедиться, что checkout DLC соответствует commit из manifest
-sudo python3 lib/routing/protection_manager.py prepare-dlc
+sudo python3 lib/routing/protection_manager.py prepare-dlc-stage
 
 # Проверить источники и RU-zone пересечения (без записи в Panel)
 sudo python3 lib/routing/protection_manager.py client-source-preview \
@@ -291,7 +291,7 @@ sudo python3 lib/routing/protection_manager.py client-reconcile-state
 ## Пересборка белого списка и синхронизация шаблонов
 
 - Manifest фиксирует конкретный release и полный commit SHA. Выбранный набор `dlc.tags` включается в provenance через SHA-256; изменение тегов делает старый generated artifact недействительным.
-- `prepare-dlc` подготавливает закреплённый commit и проверяет чистоту checkout.
+- `prepare-dlc-stage` подготавливает закреплённый commit и проверяет чистоту checkout.
 - `client-build` — низкоуровневая локальная сборка для диагностики; она не обращается к Remnawave.
 - `client-update` — штатная операция после изменения источников: сборка + проверки + синхронизация ACTIVE Subscription Templates через lifecycle.
 - Плановый `source_auto_update.py` после успешного продвижения небольшого обновления также синхронизирует шаблоны. Крупные изменения сначала остаются в pending-кандидате; после подтверждения `PROMOTE` синхронизация выполняется автоматически.

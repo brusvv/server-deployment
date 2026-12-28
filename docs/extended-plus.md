@@ -61,3 +61,12 @@ Use the Cascade installer menu for those two server roles.
 ## Acceptance status
 
 CI covers profile selection/stage order, source validation, five-template rendering and mocked Panel/nftables apply/rollback behavior. This is not a substitute for live acceptance against a disposable Remnawave Panel and a disposable Ubuntu VPS. Before treating Extended+ as production-ready, verify token scopes against the deployed Panel version, real Template/Profile updates, local Node reload, real IPv4 traffic, nftables persistence after reboot, and the host's IPv6 policy.
+
+## Подготовка DLC в поэтапной установке
+
+`sudo bash install.sh --run --stage routing-protection` готовит закреплённый
+источник DLC командой `protection_manager.py prepare-dlc-stage`; открывать TUI
+не нужно. Это меняет только локальные checkout/snapshot источников и ничего не
+применяет к Panel, Xray или nftables. При ошибке этап завершается с ненулевым
+кодом; после исправления повтори только этот этап. TUI-действие
+`routing.dlc.prepare` работает как раньше.

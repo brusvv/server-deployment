@@ -87,6 +87,14 @@ print(
 )
 PY
 
+  if [[ -f "$ZONE_FILE" ]] && cmp -s -- "$temp_file" "$ZONE_FILE"; then
+    chmod 0644 "$ZONE_FILE"
+    info "$(_sd_msg "RU-zone snapshot is already current: $ZONE_FILE" "Копия RU-zone уже актуальна: $ZONE_FILE")"
+    rm -f -- "$temp_file"
+    trap - RETURN
+    return 0
+  fi
+
   if [[ -e "$ZONE_FILE" ]]; then
     [[ -f "$ZONE_FILE" ]] || die "$(_sd_msg "Existing RU-zone target is not a regular file: $ZONE_FILE" "Существующий файл RU-zone не является обычным файлом: $ZONE_FILE")"
     backup_dir="$STATE_ROOT/routing/backups/ru-zone"
@@ -167,7 +175,8 @@ confirm "$(_sd_msg "I understand the host-wide nftables scope and want to prepar
 prepare_ru_zone
 
 info "$(_sd_msg "Preparing the manifest-pinned Domain List Community checkout." "Подготавливается закреплённая в манифесте копия Domain List Community.")"
-python3 "$PROTECTION_MANAGER" prepare-dlc-action --ru-zone "$ZONE_FILE"
+python3 "$PROTECTION_MANAGER" prepare-dlc-stage --ru-zone "$ZONE_FILE" ||
+  die "$(_sd_msg "Could not prepare the pinned Domain List Community source; nothing was applied. Fix the reported error, then rerun only this stage: --run --stage routing-protection" "Не удалось подготовить закреплённый источник Domain List Community; ничего не применялось. Устрани указанную ошибку и повтори только этот этап: --run --stage routing-protection")"
 
 info "$(_sd_msg "Checking and building the Client Whitelist source artifact." "Проверка и сборка исходного артефакта Client Whitelist.")"
 python3 "$PROTECTION_MANAGER" client-source-preview --ru-zone "$ZONE_FILE"

@@ -2832,6 +2832,7 @@ def main(argv: list[str] | None = None) -> int:
             "generation-source-show",
             "generation-source-set",
             "prepare-dlc-action",
+            "prepare-dlc-stage",
             "client-source-preview",
             "client-build",
             "client-update",
@@ -2972,6 +2973,20 @@ def main(argv: list[str] | None = None) -> int:
                 )
             else:
                 result = dlc_prepare.execute_routing_dlc_prepare(plan)
+            print_json(result.to_dict())
+            return result.exit_code
+        elif args.action == "prepare-dlc-stage":
+            # Installer-stage entrypoint. Prepares the same digest-bound plan as the
+            # TUI action; consent was given at the stage boundary, and only local
+            # pinned source checkouts change. No TTY: stage stdout is logged via tee.
+            if os.geteuid() != 0:
+                raise ProtectionManagerError(_operator_text(
+                    "prepare-dlc-stage requires root privileges.",
+                    "prepare-dlc-stage требует прав root."
+                ))
+            plan = dlc_prepare.build_routing_dlc_prepare_plan()
+            print_json({"action_plan": plan.to_dict()})
+            result = dlc_prepare.execute_routing_dlc_prepare(plan)
             print_json(result.to_dict())
             return result.exit_code
         elif args.action == "client-source-preview":

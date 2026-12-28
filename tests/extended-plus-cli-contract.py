@@ -62,10 +62,10 @@ for line in invocation_lines:
 
 actions = [item[0] for item in invocations]
 assert "status" in actions
-assert "prepare-dlc-action" in actions
+assert "prepare-dlc-stage" in actions
 assert "client-source-preview" in actions
 assert "client-build" in actions
-assert actions.index("prepare-dlc-action") < actions.index("client-source-preview") < actions.index("client-build"), \
+assert actions.index("prepare-dlc-stage") < actions.index("client-source-preview") < actions.index("client-build"), \
     "DLC preparation must complete before source preview and artifact build"
 
 build = next(item for item in invocations if item[0] == "client-build")

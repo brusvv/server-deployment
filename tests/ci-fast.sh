@@ -279,6 +279,7 @@ python3 tests/nft-guard.py
 python3 tests/extended-plus-journal.py
 python3 tests/routing-protection-manager.py
 python3 tests/extended-plus-cli-contract.py
+python3 tests/routing-protection-stage.py
 python3 tests/dlc-update-pin.py
 
 python3 -m py_compile scripts/extended_plus_runtime_evidence.py tests/test_extended_plus_runtime_evidence.py
