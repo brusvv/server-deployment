@@ -48,7 +48,7 @@ class InstallResumeTests(unittest.TestCase):
         installer = (ROOT / "install.sh").read_text(encoding="utf-8")
         output = subprocess.run(
             ["bash", "-c", f'source "{ROOT}/profiles/{PROFILE}/profile.sh"; '
-             'printf "%s\\n" "${PROFILE_STAGES[@]}"'],
+             'printf "%s\n" "${PROFILE_STAGES[@]}"'],
             check=True, text=True, capture_output=True,
         ).stdout.split()
         for stage in output:
@@ -62,9 +62,9 @@ class InstallResumeTests(unittest.TestCase):
             shutil.copy(ROOT / "lib/common.sh", root / "lib/common.sh")
             shutil.copy(ROOT / "modules/06-validation.sh", root / "modules")
             for name in ("domains.sh", "ports.sh", "services.sh"):
-                (root / "checks" / name).write_text("exit 0\\n")
+                (root / "checks" / name).write_text("exit 0\n")
             (root / "checks/remnawave-container-audit.sh").write_text(
-                f"echo AUDIT-RAN\\nexit {audit_status}\\n")
+                f"echo AUDIT-RAN\nexit {audit_status}\n")
             clean = {k: v for k, v in os.environ.items() if not k.startswith("SD_")}
             return subprocess.run(
                 ["bash", str(root / "modules/06-validation.sh")], text=True,
