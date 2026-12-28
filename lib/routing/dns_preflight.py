@@ -160,8 +160,10 @@ def _aggregate(results: Iterable[ResolverResult]) -> str:
     positive = RESOLVED in statuses
     negatives = statuses & {NXDOMAIN, NODATA}
     if positive:
-        # A name one resolver calls absent and another resolves is irreconcilable.
-        return UNVERIFIED if NXDOMAIN in negatives else RESOLVED
+        # Any negative answer (NXDOMAIN or NODATA) conflicts with a positive
+        # answer from another resolver; keep the positive addresses for overlap
+        # diagnostics, but never classify the consensus as verified.
+        return UNVERIFIED if negatives else RESOLVED
     if negatives:
         # A server-side failure elsewhere contradicts a negative answer; an
         # unreachable resolver does not.

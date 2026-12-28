@@ -95,6 +95,16 @@ for spec, status, attempts in (
 report = look({ONE: "timeout", TWO: ["198.18.0.9"]})
 assert (report.status, report.ipv4) == ("RESOLVED", ("198.18.0.9",))
 assert look({ONE: "network", TWO: "nxdomain"}).status == "NXDOMAIN"
+# A positive answer conflicts with either negative outcome from another resolver.
+# The positive addresses must remain available for RU-zone overlap diagnostics.
+for negative in ("nxdomain", "nodata"):
+    conflict = look({ONE: negative, TWO: ["198.18.0.8", "2001:db8::8"]})
+    assert conflict.status == "UNVERIFIED", (negative, conflict)
+    assert conflict.a_status == "UNVERIFIED" and conflict.aaaa_status == "UNVERIFIED"
+    assert conflict.ipv4 == ("198.18.0.8",), conflict.ipv4
+    assert conflict.ipv6 == ("2001:db8::8",), conflict.ipv6
+    assert not conflict.complete
+
 # A server-side failure contradicts a negative answer.
 for failure in ("servfail", "refused"):
     for negative in ("nxdomain", "nodata"):
