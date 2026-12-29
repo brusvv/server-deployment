@@ -134,6 +134,7 @@ def build_plan(
         "template_before_sha256": whitelist_api._sha256(before_payload),
         "template_after_sha256": whitelist_api._sha256(after_payload),
         "host_before_sha256": whitelist_api._sha256({"xrayJsonTemplateUuid": current_template_uuid}),
+        "host_snapshot_sha256": whitelist_api._sha256(host),
         "host_after_sha256": whitelist_api._sha256({"xrayJsonTemplateUuid": target.uuid}),
     }
     plan_sha256 = whitelist_api._sha256(plan_core)
@@ -143,6 +144,7 @@ def build_plan(
         "template_before": before_payload,
         "template_after": after_payload,
         "host_before": {"xrayJsonTemplateUuid": current_template_uuid},
+        "host_before_object": deepcopy(host),
         "host_after": {"xrayJsonTemplateUuid": target.uuid},
         "changed": (
             before_payload != after_payload or current_template_uuid != target.uuid
@@ -162,6 +164,7 @@ def preview(config_profile_uuid: str, **kwargs: Any) -> dict[str, Any]:
         "template_before_sha256": plan["template_before_sha256"],
         "template_after_sha256": plan["template_after_sha256"],
         "host_before_sha256": plan["host_before_sha256"],
+        "host_snapshot_sha256": plan["host_snapshot_sha256"],
         "host_after_sha256": plan["host_after_sha256"],
         "changed": plan["changed"],
         "plan_sha256": plan["plan_sha256"],
@@ -281,6 +284,7 @@ def apply(
         "host": {
             **plan["host"],
             "before": plan["host_before"],
+            "before_object": plan["host_before_object"],
             "after": plan["host_after"],
             "before_sha256": plan["host_before_sha256"],
             "after_sha256": plan["host_after_sha256"],
