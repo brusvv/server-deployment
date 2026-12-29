@@ -437,7 +437,9 @@ def _load_recovery_backup(backup_path: str | Path) -> dict[str, Any]:
         raise whitelist_api.WhitelistAPIError("Xray Host binding recovery backup resources are malformed")
     template_uuid = _uuid(template.get("uuid"), "backup Xray template UUID")
     host_uuid = _uuid(host.get("uuid"), "backup Host UUID")
-    _uuid(document.get("config_profile_uuid"), "backup Config Profile UUID")
+    profile_uuid = _uuid(document.get("config_profile_uuid"), "backup Config Profile UUID")
+    if not isinstance(template.get("name"), str) or not template["name"].strip():
+        raise whitelist_api.WhitelistAPIError("backup Xray template name is missing")
     before_template = template.get("before")
     after_template = template.get("after")
     before_host = host.get("before")
@@ -463,6 +465,20 @@ def _load_recovery_backup(backup_path: str | Path) -> dict[str, Any]:
         _uuid(before_host_uuid, "backup Host before-image template UUID")
     if after_host["xrayJsonTemplateUuid"] != template_uuid:
         raise whitelist_api.WhitelistAPIError("backup Host after-image does not target its saved Xray template")
+    saved_inbound = before_host_object.get("inbound")
+    if (
+        not isinstance(saved_inbound, dict)
+        or saved_inbound.get("configProfileUuid") != profile_uuid
+        or before_host_object.get("isDisabled") is not False
+        or before_host_object.get("isHidden") is not False
+        or not isinstance(before_host_object.get("excludeFromSubscriptionTypes"), list)
+        or "XRAY_JSON" in before_host_object.get("excludeFromSubscriptionTypes", [])
+    ):
+        raise whitelist_api.WhitelistAPIError("backup Host before-image no longer satisfies the binding eligibility contract")
+    _uuid(saved_inbound.get("configProfileInboundUuid"), "backup Host inbound UUID")
+    after_directives = after_template["templateJson"].get("remnawave")
+    if not isinstance(after_directives, dict) or after_directives.get("addVirtualHostAsOutbound") is not True:
+        raise whitelist_api.WhitelistAPIError("backup Xray template after-image lacks addVirtualHostAsOutbound")
     if (
         template.get("before_sha256") != whitelist_api._sha256(before_template)
         or template.get("after_sha256") != whitelist_api._sha256(after_template)
