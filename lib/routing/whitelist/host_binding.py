@@ -87,12 +87,17 @@ def build_plan(
         isinstance(item, dict) and item.get("tag") == effective_proxy_tag
         for item in outbounds
     )
-    if static_proxy and (add_virtual_host or injected_proxy_tag):
+    if static_proxy and injected_proxy_tag:
         raise whitelist_api.WhitelistAPIError(
             f"Xray template has multiple sources for proxy tag {effective_proxy_tag!r}; "
             "refusing to create duplicate generated outbound tags"
         )
-    if static_proxy and not add_virtual_host and not injected_proxy_tag:
+    if static_proxy and not injected_proxy_tag:
+        if effective_proxy_tag == "proxy" and add_virtual_host:
+            raise whitelist_api.WhitelistAPIError(
+                "Xray template has both a static 'proxy' outbound and addVirtualHostAsOutbound; "
+                "refusing duplicate proxy tags"
+            )
         return {
             "status": "NOT_REQUIRED",
             "config_profile_uuid": profile_uuid,
