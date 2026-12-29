@@ -73,6 +73,7 @@ python3 -m py_compile \
   lib/routing/whitelist/renderers.py \
   lib/routing/whitelist/api.py \
   lib/routing/whitelist/host_binding.py \
+  lib/routing/whitelist/host_binding_cli.py \
   lib/routing/subscription_settings.py \
   lib/routing/client_protection.py \
   lib/routing/client_whitelist_lifecycle.py \
