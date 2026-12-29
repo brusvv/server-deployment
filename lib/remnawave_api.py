@@ -493,6 +493,40 @@ def save_config(config: dict, path: Path | str = DEFAULT_STATE_FILE) -> None:
     text = json.dumps(config, ensure_ascii=False, indent=2) + "\n"
     durable_fs.replace_bytes(target, text.encode("utf-8"))
 
+def _restore_failed_token_state(
+    target: Path,
+    *,
+    expected_new: bytes,
+    original: bytes | None,
+    original_mode: int,
+) -> bool:
+    """Restore the pre-rotation state only while the published file is ours.
+
+    Return False when the path changed unexpectedly or restoration failed. In
+    that case the newly minted token must remain active to avoid stranding a
+    state file that may already reference it.
+    """
+    try:
+        if target.is_symlink():
+            return False
+        if target.exists():
+            if not target.is_file() or target.read_bytes() != expected_new:
+                return False
+            if original is None:
+                target.unlink()
+                durable_fs.sync_directory(target.parent)
+            else:
+                durable_fs.replace_bytes(
+                    target, original, mode=original_mode
+                )
+        elif original is not None:
+            # The old file disappeared unexpectedly. Recreate it only when the
+            # path is still absent; replace_bytes is atomic for readers.
+            durable_fs.replace_bytes(target, original, mode=original_mode)
+        return True
+    except OSError:
+        return False
+
 
 def _call(
     panel: dict,
@@ -963,6 +997,11 @@ def configure_api(
                 "Saved API token replacement was declined; no new token was created"
             )
 
+    # Keep an exact before-image so a post-os.replace fsync error or failed
+    # read-back cannot destroy the previously working credentials.
+    original_state = target.read_bytes() if target.is_file() and not target.is_symlink() else None
+    original_mode = (target.stat().st_mode & 0o777) if original_state is not None else 0o600
+
     token, token_uuid, admin_access_token, scopes = create_api_token(
         normalized_url,
         local,
@@ -975,6 +1014,7 @@ def configure_api(
         password_fn=password_fn,
     )
     panel = {
+        **target_data,
         "url": normalized_url,
         "token": token,
         "tokenSource": "server-deployment",
@@ -982,6 +1022,7 @@ def configure_api(
         "scopes": scopes,
         "consumers": list(consumers),
     }
+    expected_new_state = (json.dumps(panel, ensure_ascii=False, indent=2) + "\\n").encode("utf-8")
     try:
         result = validate_panel_token(
             panel,
@@ -991,30 +1032,36 @@ def configure_api(
         )
         save_config(panel, target)
     except BaseException as setup_error:
-        # A minted token must not remain active when validation or local
-        # persistence fails. DELETE requires the short-lived admin JWT.
-        try:
-            revoke_api_token(
-                normalized_url,
-                token_uuid,
-                admin_access_token,
-                http_json_fn=http_json_fn,
-            )
-        except Exception as cleanup_error:
-            print(_operator_text(
-                "WARNING: API token {uuid} may still be active; automatic revocation failed: {error}",
-                "ВНИМАНИЕ: API-токен {uuid} может оставаться активным; автоматический отзыв не удался: {error}",
-                uuid=token_uuid, error=cleanup_error,
-            ), file=sys.stderr)
-        else:
-            # save_config is atomic, but a post-replace filesystem error can
-            # still leave the newly written token file behind.
+        # Restore the previous credentials before revoking the new token. A
+        # directory-fsync failure may be raised after os.replace has already
+        # published the new file, so an ordinary exception is not proof that
+        # the old state is still present.
+        restored = _restore_failed_token_state(
+            target,
+            expected_new=expected_new_state,
+            original=original_state,
+            original_mode=original_mode,
+        )
+        if restored:
             try:
-                if target.is_file() and not target.is_symlink():
-                    if read_config(target) == panel:
-                        target.unlink()
-            except (OSError, RemnawaveAPIError):
-                pass
+                revoke_api_token(
+                    normalized_url,
+                    token_uuid,
+                    admin_access_token,
+                    http_json_fn=http_json_fn,
+                )
+            except Exception as cleanup_error:
+                print(_operator_text(
+                    "WARNING: API token {uuid} may still be active; automatic revocation failed: {error}",
+                    "ВНИМАНИЕ: API-токен {uuid} может оставаться активным; автоматический отзыв не удался: {error}",
+                    uuid=token_uuid, error=cleanup_error,
+                ), file=sys.stderr)
+        else:
+            print(_operator_text(
+                "WARNING: Could not safely restore the previous API state; the new token {uuid} was left active to avoid breaking the stored credentials.",
+                "ВНИМАНИЕ: не удалось безопасно восстановить прежнее состояние API; новый токен {uuid} оставлен активным, чтобы не нарушить сохранённые учётные данные.",
+                uuid=token_uuid,
+            ), file=sys.stderr)
 
         if isinstance(setup_error, RemnawaveAPIError):
             raise
