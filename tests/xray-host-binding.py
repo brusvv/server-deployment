@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+from copy import deepcopy
 import os
 import subprocess
 from pathlib import Path
@@ -66,7 +67,7 @@ def fixture(initial_host=None):
         if method == "GET" and path == "/api/hosts":
             return state["hosts"]
         if method == "PATCH" and path == "/api/subscription-templates":
-            state["template"].update(body)
+            state["template"].update(deepcopy(body))
             if state["concurrent_host_edit_on_template_patch"]:
                 state["hosts"][0]["xrayJsonTemplateUuid"] = "55555555-5555-4555-8555-555555555555"
             return {}
@@ -78,7 +79,7 @@ def fixture(initial_host=None):
                     )
                 raise RuntimeError("injected Host PATCH failure")
             found = next(item for item in state["hosts"] if item["uuid"] == body["uuid"])
-            found.update({key: value for key, value in body.items() if key != "uuid"})
+            found.update(deepcopy({key: value for key, value in body.items() if key != "uuid"}))
             return {}
         raise AssertionError((method, path, body))
 
