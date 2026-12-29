@@ -73,6 +73,7 @@ SCOPE_CATALOG = {
 EXPECTED_SCOPES = ["config-profiles:list", "config-profiles:get", "config-profiles:update"]
 TEMPLATE_SCOPES = ["subscription-template:list", "subscription-template:get", "subscription-template:update"]
 HOST_INSPECTOR_SCOPES = ["hosts:list"]
+HOST_MANAGER_SCOPES = ["hosts:list", "hosts:update"]
 SUBSCRIPTION_SETTINGS_SCOPES = ["subscription-settings:get", "subscription-settings:update"]
 
 
@@ -219,6 +220,9 @@ assert api.resolve_token_scopes(SCOPE_CATALOG) == EXPECTED_SCOPES
 assert api.resolve_token_scopes(
     SCOPE_CATALOG, consumers=("subscription-templates",)
 ) == TEMPLATE_SCOPES
+assert api.resolve_token_scopes(
+    SCOPE_CATALOG, consumers=("client-host-manager",)
+) == HOST_MANAGER_SCOPES
 assert api.resolve_token_scopes(
     SCOPE_CATALOG, consumers=("subscription-settings",)
 ) == SUBSCRIPTION_SETTINGS_SCOPES
