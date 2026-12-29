@@ -135,8 +135,22 @@ def main():
     assert static_preview["status"] == "NOT_REQUIRED"
     assert static_preview["host"] is None
 
-    # A proxy-prefixed injectHosts group would collide with the virtual Host tag.
+    # The documented combination of a virtual Host and proxy-prefixed injectHosts is valid.
     state, patches = fixture()
+    state["template"]["templateJson"]["remnawave"]["injectHosts"] = [
+        {"selector": {"type": "uuids", "values": [HOST]}, "tagPrefix": "proxy"}
+    ]
+    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
+        composed_plan = host_binding.build_plan(PROFILE)
+    composed_directives = composed_plan["template_after"]["templateJson"]["remnawave"]
+    assert composed_directives["addVirtualHostAsOutbound"] is True
+    assert composed_directives["injectHosts"][0]["tagPrefix"] == "proxy"
+
+    # A static proxy plus an injectHosts group using the same tag is ambiguous.
+    state, patches = fixture()
+    state["template"]["templateJson"]["outbounds"].append(
+        {"tag": "proxy", "protocol": "vless"}
+    )
     state["template"]["templateJson"]["remnawave"]["injectHosts"] = [
         {"selector": {"type": "uuids", "values": [HOST]}, "tagPrefix": "proxy"}
     ]
@@ -144,9 +158,9 @@ def main():
         try:
             host_binding.build_plan(PROFILE)
         except whitelist_api.WhitelistAPIError as exc:
-            assert "tag prefix" in str(exc)
+            assert "multiple sources" in str(exc)
         else:
-            raise AssertionError("proxy injectHosts tag collision was accepted")
+            raise AssertionError("static and injected proxy sources were accepted")
 
     for bad in (
         {"isDisabled": True},
