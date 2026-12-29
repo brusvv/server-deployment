@@ -2298,10 +2298,18 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 if not (sys.stdin.isatty() and sys.stdout.isatty()):
                     raise WhitelistApplyCancelled("host-binding-apply requires an interactive TTY")
+                live_preview = host_binding.preview(
+                    args.config_profile_uuid,
+                    state_file=args.state_file,
+                    selectors_file=args.selectors_file,
+                )
                 print(_operator_text(
-                    "This will enable Remnawave addVirtualHostAsOutbound and bind the selected Host to the Xray template.",
-                    "Будет включён addVirtualHostAsOutbound и выбранный Host будет привязан к Xray-шаблону."
+                    "Review the exact Xray Host binding plan below. No Panel changes have been made yet.",
+                    "Проверь точный план привязки Xray Host ниже. Изменения в Panel ещё не вносились."
                 ))
+                print(json.dumps(live_preview, ensure_ascii=False, indent=2))
+                if args.expected_plan_sha256 and args.expected_plan_sha256 != live_preview["plan_sha256"]:
+                    raise WhitelistAPIError("Xray Host binding plan changed after the earlier preview; rerun preview")
                 print(_operator_text(
                     "A private before-image backup, stale-state checks, PATCH read-back and compensating rollback will run.",
                     "Будут созданы закрытые резервные копии, проверено отсутствие устаревших изменений, выполнен PATCH с read-back и компенсирующий rollback."
@@ -2310,7 +2318,7 @@ def main(argv: list[str] | None = None) -> int:
                 result = host_binding.apply(
                     args.config_profile_uuid,
                     confirmed=(answer == "APPLY"),
-                    expected_plan_sha256=args.expected_plan_sha256,
+                    expected_plan_sha256=live_preview["plan_sha256"],
                     state_file=args.state_file,
                     selectors_file=args.selectors_file,
                     backup_dir=args.backup_dir,
