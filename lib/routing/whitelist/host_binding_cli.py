@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""TTY-gated command line entrypoint for Xray Host binding."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+
+import remnawave_api
+from routing.whitelist import host_binding
+from routing.whitelist.api import WhitelistAPIError, WhitelistApplyCancelled
+
+
+def _text(english: str, russian: str) -> str:
+    return russian if os.environ.get("SD_LANGUAGE", "ru").lower().startswith("ru") else english
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description=_text(
+            "Preview or apply the Remnawave Xray Subscription Template -> Host binding.",
+            "Предпросмотр и применение привязки Remnawave Xray Subscription Template к Host.",
+        )
+    )
+    parser.add_argument("action", choices=("preview", "apply"))
+    parser.add_argument("--config-profile-uuid", required=True)
+    parser.add_argument("--state-file", default=str(remnawave_api.DEFAULT_STATE_FILE))
+    parser.add_argument("--selectors-file", default=str(host_binding.whitelist_api.DEFAULT_SELECTORS_FILE))
+    parser.add_argument("--backup-dir", default=str(host_binding.whitelist_api.DEFAULT_BACKUP_DIR))
+    args = parser.parse_args(argv)
+    try:
+        if args.action == "preview":
+            result = host_binding.preview(
+                args.config_profile_uuid,
+                state_file=args.state_file,
+                selectors_file=args.selectors_file,
+            )
+        else:
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                raise WhitelistApplyCancelled("Xray Host binding apply requires an interactive TTY")
+            plan = host_binding.preview(
+                args.config_profile_uuid,
+                state_file=args.state_file,
+                selectors_file=args.selectors_file,
+            )
+            print(_text(
+                "Review the exact Xray Host binding plan below. No Panel changes have been made yet.",
+                "Проверь точный план привязки Xray Host ниже. Изменения в Panel ещё не вносились.",
+            ))
+            print(json.dumps(plan, ensure_ascii=False, indent=2))
+            print(_text(
+                "A private before-image backup, stale-state checks, PATCH read-back and compensating rollback will run.",
+                "Будут созданы закрытые резервные копии, проверено отсутствие устаревших изменений, выполнен PATCH с read-back и компенсирующий rollback.",
+            ))
+            answer = input(_text("Type APPLY to continue: ", "Введи APPLY для продолжения: ")).strip()
+            result = host_binding.apply(
+                args.config_profile_uuid,
+                confirmed=(answer == "APPLY"),
+                expected_plan_sha256=plan["plan_sha256"],
+                state_file=args.state_file,
+                selectors_file=args.selectors_file,
+                backup_dir=args.backup_dir,
+            )
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+    except (WhitelistAPIError, WhitelistApplyCancelled, remnawave_api.RemnawaveAPIError) as exc:
+        print(f"{_text('ERROR', 'ОШИБКА')}: {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print(_text("INFO: operation cancelled; no changes were requested.", "ИНФО: операция отменена; изменения не запрашивались."), file=sys.stderr)
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
