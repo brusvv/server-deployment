@@ -54,9 +54,12 @@ def build(base: pathlib.Path) -> None:
         path.mkdir(parents=True)
     shutil.copy(ROOT / "modules" / "12-routing-protection.sh", base / "modules")
     (lib / "common.sh").write_text(COMMON)
-    for name in ("protection_manager.py", "client_protection.py", "host_binding_cli.py", "nft_guard.py", "extended_plus_journal.py",
+    for name in ("protection_manager.py", "client_protection.py", "nft_guard.py", "extended_plus_journal.py",
                  "profile_selector.py", "source_auto_update.py"):
         (routing / name).write_text(STUB)
+    whitelist_dir = routing / "whitelist"
+    whitelist_dir.mkdir()
+    (whitelist_dir / "host_binding_cli.py").write_text(STUB)
     (lib / "remnawave_api.py").write_text(STUB)
     (routing / "__init__.py").write_text("")
     (routing / "server_guard.py").write_text(
