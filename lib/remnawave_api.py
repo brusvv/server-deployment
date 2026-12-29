@@ -1022,7 +1022,7 @@ def configure_api(
         "scopes": scopes,
         "consumers": list(consumers),
     }
-    expected_new_state = (json.dumps(panel, ensure_ascii=False, indent=2) + "\\n").encode("utf-8")
+    expected_new_state = (json.dumps(panel, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     try:
         result = validate_panel_token(
             panel,
