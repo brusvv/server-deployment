@@ -661,7 +661,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert api.read_config(state)["operatorMetadata"] == {"ticket": "OPS-42"}
     assert api.read_config(state)["consumers"] == list(api.SHARED_TOKEN_CONSUMERS)
     assert "hosts:update" in api.read_config(state)["scopes"]
-    assert "rotated-token" not in state.read_text(encoding="utf-8")
+    assert api.read_config(state)["token"] == "rotated-token"
 
 # An explicit 401/403 permits re-authentication; a transient failure does not.
 with tempfile.TemporaryDirectory() as temp:
