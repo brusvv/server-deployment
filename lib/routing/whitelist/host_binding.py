@@ -412,3 +412,174 @@ def apply(
         "read_back_verified": True,
         "panel_changed": True,
     }
+
+
+def _load_recovery_backup(backup_path: str | Path) -> dict[str, Any]:
+    target = Path(backup_path)
+    whitelist_api._require_private_file(target, "Xray Host binding recovery backup")
+    try:
+        document = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise whitelist_api.WhitelistAPIError(
+            f"Xray Host binding recovery backup is unreadable: {exc}"
+        ) from exc
+    if (
+        not isinstance(document, dict)
+        or document.get("schema_version") != 1
+        or document.get("kind") != BACKUP_KIND
+        or not isinstance(document.get("plan_sha256"), str)
+    ):
+        raise whitelist_api.WhitelistAPIError("Xray Host binding recovery backup schema is invalid")
+    template = document.get("template")
+    host = document.get("host")
+    if not isinstance(template, dict) or not isinstance(host, dict):
+        raise whitelist_api.WhitelistAPIError("Xray Host binding recovery backup resources are malformed")
+    template_uuid = _uuid(template.get("uuid"), "backup Xray template UUID")
+    host_uuid = _uuid(host.get("uuid"), "backup Host UUID")
+    _uuid(document.get("config_profile_uuid"), "backup Config Profile UUID")
+    before_template = template.get("before")
+    after_template = template.get("after")
+    before_host = host.get("before")
+    after_host = host.get("after")
+    before_host_object = host.get("before_object")
+    if (
+        not isinstance(before_template, dict)
+        or not isinstance(after_template, dict)
+        or not isinstance(before_template.get("templateJson"), dict)
+        or not isinstance(after_template.get("templateJson"), dict)
+        or not isinstance(before_host, dict)
+        or set(before_host) != {"xrayJsonTemplateUuid"}
+        or not isinstance(after_host, dict)
+        or set(after_host) != {"xrayJsonTemplateUuid"}
+        or not isinstance(before_host_object, dict)
+        or before_host_object.get("uuid") != host_uuid
+        or before_host_object.get("xrayJsonTemplateUuid") != before_host["xrayJsonTemplateUuid"]
+    ):
+        raise whitelist_api.WhitelistAPIError("Xray Host binding recovery backup before/after images are malformed")
+    before_host_uuid = before_host["xrayJsonTemplateUuid"]
+    if before_host_uuid is not None:
+        _uuid(before_host_uuid, "backup Host before-image template UUID")
+    if after_host["xrayJsonTemplateUuid"] != template_uuid:
+        raise whitelist_api.WhitelistAPIError("backup Host after-image does not target its saved Xray template")
+    if (
+        template.get("before_sha256") != whitelist_api._sha256(before_template)
+        or template.get("after_sha256") != whitelist_api._sha256(after_template)
+        or host.get("before_sha256") != whitelist_api._sha256(before_host)
+        or host.get("after_sha256") != whitelist_api._sha256(after_host)
+    ):
+        raise whitelist_api.WhitelistAPIError("Xray Host binding recovery backup image digest mismatch")
+    if (
+        not isinstance(document["plan_sha256"], str)
+        or len(document["plan_sha256"]) != 64
+        or any(char not in "0123456789abcdef" for char in document["plan_sha256"])
+    ):
+        raise whitelist_api.WhitelistAPIError("Xray Host binding recovery backup plan digest is malformed")
+    return document
+
+
+def rollback(
+    backup_path: str | Path,
+    *,
+    confirmed: bool = False,
+    state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
+    api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    """Idempotently restore the saved before-images using field-level content-CAS."""
+    if confirmed is not True:
+        raise whitelist_api.WhitelistApplyCancelled(
+            "Xray Host binding rollback requires explicit ROLLBACK confirmation"
+        )
+    document = _load_recovery_backup(backup_path)
+    template_record = document["template"]
+    host_record = document["host"]
+    template_uuid = template_record["uuid"]
+    host_uuid = host_record["uuid"]
+    template_before = template_record["before"]
+    template_after = template_record["after"]
+    host_before = host_record["before"]["xrayJsonTemplateUuid"]
+    host_after = host_record["after"]["xrayJsonTemplateUuid"]
+    target = whitelist_api.DiscoveredTemplate(
+        format="xray", uuid=template_uuid,
+        name=template_record["name"], template_type="XRAY_JSON",
+    )
+    template_panel = whitelist_api._load_panel_credentials(
+        state_file, consumer="subscription-templates", api_call_fn=api_call_fn
+    )
+    host_panel = whitelist_api._load_panel_credentials(
+        state_file, consumer="client-host-manager", api_call_fn=api_call_fn
+    )
+
+    current_template = whitelist_api._get_template(
+        template_panel, target, api_call_fn=api_call_fn
+    )
+    current_template_payload = {"templateJson": current_template.get("templateJson")}
+    current_host = _get_host(host_panel, host_uuid, api_call_fn=api_call_fn)
+    current_host_value = current_host.get("xrayJsonTemplateUuid")
+    if current_template_payload not in (template_before, template_after):
+        raise whitelist_api.WhitelistAPIError(
+            "Xray template no longer matches either saved before-image or operation after-image; "
+            "refusing rollback to preserve concurrent operator changes"
+        )
+    if current_host_value not in (host_before, host_after):
+        raise whitelist_api.WhitelistAPIError(
+            "Host no longer matches either saved before-image or operation after-image; "
+            "refusing rollback to preserve concurrent operator changes"
+        )
+    if current_template_payload == template_before and current_host_value == host_before:
+        return {
+            "mode": "XRAY_HOST_BINDING_ALREADY_ROLLED_BACK",
+            "rolled_back": False,
+            "backup": str(backup_path),
+            "panel_changed": False,
+        }
+
+    try:
+        if current_host_value == host_after:
+            latest_host = _get_host(host_panel, host_uuid, api_call_fn=api_call_fn)
+            if latest_host.get("xrayJsonTemplateUuid") != host_after:
+                raise whitelist_api.WhitelistAPIError(
+                    "Host changed after rollback preflight; refusing stale restore"
+                )
+            whitelist_api._api_call(
+                host_panel, "PATCH", HOSTS_PATH,
+                {"uuid": host_uuid, "xrayJsonTemplateUuid": host_before},
+                api_call_fn=api_call_fn,
+            )
+            restored_host = _get_host(host_panel, host_uuid, api_call_fn=api_call_fn)
+            if restored_host.get("xrayJsonTemplateUuid") != host_before:
+                raise whitelist_api.WhitelistAPIError("Host rollback read-back mismatch")
+
+        latest_template = whitelist_api._get_template(
+            template_panel, target, api_call_fn=api_call_fn
+        )
+        latest_template_payload = {"templateJson": latest_template.get("templateJson")}
+        if latest_template_payload == template_after:
+            whitelist_api._api_call(
+                template_panel, "PATCH", TEMPLATE_PATH,
+                {"uuid": template_uuid, **template_before},
+                api_call_fn=api_call_fn,
+            )
+            restored_template = whitelist_api._get_template(
+                template_panel, target, api_call_fn=api_call_fn
+            )
+            if {"templateJson": restored_template.get("templateJson")} != template_before:
+                raise whitelist_api.WhitelistAPIError("Xray template rollback read-back mismatch")
+        elif latest_template_payload != template_before:
+            raise whitelist_api.WhitelistAPIError(
+                "Xray template changed after rollback preflight; refusing stale restore"
+            )
+    except Exception as exc:  # noqa: BLE001
+        raise whitelist_api.WhitelistAPIError(
+            f"Xray Host binding rollback is incomplete; retain backup {backup_path} and retry after inspection: "
+            f"{type(exc).__name__}: {exc}"
+        ) from exc
+
+    return {
+        "mode": "XRAY_HOST_BINDING_ROLLED_BACK",
+        "rolled_back": True,
+        "backup": str(backup_path),
+        "template_uuid": template_uuid,
+        "host_uuid": host_uuid,
+        "read_back_verified": True,
+        "panel_changed": True,
+    }
