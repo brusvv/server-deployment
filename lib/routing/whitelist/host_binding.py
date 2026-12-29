@@ -119,11 +119,9 @@ def build_plan(
             f"but the selected Client Whitelist proxy tag is {effective_proxy_tag!r}; "
             "configure a matching static outbound or restore the default proxy tag"
         )
-    if injected_proxy_tag:
-        raise whitelist_api.WhitelistAPIError(
-            f"Xray injectHosts already generates tag prefix {effective_proxy_tag!r}; "
-            "change that prefix before enabling the virtual Host as the primary proxy outbound"
-        )
+    # Remnawave supports addVirtualHostAsOutbound together with injectHosts,
+    # including tagPrefix="proxy": the virtual Host receives "proxy" and the
+    # injected group is ordered after it by the Panel.
     after_template_json = deepcopy(template_json)
     after_directives = deepcopy(directives)
     after_directives["addVirtualHostAsOutbound"] = True
