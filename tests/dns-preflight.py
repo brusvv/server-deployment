@@ -66,12 +66,18 @@ def look(behaviour, resolvers=("192.0.2.1", "192.0.2.2")):
 
 ONE, TWO = "192.0.2.1", "192.0.2.2"
 
-# Valid dual-stack answers: union, deduplicated and normalized.
-report = look({ONE: ["198.18.0.1", "2001:0DB8::0001"], TWO: ["198.18.0.1", "198.18.0.2", "2001:db8::1"]})
+# Matching dual-stack RRsets from every resolver establish consensus.
+report = look({ONE: ["198.18.0.1", "2001:0DB8::0001"], TWO: ["198.18.0.1", "2001:db8::1"]})
 assert (report.a_status, report.aaaa_status, report.status) == ("RESOLVED",) * 3
-assert report.ipv4 == ("198.18.0.1", "198.18.0.2") and report.ipv6 == ("2001:db8::1",)
+assert report.ipv4 == ("198.18.0.1",) and report.ipv6 == ("2001:db8::1",)
 assert report.complete and len(report.resolver_results) == 4
 assert {r.resolver for r in report.resolver_results} == {ONE, TWO}
+
+# Same status but different complete RRsets is not consensus; retain the union
+# only for diagnostic overlap reporting.
+divergent = look({ONE: ["198.18.0.1"], TWO: ["198.18.0.2"]})
+assert divergent.a_status == "UNVERIFIED" and not divergent.complete
+assert divergent.ipv4 == ("198.18.0.1", "198.18.0.2")
 
 for spec, status in (("nxdomain", "NXDOMAIN"), ("nodata", "NODATA")):
     report = look({ONE: spec, TWO: spec})
@@ -91,10 +97,13 @@ for spec, status, attempts in (
     assert [r.attempts for r in report.resolver_results] == [attempts] * 4
     assert len(calls) == 4 * attempts, "retries must be bounded"
 
-# One resolver down, the other answers.
+# Any resolver timeout or transport failure makes consensus incomplete,
+# even when another resolver returns a positive or negative answer.
 report = look({ONE: "timeout", TWO: ["198.18.0.9"]})
-assert (report.status, report.ipv4) == ("RESOLVED", ("198.18.0.9",))
-assert look({ONE: "network", TWO: "nxdomain"}).status == "NXDOMAIN"
+assert report.status == "UNVERIFIED" and not report.complete
+assert report.ipv4 == ("198.18.0.9",)
+assert look({ONE: "network", TWO: "nxdomain"}).status == "UNVERIFIED"
+assert look({ONE: "timeout", TWO: "timeout"}).status == "UNVERIFIED"
 # A positive answer conflicts with either negative outcome from another resolver.
 # The positive addresses must remain available for RU-zone overlap diagnostics.
 for negative in ("nxdomain", "nodata"):
@@ -105,8 +114,8 @@ for negative in ("nxdomain", "nodata"):
     assert conflict.ipv6 == ("2001:db8::8",), conflict.ipv6
     assert not conflict.complete
 
-# Nor does a failed or unusable reply allow a verified positive consensus.
-for failure in ("servfail", "refused", "truncated", "malformed"):
+# No failed or unusable reply allows a verified positive consensus.
+for failure in ("servfail", "refused", "timeout", "network", "truncated", "malformed"):
     partial_consensus = look({ONE: ["198.18.0.6"], TWO: failure, (ONE, "AAAA"): "nodata"})
     assert partial_consensus.a_status == "UNVERIFIED" and not partial_consensus.complete, (failure, partial_consensus)
     assert partial_consensus.ipv4 == ("198.18.0.6",), partial_consensus
