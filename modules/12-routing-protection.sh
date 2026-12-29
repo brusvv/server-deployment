@@ -10,6 +10,7 @@ STATE_ROOT="${STATE_DIR:-/var/lib/server-deployment}"
 GENERATED_LIST="$STATE_ROOT/routing/generated/client-whitelist.txt"
 PROTECTION_MANAGER="$SD_ROOT/lib/routing/protection_manager.py"
 CLIENT_PROTECTION="$SD_ROOT/lib/routing/client_protection.py"
+HOST_BINDING_CLI="$SD_ROOT/lib/routing/whitelist/host_binding_cli.py"
 SERVER_GUARD="$SD_ROOT/lib/routing/server_guard.py"
 NFT_GUARD="$SD_ROOT/lib/routing/nft_guard.py"
 PROFILE_SELECTOR="$SD_ROOT/lib/routing/profile_selector.py"
@@ -224,7 +225,7 @@ info "$(_sd_msg "Single-server topology selected; VPS-A outbound selection is no
 info "$(_sd_msg "The optional VPS-A selector remains available for a separate cascade deployment." "Выбор VPS A остаётся доступен для отдельного каскадного развёртывания.")"
 
 info "$(_sd_msg "Previewing Xray Host binding, Server Guard and nftables before live changes." "Проверка привязки Xray Host, Server Guard и nftables до изменения конфигурации.")"
-python3 "$CLIENT_PROTECTION" host-binding-preview --config-profile-uuid "$PROFILE_UUID"
+python3 "$HOST_BINDING_CLI" preview --config-profile-uuid "$PROFILE_UUID"
 python3 "$SERVER_GUARD" preview --state-file "$API_STATE_FILE" --profile-name "$PROFILE_UUID" --ru-zone "$ZONE_FILE" --ru-zone-ipv6 "$IPV6_ZONE_FILE" --require-verified-dns
 python3 "$NFT_GUARD" preview --ru-zone "$ZONE_FILE"
 
@@ -233,7 +234,7 @@ python3 "$PROFILE_SELECTOR" verify --state-file "$API_STATE_FILE" --uuid "$PROFI
   die "$(_sd_msg "Config Profile selection is stale; no component apply was started." "Выбор Config Profile устарел; применение компонентов не начиналось.")"
 
 info "$(_sd_msg "The next step explicitly applies the Xray Subscription Template and Host binding; it creates a private backup and verifies both Panel objects." "Следующий шаг отдельно применяет привязку Xray Subscription Template и Host, создаёт закрытую резервную копию и проверяет оба объекта Panel.")"
-python3 "$CLIENT_PROTECTION" host-binding-apply --config-profile-uuid "$PROFILE_UUID"
+python3 "$HOST_BINDING_CLI" apply --config-profile-uuid "$PROFILE_UUID"
 
 info "$(_sd_msg "Previewing Client Whitelist after the Xray proxy outbound is available." "Проверка Client Whitelist после подготовки Xray proxy outbound.")"
 python3 "$CLIENT_PROTECTION" install-preview --expanded-list "$GENERATED_LIST"
