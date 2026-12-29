@@ -223,16 +223,22 @@ PROFILE_CANDIDATES="${selection[3]}"
 info "$(_sd_msg "Single-server topology selected; VPS-A outbound selection is not required." "Выбрана топология одного сервера; выбирать исходящий узел VPS A не требуется.")"
 info "$(_sd_msg "The optional VPS-A selector remains available for a separate cascade deployment." "Выбор VPS A остаётся доступен для отдельного каскадного развёртывания.")"
 
-info "$(_sd_msg "Previewing all three components before any live apply." "Выполняется предварительная проверка всех трёх компонентов до внесения изменений.")"
-python3 "$CLIENT_PROTECTION" install-preview --expanded-list "$GENERATED_LIST"
+info "$(_sd_msg "Previewing Xray Host binding, Server Guard and nftables before live changes." "Проверка привязки Xray Host, Server Guard и nftables до изменения конфигурации.")"
+python3 "$CLIENT_PROTECTION" host-binding-preview --config-profile-uuid "$PROFILE_UUID"
 python3 "$SERVER_GUARD" preview --state-file "$API_STATE_FILE" --profile-name "$PROFILE_UUID" --ru-zone "$ZONE_FILE" --ru-zone-ipv6 "$IPV6_ZONE_FILE" --require-verified-dns
 python3 "$NFT_GUARD" preview --ru-zone "$ZONE_FILE"
-
-printf '\n%s\n' "$(_sd_msg "All previews passed. Each apply below asks for the exact word APPLY." "Все предварительные проверки пройдены. Для каждого применения ниже потребуется ввести точное слово APPLY.")"
 
 python3 "$PROFILE_SELECTOR" verify --state-file "$API_STATE_FILE" --uuid "$PROFILE_UUID" \
   --name "$PROFILE_NAME" --format "$PROFILE_FORMAT" --candidates "$PROFILE_CANDIDATES" ||
   die "$(_sd_msg "Config Profile selection is stale; no component apply was started." "Выбор Config Profile устарел; применение компонентов не начиналось.")"
+
+info "$(_sd_msg "The next step explicitly applies the Xray Subscription Template and Host binding; it creates a private backup and verifies both Panel objects." "Следующий шаг отдельно применяет привязку Xray Subscription Template и Host, создаёт закрытую резервную копию и проверяет оба объекта Panel.")"
+python3 "$CLIENT_PROTECTION" host-binding-apply --config-profile-uuid "$PROFILE_UUID"
+
+info "$(_sd_msg "Previewing Client Whitelist after the Xray proxy outbound is available." "Проверка Client Whitelist после подготовки Xray proxy outbound.")"
+python3 "$CLIENT_PROTECTION" install-preview --expanded-list "$GENERATED_LIST"
+
+printf '\\n%s\\n' "$(_sd_msg "All previews passed. Each remaining apply below asks for the exact word APPLY." "Все предварительные проверки пройдены. Для каждого оставшегося применения ниже потребуется ввести точное слово APPLY.")"
 
 RUN_ID="$(python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" begin --profile "$PROFILE_UUID" --owner-pid "$$")" || \
   die "Could not initialize the durable Extended+ execution journal; no component apply was started."
