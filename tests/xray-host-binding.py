@@ -186,15 +186,19 @@ def main():
                 PROFILE, confirmed=True, expected_plan_sha256=preview["plan_sha256"],
                 backup_dir=temp,
             )
+            backup = Path(result["backup"])
+            assert backup.name.startswith("xray-host-binding-")
+            assert backup.is_file() and stat.S_IMODE(backup.stat().st_mode) == 0o600
+            document = json.loads(backup.read_text())
+            assert document["kind"] == host_binding.BACKUP_KIND
+            assert document["host"]["before"]["xrayJsonTemplateUuid"] is None
+            rolled_back = host_binding.rollback(backup, confirmed=True)
+            assert rolled_back["mode"] == "XRAY_HOST_BINDING_ROLLED_BACK"
+            already_rolled_back = host_binding.rollback(backup, confirmed=True)
+            assert already_rolled_back["mode"] == "XRAY_HOST_BINDING_ALREADY_ROLLED_BACK"
         assert result["read_back_verified"] is True
-        assert state["hosts"][0]["xrayJsonTemplateUuid"] == TEMPLATE
-        assert state["template"]["templateJson"]["remnawave"]["addVirtualHostAsOutbound"] is True
-        backup = Path(result["backup"])
-        assert backup.name.startswith("xray-host-binding-")
-        assert backup.is_file() and stat.S_IMODE(backup.stat().st_mode) == 0o600
-        document = json.loads(backup.read_text())
-        assert document["kind"] == host_binding.BACKUP_KIND
-        assert document["host"]["before"]["xrayJsonTemplateUuid"] is None
+        assert state["hosts"][0]["xrayJsonTemplateUuid"] is None
+        assert state["template"]["templateJson"]["remnawave"]["addVirtualHostAsOutbound"] is False
 
     # A failed Host PATCH compensates the already-written template to its before-image.
     with tempfile.TemporaryDirectory() as temp:
