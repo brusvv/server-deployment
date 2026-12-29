@@ -54,6 +54,7 @@ def fixture(initial_host=None):
             }
         },
         "fail_host_patch": False,
+        "concurrent_template_edit": False,
     }
     target = whitelist_api.DiscoveredTemplate(
         format="xray", uuid=TEMPLATE, name="Default", template_type="XRAY_JSON"
@@ -67,6 +68,10 @@ def fixture(initial_host=None):
             return {}
         if method == "PATCH" and path == "/api/hosts":
             if state["fail_host_patch"]:
+                if state["concurrent_template_edit"]:
+                    state["template"]["templateJson"]["routing"]["rules"].append(
+                        {"type": "field", "outboundTag": "operator-edit"}
+                    )
                 raise RuntimeError("injected Host PATCH failure")
             found = next(item for item in state["hosts"] if item["uuid"] == body["uuid"])
             found.update({key: value for key, value in body.items() if key != "uuid"})
@@ -197,6 +202,23 @@ def main():
                 raise AssertionError("injected Host PATCH failure was ignored")
         assert state["template"]["templateJson"] == original
         assert state["hosts"][0]["xrayJsonTemplateUuid"] is None
+
+    # A concurrent operator edit defeats compensation CAS and is preserved.
+    with tempfile.TemporaryDirectory() as temp:
+        state, patches = fixture()
+        state["fail_host_patch"] = True
+        state["concurrent_template_edit"] = True
+        with patches[0], patches[1], patches[2], patches[3], patches[4]:
+            try:
+                host_binding.apply(PROFILE, confirmed=True, backup_dir=temp)
+            except whitelist_api.WhitelistAPIError as exc:
+                assert "compensation incomplete" in str(exc)
+                assert "content-CAS refused rollback" in str(exc)
+            else:
+                raise AssertionError("concurrent template edit did not block compensation")
+        rules = state["template"]["templateJson"]["routing"]["rules"]
+        assert any(item.get("outboundTag") == "operator-edit" for item in rules)
+        assert state["template"]["templateJson"]["remnawave"]["addVirtualHostAsOutbound"] is True
 
     # Stale preview fingerprints fail before the first PATCH.
     state, patches = fixture()
