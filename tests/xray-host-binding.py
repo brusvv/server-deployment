@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Fixture and fault-injection tests for automatic Xray Host binding."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import tempfile
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+from routing.whitelist import api as whitelist_api
+from routing.whitelist import host_binding
+
+PROFILE = "11111111-1111-4111-8111-111111111111"
+HOST = "22222222-2222-4222-8222-222222222222"
+INBOUND = "33333333-3333-4333-8333-333333333333"
+TEMPLATE = "44444444-4444-4444-8444-444444444444"
+PANEL = {"url": "https://panel.example.test", "token": "fixture"}
+
+
+def host(**changes):
+    value = {
+        "uuid": HOST,
+        "remark": "Foreign Host",
+        "isDisabled": False,
+        "isHidden": False,
+        "inbound": {
+            "configProfileUuid": PROFILE,
+            "configProfileInboundUuid": INBOUND,
+        },
+        "excludeFromSubscriptionTypes": [],
+        "xrayJsonTemplateUuid": None,
+    }
+    value.update(changes)
+    return value
+
+
+def fixture(initial_host=None):
+    state = {
+        "hosts": [initial_host if initial_host is not None else host()],
+        "template": {
+            "templateJson": {
+                "outbounds": [
+                    {"tag": "direct", "protocol": "freedom"},
+                    {"tag": "block", "protocol": "blackhole"},
+                ],
+                "routing": {"rules": [{"type": "field", "outboundTag": "direct"}]},
+                "remnawave": {"existingDirective": True, "addVirtualHostAsOutbound": False},
+            }
+        },
+        "fail_host_patch": False,
+    }
+    target = whitelist_api.DiscoveredTemplate(
+        format="xray", uuid=TEMPLATE, name="Default", template_type="XRAY_JSON"
+    )
+
+    def api_call(panel, method, path, body=None):
+        if method == "GET" and path == "/api/hosts":
+            return state["hosts"]
+        if method == "PATCH" and path == "/api/subscription-templates":
+            state["template"].update(body)
+            return {}
+        if method == "PATCH" and path == "/api/hosts":
+            if state["fail_host_patch"]:
+                raise RuntimeError("injected Host PATCH failure")
+            found = next(item for item in state["hosts"] if item["uuid"] == body["uuid"])
+            found.update({key: value for key, value in body.items() if key != "uuid"})
+            return {}
+        raise AssertionError((method, path, body))
+
+    patches = (
+        patch.object(host_binding.whitelist_api, "_load_panel_credentials", return_value=PANEL),
+        patch.object(host_binding.whitelist_api, "load_template_selectors", return_value={}),
+        patch.object(host_binding.whitelist_api, "discover_templates", return_value={"xray": target}),
+        patch.object(host_binding.whitelist_api, "_get_template", side_effect=lambda *a, **k: state["template"]),
+        patch.object(host_binding.whitelist_api, "_api_call", side_effect=api_call),
+    )
+    return state, patches
+
+
+def run_with_fixture(initial_host=None, callback=None):
+    state, patches = fixture(initial_host)
+    with patches[0], patches[1], patches[2], patches[3], patches[4]:
+        return state, callback(state) if callback else None
+
+
+def main():
+    state, plan = run_with_fixture(callback=lambda _: host_binding.build_plan(PROFILE))
+    assert plan["host"]["uuid"] == HOST
+    assert plan["template_after"]["templateJson"]["remnawave"] == {
+        "existingDirective": True, "addVirtualHostAsOutbound": True
+    }
+    assert plan["template_after"]["templateJson"]["routing"] == state["template"]["templateJson"]["routing"]
+    assert plan["changed"] is True
+
+    for bad in (
+        {"isDisabled": True},
+        {"isHidden": True},
+        {"excludeFromSubscriptionTypes": ["XRAY_JSON"]},
+        {"inbound": {"configProfileUuid": PROFILE, "configProfileInboundUuid": None}},
+    ):
+        try:
+            run_with_fixture(host(**bad), lambda _: host_binding.build_plan(PROFILE))
+        except whitelist_api.WhitelistAPIError:
+            pass
+        else:
+            raise AssertionError(f"ineligible Host was accepted: {bad}")
+
+    for hosts in ([], [host(), host(remark="duplicate")]):
+        state, patches = fixture()
+        state["hosts"] = hosts
+        with patches[0], patches[1], patches[2], patches[3], patches[4]:
+            try:
+                host_binding.build_plan(PROFILE)
+            except whitelist_api.WhitelistAPIError:
+                pass
+            else:
+                raise AssertionError("zero/multiple Host candidates were accepted")
+
+    # Successful apply: both resources are patched and read back.
+    with tempfile.TemporaryDirectory() as temp:
+        state, patches = fixture()
+        with patches[0], patches[1], patches[2], patches[3], patches[4]:
+            preview = host_binding.preview(PROFILE)
+            result = host_binding.apply(
+                PROFILE, confirmed=True, expected_plan_sha256=preview["plan_sha256"],
+                backup_dir=temp,
+            )
+        assert result["read_back_verified"] is True
+        assert state["hosts"][0]["xrayJsonTemplateUuid"] == TEMPLATE
+        assert state["template"]["templateJson"]["remnawave"]["addVirtualHostAsOutbound"] is True
+        backup = Path(result["backup"])
+        assert backup.is_file() and stat.S_IMODE(backup.stat().st_mode) == 0o600
+        document = json.loads(backup.read_text())
+        assert document["kind"] == host_binding.BACKUP_KIND
+        assert document["host"]["before"]["xrayJsonTemplateUuid"] is None
+
+    # A failed Host PATCH compensates the already-written template to its before-image.
+    with tempfile.TemporaryDirectory() as temp:
+        state, patches = fixture()
+        state["fail_host_patch"] = True
+        original = state["template"]["templateJson"].copy()
+        with patches[0], patches[1], patches[2], patches[3], patches[4]:
+            try:
+                host_binding.apply(PROFILE, confirmed=True, backup_dir=temp)
+            except whitelist_api.WhitelistAPIError as exc:
+                assert "recovery backup retained" in str(exc)
+            else:
+                raise AssertionError("injected Host PATCH failure was ignored")
+        assert state["template"]["templateJson"] == original
+        assert state["hosts"][0]["xrayJsonTemplateUuid"] is None
+
+    # Stale preview fingerprints fail before the first PATCH.
+    state, patches = fixture()
+    with patches[0], patches[1], patches[2], patches[3], patches[4]:
+        try:
+            host_binding.apply(PROFILE, confirmed=True, expected_plan_sha256="0" * 64)
+        except whitelist_api.WhitelistAPIError as exc:
+            assert "changed after preview" in str(exc)
+        else:
+            raise AssertionError("stale plan was accepted")
+
+    print("Xray Host binding workflow tests passed.")
+
+
+if __name__ == "__main__":
+    main()
