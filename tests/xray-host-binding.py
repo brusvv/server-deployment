@@ -85,6 +85,7 @@ def fixture(initial_host=None):
     patches = (
         patch.object(host_binding.whitelist_api, "_load_panel_credentials", return_value=PANEL),
         patch.object(host_binding.whitelist_api, "load_template_selectors", return_value={}),
+        patch.object(host_binding.whitelist_api, "load_xray_proxy_tag", return_value=None),
         patch.object(host_binding.whitelist_api, "discover_templates", return_value={"xray": target}),
         patch.object(host_binding.whitelist_api, "_get_template", side_effect=lambda *a, **k: state["template"]),
         patch.object(host_binding.whitelist_api, "_api_call", side_effect=api_call),
@@ -94,7 +95,7 @@ def fixture(initial_host=None):
 
 def run_with_fixture(initial_host=None, callback=None):
     state, patches = fixture(initial_host)
-    with patches[0], patches[1], patches[2], patches[3], patches[4]:
+    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
         return state, callback(state) if callback else None
 
 
@@ -117,7 +118,7 @@ def main():
     # Re-running after a verified apply is idempotent and creates no second backup.
     state, patches = fixture(host(xrayJsonTemplateUuid=TEMPLATE))
     state["template"]["templateJson"]["remnawave"]["addVirtualHostAsOutbound"] = True
-    with patches[0], patches[1], patches[2], patches[3], patches[4]:
+    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
         current_plan = host_binding.build_plan(PROFILE)
         assert current_plan["changed"] is False
         current_result = host_binding.apply(PROFILE, confirmed=True)
@@ -128,7 +129,7 @@ def main():
     state["template"]["templateJson"]["outbounds"].append(
         {"tag": "proxy", "protocol": "vless"}
     )
-    with patches[0], patches[1], patches[2], patches[3], patches[4]:
+    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
         static_preview = host_binding.preview(PROFILE)
     assert static_preview["status"] == "NOT_REQUIRED"
     assert static_preview["host"] is None
@@ -138,7 +139,7 @@ def main():
     state["template"]["templateJson"]["remnawave"]["injectHosts"] = [
         {"selector": {"type": "uuids", "values": [HOST]}, "tagPrefix": "proxy"}
     ]
-    with patches[0], patches[1], patches[2], patches[3], patches[4]:
+    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
         try:
             host_binding.build_plan(PROFILE)
         except whitelist_api.WhitelistAPIError as exc:
@@ -172,7 +173,7 @@ def main():
     for hosts in ([], [host(), host(remark="duplicate")]):
         state, patches = fixture()
         state["hosts"] = hosts
-        with patches[0], patches[1], patches[2], patches[3], patches[4]:
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
             try:
                 host_binding.build_plan(PROFILE)
             except whitelist_api.WhitelistAPIError:
@@ -183,7 +184,7 @@ def main():
     # Successful apply: both resources are patched and read back.
     with tempfile.TemporaryDirectory() as temp:
         state, patches = fixture()
-        with patches[0], patches[1], patches[2], patches[3], patches[4]:
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
             preview = host_binding.preview(PROFILE)
             result = host_binding.apply(
                 PROFILE, confirmed=True, expected_plan_sha256=preview["plan_sha256"],
@@ -208,7 +209,7 @@ def main():
         state, patches = fixture()
         state["fail_host_patch"] = True
         original = state["template"]["templateJson"].copy()
-        with patches[0], patches[1], patches[2], patches[3], patches[4]:
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
             try:
                 host_binding.apply(PROFILE, confirmed=True, backup_dir=temp)
             except whitelist_api.WhitelistAPIError as exc:
@@ -222,7 +223,7 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         state, patches = fixture()
         state["concurrent_host_edit_on_template_patch"] = True
-        with patches[0], patches[1], patches[2], patches[3], patches[4]:
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
             try:
                 host_binding.apply(PROFILE, confirmed=True, backup_dir=temp)
             except whitelist_api.WhitelistAPIError as exc:
@@ -237,7 +238,7 @@ def main():
         state, patches = fixture()
         state["fail_host_patch"] = True
         state["concurrent_template_edit"] = True
-        with patches[0], patches[1], patches[2], patches[3], patches[4]:
+        with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
             try:
                 host_binding.apply(PROFILE, confirmed=True, backup_dir=temp)
             except whitelist_api.WhitelistAPIError as exc:
@@ -258,7 +259,7 @@ def main():
 
     # Stale preview fingerprints fail before the first PATCH.
     state, patches = fixture()
-    with patches[0], patches[1], patches[2], patches[3], patches[4]:
+    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
         try:
             host_binding.apply(PROFILE, confirmed=True, expected_plan_sha256="0" * 64)
         except whitelist_api.WhitelistAPIError as exc:
