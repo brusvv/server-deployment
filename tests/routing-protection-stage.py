@@ -130,6 +130,15 @@ def check_profile_flow(base: pathlib.Path) -> None:
     code, log, _ = run_stage(base, 0)
     calls = argv_calls(base)
     assert code == 0, log
+    # Extended+ consumers share api.json by default; the legacy per-feature
+    # client-whitelist-api.json must not be required for a fresh installation.
+    token_call = next(
+        c for c in calls
+        if c[0] == "remnawave_api.py" and c[1] == "status-client-whitelist"
+    )
+    assert token_call[token_call.index("--state-file") + 1] == str(
+        base / "state" / "remnawave" / "api.json"
+    ), token_call
     assert steps(calls) == previews + applies, steps(calls)
     for action in ("preview", "apply"):
         call = next(c for c in calls if c[:2] == ["server_guard.py", action])
