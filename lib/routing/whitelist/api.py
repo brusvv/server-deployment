@@ -1639,12 +1639,19 @@ def build_plan(
     return WhitelistPlan(tuple(operations), sidecar, next_sidecar)
 
 
-def _write_unique_backup(backup_dir: str | Path, document: dict[str, Any]) -> Path:
+def _write_unique_backup(
+    backup_dir: str | Path,
+    document: dict[str, Any],
+    *,
+    prefix: str = "client-whitelist",
+) -> Path:
     """Durably publish a private backup under a collision-free name.
 
     The final name is claimed with renameat2(RENAME_NOREPLACE), which moves the
     fully fsynced temporary file atomically and never replaces an existing backup.
     """
+    if not isinstance(prefix, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", prefix):
+        raise WhitelistAPIError("backup filename prefix is invalid")
     directory = Path(backup_dir)
     _reject_symlink_components(directory)
     try:
@@ -1691,7 +1698,7 @@ def _write_unique_backup(backup_dir: str | Path, document: dict[str, Any]) -> Pa
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         for suffix in range(10000):
             suffix_text = "" if suffix == 0 else f"-{suffix}"
-            candidate_name = f"client-whitelist-{timestamp}{suffix_text}.json"
+            candidate_name = f"{prefix}-{timestamp}{suffix_text}.json"
             try:
                 _renameat2_at(directory_fd, temporary_name, candidate_name, 1)
             except FileExistsError:
