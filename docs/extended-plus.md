@@ -26,6 +26,12 @@ During Routing & Protection the installer:
 8. Previews Client Whitelist after the dynamic proxy outbound is available, alongside the Xray Server Guard and nftables Guard previews.
 9. Runs the three guarded apply CLIs in order. Each independently requires typing `APPLY` and performs its own backup/read-back/rollback handling.
 
+If a process interruption or a later stage failure leaves the Host/template binding in place, the saved before-image can be restored explicitly:
+```bash
+python3 lib/routing/whitelist/host_binding_cli.py rollback --backup /path/to/xray-host-binding-backup.json
+```
+The command requires an interactive `ROLLBACK` confirmation, verifies the private backup and restores only when live managed fields still match the recorded before/after images. Concurrent edits are preserved and reported rather than overwritten.
+
 If a later component fails, earlier successful components are not rolled back as one cross-system transaction. The stage reports which earlier steps completed; review the live state before retrying.
 
 ## Scope and operational cautions
