@@ -70,11 +70,6 @@ def build_plan(
     outbounds = template_json.get("outbounds")
     if not isinstance(outbounds, list):
         raise whitelist_api.WhitelistAPIError("selected Xray Subscription Template has no outbounds array")
-    if any(isinstance(item, dict) and item.get("tag") == "proxy" for item in outbounds):
-        raise whitelist_api.WhitelistAPIError(
-            "selected Xray template already has a static outbound tagged 'proxy'; "
-            "refusing to add a second Remnawave-generated proxy outbound"
-        )
     directives = template_json.get("remnawave")
     if directives is not None and not isinstance(directives, dict):
         raise whitelist_api.WhitelistAPIError("Xray template root remnawave directive must be an object")
