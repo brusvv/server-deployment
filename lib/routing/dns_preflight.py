@@ -156,29 +156,29 @@ def query_resolver(
 
 
 def _aggregate(results: Iterable[ResolverResult]) -> str:
-    statuses = {item.status for item in results}
-    if not statuses:
+    """Require every configured resolver to agree on status and, if positive, RRset.
+
+    Addresses from divergent positive answers remain available in the report for
+    overlap diagnostics, but they never establish a verified consensus.
+    """
+    rows = tuple(results)
+    if not rows:
         return UNVERIFIED
-    positive = RESOLVED in statuses
-    negatives = statuses & {NXDOMAIN, NODATA}
-    if positive:
-        # Any negative answer (NXDOMAIN or NODATA) conflicts with a positive
-        # answer from another resolver; keep the positive addresses for overlap
-        # diagnostics, but never classify the consensus as verified.
-        # A resolver that failed or sent an unusable reply leaves the consensus
-        # incomplete; only an unreachable resolver is tolerated.
-        if negatives or statuses & {SERVFAIL, REFUSED, UNVERIFIED}:
+
+    statuses = {item.status for item in rows}
+    if len(statuses) != 1:
+        return UNVERIFIED
+
+    status = next(iter(statuses))
+    if status == RESOLVED:
+        rrsets = {
+            tuple(sorted(set(item.addresses)))
+            for item in rows
+        }
+        if len(rrsets) != 1 or not next(iter(rrsets)):
             return UNVERIFIED
-        return RESOLVED
-    if negatives:
-        # A server-side failure elsewhere contradicts a negative answer; an
-        # unreachable resolver does not.
-        if len(negatives) == 1 and not statuses & {SERVFAIL, REFUSED, UNVERIFIED}:
-            return next(iter(negatives))
-        return UNVERIFIED
-    return next(iter(statuses)) if len(statuses) == 1 else UNVERIFIED
 
-
+    return status
 def _final_status(a_status: str, aaaa_status: str) -> str:
     pair = {a_status, aaaa_status}
     if pair <= {RESOLVED, NODATA}:
