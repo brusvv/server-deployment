@@ -510,7 +510,12 @@ def _restore_failed_token_state(
         if target.is_symlink():
             return False
         if target.exists():
-            if not target.is_file() or target.read_bytes() != expected_new:
+            if not target.is_file():
+                return False
+            current = target.read_bytes()
+            if original is not None and current == original:
+                return True
+            if current != expected_new:
                 return False
             if original is None:
                 target.unlink()
