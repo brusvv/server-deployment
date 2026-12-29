@@ -1,0 +1,351 @@
+#!/usr/bin/env python3
+"""Explicit, recoverable Xray Subscription Template -> Host binding workflow.
+
+The Panel has no multi-resource transaction/CAS. This workflow therefore
+captures a private before-image, checks both resources immediately before
+writing, verifies each PATCH by read-back, and compensates only while the
+live field still equals this operation's exact after-image.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+import uuid as uuidlib
+
+from routing.whitelist import api as whitelist_api
+import remnawave_api
+
+TEMPLATE_PATH = "/api/subscription-templates"
+HOSTS_PATH = "/api/hosts"
+BACKUP_KIND = "server-deployment-xray-host-binding"
+
+
+def _uuid(value: Any, label: str) -> str:
+    if not isinstance(value, str):
+        raise whitelist_api.WhitelistAPIError(f"{label} is missing or is not a UUID")
+    try:
+        normalized = str(uuidlib.UUID(value))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise whitelist_api.WhitelistAPIError(f"{label} is invalid") from exc
+    if normalized != value.lower():
+        raise whitelist_api.WhitelistAPIError(f"{label} is not canonical")
+    return normalized
+
+
+def _get_host(panel: dict[str, Any], host_uuid: str, *, api_call_fn=None) -> dict[str, Any]:
+    hosts = whitelist_api._api_call(panel, "GET", HOSTS_PATH, api_call_fn=api_call_fn)
+    if not isinstance(hosts, list):
+        raise whitelist_api.WhitelistAPIError("Panel API response is incompatible; expected GET /api/hosts list")
+    matches = [item for item in hosts if isinstance(item, dict) and item.get("uuid") == host_uuid]
+    if len(matches) != 1:
+        raise whitelist_api.WhitelistAPIError(
+            f"Host {host_uuid} is missing or duplicated in the Panel Host inventory"
+        )
+    return matches[0]
+
+
+def build_plan(
+    config_profile_uuid: str,
+    *,
+    state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
+    selectors_file: str | Path = whitelist_api.DEFAULT_SELECTORS_FILE,
+    api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    """Discover exactly one eligible Host by its selected server Config Profile."""
+    profile_uuid = _uuid(config_profile_uuid, "selected Config Profile UUID")
+    template_panel = whitelist_api._load_panel_credentials(
+        state_file, consumer="subscription-templates", api_call_fn=api_call_fn
+    )
+    selectors = whitelist_api.load_template_selectors(selectors_file)
+    discovered = whitelist_api.discover_templates(
+        template_panel, selectors=selectors, formats=("xray",), api_call_fn=api_call_fn
+    )
+    target = discovered["xray"]
+    template = whitelist_api._get_template(template_panel, target, api_call_fn=api_call_fn)
+    template_json = template.get("templateJson")
+    if not isinstance(template_json, dict):
+        raise whitelist_api.WhitelistAPIError("selected Xray Subscription Template has no object templateJson")
+    outbounds = template_json.get("outbounds")
+    if not isinstance(outbounds, list):
+        raise whitelist_api.WhitelistAPIError("selected Xray Subscription Template has no outbounds array")
+    if any(isinstance(item, dict) and item.get("tag") == "proxy" for item in outbounds):
+        raise whitelist_api.WhitelistAPIError(
+            "selected Xray template already has a static outbound tagged 'proxy'; "
+            "refusing to add a second Remnawave-generated proxy outbound"
+        )
+    directives = template_json.get("remnawave")
+    if directives is not None and not isinstance(directives, dict):
+        raise whitelist_api.WhitelistAPIError("Xray template root remnawave directive must be an object")
+    after_template_json = deepcopy(template_json)
+    after_directives = deepcopy(directives) if isinstance(directives, dict) else {}
+    after_directives["addVirtualHostAsOutbound"] = True
+    after_template_json["remnawave"] = after_directives
+
+    host_panel = whitelist_api._load_panel_credentials(
+        state_file, consumer="client-host-manager", api_call_fn=api_call_fn
+    )
+    hosts = whitelist_api._api_call(host_panel, "GET", HOSTS_PATH, api_call_fn=api_call_fn)
+    if not isinstance(hosts, list):
+        raise whitelist_api.WhitelistAPIError("Panel API response is incompatible; expected GET /api/hosts list")
+    candidates: list[dict[str, Any]] = []
+    for index, host in enumerate(hosts):
+        if not isinstance(host, dict):
+            raise whitelist_api.WhitelistAPIError(f"Panel hosts[{index}] is not an object")
+        inbound = host.get("inbound")
+        if isinstance(inbound, dict) and inbound.get("configProfileUuid") == profile_uuid:
+            candidates.append(host)
+    if len(candidates) != 1:
+        raise whitelist_api.WhitelistAPIError(
+            f"expected exactly one Host for Config Profile {profile_uuid}; found {len(candidates)}"
+        )
+    host = candidates[0]
+    host_uuid = _uuid(host.get("uuid"), "matching Host UUID")
+    if host.get("isDisabled") is not False:
+        raise whitelist_api.WhitelistAPIError("matching Host is disabled or its enabled state is unknown")
+    if host.get("isHidden") is not False:
+        raise whitelist_api.WhitelistAPIError("matching Host is hidden or its visibility state is unknown")
+    inbound = host.get("inbound")
+    if not isinstance(inbound, dict):
+        raise whitelist_api.WhitelistAPIError("matching Host has no inbound binding")
+    _uuid(inbound.get("configProfileUuid"), "Host inbound Config Profile UUID")
+    _uuid(inbound.get("configProfileInboundUuid"), "Host inbound UUID")
+    exclusions = host.get("excludeFromSubscriptionTypes")
+    if not isinstance(exclusions, list) or any(not isinstance(item, str) or not item for item in exclusions):
+        raise whitelist_api.WhitelistAPIError("Host subscription exclusions are missing or malformed")
+    if "XRAY_JSON" in exclusions:
+        raise whitelist_api.WhitelistAPIError("matching Host is excluded from XRAY_JSON subscriptions")
+    current_template_uuid = host.get("xrayJsonTemplateUuid")
+    if current_template_uuid is not None:
+        current_template_uuid = _uuid(current_template_uuid, "Host current Xray template UUID")
+
+    before_payload = {"templateJson": deepcopy(template_json)}
+    after_payload = {"templateJson": after_template_json}
+    plan_core = {
+        "config_profile_uuid": profile_uuid,
+        "template": {"uuid": target.uuid, "name": target.name},
+        "host": {
+            "uuid": host_uuid,
+            "remark": host.get("remark") if isinstance(host.get("remark"), str) else None,
+            "current_template_uuid": current_template_uuid,
+            "target_template_uuid": target.uuid,
+        },
+        "template_before_sha256": whitelist_api._sha256(before_payload),
+        "template_after_sha256": whitelist_api._sha256(after_payload),
+        "host_before_sha256": whitelist_api._sha256({"xrayJsonTemplateUuid": current_template_uuid}),
+        "host_after_sha256": whitelist_api._sha256({"xrayJsonTemplateUuid": target.uuid}),
+    }
+    plan_sha256 = whitelist_api._sha256(plan_core)
+    return {
+        **plan_core,
+        "plan_sha256": plan_sha256,
+        "template_before": before_payload,
+        "template_after": after_payload,
+        "host_before": {"xrayJsonTemplateUuid": current_template_uuid},
+        "host_after": {"xrayJsonTemplateUuid": target.uuid},
+        "changed": (
+            before_payload != after_payload or current_template_uuid != target.uuid
+        ),
+        "panel_changed": False,
+    }
+
+
+def preview(config_profile_uuid: str, **kwargs: Any) -> dict[str, Any]:
+    plan = build_plan(config_profile_uuid, **kwargs)
+    return {
+        "mode": "READ_ONLY_XRAY_HOST_BINDING_PREVIEW",
+        "status": "READY",
+        "config_profile_uuid": plan["config_profile_uuid"],
+        "template": plan["template"],
+        "host": plan["host"],
+        "template_before_sha256": plan["template_before_sha256"],
+        "template_after_sha256": plan["template_after_sha256"],
+        "host_before_sha256": plan["host_before_sha256"],
+        "host_after_sha256": plan["host_after_sha256"],
+        "changed": plan["changed"],
+        "plan_sha256": plan["plan_sha256"],
+        "panel_changed": False,
+    }
+
+
+def _compensate(
+    template_panel: dict[str, Any],
+    host_panel: dict[str, Any],
+    plan: dict[str, Any],
+    *,
+    api_call_fn: Callable | None,
+    template_attempted: bool,
+    host_attempted: bool,
+) -> list[str]:
+    errors: list[str] = []
+    host_uuid = plan["host"]["uuid"]
+    template_uuid = plan["template"]["uuid"]
+    if host_attempted:
+        try:
+            current_host = _get_host(host_panel, host_uuid, api_call_fn=api_call_fn)
+            current_value = current_host.get("xrayJsonTemplateUuid")
+            before = plan["host_before"]["xrayJsonTemplateUuid"]
+            after = plan["host_after"]["xrayJsonTemplateUuid"]
+            if current_value == after:
+                whitelist_api._api_call(
+                    host_panel, "PATCH", HOSTS_PATH,
+                    {"uuid": host_uuid, "xrayJsonTemplateUuid": before},
+                    api_call_fn=api_call_fn,
+                )
+                restored = _get_host(host_panel, host_uuid, api_call_fn=api_call_fn)
+                if restored.get("xrayJsonTemplateUuid") != before:
+                    raise whitelist_api.WhitelistAPIError("Host rollback read-back mismatch")
+            elif current_value != before:
+                errors.append("Host changed concurrently; content-CAS refused rollback")
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"Host compensation failed: {type(exc).__name__}: {exc}")
+    if template_attempted:
+        try:
+            target = whitelist_api.DiscoveredTemplate(
+                format="xray", uuid=template_uuid,
+                name=plan["template"]["name"], template_type="XRAY_JSON",
+            )
+            current_template = whitelist_api._get_template(
+                template_panel, target, api_call_fn=api_call_fn
+            )
+            current_value = {"templateJson": current_template.get("templateJson")}
+            before, after = plan["template_before"], plan["template_after"]
+            if current_value == after:
+                whitelist_api._api_call(
+                    template_panel, "PATCH", TEMPLATE_PATH,
+                    {"uuid": template_uuid, **before},
+                    api_call_fn=api_call_fn,
+                )
+                restored = whitelist_api._get_template(
+                    template_panel, target, api_call_fn=api_call_fn
+                )
+                if restored.get("templateJson") != before["templateJson"]:
+                    raise whitelist_api.WhitelistAPIError("Xray template rollback read-back mismatch")
+            elif current_value != before:
+                errors.append("Xray template changed concurrently; content-CAS refused rollback")
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"Xray template compensation failed: {type(exc).__name__}: {exc}")
+    return errors
+
+
+def apply(
+    config_profile_uuid: str,
+    *,
+    confirmed: bool = False,
+    expected_plan_sha256: str | None = None,
+    state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
+    selectors_file: str | Path = whitelist_api.DEFAULT_SELECTORS_FILE,
+    backup_dir: str | Path = whitelist_api.DEFAULT_BACKUP_DIR,
+    api_call_fn: Callable | None = None,
+) -> dict[str, Any]:
+    if confirmed is not True:
+        raise whitelist_api.WhitelistApplyCancelled(
+            "Xray Host binding requires explicit APPLY confirmation"
+        )
+    plan = build_plan(
+        config_profile_uuid, state_file=state_file,
+        selectors_file=selectors_file, api_call_fn=api_call_fn,
+    )
+    if expected_plan_sha256 is not None and expected_plan_sha256 != plan["plan_sha256"]:
+        raise whitelist_api.WhitelistAPIError(
+            "Xray Host binding plan changed after preview; no Panel writes were attempted"
+        )
+    if not plan["changed"]:
+        return {
+            "mode": "XRAY_HOST_BINDING_ALREADY_CURRENT",
+            "applied": False,
+            "plan_sha256": plan["plan_sha256"],
+            "panel_changed": False,
+        }
+
+    template_panel = whitelist_api._load_panel_credentials(
+        state_file, consumer="subscription-templates", api_call_fn=api_call_fn
+    )
+    host_panel = whitelist_api._load_panel_credentials(
+        state_file, consumer="client-host-manager", api_call_fn=api_call_fn
+    )
+    backup_doc = {
+        "schema_version": 1,
+        "kind": BACKUP_KIND,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "plan_sha256": plan["plan_sha256"],
+        "config_profile_uuid": plan["config_profile_uuid"],
+        "template": {
+            **plan["template"],
+            "before": plan["template_before"],
+            "after": plan["template_after"],
+            "before_sha256": plan["template_before_sha256"],
+            "after_sha256": plan["template_after_sha256"],
+        },
+        "host": {
+            **plan["host"],
+            "before": plan["host_before"],
+            "after": plan["host_after"],
+            "before_sha256": plan["host_before_sha256"],
+            "after_sha256": plan["host_after_sha256"],
+        },
+    }
+    backup_path = whitelist_api._write_unique_backup(backup_dir, backup_doc)
+
+    template_attempted = False
+    host_attempted = False
+    try:
+        target = whitelist_api.DiscoveredTemplate(
+            format="xray", uuid=plan["template"]["uuid"],
+            name=plan["template"]["name"], template_type="XRAY_JSON",
+        )
+        current_template = whitelist_api._get_template(
+            template_panel, target, api_call_fn=api_call_fn
+        )
+        if {"templateJson": current_template.get("templateJson")} != plan["template_before"]:
+            raise whitelist_api.WhitelistAPIError("Xray template changed after preview; refusing stale PATCH")
+        current_host = _get_host(host_panel, plan["host"]["uuid"], api_call_fn=api_call_fn)
+        if {"xrayJsonTemplateUuid": current_host.get("xrayJsonTemplateUuid")} != plan["host_before"]:
+            raise whitelist_api.WhitelistAPIError("Host changed after preview; refusing stale PATCH")
+
+        template_attempted = True
+        whitelist_api._api_call(
+            template_panel, "PATCH", TEMPLATE_PATH,
+            {"uuid": plan["template"]["uuid"], **plan["template_after"]},
+            api_call_fn=api_call_fn,
+        )
+        template_readback = whitelist_api._get_template(
+            template_panel, target, api_call_fn=api_call_fn
+        )
+        if template_readback.get("templateJson") != plan["template_after"]["templateJson"]:
+            raise whitelist_api.WhitelistAPIError("Xray Subscription Template read-back mismatch")
+
+        host_attempted = True
+        whitelist_api._api_call(
+            host_panel, "PATCH", HOSTS_PATH,
+            {"uuid": plan["host"]["uuid"], **plan["host_after"]},
+            api_call_fn=api_call_fn,
+        )
+        host_readback = _get_host(host_panel, plan["host"]["uuid"], api_call_fn=api_call_fn)
+        if host_readback.get("xrayJsonTemplateUuid") != plan["template"]["uuid"]:
+            raise whitelist_api.WhitelistAPIError("Host Xray template binding read-back mismatch")
+    except Exception as exc:  # noqa: BLE001
+        compensation_errors = _compensate(
+            template_panel, host_panel, plan, api_call_fn=api_call_fn,
+            template_attempted=template_attempted, host_attempted=host_attempted,
+        )
+        suffix = (
+            "; compensation incomplete: " + "; ".join(compensation_errors)
+            if compensation_errors else "; before-images restored or unchanged"
+        )
+        raise whitelist_api.WhitelistAPIError(
+            f"Xray Host binding failed; recovery backup retained at {backup_path}: "
+            f"{type(exc).__name__}: {exc}{suffix}"
+        ) from exc
+
+    return {
+        "mode": "XRAY_HOST_BINDING_APPLIED",
+        "applied": True,
+        "plan_sha256": plan["plan_sha256"],
+        "backup": str(backup_path),
+        "template_uuid": plan["template"]["uuid"],
+        "host_uuid": plan["host"]["uuid"],
+        "read_back_verified": True,
+        "panel_changed": True,
+    }
