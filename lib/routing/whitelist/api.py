@@ -2252,7 +2252,7 @@ def main(argv: list[str] | None = None) -> int:
         "Manage Remnawave Client Whitelist API discovery, preview, apply and rollback.",
         "Управление обнаружением шаблонов Remnawave, предпросмотром, применением и откатом Client Whitelist.",
     ))
-    parser.add_argument("action", choices=("preview", "apply", "inspect-xray", "inspect-client-xray", "list-templates", "select-templates"))
+    parser.add_argument("action", choices=("preview", "apply", "inspect-xray", "inspect-client-xray", "list-templates", "select-templates", "host-binding-preview", "host-binding-apply"))
     parser.add_argument(
         "--expanded-list",
         required=False,
@@ -2263,6 +2263,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--selectors-file", default=str(DEFAULT_SELECTORS_FILE))
     parser.add_argument("--sidecar-file", default=str(DEFAULT_SIDECAR_FILE))
     parser.add_argument("--backup-dir", default=str(DEFAULT_BACKUP_DIR))
+    parser.add_argument("--config-profile-uuid")
+    parser.add_argument("--expected-plan-sha256")
     args = parser.parse_args(argv)
     try:
         if args.action == "list-templates":
@@ -2283,6 +2285,36 @@ def main(argv: list[str] | None = None) -> int:
                 host_state_file=args.host_state_file,
                 selectors_file=args.selectors_file,
             )
+        elif args.action in {"host-binding-preview", "host-binding-apply"}:
+            if not args.config_profile_uuid:
+                raise WhitelistAPIError("--config-profile-uuid is required for Xray Host binding")
+            from routing.whitelist import host_binding
+            if args.action == "host-binding-preview":
+                result = host_binding.preview(
+                    args.config_profile_uuid,
+                    state_file=args.state_file,
+                    selectors_file=args.selectors_file,
+                )
+            else:
+                if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                    raise WhitelistApplyCancelled("host-binding-apply requires an interactive TTY")
+                print(_operator_text(
+                    "This will enable Remnawave addVirtualHostAsOutbound and bind the selected Host to the Xray template.",
+                    "Будет включён addVirtualHostAsOutbound и выбранный Host будет привязан к Xray-шаблону."
+                ))
+                print(_operator_text(
+                    "A private before-image backup, stale-state checks, PATCH read-back and compensating rollback will run.",
+                    "Будут созданы закрытые резервные копии, проверено отсутствие устаревших изменений, выполнен PATCH с read-back и компенсирующий rollback."
+                ))
+                answer = input(_operator_text("Type APPLY to continue: ", "Введи APPLY для продолжения: ")).strip()
+                result = host_binding.apply(
+                    args.config_profile_uuid,
+                    confirmed=(answer == "APPLY"),
+                    expected_plan_sha256=args.expected_plan_sha256,
+                    state_file=args.state_file,
+                    selectors_file=args.selectors_file,
+                    backup_dir=args.backup_dir,
+                )
         elif args.action == "preview":
             if not args.expanded_list:
                 raise WhitelistAPIError(_operator_text("--expanded-list is required for preview", "Для preview необходимо указать --expanded-list."))
