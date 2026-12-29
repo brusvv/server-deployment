@@ -73,6 +73,14 @@ TOKEN_SCOPE_REQUIREMENTS = {
             ("GET", "/hosts", "hosts:list"),
         ),
     },
+    # Narrow write capability used only for explicit Xray Host/template binding.
+    "client-host-manager": {
+        "resource": "hosts",
+        "endpoints": (
+            ("GET", "/hosts", "hosts:list"),
+            ("PATCH", "/hosts", "hosts:update"),
+        ),
+    },
     # Global Subscription Settings access for Response Rules/HWID.
     "subscription-settings": {
         "resource": "subscription-settings",
@@ -590,7 +598,7 @@ def validate_panel_token(
         raise RemnawaveAPIError("Unsupported or empty API token consumer selection")
     results: dict[str, dict] = {}
     for consumer in selected:
-        if consumer == "client-host-inspector":
+        if consumer in {"client-host-inspector", "client-host-manager"}:
             hosts = _call(
                 panel, "GET", "/api/hosts",
                 api_call_fn=api_call_fn, http_json_fn=http_json_fn,

@@ -52,6 +52,7 @@ SCOPE_CATALOG = {
             "resourceScopes": ["hosts:*", "hosts:read", "hosts:write"],
             "endpoints": [
                 {"key": "hosts:list", "kind": "read", "method": "GET", "path": "/hosts", "description": "List hosts"},
+                {"key": "hosts:update", "kind": "write", "method": "PATCH", "path": "/hosts", "description": "Update host"},
             ],
         }, {
             "resource": "nodes",
@@ -1169,7 +1170,7 @@ with tempfile.TemporaryDirectory() as temp:
         expected_shared = [
             "config-profiles:list", "config-profiles:get", "config-profiles:update",
             "subscription-template:list", "subscription-template:get", "subscription-template:update",
-            "hosts:list",
+            "hosts:list", "hosts:update",
             "subscription-settings:get", "subscription-settings:update",
             "nodes:list",
         ]
@@ -1192,7 +1193,7 @@ with tempfile.TemporaryDirectory() as temp:
         assert "config-profiles:get-computed" not in payload["scopes"]
         assert "*" not in payload["scopes"]
         assert "nodes:update" not in payload["scopes"]
-        assert "hosts:update" not in payload["scopes"]
+        assert "hosts:update" in payload["scopes"]
         assert api.read_config(config_state)["token"] == shared_secret
         assert not legacy_whitelist.exists()
         assert not legacy_hosts.exists()
