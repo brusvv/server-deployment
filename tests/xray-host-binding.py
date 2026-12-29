@@ -61,7 +61,7 @@ def fixture(initial_host=None):
         format="xray", uuid=TEMPLATE, name="Default", template_type="XRAY_JSON"
     )
 
-    def api_call(panel, method, path, body=None):
+    def api_call(panel, method, path, body=None, **kwargs):
         if method == "GET" and path == "/api/hosts":
             return state["hosts"]
         if method == "PATCH" and path == "/api/subscription-templates":
