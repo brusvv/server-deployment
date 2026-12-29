@@ -169,7 +169,8 @@ def check_profile_flow(base: pathlib.Path) -> None:
 
     # Selection refused or cancelled, stale verification or a failed preview: no journal, no apply.
     for extra in ({"SELECT_EXIT": "1"}, {"SELECT_EXIT": "10"}, {"VERIFY_EXIT": "1"},
-                  {"FAIL_NAME": "nft_guard.py", "FAIL_ACTION": "preview"}):
+                  {"FAIL_NAME": "nft_guard.py", "FAIL_ACTION": "preview"},
+                  {"FAIL_NAME": "host_binding_cli.py", "FAIL_ACTION": "apply"}):
         code, log, _ = run_stage(base, 0, **extra)
         calls = argv_calls(base)
         assert code != 0, (extra, log)
