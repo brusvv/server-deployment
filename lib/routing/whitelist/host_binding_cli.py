@@ -28,20 +28,53 @@ def main(argv: list[str] | None = None) -> int:
             "Предпросмотр и применение привязки Remnawave Xray Subscription Template к Host.",
         )
     )
-    parser.add_argument("action", choices=("preview", "apply"))
-    parser.add_argument("--config-profile-uuid", required=True)
+    parser.add_argument("action", choices=("preview", "apply", "rollback"))
+    parser.add_argument("--config-profile-uuid")
     parser.add_argument("--state-file", default=str(remnawave_api.DEFAULT_STATE_FILE))
     parser.add_argument("--selectors-file", default=str(host_binding.whitelist_api.DEFAULT_SELECTORS_FILE))
     parser.add_argument("--backup-dir", default=str(host_binding.whitelist_api.DEFAULT_BACKUP_DIR))
+    parser.add_argument("--backup")
     args = parser.parse_args(argv)
     try:
-        if args.action == "preview":
+        if args.action == "rollback":
+            if not args.backup:
+                raise WhitelistAPIError("--backup is required for Xray Host binding rollback")
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                raise WhitelistApplyCancelled("Xray Host binding rollback requires an interactive TTY")
+            document = host_binding._load_recovery_backup(args.backup)
+            summary = {
+                "mode": "XRAY_HOST_BINDING_ROLLBACK_PREVIEW",
+                "backup": args.backup,
+                "plan_sha256": document["plan_sha256"],
+                "template": {
+                    "uuid": document["template"]["uuid"],
+                    "name": document["template"]["name"],
+                },
+                "host": {
+                    "uuid": document["host"]["uuid"],
+                    "before": document["host"]["before"],
+                    "after": document["host"]["after"],
+                },
+                "panel_changed": False,
+            }
+            print(json.dumps(summary, ensure_ascii=False, indent=2))
+            answer = input(_text("Type ROLLBACK to restore the saved before-images: ", "Введи ROLLBACK для восстановления сохранённых исходных значений: ")).strip()
+            result = host_binding.rollback(
+                args.backup,
+                confirmed=(answer == "ROLLBACK"),
+                state_file=args.state_file,
+            )
+        elif args.action == "preview":
+            if not args.config_profile_uuid:
+                raise WhitelistAPIError("--config-profile-uuid is required for Xray Host binding preview")
             result = host_binding.preview(
                 args.config_profile_uuid,
                 state_file=args.state_file,
                 selectors_file=args.selectors_file,
             )
         else:
+            if not args.config_profile_uuid:
+                raise WhitelistAPIError("--config-profile-uuid is required for Xray Host binding apply")
             plan = host_binding.preview(
                 args.config_profile_uuid,
                 state_file=args.state_file,
