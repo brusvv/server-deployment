@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import subprocess
 from pathlib import Path
 import stat
 import sys
@@ -95,6 +96,13 @@ def run_with_fixture(initial_host=None, callback=None):
 
 
 def main():
+    cli_help = subprocess.run(
+        [sys.executable, str(ROOT / "lib" / "routing" / "whitelist" / "host_binding_cli.py"), "--help"],
+        cwd=tempfile.gettempdir(), capture_output=True, text=True, check=False,
+    )
+    assert cli_help.returncode == 0, cli_help.stderr
+    assert "config-profile-uuid" in cli_help.stdout
+
     state, plan = run_with_fixture(callback=lambda _: host_binding.build_plan(PROFILE))
     assert plan["host"]["uuid"] == HOST
     assert plan["template_after"]["templateJson"]["remnawave"] == {
