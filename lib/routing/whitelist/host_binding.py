@@ -216,6 +216,8 @@ def preview(config_profile_uuid: str, **kwargs: Any) -> dict[str, Any]:
         "host_after_sha256": plan.get("host_after_sha256"),
         "changed": plan["changed"],
         "plan_sha256": plan["plan_sha256"],
+        "user_squad_access": "NOT_VERIFIED",
+        "generated_subscription_runtime": "NOT_RUN",
         "panel_changed": False,
     }
 
@@ -411,6 +413,8 @@ def apply(
         "template_uuid": plan["template"]["uuid"],
         "host_uuid": plan["host"]["uuid"],
         "read_back_verified": True,
+        "user_squad_access": "NOT_VERIFIED",
+        "generated_subscription_runtime": "NOT_RUN",
         "panel_changed": True,
     }
 
