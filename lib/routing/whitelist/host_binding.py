@@ -107,6 +107,12 @@ def build_plan(
             }),
             "panel_changed": False,
         }
+    if effective_proxy_tag != "proxy":
+        raise whitelist_api.WhitelistAPIError(
+            f"Remnawave addVirtualHostAsOutbound creates the fixed 'proxy' tag, "
+            f"but the selected Client Whitelist proxy tag is {effective_proxy_tag!r}; "
+            "configure a matching static outbound or restore the default proxy tag"
+        )
     if injected_proxy_tag:
         raise whitelist_api.WhitelistAPIError(
             f"Xray injectHosts already generates tag prefix {effective_proxy_tag!r}; "
