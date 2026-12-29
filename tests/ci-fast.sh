@@ -72,6 +72,7 @@ python3 -m py_compile \
   lib/routing/whitelist/dlc_cli.py \
   lib/routing/whitelist/renderers.py \
   lib/routing/whitelist/api.py \
+  lib/routing/whitelist/host_binding.py \
   lib/routing/subscription_settings.py \
   lib/routing/client_protection.py \
   lib/routing/client_whitelist_lifecycle.py \
@@ -273,6 +274,7 @@ python3 tests/domain-sources.py
 python3 tests/client-protection.py
 python3 tests/whitelist-renderers.py
 python3 tests/whitelist-api.py
+python3 tests/xray-host-binding.py
 python3 tests/f05-panel-concurrency.py
 python3 tests/client-whitelist-crash-recovery.py
 python3 tests/client-whitelist-candidate.py
