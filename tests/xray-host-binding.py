@@ -228,6 +228,13 @@ def main():
                 assert "content-CAS refused rollback" in str(exc)
             else:
                 raise AssertionError("concurrent template edit did not block compensation")
+            backup = next(Path(temp).glob("xray-host-binding-*.json"))
+            try:
+                host_binding.rollback(backup, confirmed=True)
+            except whitelist_api.WhitelistAPIError as exc:
+                assert "no longer matches" in str(exc)
+            else:
+                raise AssertionError("manual rollback overwrote a concurrent operator edit")
         rules = state["template"]["templateJson"]["routing"]["rules"]
         assert any(item.get("outboundTag") == "operator-edit" for item in rules)
         assert state["template"]["templateJson"]["remnawave"]["addVirtualHostAsOutbound"] is True
