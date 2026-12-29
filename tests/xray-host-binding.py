@@ -56,6 +56,7 @@ def fixture(initial_host=None):
         },
         "fail_host_patch": False,
         "concurrent_template_edit": False,
+        "concurrent_host_edit_on_template_patch": False,
     }
     target = whitelist_api.DiscoveredTemplate(
         format="xray", uuid=TEMPLATE, name="Default", template_type="XRAY_JSON"
@@ -66,6 +67,8 @@ def fixture(initial_host=None):
             return state["hosts"]
         if method == "PATCH" and path == "/api/subscription-templates":
             state["template"].update(body)
+            if state["concurrent_host_edit_on_template_patch"]:
+                state["hosts"][0]["xrayJsonTemplateUuid"] = "55555555-5555-4555-8555-555555555555"
             return {}
         if method == "PATCH" and path == "/api/hosts":
             if state["fail_host_patch"]:
@@ -214,6 +217,20 @@ def main():
                 raise AssertionError("injected Host PATCH failure was ignored")
         assert state["template"]["templateJson"] == original
         assert state["hosts"][0]["xrayJsonTemplateUuid"] is None
+
+    # A Host edit between the two resource PATCH operations is detected before Host PATCH.
+    with tempfile.TemporaryDirectory() as temp:
+        state, patches = fixture()
+        state["concurrent_host_edit_on_template_patch"] = True
+        with patches[0], patches[1], patches[2], patches[3], patches[4]:
+            try:
+                host_binding.apply(PROFILE, confirmed=True, backup_dir=temp)
+            except whitelist_api.WhitelistAPIError as exc:
+                assert "Host changed immediately before PATCH" in str(exc)
+            else:
+                raise AssertionError("concurrent Host edit was overwritten")
+        assert state["hosts"][0]["xrayJsonTemplateUuid"] == "55555555-5555-4555-8555-555555555555"
+        assert state["template"]["templateJson"]["remnawave"]["addVirtualHostAsOutbound"] is False
 
     # A concurrent operator edit defeats compensation CAS and is preserved.
     with tempfile.TemporaryDirectory() as temp:
