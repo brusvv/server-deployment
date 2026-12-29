@@ -135,6 +135,7 @@ def main():
         assert state["hosts"][0]["xrayJsonTemplateUuid"] == TEMPLATE
         assert state["template"]["templateJson"]["remnawave"]["addVirtualHostAsOutbound"] is True
         backup = Path(result["backup"])
+        assert backup.name.startswith("xray-host-binding-")
         assert backup.is_file() and stat.S_IMODE(backup.stat().st_mode) == 0o600
         document = json.loads(backup.read_text())
         assert document["kind"] == host_binding.BACKUP_KIND
