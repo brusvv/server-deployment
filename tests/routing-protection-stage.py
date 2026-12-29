@@ -117,14 +117,15 @@ def argv_calls(base: pathlib.Path) -> list[list[str]]:
 
 
 def steps(calls: list[list[str]]) -> list[str]:
-    wanted = {"preview", "install-preview", "apply", "install-enable", "select", "verify", "prepare-ipv6-zone"}
+    wanted = {"preview", "install-preview", "apply", "install-enable", "select", "verify", "prepare-ipv6-zone", "host-binding-preview", "host-binding-apply"}
     return [f"{c[0][:-3]}:{a}" for c in calls for a in c[1:] if a in wanted]
 
 
 def check_profile_flow(base: pathlib.Path) -> None:
     previews = ["source_auto_update:prepare-ipv6-zone", "profile_selector:select",
-                "client_protection:install-preview", "server_guard:preview", "nft_guard:preview",
-                "profile_selector:verify"]
+                "client_protection:host-binding-preview", "server_guard:preview", "nft_guard:preview",
+                "profile_selector:verify", "client_protection:host-binding-apply",
+                "client_protection:install-preview"]
     applies = ["client_protection:install-enable", "server_guard:apply", "nft_guard:apply"]
 
     code, log, _ = run_stage(base, 0)
