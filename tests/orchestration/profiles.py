@@ -342,9 +342,12 @@ exit 2
 def assert_extended_plus_journal_sequence(commands):
     """The PTY fake journal must be called around, not after, component apply."""
     expected = [
-        "install-preview",
+        "host_binding_cli.py preview",
         "server_guard.py preview",
         "nft_guard.py preview",
+        "profile_selector.py verify",
+        "host_binding_cli.py apply",
+        "install-preview",
         "begin --profile 22222222-2222-4222-8222-222222222222",
         "component-start fixture-extended-plus-run --component Client Whitelist",
         "client_protection.py install-enable",
