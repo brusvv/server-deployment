@@ -1793,7 +1793,32 @@
       ],
       "notes": "Recorded fsync/publish ordering for recovery state and backups. Does not simulate real power loss."
     },
-    {"id": "install-resume", "path": "tests/install-resume.py", "area": "installer", "lifecycle": "active", "suite": "fast", "evidence_level": "local_fixture", "requires": ["python3", "bash"], "notes": "Entrypoint mode, resume commands and Extended+ strict validation with a stubbed container audit."}
+    {
+      "id": "install-resume",
+      "path": "tests/install-resume.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3",
+        "bash"
+      ],
+      "notes": "Entrypoint mode, resume commands and Extended+ strict validation with a stubbed container audit."
+    },
+    {
+      "id": "xray-host-binding",
+      "path": "tests/xray-host-binding.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3",
+        "private_temporary_filesystem"
+      ],
+      "notes": "Tests automatic Host discovery by selected Config Profile, fail-closed zero/multiple/ineligible Host handling, preservation of existing Xray template directives, explicit plan fingerprint, private before-image backup, Host and Subscription Template PATCH/read-back, and compensating rollback after partial failure. Uses mocked Panel API; does not prove compatibility with the deployed live Panel."
+    }
   ],
   "required_coverage": [
     {
