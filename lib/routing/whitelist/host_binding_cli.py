@@ -37,13 +37,23 @@ def main(argv: list[str] | None = None) -> int:
                 selectors_file=args.selectors_file,
             )
         else:
-            if not (sys.stdin.isatty() and sys.stdout.isatty()):
-                raise WhitelistApplyCancelled("Xray Host binding apply requires an interactive TTY")
             plan = host_binding.preview(
                 args.config_profile_uuid,
                 state_file=args.state_file,
                 selectors_file=args.selectors_file,
             )
+            if plan.get("status") == "NOT_REQUIRED":
+                result = {
+                    "mode": "XRAY_HOST_BINDING_NOT_REQUIRED",
+                    "applied": False,
+                    "plan_sha256": plan["plan_sha256"],
+                    "reason": "A static outbound already provides the selected proxy tag.",
+                    "panel_changed": False,
+                }
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+                return 0
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                raise WhitelistApplyCancelled("Xray Host binding apply requires an interactive TTY")
             print(_text(
                 "Review the exact Xray Host binding plan below. No Panel changes have been made yet.",
                 "Проверь точный план привязки Xray Host ниже. Изменения в Panel ещё не вносились.",
