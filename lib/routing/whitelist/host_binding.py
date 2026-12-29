@@ -78,8 +78,47 @@ def build_plan(
     directives = template_json.get("remnawave")
     if directives is not None and not isinstance(directives, dict):
         raise whitelist_api.WhitelistAPIError("Xray template root remnawave directive must be an object")
+    directives = directives if isinstance(directives, dict) else {}
+    add_virtual_host = directives.get("addVirtualHostAsOutbound") is True
+    inject_hosts = directives.get("injectHosts", [])
+    if not isinstance(inject_hosts, list):
+        raise whitelist_api.WhitelistAPIError("Xray remnawave.injectHosts must be an array when present")
+    effective_proxy_tag = whitelist_api.load_xray_proxy_tag(selectors_file) or "proxy"
+    injected_proxy_tag = any(
+        isinstance(group, dict) and group.get("tagPrefix") == effective_proxy_tag
+        for group in inject_hosts
+    )
+    static_proxy = any(
+        isinstance(item, dict) and item.get("tag") == effective_proxy_tag
+        for item in outbounds
+    )
+    if static_proxy and (add_virtual_host or injected_proxy_tag):
+        raise whitelist_api.WhitelistAPIError(
+            f"Xray template has multiple sources for proxy tag {effective_proxy_tag!r}; "
+            "refusing to create duplicate generated outbound tags"
+        )
+    if static_proxy and not add_virtual_host and not injected_proxy_tag:
+        return {
+            "status": "NOT_REQUIRED",
+            "config_profile_uuid": profile_uuid,
+            "template": {"uuid": target.uuid, "name": target.name},
+            "host": None,
+            "changed": False,
+            "plan_sha256": whitelist_api._sha256({
+                "status": "NOT_REQUIRED", "profile": profile_uuid,
+                "template_uuid": target.uuid,
+                "static_proxy_tag": effective_proxy_tag,
+                "template_sha256": whitelist_api._sha256(template_json),
+            }),
+            "panel_changed": False,
+        }
+    if injected_proxy_tag:
+        raise whitelist_api.WhitelistAPIError(
+            f"Xray injectHosts already generates tag prefix {effective_proxy_tag!r}; "
+            "change that prefix before enabling the virtual Host as the primary proxy outbound"
+        )
     after_template_json = deepcopy(template_json)
-    after_directives = deepcopy(directives) if isinstance(directives, dict) else {}
+    after_directives = deepcopy(directives)
     after_directives["addVirtualHostAsOutbound"] = True
     after_template_json["remnawave"] = after_directives
 
@@ -159,15 +198,15 @@ def preview(config_profile_uuid: str, **kwargs: Any) -> dict[str, Any]:
     plan = build_plan(config_profile_uuid, **kwargs)
     return {
         "mode": "READ_ONLY_XRAY_HOST_BINDING_PREVIEW",
-        "status": "READY",
+        "status": plan.get("status", "READY"),
         "config_profile_uuid": plan["config_profile_uuid"],
         "template": plan["template"],
-        "host": plan["host"],
-        "template_before_sha256": plan["template_before_sha256"],
-        "template_after_sha256": plan["template_after_sha256"],
-        "host_before_sha256": plan["host_before_sha256"],
-        "host_snapshot_sha256": plan["host_snapshot_sha256"],
-        "host_after_sha256": plan["host_after_sha256"],
+        "host": plan.get("host"),
+        "template_before_sha256": plan.get("template_before_sha256"),
+        "template_after_sha256": plan.get("template_after_sha256"),
+        "host_before_sha256": plan.get("host_before_sha256"),
+        "host_snapshot_sha256": plan.get("host_snapshot_sha256"),
+        "host_after_sha256": plan.get("host_after_sha256"),
         "changed": plan["changed"],
         "plan_sha256": plan["plan_sha256"],
         "panel_changed": False,
@@ -256,9 +295,9 @@ def apply(
         raise whitelist_api.WhitelistAPIError(
             "Xray Host binding plan changed after preview; no Panel writes were attempted"
         )
-    if not plan["changed"]:
+    if plan.get("status") == "NOT_REQUIRED" or not plan["changed"]:
         return {
-            "mode": "XRAY_HOST_BINDING_ALREADY_CURRENT",
+            "mode": "XRAY_HOST_BINDING_NOT_REQUIRED" if plan.get("status") == "NOT_REQUIRED" else "XRAY_HOST_BINDING_ALREADY_CURRENT",
             "applied": False,
             "plan_sha256": plan["plan_sha256"],
             "panel_changed": False,
