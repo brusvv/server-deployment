@@ -490,6 +490,23 @@ def _load_recovery_backup(backup_path: str | Path) -> dict[str, Any]:
         or host.get("after_sha256") != whitelist_api._sha256(after_host)
     ):
         raise whitelist_api.WhitelistAPIError("Xray Host binding recovery backup image digest mismatch")
+    plan_core = {
+        "config_profile_uuid": profile_uuid,
+        "template": {"uuid": template_uuid, "name": template["name"]},
+        "host": {
+            "uuid": host_uuid,
+            "remark": host.get("remark"),
+            "current_template_uuid": host.get("current_template_uuid"),
+            "target_template_uuid": host.get("target_template_uuid"),
+        },
+        "template_before_sha256": template["before_sha256"],
+        "template_after_sha256": template["after_sha256"],
+        "host_before_sha256": host["before_sha256"],
+        "host_snapshot_sha256": host["snapshot_sha256"],
+        "host_after_sha256": host["after_sha256"],
+    }
+    if whitelist_api._sha256(plan_core) != document["plan_sha256"]:
+        raise whitelist_api.WhitelistAPIError("Xray Host binding recovery backup plan fingerprint mismatch")
     if (
         not isinstance(document["plan_sha256"], str)
         or len(document["plan_sha256"]) != 64
