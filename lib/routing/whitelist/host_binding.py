@@ -116,6 +116,8 @@ def build_plan(
         raise whitelist_api.WhitelistAPIError("Host subscription exclusions are missing or malformed")
     if "XRAY_JSON" in exclusions:
         raise whitelist_api.WhitelistAPIError("matching Host is excluded from XRAY_JSON subscriptions")
+    if "xrayJsonTemplateUuid" not in host:
+        raise whitelist_api.WhitelistAPIError("Host response omits xrayJsonTemplateUuid; refusing an unknown before-image")
     current_template_uuid = host.get("xrayJsonTemplateUuid")
     if current_template_uuid is not None:
         current_template_uuid = _uuid(current_template_uuid, "Host current Xray template UUID")
@@ -290,7 +292,7 @@ def apply(
             "after_sha256": plan["host_after_sha256"],
         },
     }
-    backup_path = whitelist_api._write_unique_backup(backup_dir, backup_doc)
+    backup_path = whitelist_api._write_unique_backup(backup_dir, backup_doc, prefix="xray-host-binding")
 
     template_attempted = False
     host_attempted = False
