@@ -333,6 +333,7 @@ def apply(
             **plan["host"],
             "before": plan["host_before"],
             "before_object": plan["host_before_object"],
+            "snapshot_sha256": plan["host_snapshot_sha256"],
             "after": plan["host_after"],
             "before_sha256": plan["host_before_sha256"],
             "after_sha256": plan["host_after_sha256"],
@@ -454,6 +455,7 @@ def _load_recovery_backup(backup_path: str | Path) -> dict[str, Any]:
         or not isinstance(before_host_object, dict)
         or before_host_object.get("uuid") != host_uuid
         or before_host_object.get("xrayJsonTemplateUuid") != before_host["xrayJsonTemplateUuid"]
+        or host.get("snapshot_sha256") != whitelist_api._sha256(before_host_object)
     ):
         raise whitelist_api.WhitelistAPIError("Xray Host binding recovery backup before/after images are malformed")
     before_host_uuid = before_host["xrayJsonTemplateUuid"]
