@@ -98,6 +98,15 @@ def main():
     assert plan["template_after"]["templateJson"]["routing"] == state["template"]["templateJson"]["routing"]
     assert plan["changed"] is True
 
+    # Re-running after a verified apply is idempotent and creates no second backup.
+    state, patches = fixture(host(xrayJsonTemplateUuid=TEMPLATE))
+    state["template"]["templateJson"]["remnawave"]["addVirtualHostAsOutbound"] = True
+    with patches[0], patches[1], patches[2], patches[3], patches[4]:
+        current_plan = host_binding.build_plan(PROFILE)
+        assert current_plan["changed"] is False
+        current_result = host_binding.apply(PROFILE, confirmed=True)
+    assert current_result["mode"] == "XRAY_HOST_BINDING_ALREADY_CURRENT"
+
     # A configured static proxy is already sufficient; the Host workflow is a no-op.
     state, patches = fixture()
     state["template"]["templateJson"]["outbounds"].append(
@@ -125,7 +134,9 @@ def main():
         {"isDisabled": True},
         {"isHidden": True},
         {"excludeFromSubscriptionTypes": ["XRAY_JSON"]},
+        {"excludeFromSubscriptionTypes": None},
         {"inbound": {"configProfileUuid": PROFILE, "configProfileInboundUuid": None}},
+        {"xrayJsonTemplateUuid": None},
     ):
         try:
             run_with_fixture(host(**bad), lambda _: host_binding.build_plan(PROFILE))
