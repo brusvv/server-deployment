@@ -54,7 +54,7 @@ def build(base: pathlib.Path) -> None:
         path.mkdir(parents=True)
     shutil.copy(ROOT / "modules" / "12-routing-protection.sh", base / "modules")
     (lib / "common.sh").write_text(COMMON)
-    for name in ("protection_manager.py", "client_protection.py", "nft_guard.py", "extended_plus_journal.py",
+    for name in ("protection_manager.py", "client_protection.py", "host_binding_cli.py", "nft_guard.py", "extended_plus_journal.py",
                  "profile_selector.py", "source_auto_update.py"):
         (routing / name).write_text(STUB)
     (lib / "remnawave_api.py").write_text(STUB)
@@ -117,14 +117,14 @@ def argv_calls(base: pathlib.Path) -> list[list[str]]:
 
 
 def steps(calls: list[list[str]]) -> list[str]:
-    wanted = {"preview", "install-preview", "apply", "install-enable", "select", "verify", "prepare-ipv6-zone", "host-binding-preview", "host-binding-apply"}
+    wanted = {"preview", "install-preview", "apply", "install-enable", "select", "verify", "prepare-ipv6-zone", "preview", "apply"}
     return [f"{c[0][:-3]}:{a}" for c in calls for a in c[1:] if a in wanted]
 
 
 def check_profile_flow(base: pathlib.Path) -> None:
     previews = ["source_auto_update:prepare-ipv6-zone", "profile_selector:select",
-                "client_protection:host-binding-preview", "server_guard:preview", "nft_guard:preview",
-                "profile_selector:verify", "client_protection:host-binding-apply",
+                "host_binding_cli:preview", "server_guard:preview", "nft_guard:preview",
+                "profile_selector:verify", "host_binding_cli:apply",
                 "client_protection:install-preview"]
     applies = ["client_protection:install-enable", "server_guard:apply", "nft_guard:apply"]
 
