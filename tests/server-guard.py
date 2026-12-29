@@ -88,6 +88,7 @@ _cancel_stderr = io.StringIO()
 with patch.dict(server_guard_cli.os.environ, {"SD_LANGUAGE": "en"}), patch("sys.stdin", _InteractiveBuffer()), patch("sys.stdout", _cancel_stdout), patch("sys.stderr", _cancel_stderr), patch("builtins.input", side_effect=KeyboardInterrupt), patch(
     "routing.server_guard.preview_server_ru_guard",
     return_value={
+        "plan_fingerprint": "f" * 64,
         "allow_dns_preflight": {
             "domains": 16, "ipv4_addresses": 16, "ipv6_addresses": 0,
             "result": "passed", "manual_allow_ru_overlaps": [],
@@ -247,6 +248,23 @@ class FakePanel:
                 raise remnawave_api.RemnawaveAPIError("simulated timeout after Panel commit")
             return {"response": {"updated": True}}
         raise AssertionError((method, path, body))
+
+
+def confirmed_fingerprint(profile_name, zone_path, **kwargs):
+    """What an operator confirms: the fingerprint of a preview of the same inputs."""
+    accepted = ("state_file", "source_path", "resolver", "ipv6_zone_path",
+                "selector_file", "require_vps_a", "api_call_fn")
+    fingerprint = preview_server_ru_guard(
+        profile_name, zone_path, **{k: v for k, v in kwargs.items() if k in accepted},
+    )["plan_fingerprint"]
+    if "api_call_fn" in kwargs:
+        kwargs["api_call_fn"].profile_get_count = 0
+    return fingerprint
+
+
+def approved_apply(profile_name, zone_path, **kwargs):
+    kwargs.setdefault("expected_fingerprint", confirmed_fingerprint(profile_name, zone_path, **kwargs))
+    return apply_server_ru_guard(profile_name, zone_path, **kwargs)
 
 
 def setup_state(root: Path) -> Path:
@@ -1025,8 +1043,29 @@ with tempfile.TemporaryDirectory() as temp:
     )
     assert not any(call[0] == "PATCH" for call in fake.calls)
 
+    # A Node binding lost while the plan was being built stops before the PATCH.
+    checks = []
+
+    def binding_moves():
+        checks.append(len(fake.calls))
+        if len(checks) > 1:
+            raise server_guard_cli.ServerGuardAPIError("binding moved")
+
+    try:
+        approved_apply(
+            fake.profile_name, zone_path, confirmed=True, state_file=state,
+            backup_dir=root / "moved-backups", resolver=fake_resolver,
+            api_call_fn=fake, revalidate=binding_moves,
+        )
+    except server_guard_cli.ServerGuardAPIError as exc:
+        assert "stopped before PATCH" in str(exc) and "binding moved" in str(exc), str(exc)
+    else:
+        raise AssertionError("moved Node binding did not stop the apply")
+    assert len(checks) == 2 and checks[1] > checks[0], checks
+    assert not any(call[0] == "PATCH" for call in fake.calls)
+
     backup_dir = root / "backups"
-    applied = apply_server_ru_guard(
+    applied = approved_apply(
         fake.profile_name,
         zone_path,
         confirmed=True,
@@ -1053,7 +1092,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert saved["config"] == original_config
     assert "test-token-not-a-real-secret" not in backup.read_text(encoding="utf-8")
     patches_before = len([call for call in fake.calls if call[0] == "PATCH"])
-    second = apply_server_ru_guard(
+    second = approved_apply(
         fake.profile_name,
         zone_path,
         confirmed=True,
@@ -1076,7 +1115,7 @@ with tempfile.TemporaryDirectory() as temp:
     fake = FakePanel()
     fake.concurrent_change_on_second_get = True
     try:
-        apply_server_ru_guard(
+        approved_apply(
             fake.profile_name,
             zone_path,
             confirmed=True,
@@ -1106,7 +1145,7 @@ with tempfile.TemporaryDirectory() as temp:
     original_config = copy.deepcopy(fake.config)
     fake.fail_after_commit = True
     try:
-        apply_server_ru_guard(
+        approved_apply(
             fake.profile_name,
             zone_path,
             confirmed=True,
@@ -1136,7 +1175,7 @@ with tempfile.TemporaryDirectory() as temp:
     fake.fail_after_commit = True
     fake.fail_profile_read_after_patch = True
     try:
-        apply_server_ru_guard(
+        approved_apply(
             fake.profile_name,
             zone_path,
             confirmed=True,
@@ -1166,7 +1205,7 @@ with tempfile.TemporaryDirectory() as temp:
     fake.fail_after_commit = True
     fake.fail_rollback = True
     try:
-        apply_server_ru_guard(
+        approved_apply(
             fake.profile_name,
             zone_path,
             confirmed=True,
@@ -1193,7 +1232,7 @@ with tempfile.TemporaryDirectory() as temp:
     fake = FakePanel()
     original_config = copy.deepcopy(fake.config)
     backup_dir = root / "backups"
-    applied = apply_server_ru_guard(
+    applied = approved_apply(
         fake.profile_name,
         zone_path,
         confirmed=True,
@@ -1292,7 +1331,7 @@ with tempfile.TemporaryDirectory() as temp:
     state = setup_state(root)
     fake = FakePanel()
     backup_dir = root / "backups"
-    applied = apply_server_ru_guard(
+    applied = approved_apply(
         fake.profile_name,
         zone_path,
         confirmed=True,
@@ -1351,4 +1390,224 @@ for locale, expected, forbidden in (
 
 server_guard_cli.os.environ["SD_LANGUAGE"] = "ru_RU"
 assert server_guard_cli._operator_text("Apply", "Применить") == "Применить"
+# Preview/Apply contract: a confirmation authorizes exactly one plan.
+import dataclasses  # noqa: E402
+
+dns_preflight = server_guard_cli.dns_preflight
+
+
+def dns_world(overrides=None):
+    """A resolver whose per-domain answers a test can change after the preview."""
+    answers = dict(overrides or {})
+
+    def resolve(domain):
+        status, ipv4, ipv6 = answers.get(domain, ("RESOLVED", ("198.18.0.1",), ("2001:db8:ffff::1",)))
+        each = status if status != "RESOLVED" else "RESOLVED"
+        return dns_preflight.DomainReport(domain, each, each, ipv4, ipv6, status, ())
+
+    return answers, resolve
+
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone_path, zone6_path = root / "ru.zone", root / "ru6.zone"
+    state = setup_state(root)
+    real_source = server_guard_cli.load_guard_source(server_guard_cli.DEFAULT_SOURCE_FILE)
+    first, second_domain = real_source.allow_domains[:2]
+
+    def scenario(change, expected=server_guard_cli.ServerGuardPlanChanged):
+        write_zone(zone_path)
+        write_ipv6_zone(zone6_path)
+        fake = FakePanel()
+        answers, resolve = dns_world()
+        kwargs = dict(state_file=state, resolver=resolve, ipv6_zone_path=zone6_path, api_call_fn=fake)
+        fingerprint = confirmed_fingerprint(fake.profile_name, zone_path, **kwargs)
+        assert fingerprint == confirmed_fingerprint(fake.profile_name, zone_path, **kwargs)
+        extra = change(fake, answers) or {}
+        try:
+            apply_server_ru_guard(
+                fake.profile_name, zone_path, confirmed=True, backup_dir=root / "plan-backups",
+                **{**kwargs, "expected_fingerprint": fingerprint, **extra},
+            )
+        except expected:
+            pass
+        else:
+            raise AssertionError(f"stale confirmation was applied: {change.__name__}")
+        assert not any(call[0] == "PATCH" for call in fake.calls), change.__name__
+
+    def a_changed(fake, answers):
+        answers[first] = ("RESOLVED", ("198.18.0.2",), ("2001:db8:ffff::1",))
+
+    def aaaa_changed(fake, answers):
+        answers[first] = ("RESOLVED", ("198.18.0.1",), ("2001:db8:ffff::2",))
+
+    def became_nxdomain(fake, answers):
+        answers[first] = ("NXDOMAIN", (), ())
+
+    def became_unverified(fake, answers):
+        answers[first] = ("UNVERIFIED", ("198.18.0.1",), ())
+
+    def resolver_gone(fake, answers):
+        return {"resolver": lambda domain: dns_preflight.lookup(domain, resolvers=())}
+
+    def recheck_failed(fake, answers):
+        zone_path.write_text("not-a-zone\n", encoding="utf-8")
+
+    def ru_zone_changed(fake, answers):
+        write_zone(zone_path, count=1101)
+
+    def ru6_zone_changed(fake, answers):
+        write_ipv6_zone(zone6_path, count=1101)
+
+    def profile_changed(fake, answers):
+        fake.config["routing"]["rules"].insert(0, {"type": "field", "domain": ["domain:new.example"], "outboundTag": "BLOCK"})
+
+    def binding_changed(fake, answers):
+        def revalidate():
+            raise server_guard_cli.ServerGuardAPIError("Node binding changed")
+        return {"revalidate": revalidate}
+
+    def wrong_fingerprint(fake, answers):
+        return {"expected_fingerprint": "0" * 64}
+
+    def no_fingerprint(fake, answers):
+        return {"expected_fingerprint": None}
+
+    for change in (a_changed, aaaa_changed, became_nxdomain, ru_zone_changed,
+                   ru6_zone_changed, profile_changed, wrong_fingerprint):
+        scenario(change)
+    scenario(became_unverified, ServerGuardError)
+    scenario(resolver_gone, ServerGuardError)
+    scenario(recheck_failed, ServerGuardError)
+    scenario(binding_changed, ServerGuardAPIError)
+    scenario(no_fingerprint, server_guard_cli.ServerGuardApplyCancelled)
+
+    def domain_set_changed(fake, answers):
+        patcher = patch.object(server_guard_cli, "load_guard_source", return_value=dataclasses.replace(
+            real_source, allow_domains=real_source.allow_domains[1:]))
+        patcher.start()
+        patchers.append(patcher)
+
+    patchers = []
+    try:
+        scenario(domain_set_changed)
+    finally:
+        for patcher in patchers:
+            patcher.stop()
+
+    # An UNVERIFIED preview cannot be confirmed either.
+    write_zone(zone_path)
+    write_ipv6_zone(zone6_path)
+    fake = FakePanel()
+    answers, resolve = dns_world({second_domain: ("UNVERIFIED", (), ())})
+    raises(
+        ServerGuardError, approved_apply, fake.profile_name, zone_path, confirmed=True,
+        state_file=state, resolver=resolve, ipv6_zone_path=zone6_path, api_call_fn=fake,
+    )
+    assert not any(call[0] == "PATCH" for call in fake.calls)
+
+    # An edit made while the Node binding is rechecked is preserved.
+    write_zone(zone_path)
+    fake = FakePanel()
+    answers, resolve = dns_world()
+
+    rechecks = []
+
+    def edit_during_recheck():
+        rechecks.append(1)
+        if len(rechecks) == 2:  # the check that runs after the plan was built
+            fake.config["log"]["loglevel"] = "error"
+
+    fake_kwargs = dict(state_file=state, resolver=resolve, ipv6_zone_path=zone6_path, api_call_fn=fake)
+    fingerprint = confirmed_fingerprint(fake.profile_name, zone_path, **fake_kwargs)
+    try:
+        apply_server_ru_guard(
+            fake.profile_name, zone_path, confirmed=True, expected_fingerprint=fingerprint,
+            backup_dir=root / "edit-backups", revalidate=edit_during_recheck, **fake_kwargs,
+        )
+    except ServerGuardAPIError as exc:
+        assert "concurrent profile state was preserved" in str(exc), str(exc)
+    else:
+        raise AssertionError("edit made during revalidation was overwritten")
+    assert fake.config["log"]["loglevel"] == "error"
+    assert not any(call[0] == "PATCH" for call in fake.calls)
+
+    # Each confirmed input changes the fingerprint on its own.
+    write_zone(zone_path)
+    fake = FakePanel()
+    plan = server_guard_cli.build_guard_plan(
+        {"url": "http://127.0.0.1:3000", "token": "t"}, fake.profile_name, zone_path,
+        resolver=dns_world()[1], ipv6_zone_path=zone6_path, api_call_fn=fake,
+    )
+    report = plan.allow_resolution.dns_reports[0]
+    item = dns_preflight.ResolverResult("192.0.2.1", "A", "RESOLVED", 1, ())
+
+    def with_dns(**changes):
+        return dataclasses.replace(plan, allow_resolution=dataclasses.replace(plan.allow_resolution, **changes))
+
+    variants = {
+        "profile uuid": dataclasses.replace(plan, profile_uuid="x"),
+        "profile name": dataclasses.replace(plan, profile_name="x"),
+        "before": dataclasses.replace(plan, before_sha256="x"),
+        "after": dataclasses.replace(plan, after_sha256="x"),
+        "source": dataclasses.replace(plan, source=dataclasses.replace(plan.source, source_sha256="x")),
+        "allow domains": dataclasses.replace(plan, source=dataclasses.replace(plan.source, allow_domains=("x",))),
+        "ru zone": dataclasses.replace(plan, zone=dataclasses.replace(plan.zone, sha256="x")),
+        "ru6 zone": dataclasses.replace(plan, ipv6_zone=None),
+        "require vps-a": dataclasses.replace(plan, require_vps_a=True),
+        "vps-a status": dataclasses.replace(plan, server_egress={"vps_a_egress": {"status": "x"}}),
+        "dns addresses": with_dns(dns_sha256="x"),
+        "dns statuses": with_dns(dns_reports=(dataclasses.replace(report, a_status="x"),)),
+        "resolvers": with_dns(dns_reports=(
+            dataclasses.replace(report, resolver_results=(item,)), *plan.allow_resolution.dns_reports[1:])),
+        "overlaps": with_dns(ru_zone_overlaps=(("d", "a", "n", "IPv4"),)),
+        "no address": with_dns(apex_without_addresses=("x",)),
+        "not found": with_dns(apex_not_found=("x",)),
+    }
+    for label, variant in variants.items():
+        assert variant.fingerprint != plan.fingerprint, label
+
+    # The CLI shows the new plan and needs a new APPLY; only then does it PATCH.
+    class Terminal(io.StringIO):
+        def isatty(self):
+            return True
+
+    real_preview, real_apply = preview_server_ru_guard, apply_server_ru_guard
+
+    def cli(rotations):
+        fake = FakePanel()
+        answers, resolve = dns_world()
+        prompts = []
+
+        def confirm(prompt, word):
+            prompts.append(prompt)
+            if len(prompts) <= rotations:
+                answers[first] = ("RESOLVED", (f"198.18.0.{10 + len(prompts)}",), ())
+            assert not any(call[0] == "PATCH" for call in fake.calls)
+            return True
+
+        extra = dict(api_call_fn=fake, resolver=resolve)
+        screen, errors = Terminal(), io.StringIO()
+        with patch.object(server_guard_cli, "preview_server_ru_guard",
+                          side_effect=lambda *a, **k: real_preview(*a, **{**k, **extra})), \
+                patch.object(server_guard_cli, "apply_server_ru_guard",
+                             side_effect=lambda *a, **k: real_apply(*a, **{**k, **extra})), \
+                patch.object(server_guard_cli, "_read_ascii_confirmation", side_effect=confirm), \
+                patch.dict("os.environ", {"SD_LANGUAGE": "en"}), patch("sys.stdin", Terminal()), \
+                patch("sys.stdout", screen), patch("sys.stderr", errors):
+            code = server_guard_cli.main([
+                "apply", "--profile-name", fake.profile_name, "--ru-zone", str(zone_path),
+                "--ru-zone-ipv6", str(zone6_path), "--state-file", str(state),
+                "--backup-dir", str(root / "cli-backups"),
+            ])
+        patches = sum(call[0] == "PATCH" for call in fake.calls)
+        return code, len(prompts), patches, screen.getvalue(), errors.getvalue()
+
+    code, prompts, patches, screen, _ = cli(rotations=1)
+    assert (code, prompts, patches) == (0, 2, 1), (code, prompts, patches)
+    assert "changed after it was confirmed" in screen and "198.18.0.11" in screen
+    code, prompts, patches, _, errors = cli(rotations=99)
+    assert (code, prompts, patches) == (1, 3, 0), (code, prompts, patches)
+    assert "kept changing" in errors
+
 print("Server Xray RU Guard source, DNS, Config Profile and rollback tests passed.")

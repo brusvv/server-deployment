@@ -165,7 +165,7 @@ def verify(current):
             patch.dict(os.environ, {ps.NODE_OVERRIDE_ENV: ""}):
         return ps.verify(
             profile_uuid=chosen["uuid"], name=chosen["name"], config_format=chosen["format"],
-            candidate_uuids=chosen["candidate_uuids"], api_call_fn=current,
+            candidate_bindings=chosen["candidate_bindings"], api_call_fn=current,
             local_addresses={LOCAL}, resolve=lambda host: {host} if host[0].isdigit() else {"9.9.9.9"},
         )
 
@@ -176,6 +176,8 @@ for change in (
     lambda p: p.profiles[B].update(config=SINGBOX),
     lambda p: setattr(p, "nodes", [node(N1, LOCAL, A)]),
     lambda p: p.nodes.append(node(N2, LOCAL, A)),
+    lambda p: setattr(p, "nodes", [node(N2, LOCAL, B)]),
+    lambda p: p.nodes.append(node(N2, LOCAL, B)),
 ):
     current = Panel()
     change(current)
@@ -191,7 +193,7 @@ with tempfile.TemporaryDirectory() as temp:
     target = Path(temp) / "result"
     with patch.object(ps, "select", return_value={**chosen}):
         assert ps.main(["select", "--result-file", str(target)]) == 0
-    assert target.read_text().splitlines() == [B, "Default", "XRAY_JSON", B]
+    assert target.read_text().splitlines() == [B, "Default", "XRAY_JSON", f"{B}@{N1}"]
     target.unlink()
     errors = io.StringIO()
     with patch.object(ps, "select", side_effect=ps.ProfileSelectionError("no proof")), redirect_stderr(errors):
@@ -219,7 +221,7 @@ for outcome in (subprocess.CompletedProcess([], 1), subprocess.TimeoutExpired("v
     with patch.object(sg.subprocess, "run", side_effect=[outcome]) as runner:
         try:
             sg.apply_server_ru_guard(
-                B, "/nonexistent", confirmed=True, api_call_fn=untouched,
+                B, "/nonexistent", confirmed=True, expected_fingerprint="0" * 64, api_call_fn=untouched,
                 revalidate=sg._local_binding_check(args),
             )
         except sg.ServerGuardAPIError:
@@ -236,7 +238,7 @@ with patch.object(ps, "verify") as verifier:
     assert ps.main(expected_command[2:]) == 0
 verifier.assert_called_once_with(
     profile_uuid=B, name="Default", config_format="XRAY_JSON",
-    candidate_uuids=[B], state_file="/nonexistent",
+    candidate_bindings=[B], state_file="/nonexistent",
 )
 args.expected_profile_name = None
 assert sg._local_binding_check(args) is None

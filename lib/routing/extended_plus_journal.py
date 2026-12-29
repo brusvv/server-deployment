@@ -18,6 +18,25 @@ DEFAULT_STATE_DIR = Path(os.environ.get("STATE_DIR", "/var/lib/server-deployment
 DEFAULT_JOURNAL = DEFAULT_STATE_DIR / "routing" / "extended-plus-journal.json"
 COMPONENTS = ("Client Whitelist", "Xray Server Guard", "nftables Guard")
 TERMINAL = {"APPLIED", "FAILED", "PARTIALLY_APPLIED"}
+RUN_STATUSES = TERMINAL | {"IN_PROGRESS", "RECOVERY_REQUIRED"}
+# Component states each run status can hold, as produced by update().
+ALLOWED_STATES = {
+    "IN_PROGRESS": {"PENDING", "IN_PROGRESS", "APPLIED"},
+    "RECOVERY_REQUIRED": {"PENDING", "IN_PROGRESS", "APPLIED", "UNKNOWN"},
+    "APPLIED": {"APPLIED"},
+    "FAILED": {"PENDING", "FAILED"},
+    "PARTIALLY_APPLIED": {"PENDING", "APPLIED", "FAILED", "UNKNOWN"},
+}
+COMPONENT_STATUSES = set().union(*ALLOWED_STATES.values())
+RUN_FIELDS = {
+    "run_id", "started_at", "updated_at", "profile", "owner_pid",
+    "owner_start_ticks", "boot_id", "status", "components",
+}
+RUN_OPTIONAL_FIELDS = {"recovery_reason", "recovery_note", "reconciled_at"}
+COMPONENT_OPTIONAL_FIELDS = {
+    "started_at", "completed_at", "reconciled_at", "capture_path",
+    "backup_path", "backup_role", "error", "exit_code",
+}
 
 
 def _boot_id() -> str | None:
@@ -213,17 +232,103 @@ def _read_file_at(directory_fd: int, filename: str):
         os.close(fd)
 
 
+def _unique_object(pairs: list) -> dict:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate JSON object key")
+    return result
+
+
+def _require(condition: bool, where: str) -> None:
+    if not condition:
+        raise JournalError(f"unsupported or malformed Extended+ journal: {where}")
+
+
+def _is_text(value, limit: int) -> bool:
+    if type(value) is not str or not 0 < len(value) <= limit:
+        return False
+    # Lone surrogates parse as JSON but cannot be written or printed.
+    return not any("\ud800" <= ch <= "\udfff" for ch in value)
+
+
+def _is_time(value) -> bool:
+    if not _is_text(value, 64):
+        return False
+    try:
+        return datetime.fromisoformat(value).tzinfo is not None
+    except ValueError:
+        return False
+
+
+def _is_record_path(value) -> bool:
+    return (
+        _is_text(value, 1024) and Path(value).is_absolute()
+        and not any(ch in value for ch in ("\r", "\n", "\x00"))
+    )
+
+
+def _validate_component(item, where: str) -> None:
+    _require(type(item) is dict, where)
+    _require("status" in item and set(item) <= COMPONENT_OPTIONAL_FIELDS | {"status"}, f"{where} fields")
+    _require(type(item["status"]) is str and item["status"] in COMPONENT_STATUSES, f"{where}.status")
+    for key in ("started_at", "completed_at", "reconciled_at"):
+        _require(key not in item or _is_time(item[key]), f"{where}.{key}")
+    for key in ("backup_path", "capture_path"):
+        _require(key not in item or _is_record_path(item[key]), f"{where}.{key}")
+    _require(("backup_path" in item) == ("backup_role" in item), f"{where} backup fields")
+    _require("backup_role" not in item or item["backup_role"] in ("pre_apply", "recovery"), f"{where}.backup_role")
+    _require("error" not in item or _is_text(item["error"], 512), f"{where}.error")
+    _require("exit_code" not in item or type(item["exit_code"]) is int, f"{where}.exit_code")
+
+
+def _validate(data) -> None:
+    """Reject anything update() could not have written, before any use of it."""
+    _require(type(data) is dict and set(data) == {"schema_version", "runs"}, "root object")
+    _require(type(data["schema_version"]) is int and data["schema_version"] == 1, "schema_version")
+    _require(type(data["runs"]) is list, "runs")
+    seen: set[str] = set()
+    for index, run in enumerate(data["runs"]):
+        where = f"runs[{index}]"
+        _require(type(run) is dict, where)
+        _require(RUN_FIELDS <= set(run) <= RUN_FIELDS | RUN_OPTIONAL_FIELDS, f"{where} fields")
+        _require(_is_text(run["run_id"], 128) and run["run_id"] not in seen, f"{where}.run_id")
+        seen.add(run["run_id"])
+        _require(_is_text(run["profile"], 256), f"{where}.profile")
+        _require(type(run["owner_pid"]) is int and run["owner_pid"] > 0, f"{where}.owner_pid")
+        for key in ("owner_start_ticks", "boot_id"):
+            _require(run[key] is None or _is_text(run[key], 128), f"{where}.{key}")
+        for key in ("started_at", "updated_at"):
+            _require(_is_time(run[key]), f"{where}.{key}")
+        _require("reconciled_at" not in run or _is_time(run["reconciled_at"]), f"{where}.reconciled_at")
+        for key in ("recovery_reason", "recovery_note"):
+            _require(key not in run or _is_text(run[key], 512), f"{where}.{key}")
+        status = run["status"]
+        _require(type(status) is str and status in RUN_STATUSES, f"{where}.status")
+        components = run["components"]
+        _require(type(components) is dict and set(components) == set(COMPONENTS), f"{where}.components")
+        for name, item in components.items():
+            _validate_component(item, f"{where}.components[{name!r}]")
+        states = [item["status"] for item in components.values()]
+        _require(set(states) <= ALLOWED_STATES[status], f"{where}: {status} with component states {states}")
+        _require(states.count("IN_PROGRESS") <= 1, f"{where}: several components IN_PROGRESS")
+        if status == "PARTIALLY_APPLIED":
+            _require(
+                any(state in {"APPLIED", "UNKNOWN"} for state in states)
+                and any(state != "APPLIED" for state in states),
+                f"{where}: PARTIALLY_APPLIED with component states {states}",
+            )
+
+
 def _read_at(directory_fd: int, filename: str) -> tuple[dict, tuple | None]:
     opened = _read_file_at(directory_fd, filename)
     if opened is None:
         return {"schema_version": 1, "runs": []}, None
     raw, revision = opened
     try:
-        data = json.loads(raw.decode("utf-8"))
-    except (UnicodeError, json.JSONDecodeError) as exc:
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
+    except (UnicodeError, ValueError, RecursionError) as exc:
         raise JournalError(f"cannot read Extended+ journal: {exc}") from exc
-    if not isinstance(data, dict) or data.get("schema_version") != 1 or not isinstance(data.get("runs"), list):
-        raise JournalError("unsupported or malformed Extended+ journal")
+    _validate(data)
     return data, revision
 
 
@@ -234,6 +339,7 @@ def _write_at(
     expected_revision: tuple | None,
 ) -> None:
     target = _normalized_path(path)
+    _validate(data)
     payload = (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     if len(payload) > 2 * 1024 * 1024:
         raise JournalError("Extended+ journal exceeds the 2 MiB size limit")
@@ -394,7 +500,7 @@ def begin(path: Path, profile: str, owner_pid: int | None = None) -> str:
                 previous["updated_at"] = _now()
         unresolved = [item for item in data["runs"] if item.get("status") not in TERMINAL]
         if unresolved:
-            blocked.extend(_effective_status(item) for item in unresolved)
+            blocked.extend((_effective_status(item), item["run_id"]) for item in unresolved)
             return
         data["runs"].append({
             "run_id": run_id,
@@ -415,8 +521,13 @@ def begin(path: Path, profile: str, owner_pid: int | None = None) -> str:
         ]
     _mutate(path, change)
     if blocked:
-        if "RECOVERY_REQUIRED" in blocked:
-            raise JournalError("previous Extended+ run requires manual reconciliation before a new run")
+        stuck = next((identifier for state, identifier in blocked if state == "RECOVERY_REQUIRED"), None)
+        if stuck is not None:
+            raise JournalError(
+                "previous Extended+ run requires manual reconciliation before a new run. "
+                "Check the state of all three components, then run: "
+                f"python3 {Path(__file__).resolve()} --journal {path} resolve-recovery {stuck} --note \"what you verified\""
+            )
         raise JournalError("another Extended+ run is already in progress")
     return run_id
 
@@ -464,6 +575,8 @@ def update(
             if component not in COMPONENTS:
                 raise JournalError("unknown Extended+ component")
             state = run["components"][component]["status"]
+            if any(item["status"] == "IN_PROGRESS" for item in run["components"].values()):
+                raise JournalError("another Extended+ component is already IN_PROGRESS")
             if state == "APPLIED":
                 raise JournalError(f"{component} is already marked APPLIED")
             run["components"][component] = {"status": "IN_PROGRESS", "started_at": _now()}

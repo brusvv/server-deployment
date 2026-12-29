@@ -272,11 +272,21 @@ def select(
         if not answer.isdecimal() or not 1 <= int(answer) <= len(candidates):
             return None
         chosen = candidates[int(answer) - 1]
-    return {**chosen, "candidate_uuids": [item["uuid"] for item in candidates]}
+    return {
+        **chosen,
+        "candidate_uuids": [item["uuid"] for item in candidates],
+        "candidate_bindings": [_binding(item) for item in candidates],
+    }
+
+
+def _binding(candidate: dict[str, Any]) -> str:
+    """A profile together with the local Nodes that prove it."""
+    nodes = "+".join(sorted(node["uuid"] for node in candidate["nodes"]))
+    return f"{candidate['uuid']}@{nodes}"
 
 
 def verify(
-    *, profile_uuid: str, name: str, config_format: str, candidate_uuids: list[str],
+    *, profile_uuid: str, name: str, config_format: str, candidate_bindings: list[str],
     **discovery: Any,
 ) -> dict[str, Any]:
     """Re-run discovery and reject a selection whose evidence has changed."""
@@ -287,7 +297,7 @@ def verify(
         chosen is None
         or chosen["name"] != name
         or chosen["format"] != config_format
-        or sorted(current) != sorted(candidate_uuids)
+        or sorted(map(_binding, current.values())) != sorted(candidate_bindings)
     ):
         raise ProfileSelectionError(_text(
             "The Config Profile selection is stale (name, format or Node assignment changed). Run the stage again.",
@@ -312,7 +322,7 @@ def main(argv: list[str] | None = None) -> int:
                 parser.error("verify requires --uuid, --name, --format and --candidates")
             verify(
                 profile_uuid=args.uuid, name=args.name, config_format=args.format,
-                candidate_uuids=args.candidates.split(","), state_file=args.state_file,
+                candidate_bindings=args.candidates.split(","), state_file=args.state_file,
             )
             return 0
         if not args.result_file:
@@ -323,7 +333,7 @@ def main(argv: list[str] | None = None) -> int:
         # Four lines: names are validated to contain no control characters.
         Path(args.result_file).write_text("".join(f"{line}\n" for line in (
             result["uuid"], result["name"], result["format"],
-            ",".join(result["candidate_uuids"]),
+            ",".join(result["candidate_bindings"]),
         )), encoding="utf-8")
         return 0
     except (EOFError, KeyboardInterrupt):

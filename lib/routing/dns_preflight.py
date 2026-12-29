@@ -165,7 +165,11 @@ def _aggregate(results: Iterable[ResolverResult]) -> str:
         # Any negative answer (NXDOMAIN or NODATA) conflicts with a positive
         # answer from another resolver; keep the positive addresses for overlap
         # diagnostics, but never classify the consensus as verified.
-        return UNVERIFIED if negatives else RESOLVED
+        # A resolver that failed or sent an unusable reply leaves the consensus
+        # incomplete; only an unreachable resolver is tolerated.
+        if negatives or statuses & {SERVFAIL, REFUSED, UNVERIFIED}:
+            return UNVERIFIED
+        return RESOLVED
     if negatives:
         # A server-side failure elsewhere contradicts a negative answer; an
         # unreachable resolver does not.

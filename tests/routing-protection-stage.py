@@ -26,6 +26,8 @@ with open(os.environ["CALLS"], "a") as log:
     log.write(" ".join([os.path.basename(__file__)] + sys.argv[1:2]) + "\\n")
 with open(os.environ["CALLS"] + ".argv", "a") as log:
     log.write(json.dumps([os.path.basename(__file__)] + sys.argv[1:]) + "\\n")
+with open(os.environ["CALLS"] + ".ppid", "a") as log:
+    log.write("%s %d\\n" % (" ".join(sys.argv[1:]), os.getppid()))
 name, action = os.path.basename(__file__), (sys.argv[1:2] or [""])[0]
 if name == "extended_plus_journal.py" and "begin" in sys.argv:
     print("run-1")
@@ -77,6 +79,7 @@ def run_stage(base: pathlib.Path, dlc_exit: int, **extra: str) -> tuple[int, str
     calls = base / "calls"
     calls.write_text("")
     (base / "calls.argv").write_text("")
+    (base / "calls.ppid").write_text("")
     env = dict(os.environ, SD_ROOT=str(base), STATE_DIR=str(base / "state"), CALLS=str(calls),
                SD_RU_ZONE_FILE=str(base / "etc" / "ru.zone"), SD_LANGUAGE="ru", DLC_EXIT=str(dlc_exit),
                SD_MODE="run", SD_DRY_RUN="0", SD_RU_IPV6_ZONE_FILE=str(base / "etc" / "ru6.zone"),
@@ -133,11 +136,23 @@ def check_profile_flow(base: pathlib.Path) -> None:
         assert call[call.index("--profile-name") + 1] == UUID, call
         assert "Default" not in call[:call.index("--profile-name") + 2], call
         assert call[call.index("--ru-zone-ipv6") + 1] == str(base / "etc" / "ru6.zone")
+    preview_call = next(c for c in calls if c[:2] == ["server_guard.py", "preview"])
+    assert "--require-verified-dns" in preview_call, preview_call
     apply_call = next(c for c in calls if c[:2] == ["server_guard.py", "apply"])
     assert apply_call[apply_call.index("--expected-profile-name") + 1] == "Default"
     assert apply_call[apply_call.index("--expected-candidates") + 1] == UUID
     begin = next(c for c in calls if "begin" in c)
     assert begin[begin.index("--profile") + 1] == UUID
+    journal = [c[3:] for c in calls if c[0] == "extended_plus_journal.py"]
+    expected = [["begin", "--profile", UUID, "--owner-pid", begin[-1]]]
+    for component in ("Client Whitelist", "Xray Server Guard", "nftables Guard"):
+        expected += [[verb, "run-1", "--component", component]
+                     for verb in ("component-start", "component-success")]
+    assert journal == expected + [["finish", "run-1"]], journal
+    # The journal owner must be the stage shell itself, or a live run looks dead.
+    parents = (base / "calls.ppid").read_text().splitlines()
+    stage_pid = next(line.rsplit(" ", 1)[1] for line in parents if " component-start " in line)
+    assert begin[-1] == stage_pid, (begin, stage_pid)
 
     # Selection refused or cancelled, stale verification or a failed preview: no journal, no apply.
     for extra in ({"SELECT_EXIT": "1"}, {"SELECT_EXIT": "10"}, {"VERIFY_EXIT": "1"},
@@ -153,7 +168,9 @@ def check_profile_flow(base: pathlib.Path) -> None:
     calls = argv_calls(base)
     assert code == 130, log
     assert steps(calls) == previews + applies[:2], steps(calls)
-    assert any("component-fail" in c for c in calls) and not any("finish" in c for c in calls)
+    failed = next(c for c in calls if "component-fail" in c)
+    assert "--recovery-required" in failed and not any("finish" in c for c in calls), failed
+    assert "resolve-recovery run-1" in log, log
 
     # A missing IPv6 snapshot is stated, never presented as checked.
     code, log, _ = run_stage(base, 0, IPV6_EXIT="1")

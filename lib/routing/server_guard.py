@@ -80,6 +80,14 @@ class ServerGuardApplyCancelled(ServerGuardAPIError):
     """The operator did not explicitly approve the live Config Profile update."""
 
 
+class ServerGuardPlanChanged(ServerGuardApplyCancelled):
+    """The plan no longer matches the confirmed preview; nothing was changed."""
+
+
+PLAN_FINGERPRINT_VERSION = 1
+CONFIRMATION_ROUNDS = 3
+
+
 def _operator_text(english: str, russian: str) -> str:
     """Select operator-facing CLI text without translating API/config identifiers."""
     return russian if os.environ.get("SD_LANGUAGE", "ru").lower().startswith("ru") else english
@@ -158,6 +166,34 @@ class GuardPlan:
     ipv6_zone: IPv6ZoneSnapshot | None
     allow_resolution: AllowResolution
     server_egress: dict[str, Any]
+    require_vps_a: bool = False
+
+    @property
+    def fingerprint(self) -> str:
+        """Identity of everything an operator confirms; no secrets or timestamps."""
+        dns = self.allow_resolution
+        return _sha256({
+            "version": PLAN_FINGERPRINT_VERSION,
+            "profile": [self.profile_uuid, self.profile_name],
+            "before_config": self.before_sha256,
+            "after_config": self.after_sha256,
+            "source": self.source.source_sha256,
+            "allow_domains": list(self.source.allow_domains),
+            "ru_zone": self.zone.sha256,
+            "ru_zone_ipv6": self.ipv6_zone.sha256 if self.ipv6_zone else None,
+            "require_vps_a": self.require_vps_a,
+            "vps_a_status": self.server_egress.get("vps_a_egress", {}).get("status"),
+            "dns_addresses": dns.dns_sha256,
+            "dns_statuses": sorted(
+                [r.domain, r.status, r.a_status, r.aaaa_status] for r in dns.dns_reports
+            ),
+            "resolvers": sorted({
+                item.resolver for r in dns.dns_reports for item in r.resolver_results
+            }),
+            "ru_overlaps": sorted(list(item) for item in dns.ru_zone_overlaps),
+            "apex_without_addresses": sorted(dns.apex_without_addresses),
+            "apex_not_found": sorted(dns.apex_not_found),
+        })
 
     @property
     def changed(self) -> bool:
@@ -172,6 +208,7 @@ class GuardPlan:
             "changed": self.changed,
             "before_config_sha256": self.before_sha256,
             "after_config_sha256": self.after_sha256,
+            "plan_fingerprint": self.fingerprint,
             "generated_rules": {
                 "allow_domains": len(self.source.allow_domains),
                 "ru_domain_rules": len(self.source.ru_domain_rules),
@@ -544,6 +581,16 @@ def _dns_result(dns: AllowResolution) -> str:
     if dns.ru_zone_overlaps or dns.apex_without_addresses or dns.apex_not_found:
         return "passed_with_warnings"
     return "passed"
+
+
+def _require_verified_dns(dns: AllowResolution) -> None:
+    """An incomplete DNS check never authorizes a Panel change."""
+    domains = [report.domain for report in dns.dns_reports if not report.complete]
+    if domains:
+        raise ServerGuardError(_operator_text(
+            "DNS check is UNVERIFIED, Server Guard apply is blocked: ",
+            "DNS-проверка UNVERIFIED, применение Server Guard заблокировано: ",
+        ) + ", ".join(domains))
 
 
 def _dns_report_fields(dns: AllowResolution) -> dict[str, Any]:
@@ -1455,6 +1502,7 @@ def build_guard_plan(
         ipv6_zone=ipv6_zone,
         allow_resolution=dns,
         server_egress=server_egress,
+        require_vps_a=require_vps_a,
     )
 
 
@@ -1996,12 +2044,18 @@ def _apply_plan(
     *,
     backup_dir: str | Path,
     api_call_fn: Callable | None,
+    revalidate: Callable[[], Any] | None = None,
 ) -> dict[str, Any]:
     if not plan.changed:
         return {**plan.summary(), "applied": False, "reason": "already_current"}
     backup = _write_private_backup(backup_dir, plan)
     attempted = False
     try:
+        # Planning takes time; the Node binding may have moved since the first
+        # check. This runs before the profile comparison, which must stay the
+        # last read before PATCH.
+        if revalidate is not None:
+            revalidate()
         latest = _get_profile(
             panel,
             plan.profile_uuid,
@@ -2087,6 +2141,7 @@ def apply_server_ru_guard(
     zone_path: str | Path,
     *,
     confirmed: bool = False,
+    expected_fingerprint: str | None = None,
     state_file: str | Path = remnawave_api.DEFAULT_STATE_FILE,
     source_path: str | Path = DEFAULT_SOURCE_FILE,
     backup_dir: str | Path = DEFAULT_BACKUP_DIR,
@@ -2100,6 +2155,10 @@ def apply_server_ru_guard(
     if confirmed is not True:
         raise ServerGuardApplyCancelled(
             "Server RU Guard apply requires explicit operator confirmation"
+        )
+    if not expected_fingerprint:
+        raise ServerGuardApplyCancelled(
+            "Server RU Guard apply requires the plan_fingerprint of the confirmed preview"
         )
     if revalidate is not None:
         revalidate()
@@ -2115,11 +2174,18 @@ def apply_server_ru_guard(
         require_vps_a=require_vps_a,
         api_call_fn=api_call_fn,
     )
+    _require_verified_dns(plan.allow_resolution)
+    if plan.fingerprint != expected_fingerprint:
+        raise ServerGuardPlanChanged(_operator_text(
+            "The Server Guard plan changed after it was confirmed; nothing was applied. Review it and confirm again.",
+            "План Server Guard изменился после подтверждения; ничего не применялось. Проверь его и подтверди заново.",
+        ))
     return _apply_plan(
         panel,
         plan,
         backup_dir=backup_dir,
         api_call_fn=api_call_fn,
+        revalidate=revalidate,
     )
 
 
@@ -2129,8 +2195,8 @@ def _print_unverified_dns(report: dict[str, Any]) -> None:
         if row["complete"]:
             continue
         print(_operator_text(
-            f"WARNING: DNS check UNVERIFIED for {row['domain']} (A: {row['a_status']}, AAAA: {row['aaaa_status']}). RU-zone overlap was not fully checked; the ALLOW rule is kept unchanged.",
-            f"ВНИМАНИЕ: DNS-проверка UNVERIFIED для {row['domain']} (A: {row['a_status']}, AAAA: {row['aaaa_status']}). Пересечение с RU-zone проверено не полностью; правило ALLOW не изменяется.",
+            f"WARNING: DNS check UNVERIFIED for {row['domain']} (A: {row['a_status']}, AAAA: {row['aaaa_status']}). RU-zone overlap was not fully checked; apply is blocked until the check completes.",
+            f"ВНИМАНИЕ: DNS-проверка UNVERIFIED для {row['domain']} (A: {row['a_status']}, AAAA: {row['aaaa_status']}). Пересечение с RU-zone проверено не полностью; применение заблокировано до полной проверки.",
         ))
 
 
@@ -2184,6 +2250,7 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help=_operator_text("require a validated upstream outbound to VPS-A (cascade topology only)", "требовать проверенный upstream outbound на VPS-A (только для каскадной схемы)"),
     )
+    parser.add_argument("--require-verified-dns", action="store_true", help=_operator_text("make preview fail when the DNS check is UNVERIFIED", "завершить preview ошибкой, если DNS-проверка UNVERIFIED"))
     parser.add_argument("--expected-profile-name", help=_operator_text("revalidate the local Node binding of this discovered profile before apply", "перед apply повторно проверить привязку найденного профиля к локальной Node"))
     parser.add_argument("--expected-profile-format")
     parser.add_argument("--expected-candidates")
@@ -2247,6 +2314,9 @@ def main(argv: list[str] | None = None) -> int:
                 selector_file=args.selector_file,
                 require_vps_a=args.require_vps_a,
             )
+            if args.require_verified_dns and result["allow_dns_preflight"]["result"] == "unverified":
+                _print_unverified_dns(result["allow_dns_preflight"])
+                return 1
         elif args.action == "list-backups":
             result = list_server_guard_backups(
                 args.profile_name,
@@ -2325,52 +2395,71 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
             print(_operator_text("The target RemnaNode/Xray must then be restarted/redeployed.", "После применения необходимо перезапустить или redeploy целевую RemnaNode/Xray."))
-            preflight = preview_server_ru_guard(
-                args.profile_name,
-                args.ru_zone,
-                state_file=args.state_file,
-                source_path=args.source,
-                ipv6_zone_path=args.ru_zone_ipv6,
-                selector_file=args.selector_file,
-                require_vps_a=args.require_vps_a,
-            )
-            preflight_dns = preflight["allow_dns_preflight"]
-            print(_operator_text("Read-only DNS preflight (no Panel changes):", "DNS preflight только для чтения (Panel не изменяется):"))
-            print(json.dumps({
-                "domains": preflight_dns["domains"],
-                "ipv4_addresses": preflight_dns["ipv4_addresses"],
-                "ipv6_addresses": preflight_dns["ipv6_addresses"],
-                "result": preflight_dns["result"],
-                "manual_allow_ru_overlaps": preflight_dns["manual_allow_ru_overlaps"],
-                "apex_without_addresses": preflight_dns["apex_without_addresses"],
-                "apex_not_found": preflight_dns["apex_not_found"],
-                "status_counts": preflight_dns.get("status_counts"),
-            }, ensure_ascii=False, indent=2))
-            _print_unverified_dns(preflight_dns)
-            if preflight_dns["manual_allow_ru_overlap_count"]:
-                print(_operator_text("Warning: the listed manual ALLOW domains resolve to RU-zone IPs; they will still use DIRECT by explicit policy.", "ВНИМАНИЕ: перечисленные вручную домены ALLOW разрешаются в IP из RU-zone; согласно явной политике для них всё равно используется DIRECT."))
-            if preflight_dns["apex_without_addresses_count"]:
-                print(_operator_text("Warning: these ALLOW apex names have no A/AAAA records; their subdomains remain covered by the domain-suffix rules.", "ВНИМАНИЕ: у этих apex-доменов ALLOW нет записей A/AAAA; их поддомены по-прежнему покрываются правилами по суффиксу."))
-            if preflight_dns["apex_not_found_count"]:
-                print(_operator_text("Warning: these ALLOW apex names returned NXDOMAIN; review whether the manual suffix exceptions are still needed.", "ВНИМАНИЕ: для этих apex-доменов ALLOW получен NXDOMAIN; проверь, нужны ли по-прежнему ручные исключения по суффиксу."))
-            try:
-                confirmed = _read_ascii_confirmation(_operator_text("Type APPLY to continue: ", "Введи APPLY, чтобы продолжить: "), "APPLY")
-            except KeyboardInterrupt:
-                print(file=sys.stderr)
-                print(_operator_text("Cancelled before confirmation; no changes were applied.", "Отменено до подтверждения; изменения не применялись."), file=sys.stderr)
-                return 130
-            result = apply_server_ru_guard(
-                args.profile_name,
-                args.ru_zone,
-                confirmed=confirmed,
-                state_file=args.state_file,
-                source_path=args.source,
-                backup_dir=args.backup_dir,
-                ipv6_zone_path=args.ru_zone_ipv6,
-                selector_file=args.selector_file,
-                require_vps_a=args.require_vps_a,
-                revalidate=_local_binding_check(args),
-            )
+            for _round in range(CONFIRMATION_ROUNDS):
+                preflight = preview_server_ru_guard(
+                    args.profile_name,
+                    args.ru_zone,
+                    state_file=args.state_file,
+                    source_path=args.source,
+                    ipv6_zone_path=args.ru_zone_ipv6,
+                    selector_file=args.selector_file,
+                    require_vps_a=args.require_vps_a,
+                )
+                preflight_dns = preflight["allow_dns_preflight"]
+                print(_operator_text("Read-only DNS preflight (no Panel changes):", "DNS preflight только для чтения (Panel не изменяется):"))
+                print(json.dumps({
+                    "profile": preflight.get("profile"),
+                    "changed": preflight.get("changed"),
+                    "plan_fingerprint": preflight["plan_fingerprint"],
+                    "domains": preflight_dns["domains"],
+                    "ipv4_addresses": preflight_dns["ipv4_addresses"],
+                    "ipv6_addresses": preflight_dns["ipv6_addresses"],
+                    "result": preflight_dns["result"],
+                    "manual_allow_ru_overlaps": preflight_dns["manual_allow_ru_overlaps"],
+                    "apex_without_addresses": preflight_dns["apex_without_addresses"],
+                    "apex_not_found": preflight_dns["apex_not_found"],
+                    "status_counts": preflight_dns.get("status_counts"),
+                }, ensure_ascii=False, indent=2))
+                _print_unverified_dns(preflight_dns)
+                if preflight_dns["manual_allow_ru_overlap_count"]:
+                    print(_operator_text("Warning: the listed manual ALLOW domains resolve to RU-zone IPs; they will still use DIRECT by explicit policy.", "ВНИМАНИЕ: перечисленные вручную домены ALLOW разрешаются в IP из RU-zone; согласно явной политике для них всё равно используется DIRECT."))
+                if preflight_dns["apex_without_addresses_count"]:
+                    print(_operator_text("Warning: these ALLOW apex names have no A/AAAA records; their subdomains remain covered by the domain-suffix rules.", "ВНИМАНИЕ: у этих apex-доменов ALLOW нет записей A/AAAA; их поддомены по-прежнему покрываются правилами по суффиксу."))
+                if preflight_dns["apex_not_found_count"]:
+                    print(_operator_text("Warning: these ALLOW apex names returned NXDOMAIN; review whether the manual suffix exceptions are still needed.", "ВНИМАНИЕ: для этих apex-доменов ALLOW получен NXDOMAIN; проверь, нужны ли по-прежнему ручные исключения по суффиксу."))
+                if preflight_dns["result"] == "unverified":
+                    raise ServerGuardError(_operator_text(
+                        "DNS check is UNVERIFIED; Server Guard apply is blocked. Fix DNS access and retry.",
+                        "DNS-проверка UNVERIFIED; применение Server Guard заблокировано. Восстанови доступ к DNS и повтори.",
+                    ))
+                try:
+                    confirmed = _read_ascii_confirmation(_operator_text("Type APPLY to continue: ", "Введи APPLY, чтобы продолжить: "), "APPLY")
+                except KeyboardInterrupt:
+                    print(file=sys.stderr)
+                    print(_operator_text("Cancelled before confirmation; no changes were applied.", "Отменено до подтверждения; изменения не применялись."), file=sys.stderr)
+                    return 130
+                try:
+                    result = apply_server_ru_guard(
+                        args.profile_name,
+                        args.ru_zone,
+                        confirmed=confirmed,
+                        expected_fingerprint=preflight["plan_fingerprint"],
+                        state_file=args.state_file,
+                        source_path=args.source,
+                        backup_dir=args.backup_dir,
+                        ipv6_zone_path=args.ru_zone_ipv6,
+                        selector_file=args.selector_file,
+                        require_vps_a=args.require_vps_a,
+                        revalidate=_local_binding_check(args),
+                    )
+                    break
+                except ServerGuardPlanChanged as exc:
+                    print(exc)
+            else:
+                raise ServerGuardPlanChanged(_operator_text(
+                    "The plan kept changing between preview and apply; nothing was applied.",
+                    "План продолжал меняться между preview и apply; ничего не применялось.",
+                ))
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     except (

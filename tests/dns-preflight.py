@@ -105,6 +105,12 @@ for negative in ("nxdomain", "nodata"):
     assert conflict.ipv6 == ("2001:db8::8",), conflict.ipv6
     assert not conflict.complete
 
+# Nor does a failed or unusable reply allow a verified positive consensus.
+for failure in ("servfail", "refused", "truncated", "malformed"):
+    partial_consensus = look({ONE: ["198.18.0.6"], TWO: failure, (ONE, "AAAA"): "nodata"})
+    assert partial_consensus.a_status == "UNVERIFIED" and not partial_consensus.complete, (failure, partial_consensus)
+    assert partial_consensus.ipv4 == ("198.18.0.6",), partial_consensus
+
 # A server-side failure contradicts a negative answer.
 for failure in ("servfail", "refused"):
     for negative in ("nxdomain", "nodata"):
@@ -176,15 +182,36 @@ with tempfile.TemporaryDirectory() as temp:
 
     full = {**preflight, "manual_allow_ru_overlap_count": 0, "manual_allow_ru_overlaps": [],
             "apex_without_addresses_count": 0, "apex_not_found_count": 0}
-    screen = Terminal()
-    with patch.object(sg, "preview_server_ru_guard", return_value={"allow_dns_preflight": full}), \
+    # An UNVERIFIED preview is shown and refused before any APPLY prompt.
+    screen, errors = Terminal(), io.StringIO()
+    with patch.object(sg, "preview_server_ru_guard",
+                      return_value={"allow_dns_preflight": full, "plan_fingerprint": "f" * 64}), \
             patch.object(sg, "apply_server_ru_guard") as apply_mock, \
-            patch.object(sg, "_read_ascii_confirmation", side_effect=KeyboardInterrupt), \
+            patch.object(sg, "_read_ascii_confirmation") as prompt_mock, \
             patch.dict(os.environ, {"SD_LANGUAGE": "en"}), patch("sys.stdin", Terminal()), \
-            patch("sys.stdout", screen), patch("sys.stderr", io.StringIO()):
-        assert sg.main(["apply", "--profile-name", "x"]) == 130
+            patch("sys.stdout", screen), patch("sys.stderr", errors):
+        assert sg.main(["apply", "--profile-name", "x"]) == 1
     assert f"UNVERIFIED for {bad}" in screen.getvalue() and '"result": "unverified"' in screen.getvalue()
+    assert "apply is blocked" in errors.getvalue()
+    prompt_mock.assert_not_called()
     apply_mock.assert_not_called()
+
+    # The installer's strict preview fails for the same reason.
+    with patch.object(sg, "preview_server_ru_guard", return_value={"allow_dns_preflight": full}), \
+            patch("sys.stdout", io.StringIO()):
+        assert sg.main(["preview", "--profile-name", "x", "--require-verified-dns"]) == 1
+        assert sg.main(["preview", "--profile-name", "x"]) == 0
+
+    # The local Node binding check is wired into the CLI apply.
+    verified = {**full, "result": "passed", "domain_reports": []}
+    with patch.object(sg, "preview_server_ru_guard",
+                      return_value={"allow_dns_preflight": verified, "plan_fingerprint": "f" * 64}), \
+            patch.object(sg, "apply_server_ru_guard", return_value={}) as apply_mock, \
+            patch.object(sg, "_read_ascii_confirmation", return_value=True), \
+            patch("sys.stdin", Terminal()), patch("sys.stdout", Terminal()):
+        assert sg.main(["apply", "--profile-name", "x", "--expected-profile-name", "Default"]) == 0
+    assert callable(apply_mock.call_args.kwargs["revalidate"])
+    assert apply_mock.call_args.kwargs["expected_fingerprint"] == "f" * 64
 
     # AAAA without the IPv6 snapshot stays fail-closed.
     try:

@@ -63,6 +63,9 @@ run_tty() {
       printf '%s: %s\n' "$(_sd_msg "Already applied successfully" "Уже успешно применено")" "${applied_components[*]}" >&2
       printf '%s\n' "$(_sd_msg "Review these components before retrying; this stage is not a cross-system transaction." "Перед повторным запуском проверь эти компоненты: этап не является транзакцией между разными системами.")" >&2
     fi
+    printf '%s\n  python3 %s --journal %s resolve-recovery %s --note "..."\n' \
+      "$(_sd_msg "A new run stays blocked until you check all three components and record the result:" "Новый запуск заблокирован, пока ты не проверишь все три компонента и не запишешь результат:")" \
+      "$EXTENDED_PLUS_JOURNAL" "$JOURNAL_FILE" "$RUN_ID" >&2
     exit "$result"
   fi
 }
@@ -189,7 +192,7 @@ confirm "$(_sd_msg "I understand the host-wide nftables scope and want to prepar
 
 prepare_ru_zone
 prepare_ru_ipv6_zone
-python3 -c 'import dns.query' 2>/dev/null || warn "$(_sd_msg "python3-dnspython is not installed: every ALLOW DNS check will be UNVERIFIED. Install it with: apt-get install python3-dnspython" "Пакет python3-dnspython не установлен: все DNS-проверки ALLOW будут UNVERIFIED. Установи: apt-get install python3-dnspython")"
+python3 -c 'import dns.query' 2>/dev/null || warn "$(_sd_msg "python3-dnspython is not installed: the ALLOW DNS check cannot be verified and nothing will be applied. Install it with: apt-get install python3-dnspython" "Пакет python3-dnspython не установлен: DNS-проверку ALLOW нельзя выполнить, и ничего не будет применено. Установи: apt-get install python3-dnspython")"
 
 info "$(_sd_msg "Preparing the manifest-pinned Domain List Community checkout." "Подготавливается закреплённая в манифесте копия Domain List Community.")"
 python3 "$PROTECTION_MANAGER" prepare-dlc-stage --ru-zone "$ZONE_FILE" ||
@@ -222,7 +225,7 @@ info "$(_sd_msg "The optional VPS-A selector remains available for a separate ca
 
 info "$(_sd_msg "Previewing all three components before any live apply." "Выполняется предварительная проверка всех трёх компонентов до внесения изменений.")"
 python3 "$CLIENT_PROTECTION" install-preview --expanded-list "$GENERATED_LIST"
-python3 "$SERVER_GUARD" preview --state-file "$API_STATE_FILE" --profile-name "$PROFILE_UUID" --ru-zone "$ZONE_FILE" --ru-zone-ipv6 "$IPV6_ZONE_FILE"
+python3 "$SERVER_GUARD" preview --state-file "$API_STATE_FILE" --profile-name "$PROFILE_UUID" --ru-zone "$ZONE_FILE" --ru-zone-ipv6 "$IPV6_ZONE_FILE" --require-verified-dns
 python3 "$NFT_GUARD" preview --ru-zone "$ZONE_FILE"
 
 printf '\n%s\n' "$(_sd_msg "All previews passed. Each apply below asks for the exact word APPLY." "Все предварительные проверки пройдены. Для каждого применения ниже потребуется ввести точное слово APPLY.")"

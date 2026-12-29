@@ -404,4 +404,179 @@ with tempfile.TemporaryDirectory() as temp:
     assert parent_after.st_mtime_ns == parent_before.st_mtime_ns
     assert not Path(str(path) + ".lock").exists()
 
+
+# A blocked begin names the run and the command that reconciles it.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal.json"
+    stuck = journal.begin(path, "Profile stuck", owner_pid=2147483647)
+    try:
+        journal.begin(path, "Profile next")
+    except journal.JournalError as exc:
+        assert f"resolve-recovery {stuck} --note" in str(exc), str(exc)
+    else:
+        raise AssertionError("unresolved run did not block a new one")
+
+# Structurally damaged runs are refused, never finished or applied over.
+for damage in ({}, {"Client Whitelist": {"status": "APPLIED"}}, None):
+    with tempfile.TemporaryDirectory() as temp:
+        path = Path(temp) / "journal.json"
+        run_id = journal.begin(path, "Profile damaged", owner_pid=os.getpid())
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["runs"][-1]["components"] = damage
+        path.write_text(json.dumps(data), encoding="utf-8")
+        for call in (lambda: journal.update(path, run_id, "finish"), lambda: journal.begin(path, "next")):
+            try:
+                call()
+            except journal.JournalError as exc:
+                assert "malformed" in str(exc), str(exc)
+            else:
+                raise AssertionError(f"damaged run accepted: {damage!r}")
+for raw in ("", "{", '{"schema_version": 1, "runs": [1]}'):
+    with tempfile.TemporaryDirectory() as temp:
+        path = Path(temp) / "journal.json"
+        path.write_text(raw, encoding="utf-8")
+        os.chmod(path, 0o600)
+        try:
+            journal.begin(path, "Profile over damaged file")
+        except journal.JournalError:
+            pass
+        else:
+            raise AssertionError(f"damaged journal accepted: {raw!r}")
+        assert path.read_text(encoding="utf-8") == raw
+
+
+# Every structural violation is refused by all four operations and left byte-identical.
+import copy  # noqa: E402
+import contextlib  # noqa: E402
+import io  # noqa: E402
+
+with tempfile.TemporaryDirectory() as temp:
+    sample = Path(temp) / "journal.json"
+    journal.begin(sample, "Profile sample", owner_pid=os.getpid())
+    good = json.loads(sample.read_text(encoding="utf-8"))
+good_run = good["runs"][0]
+WHITELIST, GUARD, NFT = journal.COMPONENTS
+
+
+def run_with(**changes):
+    def mutate(data):
+        data["runs"][0].update(changes)
+    return mutate
+
+
+def component_with(**changes):
+    def mutate(data):
+        data["runs"][0]["components"][WHITELIST].update(changes)
+    return mutate
+
+
+def states(run_status, *values):
+    def mutate(data):
+        data["runs"][0]["status"] = run_status
+        for name, value in zip(journal.COMPONENTS, values):
+            data["runs"][0]["components"][name] = {"status": value}
+    return mutate
+
+
+def replace_run(value):
+    def mutate(data):
+        data["runs"] = [value]
+    return mutate
+
+
+def newer_terminal_hides_damaged(data):
+    newer = copy.deepcopy(data["runs"][0])
+    newer.update(run_id="newer", status="APPLIED",
+                 components={name: {"status": "APPLIED"} for name in journal.COMPONENTS})
+    data["runs"][0]["status"] = "WAITING"
+    data["runs"].append(newer)
+
+
+violations = {
+    "string run": replace_run("run"), "null run": replace_run(None), "list run": replace_run([]),
+    "no run_id": lambda d: d["runs"][0].pop("run_id"),
+    "duplicate run_id": lambda d: d["runs"].append(copy.deepcopy(d["runs"][0])),
+    "unknown run status": run_with(status="ACTIVE"),
+    "missing component": lambda d: d["runs"][0]["components"].pop(NFT),
+    "unknown component": lambda d: d["runs"][0]["components"].update({"Other": {"status": "PENDING"}}),
+    "string component": lambda d: d["runs"][0]["components"].update({NFT: "PENDING"}),
+    "unknown component status": component_with(status="DONE"),
+    "unknown component field": component_with(extra=1),
+    "unknown run field": run_with(extra=1),
+    "unknown root field": lambda d: d.update(extra=1),
+    "string owner_pid": run_with(owner_pid="1"), "bool owner_pid": run_with(owner_pid=True),
+    "string exit_code": component_with(exit_code="1"), "bool exit_code": component_with(exit_code=False),
+    "numeric backup_path": component_with(backup_path=1, backup_role="recovery"),
+    "bad backup_role": component_with(backup_path="/b", backup_role="other"),
+    "role without path": component_with(backup_role="recovery"),
+    "numeric timestamp": run_with(started_at=1), "text timestamp": run_with(updated_at="yesterday"),
+    "surrogate profile": run_with(profile="\ud800"),
+    "bool schema_version": lambda d: d.update(schema_version=True),
+    "float schema_version": lambda d: d.update(schema_version=1.0),
+    "terminal with unfinished": states("APPLIED", "APPLIED", "IN_PROGRESS", "PENDING"),
+    "applied with failure": states("APPLIED", "APPLIED", "FAILED", "APPLIED"),
+    "failed but unproven": states("FAILED", "UNKNOWN", "PENDING", "PENDING"),
+    "partial but nothing applied": states("PARTIALLY_APPLIED", "FAILED", "PENDING", "PENDING"),
+    "running with failure": states("IN_PROGRESS", "FAILED", "PENDING", "PENDING"),
+    "two components running": states("IN_PROGRESS", "IN_PROGRESS", "IN_PROGRESS", "PENDING"),
+    "newer terminal hides damaged run": newer_terminal_hides_damaged,
+}
+operations = {
+    "begin": ["begin", "--profile", "next"],
+    "update": ["component-start", good_run["run_id"], "--component", WHITELIST],
+    "finish": ["finish", good_run["run_id"]],
+    "recovery": ["resolve-recovery", good_run["run_id"], "--note", "checked"],
+    "status": ["status"],
+}
+payloads = {}
+for label, mutate in violations.items():
+    data = copy.deepcopy(good)
+    mutate(data)
+    payloads[label] = json.dumps(data)
+payloads["duplicate JSON key"] = '{"schema_version": 1, "runs": [], "runs": []}'
+payloads["deeply nested"] = "[" * 100000
+for label, payload in payloads.items():
+    for operation, argv in operations.items():
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "journal.json"
+            path.write_text(payload, encoding="utf-8")
+            os.chmod(path, 0o600)
+            errors = io.StringIO()
+            try:
+                with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+                    journal.main(["--journal", str(path), *argv])
+            except SystemExit as exc:
+                assert exc.code == 1 and "ERROR:" in errors.getvalue(), (label, operation)
+            else:
+                raise AssertionError(f"damaged journal accepted by {operation}: {label}")
+            assert path.read_text(encoding="utf-8") == payload, (label, operation)
+            assert not list(Path(temp).glob("*.tmp")), (label, operation)
+
+# The writer refuses to publish data the reader would reject.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal.json"
+    journal.begin(path, "Profile write guard", owner_pid=os.getpid())
+    before = path.read_bytes()
+    try:
+        journal._mutate(path, lambda data: data["runs"][0].update(status="WAITING"))
+    except journal.JournalError:
+        pass
+    else:
+        raise AssertionError("invalid journal data was published")
+    assert path.read_bytes() == before
+
+# A second component cannot start while one is running.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal.json"
+    run_id = journal.begin(path, "Profile overlap", owner_pid=os.getpid())
+    journal.update(path, run_id, "component-start", WHITELIST)
+    before = path.read_bytes()
+    try:
+        journal.update(path, run_id, "component-start", GUARD)
+    except journal.JournalError as exc:
+        assert "IN_PROGRESS" in str(exc)
+    else:
+        raise AssertionError("overlapping components were recorded")
+    assert path.read_bytes() == before
+
 print("Extended+ execution journal tests passed.")
