@@ -37,6 +37,11 @@ MAX_RESOLVERS = 5
 ATTEMPTS = 2
 TIMEOUT_SECONDS = 2.0
 _RETRYABLE = frozenset({SERVFAIL, TIMEOUT, NETWORK_ERROR})
+RESOLV_CONF = "/etc/resolv.conf"
+# systemd-resolved lists the servers behind its local stub here (resolv.conf format).
+RESOLVED_UPLINK_CONF = "/run/systemd/resolve/resolv.conf"
+# Two listeners of one systemd-resolved instance, never two independent sources.
+_SYSTEMD_STUBS = frozenset({"127.0.0.53", "127.0.0.54"})
 
 
 @dataclass(frozen=True)
@@ -77,32 +82,73 @@ def _exchange(query, resolver: str, timeout: float):
     return response
 
 
-def configured_resolvers(resolv_conf: str | Path = "/etc/resolv.conf") -> tuple[str, ...]:
-    """SD_DNS_RESOLVERS (comma separated IPs), else system nameservers plus public ones."""
+def _normalize_address(item: str) -> str | None:
+    """Canonical text of a usable IP literal; hostnames and junk give None."""
+    try:
+        address = ipaddress.ip_address(item.strip())
+    except ValueError:
+        return None
+    address = getattr(address, "ipv4_mapped", None) or address
+    if address.is_unspecified or address.is_multicast:
+        return None
+    return str(address)
+
+
+def _upstream_nameservers(path: str | Path) -> list[str]:
+    """Non-local nameservers of a resolv.conf style file, in file order.
+
+    A loopback address is a local forwarder, not an upstream, and a link-local
+    address without a zone id cannot be reached.
+    """
+    try:
+        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    found: list[str] = []
+    for line in lines:
+        fields = line.split()
+        if len(fields) < 2 or fields[0] != "nameserver":
+            continue
+        address = _normalize_address(fields[1])
+        if address is None or address in found:
+            continue
+        parsed = ipaddress.ip_address(address)
+        if parsed.is_loopback or (parsed.is_link_local and "%" not in address):
+            continue
+        found.append(address)
+    return found
+
+
+def configured_resolvers(
+    resolv_conf: str | Path = RESOLV_CONF,
+    uplink_conf: str | Path = RESOLVED_UPLINK_CONF,
+) -> tuple[str, ...]:
+    """SD_DNS_RESOLVERS (comma separated IPs), else system upstreams plus public ones.
+
+    Without SD_DNS_RESOLVERS the upstreams come from ``resolv_conf``; if that
+    names only local stubs, from the systemd-resolved uplink file. If neither
+    names one, only the public resolvers are used.
+    """
     override = os.environ.get("SD_DNS_RESOLVERS", "").strip()
     if override:
-        candidates = [item.strip() for item in override.split(",")]
-    else:
-        candidates = []
-        try:
-            lines = Path(resolv_conf).read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError:
-            lines = []
-        for line in lines:
-            fields = line.split()
-            if len(fields) >= 2 and fields[0] == "nameserver":
-                candidates.append(fields[1])
-        candidates = candidates[:MAX_RESOLVERS - len(PUBLIC_RESOLVERS)]
-        candidates.extend(PUBLIC_RESOLVERS)
-    selected: list[str] = []
-    for item in candidates:
-        try:
-            address = str(ipaddress.ip_address(item))
-        except ValueError:
-            continue
-        if address not in selected:
+        selected: list[str] = []
+        for item in override.split(","):
+            address = _normalize_address(item)
+            if address is None or address in selected:
+                continue
+            if address in _SYSTEMD_STUBS and _SYSTEMD_STUBS.intersection(selected):
+                continue
             selected.append(address)
-    return tuple(selected[:MAX_RESOLVERS])
+        return tuple(selected[:MAX_RESOLVERS])
+    upstreams = _upstream_nameservers(resolv_conf) or _upstream_nameservers(uplink_conf)
+    upstreams = [item for item in upstreams if item not in PUBLIC_RESOLVERS]
+    return tuple(upstreams[:MAX_RESOLVERS - len(PUBLIC_RESOLVERS)]) + PUBLIC_RESOLVERS
+
+
+def _is_referral(response) -> bool:
+    """RFC 2308 2.2: NS records without an SOA in authority are not a NODATA."""
+    types = {rrset.rdtype for rrset in response.authority}
+    return dns.rdatatype.NS in types and dns.rdatatype.SOA not in types
 
 
 def _classify(query, response, rdtype) -> tuple[str, tuple[str, ...]]:
@@ -122,7 +168,7 @@ def _classify(query, response, rdtype) -> tuple[str, tuple[str, ...]]:
     if rcode == dns.rcode.NXDOMAIN:
         return (UNVERIFIED, ()) if chain.answer else (NXDOMAIN, ())
     if not chain.answer:
-        return NODATA, ()
+        return (UNVERIFIED, ()) if _is_referral(response) else (NODATA, ())
     addresses = sorted({
         str(ipaddress.ip_address(item.address)) for item in chain.answer
         if item.rdtype == rdtype
@@ -179,6 +225,8 @@ def _aggregate(results: Iterable[ResolverResult]) -> str:
             return UNVERIFIED
 
     return status
+
+
 def _final_status(a_status: str, aaaa_status: str) -> str:
     pair = {a_status, aaaa_status}
     if pair <= {RESOLVED, NODATA}:

@@ -145,9 +145,93 @@ with patch.dict(os.environ, {"SD_DNS_RESOLVERS": "bad, also-not-an-ip"}):
     assert empty.resolver_results == ()
 assert dp.lookup("example.test", resolvers=()).status == "UNVERIFIED"
 with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"SD_DNS_RESOLVERS": ""}):
-    conf = Path(temp) / "resolv.conf"
-    conf.write_text("search x\nnameserver 127.0.0.53\nnameserver junk\n", encoding="utf-8")
-    assert dp.configured_resolvers(conf) == ("127.0.0.53", "1.1.1.1", "8.8.8.8")
+    conf, uplink = Path(temp) / "resolv.conf", Path(temp) / "uplink.conf"
+    public = ("1.1.1.1", "8.8.8.8")
+
+    def discover(main: str | None, resolved: str | None = None):
+        for path, servers in ((conf, main), (uplink, resolved)):
+            path.unlink(missing_ok=True)
+            if servers is not None:
+                path.write_text("search x\n# c\n" + "".join(f"nameserver {s}\n" for s in servers.split()), encoding="utf-8")
+        return dp.configured_resolvers(conf, uplink)
+
+    # A systemd stub is replaced by the upstreams behind it, IPv4 and IPv6.
+    assert discover("127.0.0.53", "192.0.2.10 2001:0DB8::0010") == ("192.0.2.10", "2001:db8::10", *public)
+    # A plain resolv.conf is used directly; the uplink file is not consulted.
+    assert discover("192.0.2.11 2001:db8::11", "192.0.2.99") == ("192.0.2.11", "2001:db8::11", *public)
+    # No systemd-resolved, or only stubs everywhere: public resolvers only.
+    for stubs in ("127.0.0.53", "127.0.0.54 127.0.1.1 ::1 ::ffff:127.0.0.53 0.0.0.0 ::"):
+        assert discover(stubs) == public
+        assert discover(stubs, stubs) == public
+    assert discover(None) == public
+    assert discover("") == public
+    assert discover("junk dns.example.test fe80::1 224.0.0.1") == public
+    assert discover("fe80::1%eth0") == ("fe80::1%eth0", *public)
+    # Duplicates and public addresses neither repeat nor take upstream slots.
+    assert discover("8.8.8.8 192.0.2.1 ::ffff:192.0.2.1 192.0.2.2 192.0.2.3 192.0.2.4") == (
+        "192.0.2.1", "192.0.2.2", "192.0.2.3", *public)
+    # The explicit override wins over both files and keeps explicit choices.
+    discover("192.0.2.11", "192.0.2.12")
+    for value, expected in (
+        ("127.0.0.53,127.0.0.54,::ffff:127.0.0.53", ("127.0.0.53",)),
+        ("127.0.0.1, dns.example.test", ("127.0.0.1",)),
+        (",".join(f"192.0.2.{i}" for i in range(1, 9)), tuple(f"192.0.2.{i}" for i in range(1, 6))),
+    ):
+        with patch.dict(os.environ, {"SD_DNS_RESOLVERS": value}):
+            assert dp.configured_resolvers(conf, uplink) == expected, value
+    # lookup() queries exactly the selected resolvers, once per record type.
+    selected = discover("127.0.0.53", "192.0.2.10")
+    with patch.object(dp, "configured_resolvers", return_value=selected):
+        calls.clear()
+        dp.lookup("example.test", exchange=server({}))
+    assert [(r, q) for r, q, _ in calls] == [(r, q) for q in ("A", "AAAA") for r in selected]
+
+# Overlapping but unequal RRsets are not consensus and get no relaxed status.
+overlapping = look({ONE: ["198.18.0.1", "198.18.0.2"], TWO: ["198.18.0.2", "198.18.0.3"]})
+assert (overlapping.a_status, overlapping.status, overlapping.complete) == ("UNVERIFIED", "UNVERIFIED", False)
+assert overlapping.ipv4 == ("198.18.0.1", "198.18.0.2", "198.18.0.3")
+assert {r.status for r in overlapping.resolver_results if r.qtype == "A"} == {"RESOLVED"}
+# One address family may be absent.
+for address, pair in (("198.18.0.1", ("RESOLVED", "NODATA")), ("2001:db8::1", ("NODATA", "RESOLVED"))):
+    single = look({ONE: [address], TWO: [address]})
+    assert (single.a_status, single.aaaa_status, single.status) == (*pair, "RESOLVED")
+# Different failures on different resolvers stay unverified.
+assert look({ONE: "servfail", TWO: "timeout"}).status == "UNVERIFIED"
+assert len(calls) == 8
+
+
+def with_authority(records, resolver_server):
+    """Add authority records to every reply of an offline exchange."""
+    def exchange(query, resolver, timeout):
+        response = resolver_server(query, resolver, timeout)
+        name = query.question[0].name
+        for rdtype, value in records:
+            rrset = dns.rrset.from_text(name, 60, "IN", rdtype, value)
+            response.authority.append(rrset)
+        return dns.message.from_wire(response.to_wire())
+    return exchange
+
+
+ns = ("NS", "ns1.example.test.")
+soa = ("SOA", "ns1.example.test. host.example.test. 1 2 3 4 5")
+for records, status in (((ns,), "UNVERIFIED"), ((soa,), "NODATA"), ((soa, ns), "NODATA")):
+    report = dp.lookup("example.test", resolvers=(ONE,), exchange=with_authority(records, server({})))
+    assert (report.a_status, report.status) == (status, status), (records, report)
+
+# A transient failure that recovers within the retry limit is verified.
+flaky_calls: list[str] = []
+
+
+def flaky(query, resolver, timeout):
+    flaky_calls.append(resolver)
+    if len(flaky_calls) == 1:
+        raise dns.exception.Timeout()
+    return server({ONE: ["198.18.0.1"]})(query, resolver, timeout)
+
+
+recovered = dp.lookup("example.test", resolvers=(ONE,), exchange=flaky)
+assert recovered.status == "RESOLVED" and [r.attempts for r in recovered.resolver_results] == [2, 1]
+assert len(flaky_calls) == 3
 
 # Server Guard integration: every ALLOW domain survives and incompleteness is visible.
 source = sg.load_guard_source(sg.DEFAULT_SOURCE_FILE)
@@ -221,6 +305,41 @@ with tempfile.TemporaryDirectory() as temp:
         assert sg.main(["apply", "--profile-name", "x", "--expected-profile-name", "Default"]) == 0
     assert callable(apply_mock.call_args.kwargs["revalidate"])
     assert apply_mock.call_args.kwargs["expected_fingerprint"] == "f" * 64
+
+    # apply_server_ru_guard itself: divergent or partly failed DNS never reaches
+    # the Panel write, while NODATA and NXDOMAIN are warnings only.
+    manifest_before = Path(sg.DEFAULT_SOURCE_FILE).read_bytes()
+    for first, second, blocked in (
+        (["100.64.0.1"], ["198.18.0.1"], True),
+        (["198.18.0.1"], "timeout", True),
+        (["198.18.0.1"], "nxdomain", True),
+        ("nodata", "nodata", False),
+        ("nxdomain", "nxdomain", False),
+    ):
+        def two(domain, first=first, second=second):
+            special = domain == bad
+            behaviour = {ONE: first if special else ["198.18.0.1"], TWO: second if special else ["198.18.0.1"]}
+            return dp.lookup(domain, resolvers=(ONE, TWO), exchange=server(behaviour))
+
+        resolution = sg.validate_allow_domains(source.allow_domains, sg.load_ru_zone(zone), resolver=two)
+        if first == ["100.64.0.1"]:
+            assert [row[:2] for row in resolution.ru_zone_overlaps] == [(bad, "100.64.0.1")]
+
+        class Plan:
+            allow_resolution = resolution
+            fingerprint = "f" * 64
+
+        with patch.object(sg, "_load_panel_credentials"), patch.object(sg, "build_guard_plan", return_value=Plan()), \
+                patch.object(sg, "_apply_plan", return_value={}) as write:
+            try:
+                sg.apply_server_ru_guard("x", zone, confirmed=True, expected_fingerprint="f" * 64)
+            except sg.ServerGuardError as exc:
+                assert blocked and bad in str(exc), exc
+            else:
+                assert not blocked, (first, second)
+        assert write.call_count == (0 if blocked else 1)
+        assert sg.build_xray_guard_config(config, source)["routing"]["rules"][0]["domain"] == allow
+    assert Path(sg.DEFAULT_SOURCE_FILE).read_bytes() == manifest_before
 
     # AAAA without the IPv6 snapshot stays fail-closed.
     try:

@@ -479,8 +479,8 @@ def validate_allow_domains(
     takes precedence over the later geoip:ru BLOCK rule.
 
     ``resolver`` returns either a DomainReport or a plain address iterable. An
-    incomplete DomainReport is recorded as UNVERIFIED: the routing rules do not
-    depend on the answers, so it warns instead of blocking, and is never a pass.
+    incomplete DomainReport is recorded as UNVERIFIED and is never a pass: the
+    preview shows it and ``_require_verified_dns`` blocks the apply.
     """
     domain_list = tuple(domains)
     digest_rows: list[str] = []
