@@ -370,6 +370,13 @@ def apply(
         if {"xrayJsonTemplateUuid": current_host.get("xrayJsonTemplateUuid")} != plan["host_before"]:
             raise whitelist_api.WhitelistAPIError("Host changed after preview; refusing stale PATCH")
 
+        latest_template = whitelist_api._get_template(
+            template_panel, target, api_call_fn=api_call_fn
+        )
+        if {"templateJson": latest_template.get("templateJson")} != plan["template_before"]:
+            raise whitelist_api.WhitelistAPIError(
+                "Xray template changed immediately before PATCH; refusing stale write"
+            )
         template_attempted = True
         whitelist_api._api_call(
             template_panel, "PATCH", TEMPLATE_PATH,
@@ -382,6 +389,11 @@ def apply(
         if template_readback.get("templateJson") != plan["template_after"]["templateJson"]:
             raise whitelist_api.WhitelistAPIError("Xray Subscription Template read-back mismatch")
 
+        latest_host = _get_host(host_panel, plan["host"]["uuid"], api_call_fn=api_call_fn)
+        if latest_host.get("xrayJsonTemplateUuid") != plan["host_before"]["xrayJsonTemplateUuid"]:
+            raise whitelist_api.WhitelistAPIError(
+                "Host changed immediately before PATCH; refusing stale write"
+            )
         host_attempted = True
         whitelist_api._api_call(
             host_panel, "PATCH", HOSTS_PATH,
