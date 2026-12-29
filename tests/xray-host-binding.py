@@ -98,6 +98,29 @@ def main():
     assert plan["template_after"]["templateJson"]["routing"] == state["template"]["templateJson"]["routing"]
     assert plan["changed"] is True
 
+    # A configured static proxy is already sufficient; the Host workflow is a no-op.
+    state, patches = fixture()
+    state["template"]["templateJson"]["outbounds"].append(
+        {"tag": "proxy", "protocol": "vless"}
+    )
+    with patches[0], patches[1], patches[2], patches[3], patches[4]:
+        static_preview = host_binding.preview(PROFILE)
+    assert static_preview["status"] == "NOT_REQUIRED"
+    assert static_preview["host"] is None
+
+    # A proxy-prefixed injectHosts group would collide with the virtual Host tag.
+    state, patches = fixture()
+    state["template"]["templateJson"]["remnawave"]["injectHosts"] = [
+        {"selector": {"type": "uuids", "values": [HOST]}, "tagPrefix": "proxy"}
+    ]
+    with patches[0], patches[1], patches[2], patches[3], patches[4]:
+        try:
+            host_binding.build_plan(PROFILE)
+        except whitelist_api.WhitelistAPIError as exc:
+            assert "tag prefix" in str(exc)
+        else:
+            raise AssertionError("proxy injectHosts tag collision was accepted")
+
     for bad in (
         {"isDisabled": True},
         {"isHidden": True},
