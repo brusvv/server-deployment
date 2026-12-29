@@ -5,7 +5,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from pathlib import Path
 import sys
+
+_LIB = Path(__file__).resolve().parents[2]
+if str(_LIB) not in sys.path:
+    sys.path.insert(0, str(_LIB))
 
 import remnawave_api
 from routing.whitelist import host_binding
