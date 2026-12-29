@@ -528,6 +528,141 @@ with tempfile.TemporaryDirectory() as temp:
 
 
 
+# Shared-token rotation restores the exact old state when directory fsync
+# fails after atomic publication. The old token is not revoked, and unrelated
+# state metadata survives a successful replacement.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "remnawave" / "api.json"
+    old_scopes = [
+        "config-profiles:list", "config-profiles:get", "config-profiles:update",
+        "subscription-template:list", "subscription-template:get", "subscription-template:update",
+        "hosts:list", "subscription-settings:get", "subscription-settings:update",
+        "nodes:list",
+    ]
+    old_state = {
+        "url": API_URL,
+        "token": "old-shared-token",
+        "tokenSource": "server-deployment",
+        "tokenUuid": "550e8400-e29b-41d4-a716-446655440099",
+        "scopes": old_scopes,
+        "consumers": [
+            "config-profiles", "subscription-templates", "client-host-inspector",
+            "subscription-settings", "route-inspector",
+        ],
+        "operatorMetadata": {"owner": "operator", "revision": 7},
+    }
+    api.save_config(old_state, state)
+    original_bytes = state.read_bytes()
+    new_uuid = "550e8400-e29b-41d4-a716-446655440098"
+    calls = []
+
+    def rotation_http(url, method, headers, body=None):
+        calls.append((url, method, body))
+        if url.endswith("/api/tokens/scopes"):
+            return SCOPE_CATALOG
+        if url.endswith("/api/tokens") and method == "POST":
+            assert body["scopes"] == [
+                "config-profiles:list", "config-profiles:get", "config-profiles:update",
+                "subscription-template:list", "subscription-template:get", "subscription-template:update",
+                "hosts:list", "hosts:update",
+                "subscription-settings:get", "subscription-settings:update", "nodes:list",
+            ]
+            assert "*" not in body["scopes"]
+            return {"response": {"uuid": new_uuid, "token": "new-shared-token"}}
+        if url.endswith("/api/config-profiles"):
+            return {"response": {"configProfiles": []}}
+        if url.endswith("/api/subscription-templates"):
+            return {"response": {"templates": []}}
+        if url.endswith("/api/hosts"):
+            return {"response": []}
+        if url.endswith("/api/subscription-settings"):
+            return {"response": {"uuid": TOKEN_UUID, "responseRules": {"rules": []}}}
+        if url.endswith("/api/nodes"):
+            return {"response": {"nodes": []}}
+        if url.endswith("/api/tokens/" + new_uuid) and method == "DELETE":
+            return {"response": {"isDeleted": True}}
+        raise AssertionError((url, method, body))
+
+    real_replace = api.durable_fs.replace_bytes
+    fail_after_publish = {"pending": True}
+
+    def replace_then_fail_once(path, data, **kwargs):
+        real_replace(path, data, **kwargs)
+        if Path(path) == state and fail_after_publish["pending"]:
+            fail_after_publish["pending"] = False
+            raise OSError("injected parent-directory fsync failure")
+
+    with patch.object(api.durable_fs, "replace_bytes", side_effect=replace_then_fail_once):
+        try:
+            api.configure_shared_api(
+                url=API_URL,
+                state_file=state,
+                admin_access_token=ADMIN_JWT,
+                http_json_fn=rotation_http,
+            )
+        except api.RemnawaveAPIError as exc:
+            assert "fsync failure" in str(exc)
+        else:
+            raise AssertionError("post-publication fsync failure was swallowed")
+
+    assert state.read_bytes() == original_bytes
+    assert api.read_config(state) == old_state
+    assert os.stat(state).st_mode & 0o777 == 0o600
+    assert os.stat(state.parent).st_mode & 0o777 == 0o700
+    deleted = [url for url, method, _ in calls if method == "DELETE"]
+    assert deleted == [API_URL + "/api/tokens/" + new_uuid]
+    assert "new-shared-token" not in state.read_text(encoding="utf-8")
+
+# A successful shared-token rotation preserves unrelated operator metadata.
+with tempfile.TemporaryDirectory() as temp:
+    state = Path(temp) / "api.json"
+    old_state = {
+        "url": API_URL, "token": "old-token", "tokenSource": "server-deployment",
+        "tokenUuid": "550e8400-e29b-41d4-a716-446655440097",
+        "scopes": old_scopes,
+        "consumers": [
+            "config-profiles", "subscription-templates", "client-host-inspector",
+            "subscription-settings", "route-inspector",
+        ],
+        "operatorMetadata": {"ticket": "OPS-42"},
+    }
+    api.save_config(old_state, state)
+    new_uuid = "550e8400-e29b-41d4-a716-446655440096"
+    calls = []
+
+    def successful_rotation_http(url, method, headers, body=None):
+        calls.append((url, method, body))
+        if url.endswith("/api/tokens/scopes"):
+            return SCOPE_CATALOG
+        if url.endswith("/api/tokens") and method == "POST":
+            return {"response": {"uuid": new_uuid, "token": "rotated-token"}}
+        if url.endswith("/api/config-profiles"):
+            return {"response": {"configProfiles": []}}
+        if url.endswith("/api/subscription-templates"):
+            return {"response": {"templates": []}}
+        if url.endswith("/api/hosts"):
+            return {"response": []}
+        if url.endswith("/api/subscription-settings"):
+            return {"response": {"uuid": TOKEN_UUID, "responseRules": {"rules": []}}}
+        if url.endswith("/api/nodes"):
+            return {"response": {"nodes": []}}
+        if url.endswith("/api/tokens/" + old_state["tokenUuid"]) and method == "DELETE":
+            return {"response": {"isDeleted": True}}
+        raise AssertionError((url, method, body))
+
+    rotated = api.configure_shared_api(
+        url=API_URL,
+        state_file=state,
+        admin_access_token=ADMIN_JWT,
+        http_json_fn=successful_rotation_http,
+    )
+    assert rotated["tokenUuid"] == new_uuid
+    assert rotated["operatorMetadata"] == {"ticket": "OPS-42"}
+    assert api.read_config(state)["operatorMetadata"] == {"ticket": "OPS-42"}
+    assert api.read_config(state)["consumers"] == list(api.SHARED_TOKEN_CONSUMERS)
+    assert "hosts:update" in api.read_config(state)["scopes"]
+    assert "rotated-token" not in state.read_text(encoding="utf-8")
+
 # An explicit 401/403 permits re-authentication; a transient failure does not.
 with tempfile.TemporaryDirectory() as temp:
     state = Path(temp) / "api.json"
