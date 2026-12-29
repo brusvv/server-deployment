@@ -120,7 +120,7 @@ def argv_calls(base: pathlib.Path) -> list[list[str]]:
 
 
 def steps(calls: list[list[str]]) -> list[str]:
-    wanted = {"preview", "install-preview", "apply", "install-enable", "select", "verify", "prepare-ipv6-zone", "preview", "apply"}
+    wanted = {"preview", "install-preview", "apply", "install-enable", "select", "verify", "prepare-ipv6-zone"}
     return [f"{c[0][:-3]}:{a}" for c in calls for a in c[1:] if a in wanted]
 
 
