@@ -1036,6 +1036,10 @@ def configure_api(
             http_json_fn=http_json_fn,
         )
         save_config(panel, target)
+        if read_config(target) != panel:
+            raise RemnawaveAPIError(
+                "Stored Remnawave API state did not match the newly validated token"
+            )
     except BaseException as setup_error:
         # Restore the previous credentials before revoking the new token. A
         # directory-fsync failure may be raised after os.replace has already
