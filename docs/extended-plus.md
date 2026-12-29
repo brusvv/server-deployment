@@ -19,10 +19,12 @@ During Routing & Protection the installer:
 1. Downloads the IPdeny IPv4 `ru.zone` snapshot to a temporary file, validates it, backs up an existing snapshot and installs the validated file.
 2. Prepares the exact DLC commit from the tracked manifest. A stale local DLC checkout may be advanced only when its origin is correct, its working tree is clean, and the new pin is a fast-forward.
 3. Runs Client Whitelist source preview and builds the local generated artifact plus provenance sidecar.
-4. Configures separate Client Whitelist and read-only Client Host Inspector API tokens. Both are separate from the shared Config Profile token and eGamesAPI's Subscription Page token.
+4. Uses the shared Server Deployment API token for Client Whitelist, Host management and Config Profile operations. The eGamesAPI Subscription Page token remains separate. Host writes require the exact `hosts:update` scope; wildcard scopes are never substituted.
 5. Selects the Config Profile from read-only Panel data: a Node whose address is assigned to this server, and that Node's `configProfile.activeConfigProfileUuid`. A name such as `Default` or the list position is never evidence. One proven candidate is selected automatically; several require a numbered choice; none stops the stage with the reason. Behind NAT, set `SD_LOCAL_NODE_UUID` to the exact local Node UUID. The UUID is used for preview and apply, and name, format, assignment and candidate set are checked again before apply.
-6. Previews Client Whitelist, Xray Server Guard and nftables Guard before any of the three apply steps.
-7. Runs the three guarded apply CLIs in order. Each independently requires typing `APPLY` and performs its own backup/read-back/rollback handling.
+6. Discovers exactly one eligible Host by matching `Host.inbound.configProfileUuid` to the selected server Config Profile UUID. Disabled/hidden Hosts, missing inbound UUIDs, unknown subscription exclusions, XRAY_JSON exclusions and zero/multiple matches fail closed.
+7. Runs a read-only Xray Host binding preview, then asks for a separate `APPLY` confirmation. It enables only root-level `templateJson.remnawave.addVirtualHostAsOutbound` (preserving other directives) and sets the Host's `xrayJsonTemplateUuid` to the selected Xray Subscription Template. A private before-image backup is written first; both PATCH operations are read back. If a later write fails, compensation restores only resources that still match this operation's exact after-image. The backup is retained for recovery.
+8. Previews Client Whitelist after the dynamic proxy outbound is available, alongside the Xray Server Guard and nftables Guard previews.
+9. Runs the three guarded apply CLIs in order. Each independently requires typing `APPLY` and performs its own backup/read-back/rollback handling.
 
 If a later component fails, earlier successful components are not rolled back as one cross-system transaction. The stage reports which earlier steps completed; review the live state before retrying.
 
@@ -62,7 +64,7 @@ Use the Cascade installer menu for those two server roles.
 
 ## Acceptance status
 
-CI covers profile selection/stage order, source validation, five-template rendering and mocked Panel/nftables apply/rollback behavior. This is not a substitute for live acceptance against a disposable Remnawave Panel and a disposable Ubuntu VPS. Before treating Extended+ as production-ready, verify token scopes against the deployed Panel version, real Template/Profile updates, local Node reload, real IPv4 traffic, nftables persistence after reboot, and the host's IPv6 policy.
+CI covers profile selection/stage order, Xray Host binding discovery and mocked Host/Subscription Template PATCH/read-back/compensation, source validation, five-template rendering and mocked Panel/nftables apply/rollback behavior. The Panel does not provide a multi-resource transaction or server-side compare-and-swap; compensation is conditional and may report recovery-required if an operator changes either resource concurrently. This is not a substitute for live acceptance against a disposable Remnawave Panel and a disposable Ubuntu VPS. Before treating Extended+ as production-ready, verify the exact `hosts:update` scope and PATCH DTO against the deployed Panel version, real Template/Host/Profile updates, local Node reload, real IPv4 traffic, nftables persistence after reboot, and the host's IPv6 policy.
 
 ## Подготовка DLC в поэтапной установке
 
