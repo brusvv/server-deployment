@@ -136,7 +136,6 @@ def main():
         {"excludeFromSubscriptionTypes": ["XRAY_JSON"]},
         {"excludeFromSubscriptionTypes": None},
         {"inbound": {"configProfileUuid": PROFILE, "configProfileInboundUuid": None}},
-        {"xrayJsonTemplateUuid": None},
     ):
         try:
             run_with_fixture(host(**bad), lambda _: host_binding.build_plan(PROFILE))
@@ -144,6 +143,15 @@ def main():
             pass
         else:
             raise AssertionError(f"ineligible Host was accepted: {bad}")
+
+    missing_template_field = host()
+    del missing_template_field["xrayJsonTemplateUuid"]
+    try:
+        run_with_fixture(missing_template_field, lambda _: host_binding.build_plan(PROFILE))
+    except whitelist_api.WhitelistAPIError:
+        pass
+    else:
+        raise AssertionError("Host with an unknown template before-image was accepted")
 
     for hosts in ([], [host(), host(remark="duplicate")]):
         state, patches = fixture()
