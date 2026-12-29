@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 import uuid as uuidlib
+import json
 
 from routing.whitelist import api as whitelist_api
 import remnawave_api
@@ -338,6 +339,17 @@ def apply(
         },
     }
     backup_path = whitelist_api._write_unique_backup(backup_dir, backup_doc, prefix="xray-host-binding")
+    whitelist_api._require_private_file(backup_path, "Xray Host binding recovery backup")
+    try:
+        persisted_backup = json.loads(backup_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise whitelist_api.WhitelistAPIError(
+            f"Xray Host binding recovery backup could not be read back: {exc}"
+        ) from exc
+    if persisted_backup != backup_doc:
+        raise whitelist_api.WhitelistAPIError(
+            "Xray Host binding recovery backup read-back differs from the exact before-image"
+        )
 
     template_attempted = False
     host_attempted = False
