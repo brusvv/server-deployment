@@ -134,11 +134,20 @@ def configured_resolvers(
         selected: list[str] = []
         for item in override.split(","):
             address = _normalize_address(item)
-            if address is None or address in selected:
+            # An explicit override is an operator assertion. Never silently
+            # discard a bad entry and continue with a weaker resolver set.
+            if address is None:
+                return ()
+            if address in selected:
                 continue
             if address in _SYSTEMD_STUBS and _SYSTEMD_STUBS.intersection(selected):
                 continue
             selected.append(address)
+        # One endpoint cannot provide resolver consensus. Require two distinct
+        # configured addresses; independence of their upstream infrastructure
+        # cannot be established from IP literals alone.
+        if len(selected) < 2:
+            return ()
         return tuple(selected[:MAX_RESOLVERS])
     upstreams = _upstream_nameservers(resolv_conf) or _upstream_nameservers(uplink_conf)
     upstreams = [item for item in upstreams if item not in PUBLIC_RESOLVERS]
