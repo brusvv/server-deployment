@@ -439,7 +439,7 @@ with tempfile.TemporaryDirectory() as temp:
     try:
         sg._require_verified_dns(all_negative)
     except sg.ServerGuardError as exc:
-        assert "no ALLOW domain" in str(exc)
+        assert "UNVERIFIED" in str(exc)
     else:
         raise AssertionError("all-negative ALLOW list must block Server Guard apply")
 
