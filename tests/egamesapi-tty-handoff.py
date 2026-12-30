@@ -91,8 +91,8 @@ with open(os.environ["CHECKS_LOG"], "a", encoding="utf-8") as stream:
     # host's real /opt/remnawave, /opt/remnanode or /opt/subscription paths.
     module_text = module.read_text(encoding="utf-8")
     module_text = module_text.replace(
-        "egamesapi_install_state_check\\n",
-        'egamesapi_install_state_check_paths "$EGAMESAPI_FIXTURE_COMPONENT_ROOT"\\n',
+        "egamesapi_install_state_check",
+        'egamesapi_install_state_check_paths "$EGAMESAPI_FIXTURE_COMPONENT_ROOT"',
         1,
     )
     module.write_text(module_text, encoding="utf-8")
