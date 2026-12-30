@@ -54,7 +54,7 @@ from routing.server_guard import (  # noqa: E402
 # The default resolver is rcode-aware (classification is covered in
 # tests/dns-preflight.py). An unreachable resolver is UNVERIFIED, never "missing".
 with patch("routing.dns_preflight._exchange", side_effect=OSError("network unreachable")):
-    with patch.dict("os.environ", {"SD_DNS_RESOLVERS": "192.0.2.53"}):
+    with patch.dict("os.environ", {"SD_DNS_RESOLVERS": "192.0.2.53,192.0.2.54"}):
         unreachable = server_guard_cli._default_resolver("ggpht.ru")
 assert (unreachable.a_status, unreachable.aaaa_status) == ("NETWORK_ERROR", "NETWORK_ERROR")
 assert unreachable.status == "UNVERIFIED" and not unreachable.complete
