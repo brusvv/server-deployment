@@ -145,8 +145,14 @@ assert (partial.a_status, partial.aaaa_status, partial.status) == ("RESOLVED", "
 with patch.object(dp, "dns", None):
     assert dp.lookup("example.test", resolvers=(ONE,)).status == "UNVERIFIED"
 
-with patch.dict(os.environ, {"SD_DNS_RESOLVERS": "192.0.2.7, bad, 192.0.2.7,2001:db8::7"}):
+with patch.dict(os.environ, {"SD_DNS_RESOLVERS": "192.0.2.7, 192.0.2.7,2001:db8::7"}):
     assert dp.configured_resolvers() == ("192.0.2.7", "2001:db8::7")
+with patch.dict(os.environ, {"SD_DNS_RESOLVERS": "192.0.2.7, bad, 2001:db8::7"}):
+    assert dp.configured_resolvers() == ()
+with patch.dict(os.environ, {"SD_DNS_RESOLVERS": "192.0.2.7"}):
+    assert dp.configured_resolvers() == ()
+with patch.dict(os.environ, {"SD_DNS_RESOLVERS": "192.0.2.7,192.0.2.7"}):
+    assert dp.configured_resolvers() == ()
 with patch.dict(os.environ, {"SD_DNS_RESOLVERS": "bad, also-not-an-ip"}):
     assert dp.configured_resolvers() == ()
     empty = dp.lookup("example.test")
@@ -183,8 +189,8 @@ with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"SD_DNS_RESO
     # The explicit override wins over both files and keeps explicit choices.
     discover("192.0.2.11", "192.0.2.12")
     for value, expected in (
-        ("127.0.0.53,127.0.0.54,::ffff:127.0.0.53", ("127.0.0.53",)),
-        ("127.0.0.1, dns.example.test", ("127.0.0.1",)),
+        ("127.0.0.53,127.0.0.54,::ffff:127.0.0.53", ()),
+        ("127.0.0.1, dns.example.test", ()),
         (",".join(f"192.0.2.{i}" for i in range(1, 9)), tuple(f"192.0.2.{i}" for i in range(1, 6))),
     ):
         with patch.dict(os.environ, {"SD_DNS_RESOLVERS": value}):
