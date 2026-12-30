@@ -54,6 +54,16 @@ def server(behaviour):
                 rrset = dns.rrset.from_text(question.name, 60, "IN", qtype, *matching)
                 response.find_rrset(response.answer, question.name, question.rdclass,
                                     question.rdtype, create=True).update(rrset)
+            else:
+                response.authority.append(dns.rrset.from_text(
+                    question.name, 60, "IN", "SOA",
+                    "ns1.example.test. host.example.test. 1 2 3 4 5",
+                ))
+        if spec in ("nxdomain", "nodata"):
+            response.authority.append(dns.rrset.from_text(
+                question.name, 60, "IN", "SOA",
+                "ns1.example.test. host.example.test. 1 2 3 4 5",
+            ))
         # Round-trip through the wire format, as a real exchange does.
         return dns.message.from_wire(response.to_wire())
     return exchange
@@ -204,6 +214,7 @@ def with_authority(records, resolver_server):
     """Add authority records to every reply of an offline exchange."""
     def exchange(query, resolver, timeout):
         response = resolver_server(query, resolver, timeout)
+        response.authority.clear()
         name = query.question[0].name
         for rdtype, value in records:
             rrset = dns.rrset.from_text(name, 60, "IN", rdtype, value)
@@ -217,6 +228,54 @@ soa = ("SOA", "ns1.example.test. host.example.test. 1 2 3 4 5")
 for records, status in (((ns,), "UNVERIFIED"), ((soa,), "NODATA"), ((soa, ns), "NODATA")):
     report = dp.lookup("example.test", resolvers=(ONE,), exchange=with_authority(records, server({})))
     assert (report.a_status, report.status) == (status, status), (records, report)
+
+# NXDOMAIN without an SOA is not accepted as a verified missing apex.
+def bare_nxdomain(query, resolver, timeout):
+    response = server({ONE: "nxdomain"})(query, resolver, timeout)
+    response.authority.clear()
+    return response
+
+assert dp.lookup("example.test", resolvers=(ONE,), exchange=bare_nxdomain).status == "UNVERIFIED"
+
+# CNAME-only and unrelated answer RRsets are incomplete evidence, not NODATA.
+def cname_only(query, resolver, timeout):
+    response = dns.message.make_response(query)
+    response.flags |= dns.flags.RA
+    response.answer.append(dns.rrset.from_text(
+        query.question[0].name, 60, "IN", "CNAME", "target.example.test."
+    ))
+    return dns.message.from_wire(response.to_wire())
+
+
+def foreign_answer(query, resolver, timeout):
+    response = dns.message.make_response(query)
+    response.flags |= dns.flags.RA
+    qtype = dns.rdatatype.to_text(query.question[0].rdtype)
+    address = "198.18.0.99" if qtype == "A" else "2001:db8::99"
+    response.answer.append(dns.rrset.from_text(
+        "unrelated.example.test.", 60, "IN", qtype, address
+    ))
+    return dns.message.from_wire(response.to_wire())
+
+
+assert dp.lookup("example.test", resolvers=(ONE,), exchange=cname_only).status == "UNVERIFIED"
+assert dp.lookup("example.test", resolvers=(ONE,), exchange=foreign_answer).status == "UNVERIFIED"
+
+# Unspecified and multicast answers are rejected; IPv4-mapped AAAA is normalized to IPv4.
+for address in ("0.0.0.0", "224.0.0.1", "::", "ff02::1"):
+    assert dp.lookup(
+        "example.test", resolvers=(ONE, TWO), exchange=server({ONE: [address], TWO: [address]})
+    ).status == "UNVERIFIED", address
+
+mapped = dp.lookup(
+    "example.test", resolvers=(ONE, TWO),
+    exchange=server({
+        (ONE, "A"): "nodata", (TWO, "A"): "nodata",
+        ONE: ["::ffff:198.18.0.5"], TWO: ["::ffff:198.18.0.5"],
+    }),
+)
+assert mapped.status == "RESOLVED"
+assert mapped.ipv4 == ("198.18.0.5",) and mapped.ipv6 == ()
 
 # A transient failure that recovers within the retry limit is verified.
 flaky_calls: list[str] = []
@@ -348,5 +407,40 @@ with tempfile.TemporaryDirectory() as temp:
         assert "AAAA" in str(exc)
     else:
         raise AssertionError("missing IPv6 zone must not be ignored")
+
+    # One verified positive domain plus one authoritative negative remains a warning.
+    def one_missing(domain):
+        if domain == bad:
+            return dp.lookup(domain, resolvers=(ONE, TWO),
+                             exchange=server({ONE: "nxdomain", TWO: "nxdomain"}))
+        return dp.lookup(domain, resolvers=(ONE, TWO),
+                         exchange=server({
+                             ONE: ["198.18.0.10", "2001:db8::10"],
+                             TWO: ["198.18.0.10", "2001:db8::10"],
+                         }))
+    partial_negative = sg.validate_allow_domains(
+        source.allow_domains, sg.load_ru_zone(zone), resolver=one_missing,
+        ipv6_zone=sg.load_ru_ipv6_zone(zone6),
+    )
+    assert partial_negative.address_count > 0
+    assert sg._dns_result(partial_negative) == "passed_with_warnings"
+    sg._require_verified_dns(partial_negative)
+
+    # If every ALLOW domain is NXDOMAIN, there are no IPs to validate: fail closed.
+    def all_missing(domain):
+        return dp.lookup(domain, resolvers=(ONE, TWO),
+                         exchange=server({ONE: "nxdomain", TWO: "nxdomain"}))
+    all_negative = sg.validate_allow_domains(
+        source.allow_domains, sg.load_ru_zone(zone), resolver=all_missing,
+        ipv6_zone=sg.load_ru_ipv6_zone(zone6),
+    )
+    assert all_negative.address_count == 0
+    assert sg._dns_result(all_negative) == "unverified"
+    try:
+        sg._require_verified_dns(all_negative)
+    except sg.ServerGuardError as exc:
+        assert "no ALLOW domain" in str(exc)
+    else:
+        raise AssertionError("all-negative ALLOW list must block Server Guard apply")
 
 print("dns preflight tests passed.")

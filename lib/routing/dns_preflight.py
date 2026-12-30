@@ -151,6 +151,10 @@ def _is_referral(response) -> bool:
     return dns.rdatatype.NS in types and dns.rdatatype.SOA not in types
 
 
+def _has_soa(response) -> bool:
+    return any(rrset.rdtype == dns.rdatatype.SOA for rrset in response.authority)
+
+
 def _classify(query, response, rdtype) -> tuple[str, tuple[str, ...]]:
     if not query.is_response(response) or response.flags & dns.flags.TC:
         return UNVERIFIED, ()
@@ -161,19 +165,33 @@ def _classify(query, response, rdtype) -> tuple[str, tuple[str, ...]]:
         return REFUSED, ()
     if rcode not in (dns.rcode.NOERROR, dns.rcode.NXDOMAIN):
         return UNVERIFIED, ()
-    # A referral or a non-recursive answer proves nothing about the name.
     if not response.flags & dns.flags.RA:
         return UNVERIFIED, ()
     chain = response.resolve_chaining()
     if rcode == dns.rcode.NXDOMAIN:
-        return (UNVERIFIED, ()) if chain.answer else (NXDOMAIN, ())
+        # A negative answer without an SOA is not strong enough for Guard policy.
+        return (UNVERIFIED, ()) if chain.answer or response.answer or not _has_soa(response) else (NXDOMAIN, ())
     if not chain.answer:
-        return (UNVERIFIED, ()) if _is_referral(response) else (NODATA, ())
-    addresses = sorted({
-        str(ipaddress.ip_address(item.address)) for item in chain.answer
-        if item.rdtype == rdtype
-    })
-    return (RESOLVED, tuple(addresses)) if addresses else (UNVERIFIED, ())
+        # CNAME-only, unrelated answer data, and empty replies without an SOA
+        # are incomplete evidence, not proof that the requested type is absent.
+        if response.answer or _is_referral(response) or not _has_soa(response):
+            return UNVERIFIED, ()
+        return NODATA, ()
+    canonical_name = getattr(chain, "canonical_name", query.question[0].name)
+    if any(
+        rrset.rdtype != dns.rdatatype.CNAME and
+        (rrset.name != canonical_name or rrset.rdtype != rdtype)
+        for rrset in response.answer
+    ):
+        return UNVERIFIED, ()
+    raw_addresses = [item.address for item in chain.answer if item.rdtype == rdtype]
+    if not raw_addresses:
+        return UNVERIFIED, ()
+    normalized = [_normalize_address(item) for item in raw_addresses]
+    if any(item is None for item in normalized):
+        return UNVERIFIED, ()
+    addresses = tuple(sorted(set(normalized)))
+    return (RESOLVED, addresses) if addresses else (UNVERIFIED, ())
 
 
 def query_resolver(
@@ -248,17 +266,20 @@ def lookup(
         for qtype in ("A", "AAAA") for resolver in selected
     )
     per_type = {}
-    addresses = {}
+    addresses_by_version = {4: set(), 6: set()}
     for qtype in ("A", "AAAA"):
         rows = [item for item in results if item.qtype == qtype]
         per_type[qtype] = _aggregate(rows) if rows else UNVERIFIED
-        addresses[qtype] = tuple(sorted({a for item in rows for a in item.addresses}))
+        for item in rows:
+            for address in item.addresses:
+                parsed = ipaddress.ip_address(address)
+                addresses_by_version[parsed.version].add(str(parsed))
     return DomainReport(
         domain=domain,
         a_status=per_type["A"],
         aaaa_status=per_type["AAAA"],
-        ipv4=addresses["A"],
-        ipv6=addresses["AAAA"],
+        ipv4=tuple(sorted(addresses_by_version[4])),
+        ipv6=tuple(sorted(addresses_by_version[6])),
         status=_final_status(per_type["A"], per_type["AAAA"]),
         resolver_results=results,
     )

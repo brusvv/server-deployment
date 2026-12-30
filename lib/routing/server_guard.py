@@ -523,12 +523,12 @@ def validate_allow_domains(
         resolved_addresses: list[str] = []
         domain_overlap_addresses: list[str] = []
         for raw_address in answers:
-            try:
-                address = ipaddress.ip_address(raw_address)
-            except ValueError as exc:
+            normalized_address = dns_preflight._normalize_address(str(raw_address))
+            if normalized_address is None:
                 raise ServerGuardError(
-                    f"DNS resolver returned an invalid address for {domain}: {raw_address!r}"
-                ) from exc
+                    f"DNS resolver returned an unusable address for {domain}: {raw_address!r}"
+                )
+            address = ipaddress.ip_address(normalized_address)
             resolved_addresses.append(str(address))
             if address.version == 6:
                 if ipv6_zone is None:
@@ -578,19 +578,26 @@ def validate_allow_domains(
 def _dns_result(dns: AllowResolution) -> str:
     if any(not report.complete for report in dns.dns_reports):
         return "unverified"
+    if dns.domain_count and dns.address_count == 0:
+        return "unverified"
     if dns.ru_zone_overlaps or dns.apex_without_addresses or dns.apex_not_found:
         return "passed_with_warnings"
     return "passed"
 
 
 def _require_verified_dns(dns: AllowResolution) -> None:
-    """An incomplete DNS check never authorizes a Panel change."""
+    """Incomplete DNS evidence or an all-negative ALLOW set never authorizes a Panel change."""
     domains = [report.domain for report in dns.dns_reports if not report.complete]
     if domains:
         raise ServerGuardError(_operator_text(
             "DNS check is UNVERIFIED, Server Guard apply is blocked: ",
             "DNS-проверка UNVERIFIED, применение Server Guard заблокировано: ",
         ) + ", ".join(domains))
+    if dns.domain_count and dns.address_count == 0:
+        raise ServerGuardError(_operator_text(
+            "DNS check is UNVERIFIED: no ALLOW domain produced a usable A/AAAA address; Server Guard apply is blocked.",
+            "DNS-проверка UNVERIFIED: ни один домен ALLOW не вернул пригодный A/AAAA-адрес; применение Server Guard заблокировано.",
+        ))
 
 
 def _dns_report_fields(dns: AllowResolution) -> dict[str, Any]:
@@ -614,7 +621,8 @@ def _dns_report_fields(dns: AllowResolution) -> dict[str, Any]:
             "complete": report.complete,
         })
     return {
-        "complete": not counts["UNVERIFIED"],
+        "complete": not counts["UNVERIFIED"] and bool(dns.address_count),
+        "no_usable_addresses": bool(dns.domain_count and dns.address_count == 0),
         "status_counts": counts,
         "unverified_domains": [r.domain for r in dns.dns_reports if not r.complete],
         "domain_reports": rows,
