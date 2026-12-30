@@ -23,7 +23,9 @@ file, rename (or link without overwriting), then fsync the directory. Callers
 own path validation, locking, schema and error types.
 
 `ensure_directory` creates missing directories and syncs each new entry into
-its parent; it does not set or check permissions on existing ones.
+its parent. It also syncs the deepest directory that already existed, because an
+interrupted or concurrent creator may not have done so. It does not set or check
+permissions on existing directories, and it follows symlinked ancestors.
 `publish_directory` syncs every file and directory of a finished tree, renames
 it into place, then syncs the target and source parents. The updater publishes
 its pending source candidate this way.
@@ -63,7 +65,9 @@ parent inodes, compare-and-exchange or journalled recovery.
 - Removal of a promoted candidate (`shutil.rmtree`) is not synced. A leftover or
   partial `pending/source-update` is rejected by bundle verification but blocks
   the next update until an operator removes it.
-- `ensure_directory` does not resync a directory that already exists.
+- `ensure_directory` skips the resync of an existing directory whose parent it
+  may not open. For a symlinked anchor it syncs the parent of the link, not of
+  the link target.
 - `generation_source`, `domain_sources`, `geoip_provider`,
   `configuration.writer` and `warp_masque` keep equivalent local writers.
 - Durability is tested by syscall ordering, not by real power loss.
