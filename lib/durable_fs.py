@@ -35,26 +35,25 @@ def sync_directory(path: str | Path) -> None:
 
 
 def ensure_directory(path: str | os.PathLike[str], mode: int = 0o777) -> None:
-    """``mkdir -p`` whose directory entries are synced into their parents.
+    """``mkdir -p`` that raises instead of returning with a required sync skipped.
+
+    On success these entries have been synced into their parents: every
+    directory this call found missing, and the deepest one that already
+    existed, because an interrupted or concurrent creator may not have synced
+    it.  Higher ancestors are assumed durable; that does not hold for a tree
+    someone created without syncing it.  Any ``OSError`` from opening or
+    syncing a parent propagates, permission errors included.
 
     ``mode`` applies to the last component only, as with ``Path.mkdir``.  An
-    existing directory keeps its mode and owner.  The deepest directory that
-    already exists is synced into its parent too: an interrupted or concurrent
-    creator may not have done so yet.  A parent this process may not open is
-    skipped for that existing directory only.  If the parent of a directory
-    created by this call cannot be synced, the directory is removed again; one
-    created by someone else is never removed.
+    existing directory keeps its mode and owner.  If the parent of a directory
+    created by this call cannot be synced, removing that directory is attempted
+    (a retry syncs it if it stays); one created by someone else is never removed.
     """
     target = Path(path)
     missing = []
     for component in (target, *target.parents):
         if component.is_dir():
-            # Components are created and synced top-down, so only the deepest
-            # existing one can still be missing from its parent on disk.
-            try:
-                sync_directory(component.parent)
-            except PermissionError:
-                pass
+            sync_directory(component.parent)
             break
         missing.append(component)
     for component in reversed(missing):

@@ -8,7 +8,9 @@ import importlib.util
 import io
 import os
 import shutil
+import signal
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -214,11 +216,159 @@ class PublicationDurabilityTests(unittest.TestCase):
         leaf = self.root / "a" / "b"
         with recorded_publication() as events:
             durable_fs.ensure_directory(leaf, 0o700)
-        self.assertEqual(events, [("dir", str(self.root)), ("dir", str(self.root / "a"))])
+        # The existing anchor first, then each new entry, top-down.
+        self.assertEqual(events, [("dir", str(self.root.parent)), ("dir", str(self.root)),
+                                  ("dir", str(self.root / "a"))])
         self.assertEqual(stat.S_IMODE(leaf.stat().st_mode), 0o700)
         with recorded_publication() as events:
             durable_fs.ensure_directory(leaf, 0o700)
-        self.assertEqual(events, [])
+        self.assertEqual(events, [("dir", str(self.root / "a"))])
+
+    def create_and_die_before_sync(self, path):
+        code = (
+            "import os, signal, sys\n"
+            f"sys.path.insert(0, {str(Path(durable_fs.__file__).parent)!r})\n"
+            "import durable_fs\n"
+            "real = durable_fs.sync_directory\n"
+            "def die_on_new_entry(parent):\n"
+            f"    if os.path.isdir({str(path)!r}):\n"
+            "        os.kill(os.getpid(), signal.SIGKILL)\n"
+            "    real(parent)\n"
+            "durable_fs.sync_directory = die_on_new_entry\n"
+            f"durable_fs.ensure_directory({str(path)!r}, 0o700)\n"
+        )
+        result = subprocess.run([sys.executable, "-B", "-c", code])
+        self.assertEqual(result.returncode, -signal.SIGKILL)
+        self.assertTrue(path.is_dir())
+
+    def test_retry_after_sigkill_syncs_the_left_over_entry(self):
+        leaf = self.root / "a"
+        self.create_and_die_before_sync(leaf)
+        with recorded_publication() as events:
+            durable_fs.ensure_directory(leaf, 0o700)
+        self.assertIn(("dir", str(self.root)), events)
+
+    def test_retry_deeper_than_the_left_over_entry_still_syncs_it(self):
+        self.create_and_die_before_sync(self.root / "a")
+        with recorded_publication() as events:
+            durable_fs.ensure_directory(self.root / "a" / "b", 0o700)
+        self.assertEqual(events, [("dir", str(self.root)), ("dir", str(self.root / "a"))])
+
+    def test_second_caller_does_not_rely_on_a_concurrent_creator(self):
+        leaf = self.root / "a"
+        leaf.mkdir()  # another process created it and has not synced it yet
+        with recorded_publication() as events:
+            durable_fs.ensure_directory(leaf, 0o700)
+        self.assertEqual(events, [("dir", str(self.root))])
+
+    def test_unsyncable_existing_directory_is_reported_and_kept(self):
+        leaf = self.root / "a"
+        leaf.mkdir()
+        (leaf / "data").write_text("keep")
+        with recorded_publication(fail_on=("dir", str(self.root))), \
+             self.assertRaises(OSError):
+            durable_fs.ensure_directory(leaf, 0o700)
+        self.assertEqual((leaf / "data").read_text(), "keep")
+
+    @unittest.skipIf(os.geteuid() == 0, "root may open any directory")
+    def test_unreadable_parent_is_an_error_not_a_silent_success(self):
+        gate = self.root / "gate"
+        leaf = gate / "state"
+        leaf.mkdir(parents=True)
+        (leaf / "data").write_text("keep")
+        os.chmod(gate, 0o300)  # search and write, but it cannot be opened
+        self.addCleanup(os.chmod, gate, 0o700)
+        for target in (leaf, gate / "new"):
+            with self.subTest(target=target.name), self.assertRaises(PermissionError):
+                durable_fs.ensure_directory(target, 0o700)
+        self.assertFalse((gate / "new").exists())
+        self.assertEqual((leaf / "data").read_text(), "keep")
+        os.chmod(gate, 0o700)
+        durable_fs.ensure_directory(leaf, 0o700)
+
+    @contextmanager
+    def failing_directory_call(self, call, code, directory):
+        """Make ``os.open`` or ``os.fsync`` fail for exactly one directory."""
+        real_open, real_fsync = os.open, os.fsync
+        inode = os.stat(directory).st_ino
+
+        def fail_open(path, *args, **kwargs):
+            if os.fspath(path) == str(directory):
+                raise OSError(code, "injected", str(path))
+            return real_open(path, *args, **kwargs)
+
+        def fail_fsync(descriptor):
+            if os.fstat(descriptor).st_ino == inode:
+                raise OSError(code, "injected")
+            real_fsync(descriptor)
+
+        replacement = fail_open if call == "open" else fail_fsync
+        with mock.patch.object(os, call, replacement):
+            yield
+
+    def test_every_sync_error_propagates_and_a_retry_succeeds(self):
+        for call in ("open", "fsync"):
+            for code in (errno.EACCES, errno.EPERM, errno.EIO):
+                with self.subTest(call=call, code=errno.errorcode[code]):
+                    base = self.root / f"{call}-{code}"
+                    (base / "old").mkdir(parents=True)
+                    (base / "old" / "data").write_text("keep")
+                    for target in (base / "old", base / "new"):
+                        with self.failing_directory_call(call, code, base), \
+                             self.assertRaises(OSError) as caught:
+                            durable_fs.ensure_directory(target, 0o700)
+                        self.assertEqual(caught.exception.errno, code)
+                    self.assertFalse((base / "new").exists())
+                    self.assertEqual((base / "old" / "data").read_text(), "keep")
+                    durable_fs.ensure_directory(base / "new", 0o700)
+                    self.assertTrue((base / "new").is_dir())
+
+    def test_partial_tree_is_completed_by_a_retry(self):
+        (self.root / "a").mkdir()
+        leaf = self.root / "a" / "b" / "c"
+        with self.failing_directory_call("fsync", errno.EIO, self.root / "a"), \
+             self.assertRaises(OSError):
+            durable_fs.ensure_directory(leaf, 0o700)
+        self.assertEqual(os.listdir(self.root / "a"), [])
+        with recorded_publication() as events:
+            durable_fs.ensure_directory(leaf, 0o700)
+        self.assertEqual(events, [("dir", str(self.root / part))
+                                  for part in ("", "a", "a/b")])
+
+    def test_caller_reports_the_failure_and_writes_nothing(self):
+        directory = self.root / "backups"
+        directory.mkdir(mode=0o700)
+        with self.failing_directory_call("fsync", errno.EPERM, self.root), \
+             self.assertRaises(subscription_settings.SubscriptionSettingsError):
+            subscription_settings._atomic_private_json(directory / "b.json", {"a": 1})
+        self.assertEqual(os.listdir(directory), [])
+        state = self.root / "api" / "api.json"
+        remnawave_api.save_config({"v": 1}, state)
+        before = state.read_bytes()
+        with self.failing_directory_call("fsync", errno.EACCES, self.root), \
+             self.assertRaises(PermissionError):
+            remnawave_api.save_config({"v": 2}, state)
+        self.assertEqual(state.read_bytes(), before)
+
+    def test_existing_mode_is_left_to_the_caller(self):
+        leaf = self.root / "a"
+        leaf.mkdir()
+        os.chmod(leaf, 0o755)
+        durable_fs.ensure_directory(leaf, 0o700)
+        self.assertEqual(stat.S_IMODE(leaf.stat().st_mode), 0o755)
+
+    def test_publish_never_destroys_what_is_already_there(self):
+        source, target = self.build_tree()
+        target.mkdir()
+        (target / "previous").write_text("old")
+        (self.root / "file").write_text("old")
+        os.symlink(target, self.root / "link")
+        for occupied in (target, self.root / "file", self.root / "link"):
+            with self.assertRaises(OSError):
+                durable_fs.publish_directory(source, occupied)
+        self.assertEqual((target / "previous").read_text(), "old")
+        self.assertEqual((self.root / "file").read_text(), "old")
+        self.assertTrue((source / "report.json").is_file())
 
     def test_unsynced_new_directory_is_removed_for_the_retry(self):
         with recorded_publication(fail_on=("dir", str(self.root))), \
@@ -252,7 +402,7 @@ class PublicationDurabilityTests(unittest.TestCase):
         with mock.patch.object(Path, "mkdir", lose_the_race), \
              recorded_publication() as events:
             durable_fs.ensure_directory(self.root / "a", 0o700)
-        self.assertEqual(events, [("dir", str(self.root))])
+        self.assertEqual(events, [("dir", str(self.root.parent)), ("dir", str(self.root))])
 
     def test_ensure_directory_refuses_a_file_in_the_way(self):
         (self.root / "a").write_bytes(b"")
