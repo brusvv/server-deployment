@@ -56,7 +56,22 @@ timeout 120s python3 tests/backup-restore-snapshot.py
 timeout 120s python3 tests/backup-restore-prepare.py
 timeout 120s python3 tests/backup-restore-publication.py
 timeout 120s python3 tests/backup-restore-recovery.py
-timeout 240s python3 tests/backup-restore-executor.py
+if [[ "${EUID}" -eq 0 ]]; then
+    if ! command -v runuser >/dev/null 2>&1; then
+        echo "BLOCKED: runuser is required to execute Restore Executor tests as non-root." >&2
+        exit 1
+    fi
+
+    if ! getent passwd nobody >/dev/null 2>&1; then
+        echo "BLOCKED: nobody account is required to execute Restore Executor tests as non-root." >&2
+        exit 1
+    fi
+
+    echo "Running Restore Executor tests as nobody (root execution is prohibited)."
+    runuser -u nobody -- timeout 240s python3 tests/backup-restore-executor.py
+else
+    timeout 240s python3 tests/backup-restore-executor.py
+fi
 python3 tests/backup-operation-journal.py
 bash tests/backup-create-fault-injection.sh
 timeout 120s bash tests/bootstrap-refresh.sh

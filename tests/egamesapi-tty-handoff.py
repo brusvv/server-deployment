@@ -87,6 +87,15 @@ with open(os.environ["CHECKS_LOG"], "a", encoding="utf-8") as stream:
 
     module = root / "modules" / "02-remnawave.sh"
     module.write_bytes((ROOT / "modules" / "02-remnawave.sh").read_bytes())
+    # The PTY fixture must inspect only its temporary component root, never the
+    # host's real /opt/remnawave, /opt/remnanode or /opt/subscription paths.
+    module_text = module.read_text(encoding="utf-8")
+    module_text = module_text.replace(
+        "egamesapi_install_state_check",
+        'egamesapi_install_state_check_paths "$EGAMESAPI_FIXTURE_COMPONENT_ROOT"',
+        1,
+    )
+    module.write_text(module_text, encoding="utf-8")
 
     fake_git = root / "bin" / "git"
     fake_git.write_text("""#!/usr/bin/env bash
@@ -294,6 +303,7 @@ def main():
         env = os.environ.copy()
         env.update(
             SD_ROOT=str(root),
+            EGAMESAPI_FIXTURE_COMPONENT_ROOT=str(tmp / "fixture-components"),
             SD_MODE="run",
             SD_DRY_RUN="0",
             SD_ASSUME_YES="1",

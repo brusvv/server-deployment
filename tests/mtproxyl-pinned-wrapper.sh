@@ -7,8 +7,14 @@ trap 'rm -rf -- "$TMP"' EXIT
 
 make_fixture() {
   local dir="$1"
-  mkdir -p "$dir/scripts" "$dir/vendor/mtproxyl/1.8.21" "$dir/config" "$dir/bin"
+  mkdir -p "$dir/scripts" "$dir/vendor/mtproxyl/1.8.21" "$dir/config" "$dir/bin" "$dir/opt/mtproxyl" "$dir/opt/mtproxyl-haproxy/sbin"
   cp "$ROOT/scripts/mtproxyl-bootstrap-wrapper.sh" "$dir/scripts/"
+  # Redirect absolute install-presence checks into this isolated fixture.
+  sed -i \
+    -e "s|/opt/mtproxyl/mtproxyl.sh|$dir/opt/mtproxyl/mtproxyl.sh|g" \
+    -e "s|/opt/mtproxyl/settings.conf|$dir/opt/mtproxyl/settings.conf|g" \
+    -e "s|/opt/mtproxyl-haproxy/sbin/haproxy|$dir/opt/mtproxyl-haproxy/sbin/haproxy|g" \
+    "$dir/scripts/mtproxyl-bootstrap-wrapper.sh"
   cp "$ROOT/vendor/mtproxyl/1.8.21/install.sh" "$dir/vendor/mtproxyl/1.8.21/"
   cp "$ROOT/config/mtproxyl-compatibility.json" "$dir/config/"
   cat > "$dir/config/ports.env" <<'EOF'
@@ -163,5 +169,11 @@ expect_failure "Unresolvable Selfmask domain" "SELFMASK_DOMAIN has no resolvable
 # Integrity of the vendored upstream entrypoint is enforced before launch.
 printf '\n# tampered\n' >> "$fixture/vendor/mtproxyl/1.8.21/install.sh"
 expect_failure "Tampered vendor entrypoint" "MTProxyL bootstrap installer hash mismatch" "$fixture"
+
+# The existing-installation guard must still reject a fixture installation.
+touch "$fixture/opt/mtproxyl/settings.conf"
+expect_failure "Existing MTProxyL installation" \
+  "An MTProxyL installation already exists" "$fixture"
+rm -f "$fixture/opt/mtproxyl/settings.conf"
 
 echo "MTProxyL bootstrap wrapper preflight tests passed."
