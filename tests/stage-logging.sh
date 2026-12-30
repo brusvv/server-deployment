@@ -41,7 +41,7 @@ as_root() {
   if [[ "$EUID" == 0 ]]; then "$@"; else sudo -n "$@"; fi
 }
 run_installer() {
-  as_root env SD_LOG_DIR="$log_dir" "$@" bash "$fixture/install.sh" --run --stage preflight
+  as_root env SD_LANGUAGE=en SD_LOG_DIR="$log_dir" "$@" bash "$fixture/install.sh" --run --stage preflight
 }
 
 run_installer

@@ -263,6 +263,8 @@ exit 2
             "SD_RU_ZONE_FILE": str(zone),
             "FAKE_PY_LOG": str(log),
             "FAIL_AUTO_UPDATE": "1" if fail_auto_update else "0",
+            # This PTY fixture asserts Russian prompt text; do not inherit host locale.
+            "SD_LANGUAGE": "ru",
             "PATH": str(fixture / "fakebin") + os.pathsep + env.get("PATH", ""),
         })
         pid, fd = pty.fork()
