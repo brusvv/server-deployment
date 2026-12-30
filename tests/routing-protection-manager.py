@@ -26,6 +26,7 @@ spec.loader.exec_module(pm)
 
 from routing.whitelist.dlc import ExpandedClientList  # noqa: E402
 from routing.whitelist import dlc as dlc_module  # noqa: E402
+from routing.whitelist import dlc_cli as dlc_cli_module  # noqa: E402
 
 MANIFEST = {
     "dlc": {
@@ -344,8 +345,8 @@ with patch.dict(sys.modules, {
     )
 }):
     output = io.StringIO()
-    with patch.object(dlc_module.sys, "stdout", output):
-        exit_code = dlc_module.main([
+    with patch.object(sys, "stdout", output):
+        exit_code = dlc_cli_module.main([
             "--repo-dir", "/tmp/dlc",
             "--output", "/tmp/generated/client-whitelist.txt",
             "--manifest", "/tmp/client-whitelist.yaml",

@@ -10,12 +10,17 @@ import json
 import os
 import re
 import sys
-import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Any, Callable, Iterable
+
+_LIB = str(Path(__file__).resolve().parent)
+if _LIB not in sys.path:
+    sys.path.insert(0, _LIB)
+
+import durable_fs  # noqa: E402
 
 DEFAULT_API_URL = "http://127.0.0.1:3000"
 DEFAULT_STATE_DIR = Path(os.environ.get("STATE_DIR", "/var/lib/server-deployment"))
@@ -312,6 +317,21 @@ def api_call(
     )
 
 
+def dispatch_api_call(
+    panel: dict[str, Any],
+    method: str,
+    path: str,
+    body: dict[str, Any] | None = None,
+    *,
+    api_call_fn: Callable | None = None,
+) -> Any:
+    """Call the injected transport or ``api_call``, omitting an absent body."""
+    transport = api_call if api_call_fn is None else api_call_fn
+    if body is None:
+        return transport(panel, method, path)
+    return transport(panel, method, path, body)
+
+
 def admin_api_headers(url: str, admin_access_token: str) -> dict[str, str]:
     """Build browser-client headers required for admin-JWT management endpoints."""
     headers = api_headers(url, admin_access_token)
@@ -460,23 +480,10 @@ def save_config(config: dict, path: Path | str = DEFAULT_STATE_FILE) -> None:
     target = Path(path)
     if target.is_symlink():
         raise RemnawaveAPIError(f"Refusing to overwrite a symlinked API state file: {target}")
-    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    durable_fs.ensure_directory(target.parent, 0o700)
     os.chmod(target.parent, 0o700)
-    descriptor, temporary = tempfile.mkstemp(
-        prefix="." + target.name + ".", dir=str(target.parent)
-    )
-    try:
-        os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-            json.dump(config, output, ensure_ascii=False, indent=2)
-            output.write("\n")
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(temporary, target)
-        os.chmod(target, 0o600)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+    text = json.dumps(config, ensure_ascii=False, indent=2) + "\n"
+    durable_fs.replace_bytes(target, text.encode("utf-8"))
 
 
 def _call(
@@ -489,9 +496,7 @@ def _call(
     http_json_fn: Callable = http_json,
 ):
     if api_call_fn is not None:
-        if body is None:
-            return api_call_fn(panel, method, path)
-        return api_call_fn(panel, method, path, body)
+        return dispatch_api_call(panel, method, path, body, api_call_fn=api_call_fn)
     return api_call(panel, method, path, body, http_json_fn=http_json_fn)
 
 

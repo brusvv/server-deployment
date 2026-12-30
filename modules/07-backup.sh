@@ -75,6 +75,7 @@ confirm_backup_plan() {
   case "${answer,,}" in y|yes) return 0 ;; *) return 1 ;; esac
 }
 
+# shellcheck disable=SC2120 # The prefix argument is optional.
 create_backup() {
   local prefix="${1:-server-deployment}" stamp operation_id tmp archive digest confirmed_digest
   local backup_lock_fd

@@ -23,7 +23,6 @@ from pathlib import Path
 import socket
 import stat
 import sys
-import tempfile
 from typing import Any, Callable, Iterable
 import uuid as uuidlib
 
@@ -34,6 +33,7 @@ _LIB = _ROOT / "lib"
 if str(_LIB) not in sys.path:
     sys.path.insert(0, str(_LIB))
 
+import durable_fs  # noqa: E402
 import remnawave_api  # noqa: E402
 import remnawave_config_inspector  # noqa: E402
 from routing.common.models import normalize_domain  # noqa: E402
@@ -741,21 +741,7 @@ def build_xray_guard_config(
     return result
 
 
-def _api_call(
-    panel: dict[str, Any],
-    method: str,
-    path: str,
-    body: dict[str, Any] | None = None,
-    *,
-    api_call_fn: Callable | None = None,
-) -> Any:
-    if api_call_fn is not None:
-        if body is None:
-            return api_call_fn(panel, method, path)
-        return api_call_fn(panel, method, path, body)
-    if body is None:
-        return remnawave_api.api_call(panel, method, path)
-    return remnawave_api.api_call(panel, method, path, body)
+_api_call = remnawave_api.dispatch_api_call
 
 
 def _load_panel_credentials(
@@ -1216,31 +1202,17 @@ def _write_server_profile_selector(
             raise ServerGuardAPIError(f"symlink in Config Profile selector path: {component}")
     parent = target.parent
     try:
-        parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        durable_fs.ensure_directory(parent, 0o700)
         os.chmod(parent, 0o700)
         if target.exists() and not target.is_file():
             raise ServerGuardAPIError("Config Profile selector destination is not a regular file")
-        descriptor, temporary = tempfile.mkstemp(
-            prefix="." + target.name + ".", dir=str(parent)
-        )
-        os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-            json.dump({
-                "schema_version": 1,
-                "profile_uuid": profile_uuid,
-                "profile_name": profile_name,
-                "vps_a_outbound_tag": vps_a_outbound_tag,
-            }, output, ensure_ascii=False, indent=2)
-            output.write("\n")
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(temporary, target)
-        os.chmod(target, 0o600)
-        directory_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-        try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
+        text = json.dumps({
+            "schema_version": 1,
+            "profile_uuid": profile_uuid,
+            "profile_name": profile_name,
+            "vps_a_outbound_tag": vps_a_outbound_tag,
+        }, ensure_ascii=False, indent=2) + "\n"
+        durable_fs.replace_bytes(target, text.encode("utf-8"))
     except ServerGuardAPIError:
         raise
     except OSError as exc:
@@ -1462,7 +1434,7 @@ def _write_private_backup(backup_dir: str | Path, plan: GuardPlan) -> Path:
         if component.is_symlink():
             raise ServerGuardAPIError(f"symlink in backup path: {component}")
     try:
-        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        durable_fs.ensure_directory(directory, 0o700)
         os.chmod(directory, 0o700)
     except OSError as exc:
         raise ServerGuardAPIError(f"cannot create Config Profile backup directory: {exc}") from exc
@@ -1485,27 +1457,8 @@ def _write_private_backup(backup_dir: str | Path, plan: GuardPlan) -> Path:
         "ru_ipv6_zone_sha256": plan.ipv6_zone.sha256 if plan.ipv6_zone is not None else None,
         "allow_dns_sha256": plan.allow_resolution.dns_sha256,
     }
-    descriptor, temporary = tempfile.mkstemp(prefix=".server-ru-guard.", dir=str(directory))
-    try:
-        os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-            json.dump(document, output, ensure_ascii=False, indent=2)
-            output.write("\n")
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(temporary, path)
-        os.chmod(path, 0o600)
-        directory_fd = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-        try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
-    except Exception:
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
-        raise
+    text = json.dumps(document, ensure_ascii=False, indent=2) + "\n"
+    durable_fs.replace_bytes(path, text.encode("utf-8"))
     return path
 
 
@@ -1800,7 +1753,7 @@ def _write_rollback_recovery_backup(
     original_backup: dict[str, Any],
 ) -> Path:
     directory = _validate_private_backup_directory(backup_dir)
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    durable_fs.ensure_directory(directory, 0o700)
     os.chmod(directory, 0o700)
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     path = directory / f"server-ru-guard-recovery-{timestamp}.json"
@@ -1818,29 +1771,8 @@ def _write_rollback_recovery_backup(
         "config": current_config,
         "rollback_of": Path(original_backup["_path"]).name,
     }
-    descriptor, temporary = tempfile.mkstemp(
-        prefix=".server-ru-guard-recovery.", dir=str(directory)
-    )
-    try:
-        os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-            json.dump(document, output, ensure_ascii=False, indent=2)
-            output.write("\n")
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(temporary, path)
-        os.chmod(path, 0o600)
-        directory_fd = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-        try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
-    except Exception:
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
-        raise
+    text = json.dumps(document, ensure_ascii=False, indent=2) + "\n"
+    durable_fs.replace_bytes(path, text.encode("utf-8"))
     return path
 
 

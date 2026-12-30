@@ -10,8 +10,13 @@ import pathlib
 import re
 import shutil
 import sys
-import tempfile
 from datetime import datetime, timezone
+
+_LIB = str(pathlib.Path(__file__).resolve().parent)
+if _LIB not in sys.path:
+    sys.path.insert(0, _LIB)
+
+import durable_fs  # noqa: E402
 
 
 PLACEHOLDER = 'PUBLIC KEY FROM REMNAWAVE-PANEL'
@@ -79,18 +84,10 @@ def main() -> int:
     backup = compose.with_name(compose.name + f".before-secret-key.{stamp}")
     shutil.copy2(compose, backup)
     os.chmod(backup, 0o600)
+    durable_fs.sync_file(backup)
+    durable_fs.sync_directory(backup.parent)
 
-    fd, temp_name = tempfile.mkstemp(prefix=compose.name + ".", dir=str(compose.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(updated)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(temp_name, 0o600)
-        os.replace(temp_name, compose)
-    finally:
-        if os.path.exists(temp_name):
-            os.unlink(temp_name)
+    durable_fs.replace_bytes(compose, updated.encode("utf-8"))
 
     print(f"SECRET_KEY validated and installed in {compose}.")
     print(f"Previous Compose file backed up to {backup}.")

@@ -662,9 +662,12 @@ def test_self_removal() -> None:
                 assert len(calls) == 2, calls
                 assert calls[0] == f"-rf --one-file-system -- {CANONICAL_PROJECT}", calls
                 assert "/var/log/server-deployment" in calls[1], calls
-                assert "/var/lib/server-deployment" in calls[1], calls
+                assert "/var/lib/server-deployment" not in "\n".join(calls), calls
                 assert "/var/backups/server-deployment" not in "\n".join(calls), calls
-                assert "Backups in /var/backups/server-deployment were preserved" in rendered or "Резервные копии в /var/backups/server-deployment сохранены" in rendered, rendered
+                assert (
+                    "STATE_DIR and backups were preserved" in rendered
+                    or "STATE_DIR и резервные копии сохранены" in rendered
+                ), rendered
                 assert project.exists() and state.exists(), "rm shim must prevent real deletion"
         finally:
             if owns_canonical_path and os.path.isdir(CANONICAL_PROJECT) and not os.path.islink(CANONICAL_PROJECT):
