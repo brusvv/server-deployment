@@ -35,21 +35,27 @@ def sync_directory(path: str | Path) -> None:
 
 
 def ensure_directory(path: str | os.PathLike[str], mode: int = 0o777) -> None:
-    """``mkdir -p`` whose newly created entries are synced into their parents.
+    """``mkdir -p`` that raises instead of returning with a required sync skipped.
+
+    On success these entries have been synced into their parents: every
+    directory this call found missing, and the deepest one that already
+    existed, because an interrupted or concurrent creator may not have synced
+    it.  Higher ancestors are assumed durable; that does not hold for a tree
+    someone created without syncing it.  Any ``OSError`` from opening or
+    syncing a parent propagates, permission errors included.
 
     ``mode`` applies to the last component only, as with ``Path.mkdir``.  An
-    existing directory is left untouched.  If a parent cannot be synced, a
-    directory created by this call is removed so that a retry syncs it again;
-    one created concurrently by someone else is never removed.
+    existing directory keeps its mode and owner.  If the parent of a directory
+    created by this call cannot be synced, removing that directory is attempted
+    (a retry syncs it if it stays); one created by someone else is never removed.
     """
     target = Path(path)
     missing = []
     for component in (target, *target.parents):
         if component.is_dir():
+            sync_directory(component.parent)
             break
         missing.append(component)
-    if not missing:
-        return
     for component in reversed(missing):
         created = False
         try:
