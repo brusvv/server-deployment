@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Small, fail-closed CLI for the universal installer execution journal."""
 from __future__ import annotations
-import argparse, json, sys
+import argparse, json, shlex, sys
 from installer_execution_journal import JournalError, begin_run, finish_run, finish_stage, link_operation, reconcile, start_stage, status
 
 def _stage(value):
@@ -31,6 +31,125 @@ def parser():
     recovery.add_argument("--decision", action="append", default=[])
     recovery.add_argument("--evidence-note", required=True)
     return root
+
+def _uncertain_stages(record):
+    uncertain = []
+    for stage in record.get("stages", []):
+        if stage.get("reconciled"):
+            continue
+        state = stage.get("status")
+        effect = stage.get("effect_state")
+        if (state in {"UNKNOWN", "RECOVERY_REQUIRED"}
+                or effect in {"PARTIAL", "UNKNOWN"}
+                or (state == "FAILED" and effect not in {"NO_CHANGE", "ROLLED_BACK"})):
+            uncertain.append(stage.get("id", "<unknown>"))
+    return uncertain
+
+
+def _begin_failure_diagnostics(exc):
+    """Print safe recovery guidance without dumping journal records or notes."""
+    try:
+        snapshot = status()
+    except (JournalError, OSError, ValueError):
+        return False
+
+    invalid = snapshot.get("invalid", [])
+    if invalid:
+        filename = invalid[0].get("file", "unknown journal file")
+        print(
+            "installer journal: automatic continuation is blocked because a journal "
+            f"record is unreadable ({filename}). Preserve the file and arrange manual "
+            "diagnostics; do not delete or move the damaged record automatically.",
+            file=sys.stderr,
+        )
+        print(
+            "For a safe inventory, run: python3 lib/installer_execution_journal_cli.py status",
+            file=sys.stderr,
+        )
+        return True
+
+    candidates = [
+        item for item in snapshot.get("runs", [])
+        if item.get("status") in {"IN_PROGRESS", "RECOVERY_REQUIRED"}
+    ]
+    if not candidates:
+        return False
+
+    record = candidates[0]
+    run_id = record.get("run_id")
+    if not isinstance(run_id, str) or not run_id:
+        return False
+    status_command = (
+        "python3 lib/installer_execution_journal_cli.py status " + shlex.quote(run_id)
+    )
+    owner_state = record.get("owner_state")
+    owner_pid = record.get("owner", {}).get("pid")
+
+    if record.get("status") == "IN_PROGRESS" and owner_state == "ALIVE":
+        print(
+            f"installer journal: run {run_id} is still owned by a live installer "
+            f"process (PID {owner_pid}). Check the owner state before proceeding.",
+            file=sys.stderr,
+        )
+        print(f"Inspect run state: {status_command}", file=sys.stderr)
+        print(
+            "Do not start a parallel mutating installer operation; wait for the live "
+            "owner to finish or investigate that process first.",
+            file=sys.stderr,
+        )
+        return True
+
+    if record.get("status") == "RECOVERY_REQUIRED":
+        print(f"installer journal: run {run_id} requires operator reconciliation.", file=sys.stderr)
+        print(f"Inspect run state: {status_command}", file=sys.stderr)
+        uncertain = _uncertain_stages(record)
+        if uncertain:
+            decisions = " ".join(
+                "--decision " + shlex.quote(f"{stage_id}:EFFECT_STATE")
+                for stage_id in uncertain
+            )
+            print(
+                "Reconcile after verifying each uncertain stage (replace EFFECT_STATE "
+                "with NO_CHANGE, APPLIED or ROLLED_BACK):",
+                file=sys.stderr,
+            )
+            print(
+                "python3 lib/installer_execution_journal_cli.py reconcile "
+                + shlex.quote(run_id) + " " + decisions
+                + ' --evidence-note "verified effects on host"',
+                file=sys.stderr,
+            )
+            print(
+                "Supply exactly one --decision for every uncertain stage; incomplete "
+                "or extra decisions are rejected.",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                "No uncertain stages need a --decision. After checking the host, run:",
+                file=sys.stderr,
+            )
+            print(
+                "python3 lib/installer_execution_journal_cli.py reconcile "
+                + shlex.quote(run_id)
+                + ' --evidence-note "verified owner stopped and no unfinished stage remains"',
+                file=sys.stderr,
+            )
+        if owner_state == "UNVERIFIABLE":
+            print(
+                "Warning: the owner process state is not verifiable. Do not reconcile "
+                "while it may still be running; establish that it has stopped first.",
+                file=sys.stderr,
+            )
+        print(
+            "Reconciliation only records evidence and closes the journal run. It does "
+            "not retry, resume, or apply any installer changes.",
+            file=sys.stderr,
+        )
+        return True
+
+    return False
+
 
 def main():
     args = parser().parse_args()
@@ -65,7 +184,10 @@ def main():
             print(record["status"])
             return 0
     except (JournalError, OSError, ValueError) as exc:
-        print(f"installer journal: {exc}", file=sys.stderr); return 2
+        print(f"installer journal: {exc}", file=sys.stderr)
+        if args.command == "begin":
+            _begin_failure_diagnostics(exc)
+        return 2
     return 2
 
 if __name__ == "__main__":
