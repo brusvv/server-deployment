@@ -20,7 +20,7 @@ info(){ printf 'INFO: %s\\n' "$*" >&2; }
 warn(){ printf 'WARN: %s\\n' "$*" >&2; }
 confirm(){
   if [[ "${CONFIRM_DECLINE:-0}" == "1" ]]; then return 1; fi
-  if [[ "${CONFIRM_SIGNAL:-0}" == "1" ]]; then kill -INT "$"; fi
+  if [[ "${CONFIRM_SIGNAL:-0}" == "1" ]]; then kill -INT "$BASHPID"; fi
   return 0
 }
 _ui_prompt_text(){ printf '%s' "$1"; }
