@@ -481,5 +481,45 @@ class ContentTests(Base):
         self.assertEqual(len(detail), journal.MAX_DETAIL)
 
 
+    def test_j05_contextual_redaction_preserves_diagnostics_and_readback(self):
+        cases = [
+            ("password is J05PasswordValue", "J05PasswordValue"),
+            ('token: "J05 token value"', "J05 token value"),
+            ("X-Auth: J05XAuthValue; retry stage", "J05XAuthValue"),
+            ("Authorization: Bearer J05BearerCredential123", "J05BearerCredential123"),
+            ("Authorization: Basic Sk9C...J05BasicCredential", "J05BasicCredential"),
+            ("https://user:J05UrlPassword@panel.example/api/status", "J05UrlPassword"),
+            ("https://panel.example/sub/J05SubscriptionPathToken123456789", "J05SubscriptionPathToken123456789"),
+            ("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.J05SignatureValue", "J05SignatureValue"),
+            ("-----BEGIN PRIVATE KEY-----\\nJ05PrivateKeyMaterial\\n-----END PRIVATE KEY-----", "J05PrivateKeyMaterial"),
+            ("REMNAWAVE_API_TOKEN=J05RemnawaveTokenValue", "J05RemnawaveTokenValue"),
+            ("credential J05GithubTokenPrefix", "J05GithubTokenPrefix"),
+            ("curl --api-key J05CommandLineApiKey", "J05CommandLineApiKey"),
+        ]
+        run = self.begin([{"id": f"j{i}", "mutating": True} for i in range(len(cases))])
+        for index, (message, secret) in enumerate(cases):
+            self.run_stage(run, f"j{index}", effect="APPLIED", detail="stage failed; " + message + "; retry later")
+        raw = (self.runs / f"{run}.json").read_text(encoding="utf-8")
+        for _message, secret in cases:
+            self.assertNotIn(secret, raw)
+        record = self.view(run)
+        details = [stage["detail"] for stage in record["stages"]]
+        for detail in details:
+            self.assertIn("stage failed;", detail)
+            self.assertIn("retry later", detail)
+            self.assertIn("[REDACTED]", detail)
+        # Read-back applies the same policy to a pre-existing schema-v1 field.
+        data = self.stored(run)
+        data["stages"][0]["detail"] = "legacy password is J05LegacyValue; preserve context"
+        (self.runs / f"{run}.json").write_text(json.dumps(data), encoding="utf-8")
+        self.assertNotIn("J05LegacyValue", json.dumps(self.view(run)))
+        self.assertIn("preserve context", self.view(run)["stages"][0]["detail"])
+        long = "diagnostic " + ("ordinary " * 200)
+        limited = journal._sanitize(long, "detail")
+        self.assertEqual(len(limited), journal.MAX_DETAIL)
+        self.assertTrue(limited.startswith("diagnostic"))
+        self.assertIn("DNS lookup failed", journal._sanitize("DNS lookup failed", "detail"))
+
+
 if __name__ == "__main__":
     unittest.main()

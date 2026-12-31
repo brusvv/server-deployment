@@ -75,8 +75,18 @@ operator's evidence must cover them.
 - A damaged record blocks all new runs. There is no automatic repair: move the
   file aside after inspecting it.
 - Records are never pruned.
-- Redaction of `detail` and `evidence_note` is best effort; pass reason codes,
-  never command output. Identifiers and references are stored verbatim.
+- Free-text redaction for Installer Journal `detail`/`evidence_note` and
+  Extended+ `error`/`recovery_note` uses the shared
+  `lib/journal_redaction.py` policy. It preserves surrounding diagnostics while
+  replacing recognized credential values. Read-back also sanitizes legacy
+  schema-v1 text in memory; writes persist the sanitized value without changing
+  the journal schema.
+- Redaction is best effort, not a guarantee that every possible secret will be
+  detected. The operator must not paste full commands, API responses, access
+  tokens, passwords, private keys or other secrets into detail/evidence notes.
+  Record concise reason codes and verification outcomes instead.
+- Structured identifiers, backup/capture paths and journal references are not
+  free-text redaction targets; do not put credentials in their values.
 - Path checks reject symlinks and untrusted directories but do not protect
   against root or the same user. STATE_DIR must not be reached through a symlink.
 - Power loss has not been tested.

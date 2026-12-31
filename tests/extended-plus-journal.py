@@ -616,4 +616,56 @@ with tempfile.TemporaryDirectory() as temp:
         raise AssertionError("overlapping components were recorded")
     assert path.read_bytes() == before
 
+
+# J-05: free-text fields share the Installer Journal redaction policy.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal.json"
+    run_id = journal.begin(path, "Profile J05")
+    messages = [
+        ("password is J05ExtPasswordValue", "J05ExtPasswordValue"),
+        ('secret: "J05 extended secret with spaces"', "J05 extended secret with spaces"),
+        ("X-Auth: J05ExtHeaderValue; keep suffix", "J05ExtHeaderValue"),
+        ("Authorization: Bearer J05ExtBearerCredential123", "J05ExtBearerCredential123"),
+        ("https://user:J05ExtUrlPass@panel.example/sub/J05ExtSubscriptionToken123456", "J05ExtUrlPass"),
+        ("https://panel.example/sub/J05ExtSubscriptionToken123456", "J05ExtSubscriptionToken123456"),
+        ("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.J05ExtSignatureValue", "J05ExtSignatureValue"),
+        ("-----BEGIN PRIVATE KEY-----\\nJ05ExtPrivateKey\\n-----END PRIVATE KEY-----", "J05ExtPrivateKey"),
+        ("X-API-KEY: J05ExtKnownApiKeyValue", "J05ExtKnownApiKeyValue"),
+        ("--token J05ExtCliTokenValue", "J05ExtCliTokenValue"),
+    ]
+    for index, (message, secret) in enumerate(messages):
+        component = journal.COMPONENTS[index % len(journal.COMPONENTS)]
+        journal.update(path, run_id, "component-start", component)
+        failed = journal.update(
+            path, run_id, "component-fail", component,
+            error="apply diagnostic; " + message + "; inspect response",
+            exit_code=23, recovery_required=True,
+        )
+        stored = path.read_text(encoding="utf-8")
+        assert secret not in stored
+        shown = journal.status(path)["runs"][-1]["components"][component]["error"]
+        assert "[REDACTED]" in shown and "apply diagnostic;" in shown and "inspect response" in shown
+        # Resolve between samples to permit the next component start.
+        journal.update(path, run_id, "resolve-recovery", "operator inspected state; no retry")
+        run_id = journal.begin(path, "Profile J05 next")
+
+    # A recovery note is sanitized before serialization and remains sanitized on read.
+    comp = journal.COMPONENTS[0]
+    journal.update(path, run_id, "component-start", comp)
+    journal.update(path, run_id, "component-fail", comp, error="ordinary apply failure",
+                   exit_code=9, recovery_required=True)
+    note = "checked panel; password is J05RecoveryNoteSecret; service is healthy"
+    result = journal.update(path, run_id, "resolve-recovery", note)
+    raw = path.read_text(encoding="utf-8")
+    assert "J05RecoveryNoteSecret" not in raw
+    readback = journal.status(path)["runs"][-1]["recovery_note"]
+    assert "checked panel" in readback and "service is healthy" in readback and "[REDACTED]" in readback
+    assert len(journal._sanitize_text("diagnostic " + ("ordinary " * 200), "error")) == 512
+    assert "DNS timeout" in journal._sanitize_text("DNS timeout", "error")
+
+# Shared policy is byte-for-byte identical for equivalent text and field limits.
+from journal_redaction import redact_free_text
+for sample in ("password is J05SharedSecret", "X-Auth: J05SharedHeader", "DNS lookup failed"):
+    assert journal._sanitize_text(sample, "error") == redact_free_text(sample, limit=512)
+
 print("Extended+ execution journal tests passed.")
