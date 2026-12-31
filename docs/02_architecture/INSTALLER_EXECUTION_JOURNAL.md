@@ -2,7 +2,7 @@
 
 `lib/installer_execution_journal.py` records installer runs and stages. It does
 not apply, roll back, resume or retry, and never reads the specialized journals
-it links to. **It is not yet wired into the installer.**
+it links to. The core is wired into direct CLI runs and the interactive profile runner.
 
 ## Storage
 `STATE_DIR/installer/runs/<run_id>.json` (schema_version 1) and
@@ -81,9 +81,10 @@ operator's evidence must cover them.
   against root or the same user. STATE_DIR must not be reached through a symlink.
 - Power loss has not been tested.
 
-## For the integration step
-The module has no command-line interface; shell callers will need one. The
-owner should be the long-lived installer process, which must call `finish_run`.
+## Installer lifecycle ownership
+The long-lived Bash installer process is the recorded owner and must call
+`finish-run` on controlled exits. If it is killed before closure, the owner
+identity makes the run recoverable as RECOVERY_REQUIRED.
 
 
 ## Installer CLI integration
@@ -94,9 +95,9 @@ used by Bash. It exposes `begin`, `start`, `finish`, `finish-run`,
 
 Direct `install.sh --run` and `install.sh --run --stage NAME` create a
 standalone run. `--check` and `--dry-run` do not create a journal. The
-profile orchestrator integration is the next layer: it must own one run across
-the Domain Wizard and all child stages, rather than creating one run per child.
-A mutating failure without proof of rollback/no-change is recorded UNKNOWN.
+profile orchestrator owns one run across the Domain Wizard and all child stages,
+rather than creating one run per child. A mutating failure without proof of
+rollback/no-change is recorded UNKNOWN.
 
 Profile orchestration is covered by the installer PTY fixture. The profile run
 is created only after the read-only eGamesAPI admission guard and before the
@@ -109,3 +110,7 @@ The CLI reconciliation form is
 `reconcile RUN_ID --decision STAGE_ID:EFFECT_STATE --evidence-note TEXT`.
 Supply one `--decision` per uncertain stage. The command only records the
 operator's evidence-backed decision; it never retries or resumes a stage.
+
+The Extended+ component journal remains independent. Linking the outer
+`routing-protection` stage to the inner Extended+ run is a follow-up adapter
+task; this integration does not claim that cross-journal linkage is complete.
