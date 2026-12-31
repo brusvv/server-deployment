@@ -289,6 +289,7 @@ def apply(
     selectors_file: str | Path = whitelist_api.DEFAULT_SELECTORS_FILE,
     backup_dir: str | Path = whitelist_api.DEFAULT_BACKUP_DIR,
     api_call_fn: Callable | None = None,
+    result_callback: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     if confirmed is not True:
         raise whitelist_api.WhitelistApplyCancelled(
@@ -351,6 +352,9 @@ def apply(
         raise whitelist_api.WhitelistAPIError(
             "Xray Host binding recovery backup read-back differs from the exact before-image"
         )
+    # Persist the backup reference to the caller before the first Panel PATCH.
+    if result_callback is not None:
+        result_callback(str(backup_path))
 
     template_attempted = False
     host_attempted = False

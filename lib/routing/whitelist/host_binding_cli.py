@@ -156,6 +156,12 @@ def main(argv: list[str] | None = None) -> int:
             apply_started = True
             plan_sha256 = plan["plan_sha256"]
             _write_result(result_file, "UNKNOWN", plan_sha256=plan_sha256)
+            def record_recovery_backup(backup_path: str) -> None:
+                _write_result(
+                    result_file, "UNKNOWN", backup=backup_path,
+                    plan_sha256=plan["plan_sha256"],
+                )
+
             result = host_binding.apply(
                 args.config_profile_uuid,
                 confirmed=True,
@@ -163,6 +169,7 @@ def main(argv: list[str] | None = None) -> int:
                 state_file=args.state_file,
                 selectors_file=args.selectors_file,
                 backup_dir=args.backup_dir,
+                result_callback=record_recovery_backup if result_file else None,
             )
             _write_result(
                 result_file, "APPLIED" if result.get("applied") else "NO_CHANGE",

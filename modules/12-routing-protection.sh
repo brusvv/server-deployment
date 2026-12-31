@@ -77,9 +77,14 @@ run_host_binding() {
   local -a backup_args=()
   [[ -n "$RUN_ID" ]] || die "Extended+ journal was not initialized before Host binding."
 
+  result_file="$(mktemp "$STATE_ROOT/routing/.host-binding-result-$RUN_ID.XXXXXX")"
+  chmod 0600 "$result_file"
+  printf 'outcome=UNKNOWN\n' > "$result_file"
   python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" \
-    component-start "$RUN_ID" --component "Xray Host Binding" >/dev/null || \
-    die "Could not record Xray Host Binding start; no Panel apply was started."
+    component-start "$RUN_ID" --component "Xray Host Binding" --capture-path "$result_file" >/dev/null || {
+      rm -f -- "$result_file"
+      die "Could not record Xray Host Binding start; no Panel apply was started."
+    }
 
   if [[ -n "${SD_INSTALL_RUN_ID:-}" ]]; then
     python3 "$INSTALLER_JOURNAL_CLI" link "$SD_INSTALL_RUN_ID" routing-protection \
@@ -91,9 +96,6 @@ run_host_binding() {
       }
   fi
 
-  result_file="$(mktemp "${TMPDIR:-/tmp}/sd-host-binding-result.XXXXXX")"
-  chmod 0600 "$result_file"
-  printf 'outcome=UNKNOWN\n' > "$result_file"
   if python3 "$HOST_BINDING_CLI" apply --config-profile-uuid "$PROFILE_UUID" \
       --result-file "$result_file" </dev/tty >/dev/tty 2>/dev/tty; then
     result=0
@@ -106,13 +108,13 @@ run_host_binding() {
       backup=*) backup="${line#backup=}" ;;
     esac
   done < "$result_file"
-  rm -f -- "$result_file"
 
   if (( result == 0 )) && [[ "$outcome" == APPLIED || "$outcome" == NO_CHANGE ]]; then
     if [[ -n "$backup" ]]; then backup_args=(--backup-path "$backup" --backup-role pre_apply); fi
     python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" \
       component-success "$RUN_ID" --component "Xray Host Binding" "${backup_args[@]}" >/dev/null || \
       die "Host Binding succeeded, but its Extended+ journal result could not be persisted."
+    rm -f -- "$result_file"
     applied_components+=("Xray Host Binding")
     return 0
   fi
@@ -126,6 +128,7 @@ run_host_binding() {
         component-fail "$RUN_ID" --component "Xray Host Binding" --exit-code "$failure_code" \
         --error "Host Binding apply ended with $outcome; no unresolved Panel mutation was reported" \
         "${backup_args[@]}" >/dev/null || die "Could not persist the Host Binding failure result."
+      rm -f -- "$result_file"
       ;;
     *)
       python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" \
@@ -135,6 +138,8 @@ run_host_binding() {
       printf '%s\n  python3 %s --journal %s resolve-recovery %s --note "..."\n' \
         "$(_sd_msg "Host Binding outcome is uncertain; inspect the Panel and recovery backup before retrying:" "Результат Host Binding не подтверждён; перед повтором проверь Panel и резервную копию:")" \
         "$EXTENDED_PLUS_JOURNAL" "$JOURNAL_FILE" "$RUN_ID" >&2
+      # Keep the private result file: capture_path remains in the journal so
+      # an operator can inspect the last known outcome and recovery backup.
       ;;
   esac
   return "$failure_code"

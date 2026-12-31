@@ -601,7 +601,8 @@ def update(
                 run["components"][component]["exit_code"] = int(exit_code)
             if backup_path:
                 _record_backup(run["components"][component], backup_path, backup_role or "recovery")
-            run["components"][component].pop("capture_path", None)
+            if not recovery_required:
+                run["components"][component].pop("capture_path", None)
             if recovery_required:
                 # The caller cannot prove that the component's own rollback completed.
                 # Keep the run non-terminal and block a new Extended+ apply until an
