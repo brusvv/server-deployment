@@ -269,9 +269,6 @@ fi
 # Shadowsocks bridge settings are opt-in and must be requested explicitly
 # through --configure-bridge; a single-host --run must never prompt for cascade setup.
 init_logging
-if [[ "$MODE" == "run" && "$DRY_RUN" == "0" && -z "${SD_INSTALL_RUN_ID:-}" ]]; then
- _installer_journal_run_id="$(_installer_journal_begin_direct)" || die "Could not initialize the durable installer execution journal; no stage was started."
-fi
 stage_title() {
  local name="$1"
  case "$name" in
@@ -307,7 +304,7 @@ _installer_journal_begin_direct() {
  _installer_journal_cli begin --profile "${SD_INSTALL_PROFILE:-legacy-direct}" --entrypoint legacy-direct --owner-pid "$$" "${args[@]}"
 }
 run_stage() {
- local name="$1" file="$2" result=0 journal_id="" outcome effect detail=""
+ local name="$1" file="$2" result=0 journal_id="" outcome effect
  local -a detail_args=()
  info "===== $(stage_title "$name") ====="
  if [[ -z "${SD_INSTALL_RUN_ID:-}" && -n "$_installer_journal_run_id" ]]; then
@@ -354,6 +351,12 @@ run_optional_stage() {
   return "$result"
  fi
 }
+if [[ "$MODE" == "run" && "$DRY_RUN" == "0" && -z "${SD_INSTALL_RUN_ID:-}" ]]; then
+ case "$STAGE" in all|preflight|backup|system|remnawave|api|adapter|proxy-stack|mtproxyl|haproxy|haproxy-bootstrap|haproxy-bootstrap-disable|validate|warp-masque|routing-protection) ;;
+  *) die "$(sd_msg "Unknown stage: $STAGE" "Неизвестный этап: $STAGE")" ;;
+ esac
+ _installer_journal_run_id="$(_installer_journal_begin_direct)" || die "Could not initialize the durable installer execution journal; no stage was started."
+fi
 if [[ "$STAGE" == all ]]; then
  run_stage preflight 00-preflight.sh
  if [[ "$MODE" == run ]]; then

@@ -203,23 +203,7 @@ _installer_journal_stage_start() {
     exit 1
   }
 }
-installer_run_id=""
-installer_journal_stages=()
-run_domain_wizard=1
-[[ "$PROFILE_ID" == "remnawave-cascade-entry" ]] && run_domain_wizard=0
-(( run_domain_wizard == 0 )) || installer_journal_stages+=(--stage "domain-wizard:1:0")
-for journal_stage in "${PROFILE_STAGES[@]}"; do
-  journal_mutating=1
-  [[ "$journal_stage" == preflight || "$journal_stage" == validate ]] && journal_mutating=0
-  journal_optional=0
-  [[ " ${PROFILE_OPTIONAL_STAGES[*]:-} " == *" $journal_stage "* ]] && journal_optional=1
-  installer_journal_stages+=(--stage "$journal_stage:$journal_mutating:$journal_optional")
-done
-installer_run_id="$(_installer_journal_cli begin --profile "$PROFILE_ID" --entrypoint profile-menu --owner-pid "$" "${installer_journal_stages[@]}")" || {
-  _menu_warn "Could not initialize the durable installer execution journal; no profile mutation was started."
-  exit 1
-}
-export SD_INSTALL_RUN_ID="$installer_run_id"
+
 
 # Full profile admission must happen before the Domain Wizard or any stage that
 # can mutate the host. Profiles without the eGamesAPI hand-off (for example
@@ -233,6 +217,26 @@ if [[ " ${PROFILE_STAGES[*]:-} " == *" remnawave "* ]]; then
     exit "$result"
   fi
 fi
+
+
+installer_run_id=""
+installer_journal_stages=()
+run_domain_wizard=1
+[[ "$PROFILE_ID" == "remnawave-cascade-entry" ]] && run_domain_wizard=0
+(( run_domain_wizard == 0 )) || installer_journal_stages+=(--stage "domain-wizard:1:0")
+for journal_stage in "${PROFILE_STAGES[@]}"; do
+  journal_mutating=1
+  [[ "$journal_stage" == preflight || "$journal_stage" == validate ]] && journal_mutating=0
+  journal_optional=0
+  [[ " ${PROFILE_OPTIONAL_STAGES[*]:-} " == *" $journal_stage "* ]] && journal_optional=1
+  installer_journal_stages+=(--stage "$journal_stage:$journal_mutating:$journal_optional")
+done
+installer_run_id="$(_installer_journal_cli begin --profile "$PROFILE_ID" --entrypoint profile-menu --owner-pid "$BASHPID" "${installer_journal_stages[@]}")" || {
+  _menu_warn "Could not initialize the durable installer execution journal; no profile mutation was started."
+  exit 1
+}
+export SD_INSTALL_RUN_ID="$installer_run_id"
+
 
 printf '\n'
 # VPS A / Entry is host preparation only; all other profiles use application domains.
