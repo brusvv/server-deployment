@@ -506,10 +506,13 @@ class ContentTests(Base):
             self.assertNotIn(secret, raw)
         record = self.view(run)
         details = [stage["detail"] for stage in record["stages"]]
-        for detail in details:
+        for index, detail in enumerate(details):
             self.assertIn("stage failed;", detail)
-            self.assertIn("retry later", detail)
             self.assertIn("[REDACTED]", detail)
+            if index == 3:  # Cookie/Set-Cookie is redacted as one complete header.
+                self.assertNotIn("retry later", detail)
+            else:
+                self.assertIn("retry later", detail)
         # Read-back applies the same policy to a pre-existing schema-v1 field.
         data = self.stored(run)
         data["stages"][0]["detail"] = "legacy password is J05LegacyValue; preserve context"
