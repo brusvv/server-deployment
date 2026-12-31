@@ -198,14 +198,25 @@ def check_profile_flow(base: pathlib.Path) -> None:
     stage_pid = next(line.rsplit(" ", 1)[1] for line in parents if " component-start " in line)
     assert begin[-1] == stage_pid, (begin, stage_pid)
 
-    # Selection refused or cancelled, stale verification or a failed preview: no journal, no apply.
-    for extra in ({"SELECT_EXIT": "1"}, {"SELECT_EXIT": "10"}, {"VERIFY_EXIT": "1"},
-                  {"FAIL_NAME": "nft_guard.py", "FAIL_ACTION": "preview"}):
+    # Selection/initial verification failures occur before journal creation.
+    for extra in ({"SELECT_EXIT": "1"}, {"SELECT_EXIT": "10"}, {"VERIFY_EXIT": "1"}):
         code, log, _ = run_stage(base, 0, **extra)
         calls = argv_calls(base)
         assert code != 0, (extra, log)
         assert not set(steps(calls)) & set(applies), (extra, steps(calls))
         assert not any("begin" in c for c in calls), calls
+
+    # A later preview failure occurs after journal begin/link and local
+    # preparation. The journal must exist, while no component apply may start.
+    code, log, _ = run_stage(
+        base, 0, FAIL_NAME="nft_guard.py", FAIL_ACTION="preview"
+    )
+    calls = argv_calls(base)
+    assert code != 0, log
+    assert any(c[0] == "extended_plus_journal.py" and "begin" in c for c in calls), calls
+    assert any(c[0] == "installer_execution_journal_cli.py" and c[1] == "link"
+               for c in calls), calls
+    assert not set(steps(calls)) & set(applies), (steps(calls), calls)
 
     # A Host Binding cancellation after routing preparation cannot be reported
     # to the outer installer as NO_CHANGE: earlier preparation already mutated state.
