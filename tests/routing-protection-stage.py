@@ -44,9 +44,10 @@ if action == os.environ.get("FAIL_ACTION") and name == os.environ.get("FAIL_NAME
     sys.exit(int(os.environ.get("FAIL_EXIT", "1")))
 if name == "host_binding_cli.py" and action == "apply":
     target = sys.argv[sys.argv.index("--result-file") + 1]
+    outcome = os.environ.get("HOST_BINDING_OUTCOME", "APPLIED")
     with open(target, "w", encoding="utf-8") as out:
-        out.write("outcome=APPLIED\\nbackup=/tmp/host-binding-fixture-backup.json\\n")
-    sys.exit(0)
+        out.write("outcome=%s\\nbackup=/tmp/host-binding-fixture-backup.json\\n" % outcome)
+    sys.exit(int(os.environ.get("HOST_BINDING_EXIT", "0")))
 if sys.argv[1:2] == ["prepare-dlc-stage"]:
     print("stdout_is_tty=%s" % sys.stdout.isatty())
     sys.exit(int(os.environ.get("DLC_EXIT", "0")))
@@ -133,7 +134,7 @@ def steps(calls: list[list[str]]) -> list[str]:
 
 
 def check_profile_flow(base: pathlib.Path) -> None:
-    previews = ["source_auto_update:prepare-ipv6-zone", "profile_selector:select",
+    previews = ["profile_selector:select", "source_auto_update:prepare-ipv6-zone",
                 "host_binding_cli:preview", "server_guard:preview", "nft_guard:preview",
                 "profile_selector:verify", "host_binding_cli:apply",
                 "client_protection:install-preview"]
@@ -186,6 +187,12 @@ def check_profile_flow(base: pathlib.Path) -> None:
         "routing-protection", "--kind", "extended-plus", "--operation-id", "run-1",
         "--journal-ref", "routing/extended-plus-journal.json",
     ]], links
+    link_index = calls.index(links[0])
+    prepare_index = next(i for i, call in enumerate(calls)
+                         if call[:2] == ["protection_manager.py", "prepare-dlc-stage"])
+    ipv6_index = next(i for i, call in enumerate(calls)
+                      if call[:2] == ["source_auto_update.py", "prepare-ipv6-zone"])
+    assert link_index < ipv6_index < prepare_index, (link_index, ipv6_index, prepare_index)
     # The journal owner must be the stage shell itself, or a live run looks dead.
     parents = (base / "calls.ppid").read_text().splitlines()
     stage_pid = next(line.rsplit(" ", 1)[1] for line in parents if " component-start " in line)
@@ -199,6 +206,18 @@ def check_profile_flow(base: pathlib.Path) -> None:
         assert code != 0, (extra, log)
         assert not set(steps(calls)) & set(applies), (extra, steps(calls))
         assert not any("begin" in c for c in calls), calls
+
+    # A Host Binding cancellation after routing preparation cannot be reported
+    # to the outer installer as NO_CHANGE: earlier preparation already mutated state.
+    for outcome, inner_exit in (("CANCELLED", "10"), ("ROLLED_BACK", "130")):
+        code, log, _ = run_stage(
+            base, 0, HOST_BINDING_OUTCOME=outcome, HOST_BINDING_EXIT=inner_exit
+        )
+        calls = argv_calls(base)
+        assert code == 11, (outcome, inner_exit, log)
+        assert any(c[0] == "extended_plus_journal.py" and "component-fail" in c for c in calls), calls
+        assert not any(c[0] == "extended_plus_journal.py" and c[3:5] == ["finish", "run-1"]
+                       for c in calls), calls
 
     # A Host Binding process failure leaves its pre-written UNKNOWN result in place.
     code, log, _ = run_stage(base, 0, FAIL_NAME="host_binding_cli.py", FAIL_ACTION="apply")
@@ -254,15 +273,13 @@ def main() -> None:
         code, log, calls = run_stage(base, 0, SELECT_EXIT="1")
         assert "stdout_is_tty=False" in log, log
         steps = [c.split()[1] for c in calls if c.startswith("protection_manager.py")]
-        assert steps == ["prepare-dlc-stage", "client-source-preview", "client-build"], (calls, log)
-        # No profile can be proven: the stage must fail, not succeed.
+        assert steps == [], (calls, log)
+        # Profile selection is a read-only preflight and must fail before any
+        # routing preparation or journal initialization.
         assert code != 0, log
-        assert not any(word in c for c in calls for word in ("apply", "install-enable")), calls
+        assert not any(word in c for c in calls for word in ("apply", "install-enable", "prepare-dlc-stage")), calls
+        assert not any(c.startswith("chown root:root -- ") for c in calls), calls
         backups = base / "state" / "routing" / "backups"
-
-        code, log, calls = run_stage(base, 0, SELECT_EXIT="1")
-        assert "уже актуальна" in log and not backups.exists(), log
-        assert any(c.startswith("chown root:root -- ") for c in calls), calls
 
         for dlc_exit in (1, 2, 3):
             code, log, calls = run_stage(base, dlc_exit)
