@@ -280,6 +280,7 @@ python3 tests/client-protection.py
 python3 tests/whitelist-renderers.py
 python3 tests/whitelist-api.py
 python3 tests/xray-host-binding.py
+python3 tests/host-binding-journal-result.py
 python3 tests/f05-panel-concurrency.py
 python3 tests/client-whitelist-crash-recovery.py
 python3 tests/client-whitelist-candidate.py

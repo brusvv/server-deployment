@@ -330,7 +330,7 @@ run_stage() {
      outcome=SKIPPED; effect=NO_CHANGE
     else
      outcome=FAILED
-     if [[ "$name" == preflight || "$name" == validate || "$name" == routing-protection" ]]; then
+     if [[ "$name" == preflight || "$name" == validate || "$name" == routing-protection ]]; then
       effect=NO_CHANGE; detail_args=(--detail required-stage-returned-skip)
      else
       effect=UNKNOWN
