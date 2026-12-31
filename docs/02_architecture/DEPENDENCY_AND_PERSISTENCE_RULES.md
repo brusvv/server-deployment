@@ -67,6 +67,8 @@ parent inodes, compare-and-exchange or journalled recovery.
 - Removal of a promoted candidate (`shutil.rmtree`) is not synced. A leftover or
   partial `pending/source-update` is rejected by bundle verification but blocks
   the next update until an operator removes it.
+- `ensure_directory` cleanup after a failed parent `fsync` can race with a concurrent caller that already synchronized and returned success. The cleanup may remove the now-empty directory; that caller's next write then fails with `ENOENT` (fail closed). Retaining the cleanup is deliberate: a later successful `fsync` does not prove that the earlier failed directory entry became durable.
+- Retrying `ensure_directory` for an already-existing directory after an `fsync` failure does not prove durability of the earlier failed sync; it only reports the outcome of the retry.
 - `ensure_directory` does not sync ancestors above the deepest existing one. A
   tree created without syncing (`mkdir -p`, `Path.mkdir(parents=True)`) may
   still have unsynced higher entries. For a symlinked anchor it syncs the parent
