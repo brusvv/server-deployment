@@ -2,7 +2,10 @@
 set -Eeuo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 tmp="$(mktemp -d)"
-cleanup() { if [[ "$EUID" == 0 ]]; then rm -rf -- "$tmp"; else sudo -n rm -rf -- "$tmp"; fi; }
+state_dir="/tmp/server-deployment-stage-logging-$BASHPID"
+cleanup() {
+  if [[ "$EUID" == 0 ]]; then rm -rf -- "$tmp" "$state_dir"; else sudo -n rm -rf -- "$tmp" "$state_dir"; fi
+}
 trap cleanup EXIT
 fixture="$tmp/repo"
 log_dir="$tmp/logs"
@@ -17,7 +20,7 @@ SS_BRIDGE_PORT="9999"
 EOF
 cat > "$fixture/config/services.env" <<EOF
 BACKUP_DIR="/tmp/unused-backups"
-STATE_DIR="$tmp/state"
+STATE_DIR="$state_dir"
 EOF
 cat > "$fixture/config/domains.env" <<'EOF'
 REMNAWAVE_SNI_DOMAINS="panel.example.com"
