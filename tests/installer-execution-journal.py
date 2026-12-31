@@ -489,6 +489,7 @@ class ContentTests(Base):
             ("Cookie: session=J05CookieA; refresh=J05CookieB", "J05CookieA"),
             ("Authorization: Bearer J05BearerCredential123; request failed", "J05BearerCredential123"),
             ("Authorization: Basic Sk9C...J05BasicCredential", "J05BasicCredential"),
+            ("Authorization: Digest username=operator, response=J05DigestCredential; retry later", "J05DigestCredential"),
             ("https://user:J05UrlPassword@panel.example/api/status", "J05UrlPassword"),
             ("https://panel.example/sub/J05SubscriptionPathToken123456789", "J05SubscriptionPathToken123456789"),
             ("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.J05SignatureValue", "J05SignatureValue"),

@@ -12,16 +12,24 @@ _QUOTED = r"""(?:"[^"\r\n]*"|'[^'\r\n]*')"""
 _UNQUOTED = r"""[^\s,;\]\[()<>\"']+"""
 _VALUE = rf"(?:{_QUOTED}|{_UNQUOTED})"
 
+def _redact_authorization(match: re.Match) -> str:
+    prefix, scheme = match.group(1), match.group(2)
+    if scheme:
+        return f"{prefix}{scheme} {REDACTED}"
+    return f"{prefix}{REDACTED}"
+
+
 _PATTERNS = (
     # Preserve PEM delimiters and surrounding diagnostic text.
     (re.compile(
         r"(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)(.*?)(-----END [A-Z0-9 ]*PRIVATE KEY-----)",
         re.I | re.S,
     ), rf"\1{REDACTED}\3"),
-    # Authorization values can be multi-part; keep only a semicolon-delimited suffix.
+    # Keep recognized Bearer/Basic schemes and trailing diagnostics. Unknown
+    # Authorization schemes are redacted through the semicolon boundary.
     (re.compile(
-        r"(?im)(\b(?:authorization|proxy-authorization)\b\s*:\s*)([^;\r\n]+)"
-    ), rf"\1{REDACTED}"),
+        r"(?im)(\b(?:authorization|proxy-authorization)\b\s*:\s*)(?:(Bearer|Basic)\s+[^\s,;]+|[^;\r\n]+)"
+    ), _redact_authorization),
     # Cookie headers may contain several credentials; redact the complete field.
     (re.compile(r"(?im)(\b(?:cookie|set-cookie)\b\s*:\s*)([^\r\n]+)"),
      rf"\1{REDACTED}"),
