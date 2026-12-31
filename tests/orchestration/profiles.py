@@ -35,7 +35,8 @@ def run_profile(inputs: str, fail_stage: str = "", optional_stages: str = "", op
         # rather than querying the CI host's Docker daemon or component paths.
         (fixture / "lib").mkdir()
         for name in ("common.sh", "config.sh", "durable_fs.py",
-                     "installer_execution_journal.py", "installer_execution_journal_cli.py"):
+                     "journal_redaction.py", "installer_execution_journal.py",
+                     "installer_execution_journal_cli.py"):
             shutil.copy(ROOT / "lib" / name, fixture / "lib" / name)
         (fixture / "config" / "ports.env").write_text(
             'PUBLIC_HTTP_PORT="80"\nPUBLIC_HTTPS_PORT="443"\n'
