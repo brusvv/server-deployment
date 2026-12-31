@@ -90,7 +90,7 @@ owner should be the long-lived installer process, which must call `finish_run`.
 
 `lib/installer_execution_journal_cli.py` is the narrow command-line adapter
 used by Bash. It exposes `begin`, `start`, `finish`, `finish-run`,
-`status`, and `link`; it does not add a second persistence implementation.
+`status`, `link`, and evidence-gated `reconcile`; it does not add a second persistence implementation.
 
 Direct `install.sh --run` and `install.sh --run --stage NAME` create a
 standalone run. `--check` and `--dry-run` do not create a journal. The
@@ -104,3 +104,8 @@ Domain Wizard. Optional stage exit 11 is treated as an uncertain effect and
 stops the profile; it is not silently continued merely because the stage is
 optional. Manual hand-off exit 12 is recorded as MANUAL_REQUIRED and may be
 followed by later declared stages.
+
+The CLI reconciliation form is
+`reconcile RUN_ID --decision STAGE_ID:EFFECT_STATE --evidence-note TEXT`.
+Supply one `--decision` per uncertain stage. The command only records the
+operator's evidence-backed decision; it never retries or resumes a stage.

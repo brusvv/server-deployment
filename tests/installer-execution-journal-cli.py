@@ -35,4 +35,24 @@ class JournalCliTests(unittest.TestCase):
         closed = self.call_cli("finish-run", run, check=False)
         self.assertEqual(closed.returncode, 3)
         self.assertEqual(closed.stdout.strip(), "RECOVERY_REQUIRED")
+    def test_cli_reconciles_a_dead_owner_with_explicit_evidence(self):
+        state = self.env["STATE_DIR"]
+        child_code = (
+            "import os,signal,sys; "
+            f"sys.path.insert(0, {str(ROOT / 'lib')!r}); "
+            "import installer_execution_journal as j; "
+            f"run=j.begin_run('test-profile',[{{'id':'system','mutating':True}}],'legacy-direct',os.getpid(),state_dir={state!r}); "
+            f"j.start_stage(run,'system',state_dir={state!r}); "
+            "print(run,flush=True); os.kill(os.getpid(),signal.SIGKILL)"
+        )
+        child = subprocess.run([sys.executable, "-B", "-c", child_code], text=True,
+                               capture_output=True, check=False)
+        self.assertLess(child.returncode, 0)
+        run = child.stdout.strip()
+        state_view = json.loads(self.call_cli("status", run).stdout)
+        self.assertEqual(state_view["status"], "RECOVERY_REQUIRED")
+        reconciled = self.call_cli("reconcile", run, "--decision", "system:APPLIED",
+                                   "--evidence-note", "verified system stage effects on disposable fixture")
+        self.assertEqual(reconciled.stdout.strip(), "FAILED")
+        self.assertEqual(json.loads(self.call_cli("status", run).stdout)["status"], "FAILED")
 if __name__ == "__main__": unittest.main()

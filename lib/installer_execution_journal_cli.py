@@ -2,7 +2,7 @@
 """Small, fail-closed CLI for the universal installer execution journal."""
 from __future__ import annotations
 import argparse, json, sys
-from installer_execution_journal import JournalError, begin_run, finish_run, finish_stage, link_operation, start_stage, status
+from installer_execution_journal import JournalError, begin_run, finish_run, finish_stage, link_operation, reconcile, start_stage, status
 
 def _stage(value):
     parts = value.split(":")
@@ -25,6 +25,10 @@ def parser():
     state = commands.add_parser("status"); state.add_argument("run_id", nargs="?")
     link = commands.add_parser("link"); link.add_argument("run_id"); link.add_argument("stage_id")
     link.add_argument("--kind", required=True); link.add_argument("--operation-id", required=True); link.add_argument("--journal-ref", required=True)
+    recovery = commands.add_parser("reconcile")
+    recovery.add_argument("run_id")
+    recovery.add_argument("--decision", action="append", required=True)
+    recovery.add_argument("--evidence-note", required=True)
     return root
 
 def main():
@@ -41,6 +45,16 @@ def main():
         if args.command == "status": print(json.dumps(status(args.run_id), sort_keys=True)); return 0
         if args.command == "link":
             link_operation(args.run_id, args.stage_id, args.kind, args.operation_id, args.journal_ref); return 0
+        if args.command == "reconcile":
+            decisions = []
+            for item in args.decision:
+                parts = item.split(":")
+                if len(parts) != 2:
+                    raise ValueError("decision must be STAGE_ID:EFFECT_STATE")
+                decisions.append({"stage_id": parts[0], "effect_state": parts[1]})
+            record = reconcile(args.run_id, decisions, args.evidence_note)
+            print(record["status"])
+            return 0
     except (JournalError, OSError, ValueError) as exc:
         print(f"installer journal: {exc}", file=sys.stderr); return 2
     return 2
