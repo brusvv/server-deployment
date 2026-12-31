@@ -9,6 +9,7 @@ import pathlib
 import pty
 import select
 import shutil
+import subprocess
 import tempfile
 import time
 
