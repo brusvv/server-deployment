@@ -220,6 +220,14 @@ case "$*" in
       printf 'fixture-extended-plus-run\\n'
     fi
     ;;
+  *"host_binding_cli.py apply"*)
+    while (($#)); do
+      if [[ "$1" == "--result-file" ]]; then
+        printf 'outcome=APPLIED\\nbackup=/tmp/host-binding-fixture-backup.json\\n' > "$2"
+      fi
+      shift
+    done
+    ;;
   *"source_auto_update.py configure --enable"*)
     if [[ "$FAIL_AUTO_UPDATE" == "1" ]]; then exit 9; fi
     ;;
@@ -287,6 +295,7 @@ exit 2
             "FAIL_AUTO_UPDATE": "1" if fail_auto_update else "0",
             # This PTY fixture asserts Russian prompt text; do not inherit host locale.
             "SD_LANGUAGE": "ru",
+            "SD_INSTALL_RUN_ID": "11111111-1111-4111-8111-111111111111",
             "PATH": str(fixture / "fakebin") + os.pathsep + env.get("PATH", ""),
         })
         pid, fd = pty.fork()
@@ -370,9 +379,12 @@ def assert_extended_plus_journal_sequence(commands):
         "server_guard.py preview",
         "nft_guard.py preview",
         "profile_selector.py verify",
-        "host_binding_cli.py apply",
-        "install-preview",
         "begin --profile 22222222-2222-4222-8222-222222222222",
+        "component-start fixture-extended-plus-run --component Xray Host Binding",
+        "installer_execution_journal_cli.py link",
+        "host_binding_cli.py apply",
+        "component-success fixture-extended-plus-run --component Xray Host Binding",
+        "install-preview",
         "component-start fixture-extended-plus-run --component Client Whitelist",
         "client_protection.py install-enable",
         "component-success fixture-extended-plus-run --component Client Whitelist",
