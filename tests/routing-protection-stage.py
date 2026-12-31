@@ -214,14 +214,19 @@ def check_profile_flow(base: pathlib.Path) -> None:
     assert not any(c[0] == "extended_plus_journal.py" and c[3:5] == ["component-start", "run-1"]
                    and c[c.index("--component") + 1] != "Xray Host Binding" for c in calls), calls
 
-    # A declined apply stops the chain and is journalled.
-    code, log, _ = run_stage(base, 0, FAIL_NAME="server_guard.py", FAIL_ACTION="apply", FAIL_EXIT="130")
-    calls = argv_calls(base)
-    assert code == 130, log
-    assert steps(calls) == previews + applies[:2], steps(calls)
-    failed = next(c for c in calls if "component-fail" in c)
-    assert "--recovery-required" in failed and not any("finish" in c for c in calls), failed
-    assert "resolve-recovery run-1" in log, log
+    # Any failure after Host Binding has applied is not a harmless stage skip.
+    # Even an inner exit 10 must become outer exit 11, otherwise install.sh
+    # would record routing-protection as FAILED/NO_CHANGE despite prior changes.
+    for inner_exit in ("10", "130"):
+        code, log, _ = run_stage(
+            base, 0, FAIL_NAME="server_guard.py", FAIL_ACTION="apply", FAIL_EXIT=inner_exit
+        )
+        calls = argv_calls(base)
+        assert code == 11, (inner_exit, log)
+        assert steps(calls) == previews + applies[:2], steps(calls)
+        failed = next(c for c in calls if "component-fail" in c)
+        assert "--recovery-required" in failed and not any("finish" in c for c in calls), failed
+        assert "resolve-recovery run-1" in log, log
 
     # A missing IPv6 snapshot is stated, never presented as checked.
     code, log, _ = run_stage(base, 0, IPV6_EXIT="1")

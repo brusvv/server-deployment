@@ -68,7 +68,10 @@ run_tty() {
     printf '%s\n  python3 %s --journal %s resolve-recovery %s --note "..."\n' \
       "$(_sd_msg "A new run stays blocked until you check all recorded components and record the result:" "Новый запуск заблокирован, пока ты не проверишь все записанные компоненты и не зафиксируешь результат:")" \
       "$EXTENDED_PLUS_JOURNAL" "$JOURNAL_FILE" "$RUN_ID" >&2
-    exit "$result"
+    # The Extended+ journal is now RECOVERY_REQUIRED. Do not propagate an inner
+    # skip/cancel code (notably 10) to the outer installer: it would falsely
+    # classify the entire routing stage as NO_CHANGE after earlier applies.
+    exit 11
   fi
 }
 
