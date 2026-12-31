@@ -23,6 +23,7 @@ EXTENDED_PLUS_JOURNAL="$SD_ROOT/lib/routing/extended_plus_journal.py"
 INSTALLER_JOURNAL_CLI="$SD_ROOT/lib/installer_execution_journal_cli.py"
 JOURNAL_FILE="$STATE_ROOT/routing/extended-plus-journal.json"
 RUN_ID=""
+stage_mutation_started=0
 applied_components=()
 
 _sd_msg() {
@@ -88,17 +89,6 @@ run_host_binding() {
       rm -f -- "$result_file"
       die "Could not record Xray Host Binding start; no Panel apply was started."
     }
-
-  if [[ -n "${SD_INSTALL_RUN_ID:-}" ]]; then
-    python3 "$INSTALLER_JOURNAL_CLI" link "$SD_INSTALL_RUN_ID" routing-protection \
-      --kind extended-plus --operation-id "$RUN_ID" --journal-ref "routing/extended-plus-journal.json" >/dev/null || {
-        python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" \
-          component-fail "$RUN_ID" --component "Xray Host Binding" --exit-code 1 \
-          --error "outer installer journal link failed before Host Binding apply" >/dev/null || true
-        rm -f -- "$result_file"
-        die "Could not link the Extended+ journal to the active installer run; no Host Binding apply was started."
-      }
-  fi
 
   if python3 "$HOST_BINDING_CLI" apply --config-profile-uuid "$PROFILE_UUID" \
       --result-file "$result_file" </dev/tty >/dev/tty 2>/dev/tty; then
@@ -271,18 +261,6 @@ confirm "$(_sd_msg "I understand the host-wide nftables scope and want to prepar
   exit 10
 }
 
-prepare_ru_zone
-prepare_ru_ipv6_zone
-python3 -c 'import dns.query' 2>/dev/null || warn "$(_sd_msg "python3-dnspython is not installed: the ALLOW DNS check cannot be verified and nothing will be applied. Install it with: apt-get install python3-dnspython" "Пакет python3-dnspython не установлен: DNS-проверку ALLOW нельзя выполнить, и ничего не будет применено. Установи: apt-get install python3-dnspython")"
-
-info "$(_sd_msg "Preparing the manifest-pinned Domain List Community checkout." "Подготавливается закреплённая в манифесте копия Domain List Community.")"
-python3 "$PROTECTION_MANAGER" prepare-dlc-stage --ru-zone "$ZONE_FILE" ||
-  die "$(_sd_msg "Could not prepare the pinned Domain List Community source; nothing was applied. Fix the reported error, then rerun only this stage: --run --stage routing-protection" "Не удалось подготовить закреплённый источник Domain List Community; ничего не применялось. Устрани указанную ошибку и повтори только этот этап: --run --stage routing-protection")"
-
-info "$(_sd_msg "Checking and building the Client Whitelist source artifact." "Проверка и сборка исходного артефакта Client Whitelist.")"
-python3 "$PROTECTION_MANAGER" client-source-preview --ru-zone "$ZONE_FILE"
-python3 "$PROTECTION_MANAGER" client-build --ru-zone "$ZONE_FILE" --output "$GENERATED_LIST"
-
 info "$(_sd_msg "Validating the dedicated Client Whitelist API token created during the initial Panel authorization." "Проверка отдельного API-токена Client Whitelist, созданного при первоначальной авторизации в Panel.")"
 python3 "$REMWAVE_API" status-client-whitelist --state-file "$WHITELIST_API_STATE_FILE" >/dev/null ||
   die "$(_sd_msg "Client Whitelist API token is missing or invalid; rerun Extended+ API setup from Manage server." "API-токен Client Whitelist отсутствует или недействителен. Повтори настройку API для Extended+ через меню управления сервером.")"
@@ -301,6 +279,31 @@ PROFILE_NAME="${selection[1]}"
 PROFILE_FORMAT="${selection[2]}"
 PROFILE_CANDIDATES="${selection[3]}"
 
+JOURNAL_OWNER_PID="$BASHPID"
+RUN_ID="$(python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" begin --profile "$PROFILE_UUID" --owner-pid "$JOURNAL_OWNER_PID")" || \
+  die "Could not initialize the durable Extended+ execution journal; no Panel or firewall apply was started."
+info "$(_sd_msg "Extended+ execution journal initialized: $JOURNAL_FILE" "Журнал выполнения Extended+ инициализирован: $JOURNAL_FILE")"
+if [[ -n "${SD_INSTALL_RUN_ID:-}" ]]; then
+  python3 "$INSTALLER_JOURNAL_CLI" link "$SD_INSTALL_RUN_ID" routing-protection \
+    --kind extended-plus --operation-id "$RUN_ID" --journal-ref "routing/extended-plus-journal.json" >/dev/null ||
+    die "Could not link the Extended+ journal to the active installer run; no routing preparation was started."
+fi
+
+stage_mutation_started=1
+prepare_ru_zone
+prepare_ru_ipv6_zone
+python3 -c 'import dns.query' 2>/dev/null || warn "$(_sd_msg "python3-dnspython is not installed: the ALLOW DNS check cannot be verified and nothing will be applied. Install it with: apt-get install python3-dnspython" "Пакет python3-dnspython не установлен: DNS-проверку ALLOW нельзя выполнить, и ничего не будет применено. Установи: apt-get install python3-dnspython")"
+
+info "$(_sd_msg "Preparing the manifest-pinned Domain List Community checkout." "Подготавливается закреплённая в манифесте копия Domain List Community.")"
+python3 "$PROTECTION_MANAGER" prepare-dlc-stage --ru-zone "$ZONE_FILE" ||
+  die "$(_sd_msg "Could not prepare the pinned Domain List Community source; nothing was applied. Fix the reported error, then rerun only this stage: --run --stage routing-protection" "Не удалось подготовить закреплённый источник Domain List Community; ничего не применялось. Устрани указанную ошибку и повтори только этот этап: --run --stage routing-protection")"
+
+info "$(_sd_msg "Checking and building the Client Whitelist source artifact." "Проверка и сборка исходного артефакта Client Whitelist.")"
+python3 "$PROTECTION_MANAGER" client-source-preview --ru-zone "$ZONE_FILE"
+python3 "$PROTECTION_MANAGER" client-build --ru-zone "$ZONE_FILE" --output "$GENERATED_LIST"
+
+
+
 info "$(_sd_msg "Single-server topology selected; VPS-A outbound selection is not required." "Выбрана топология одного сервера; выбирать исходящий узел VPS A не требуется.")"
 info "$(_sd_msg "The optional VPS-A selector remains available for a separate cascade deployment." "Выбор VPS A остаётся доступен для отдельного каскадного развёртывания.")"
 
@@ -315,12 +318,18 @@ python3 "$PROFILE_SELECTOR" verify --state-file "$API_STATE_FILE" --uuid "$PROFI
 
 printf '\\n%s\\n' "$(_sd_msg "All initial previews passed. Host binding and the remaining component applies each require the exact word APPLY." "Все первоначальные проверки пройдены. Для привязки Host и применения остальных компонентов потребуется отдельно ввести точное слово APPLY.")"
 
-JOURNAL_OWNER_PID="$BASHPID"
-RUN_ID="$(python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" begin --profile "$PROFILE_UUID" --owner-pid "$JOURNAL_OWNER_PID")" || \
-  die "Could not initialize the durable Extended+ execution journal; no Panel or firewall apply was started."
-info "$(_sd_msg "Extended+ execution journal initialized: $JOURNAL_FILE" "Журнал выполнения Extended+ инициализирован: $JOURNAL_FILE")"
-
-run_host_binding || exit $?
+if run_host_binding; then
+  :
+else
+  host_binding_exit=$?
+  # Preparation may already have changed local routing state. Do not let an
+  # inner CANCELLED/NO_CHANGE/ROLLED_BACK code mark the outer mutating stage
+  # as harmless NO_CHANGE after those earlier mutations.
+  if (( stage_mutation_started != 0 )) && (( host_binding_exit == 10 || host_binding_exit == 130 )); then
+    exit 11
+  fi
+  exit "$host_binding_exit"
+fi
 
 info "$(_sd_msg "Previewing Client Whitelist after the Xray proxy outbound is available." "Проверка Client Whitelist после подготовки Xray proxy outbound.")"
 python3 "$CLIENT_PROTECTION" install-preview --expanded-list "$GENERATED_LIST"
