@@ -232,6 +232,24 @@ with tempfile.TemporaryDirectory() as temp:
 
 
 
+# A schema-v1 three-component run remains readable and reconcilable after
+# Host Binding was added to newly-created runs.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "legacy-journal.json"
+    run_id = journal.begin(path, "Legacy three-component run", owner_pid=os.getpid())
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["runs"][-1]["components"].pop("Xray Host Binding")
+    path.write_text(json.dumps(data), encoding="utf-8")
+    legacy = journal.status(path)["runs"][-1]
+    assert set(legacy["components"]) == set(journal.LEGACY_COMPONENTS)
+    for component in journal.LEGACY_COMPONENTS:
+        journal.update(path, run_id, "component-start", component)
+        journal.update(path, run_id, "component-success", component)
+    completed = journal.update(path, run_id, "finish")
+    assert completed["status"] == "APPLIED"
+    assert set(completed["components"]) == set(journal.LEGACY_COMPONENTS)
+
+
 # Existing shared routing namespace directories may be 0755: the journal file
 # and lock remain 0600, while the parent must not be writable by other users.
 with tempfile.TemporaryDirectory() as temp:

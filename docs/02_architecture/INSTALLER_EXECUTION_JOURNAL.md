@@ -112,9 +112,18 @@ The CLI reconciliation form is
 Supply one `--decision` per uncertain stage. The command only records the
 operator's evidence-backed decision; it never retries or resumes a stage.
 
-The Extended+ component journal remains independent. Linking the outer
-`routing-protection` stage to the inner Extended+ run is a follow-up adapter
-task; this integration does not claim that cross-journal linkage is complete.
+The Extended+ component journal remains an independent specialized journal.
+New runs include Xray Host Binding as the first component, followed by Client
+Whitelist, Xray Server Guard and nftables Guard. Existing schema-v1 records
+with the original three components remain readable and reconcilable.
+
+The routing-protection module links the inner Extended+ run ID and journal path
+to the active outer `routing-protection` stage through `link_operation`.
+The outer journal stores only the child reference; the specialized journal
+retains component outcomes, Host Binding backup references and recovery state.
+The Host Binding CLI writes a private, machine-readable result file. Missing or
+interrupted results remain UNKNOWN and require manual recovery; verified
+compensation is recorded as ROLLED_BACK. No automatic apply or retry is added.
 
 A child `install.sh` process receiving `SD_INSTALL_RUN_ID` must pass
 `assert-running RUN_ID STAGE_ID` before executing the module. This verifies

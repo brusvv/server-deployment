@@ -42,6 +42,11 @@ if name == "source_auto_update.py" and action == "prepare-ipv6-zone":
     sys.exit(int(os.environ.get("IPV6_EXIT", "0")))
 if action == os.environ.get("FAIL_ACTION") and name == os.environ.get("FAIL_NAME"):
     sys.exit(int(os.environ.get("FAIL_EXIT", "1")))
+if name == "host_binding_cli.py" and action == "apply":
+    target = sys.argv[sys.argv.index("--result-file") + 1]
+    with open(target, "w", encoding="utf-8") as out:
+        out.write("outcome=APPLIED\\nbackup=/tmp/host-binding-fixture-backup.json\\n")
+    sys.exit(0)
 if sys.argv[1:2] == ["prepare-dlc-stage"]:
     print("stdout_is_tty=%s" % sys.stdout.isatty())
     sys.exit(int(os.environ.get("DLC_EXIT", "0")))
@@ -61,6 +66,7 @@ def build(base: pathlib.Path) -> None:
     whitelist_dir.mkdir()
     (whitelist_dir / "host_binding_cli.py").write_text(STUB)
     (lib / "remnawave_api.py").write_text(STUB)
+    (lib / "installer_execution_journal_cli.py").write_text(STUB)
     (routing / "__init__.py").write_text("")
     (routing / "server_guard.py").write_text(
         "class Z: raw_record_count = unique_network_count = 1; sha256 = 'x'\n"
@@ -86,7 +92,9 @@ def run_stage(base: pathlib.Path, dlc_exit: int, **extra: str) -> tuple[int, str
     env = dict(os.environ, SD_ROOT=str(base), STATE_DIR=str(base / "state"), CALLS=str(calls),
                SD_RU_ZONE_FILE=str(base / "etc" / "ru.zone"), SD_LANGUAGE="ru", DLC_EXIT=str(dlc_exit),
                SD_MODE="run", SD_DRY_RUN="0", SD_RU_IPV6_ZONE_FILE=str(base / "etc" / "ru6.zone"),
-               PYTHONDONTWRITEBYTECODE="1", PATH=f"{base / 'bin'}:{os.environ['PATH']}")
+               PYTHONDONTWRITEBYTECODE="1",
+               SD_INSTALL_RUN_ID="11111111-1111-4111-8111-111111111111",
+               PATH=f"{base / 'bin'}:{os.environ['PATH']}")
     env.update(extra)
     script = 'set -o pipefail; bash "$SD_ROOT/modules/12-routing-protection.sh" 2>&1 | tee "$SD_ROOT/run.log"'
     pid, fd = pty.fork()
@@ -158,10 +166,21 @@ def check_profile_flow(base: pathlib.Path) -> None:
     assert begin[begin.index("--profile") + 1] == UUID
     journal = [c[3:] for c in calls if c[0] == "extended_plus_journal.py"]
     expected = [["begin", "--profile", UUID, "--owner-pid", begin[-1]]]
+    expected += [
+        ["component-start", "run-1", "--component", "Xray Host Binding"],
+        ["component-success", "run-1", "--component", "Xray Host Binding",
+         "--backup-path", "/tmp/host-binding-fixture-backup.json", "--backup-role", "pre_apply"],
+    ]
     for component in ("Client Whitelist", "Xray Server Guard", "nftables Guard"):
         expected += [[verb, "run-1", "--component", component]
                      for verb in ("component-start", "component-success")]
     assert journal == expected + [["finish", "run-1"]], journal
+    links = [c for c in calls if c[0] == "installer_execution_journal_cli.py"]
+    assert links == [[
+        "installer_execution_journal_cli.py", "link", "11111111-1111-4111-8111-111111111111",
+        "routing-protection", "--kind", "extended-plus", "--operation-id", "run-1",
+        "--journal-ref", str(base / "state" / "routing" / "extended-plus-journal.json"),
+    ]], links
     # The journal owner must be the stage shell itself, or a live run looks dead.
     parents = (base / "calls.ppid").read_text().splitlines()
     stage_pid = next(line.rsplit(" ", 1)[1] for line in parents if " component-start " in line)
@@ -169,13 +188,22 @@ def check_profile_flow(base: pathlib.Path) -> None:
 
     # Selection refused or cancelled, stale verification or a failed preview: no journal, no apply.
     for extra in ({"SELECT_EXIT": "1"}, {"SELECT_EXIT": "10"}, {"VERIFY_EXIT": "1"},
-                  {"FAIL_NAME": "nft_guard.py", "FAIL_ACTION": "preview"},
-                  {"FAIL_NAME": "host_binding_cli.py", "FAIL_ACTION": "apply"}):
+                  {"FAIL_NAME": "nft_guard.py", "FAIL_ACTION": "preview"}):
         code, log, _ = run_stage(base, 0, **extra)
         calls = argv_calls(base)
         assert code != 0, (extra, log)
         assert not set(steps(calls)) & set(applies), (extra, steps(calls))
         assert not any("begin" in c for c in calls), calls
+
+    # A Host Binding process failure leaves its pre-written UNKNOWN result in place.
+    code, log, _ = run_stage(base, 0, FAIL_NAME="host_binding_cli.py", FAIL_ACTION="apply")
+    calls = argv_calls(base)
+    assert code != 0, log
+    failed_binding = next(c for c in calls if c[0] == "extended_plus_journal.py" and "component-fail" in c)
+    assert failed_binding[failed_binding.index("--component") + 1] == "Xray Host Binding", failed_binding
+    assert "--recovery-required" in failed_binding and not any("finish" in c for c in calls), failed_binding
+    assert not any(c[0] == "extended_plus_journal.py" and c[3:5] == ["component-start", "run-1"]
+                   and c[c.index("--component") + 1] != "Xray Host Binding" for c in calls), calls
 
     # A declined apply stops the chain and is journalled.
     code, log, _ = run_stage(base, 0, FAIL_NAME="server_guard.py", FAIL_ACTION="apply", FAIL_EXIT="130")
