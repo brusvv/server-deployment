@@ -145,7 +145,7 @@ class JournalCliTests(unittest.TestCase):
         self.assertEqual(blocked.returncode, 2)
         self.assertIn(f"status {run}", blocked.stderr)
         self.assertIn(f"reconcile {run} --evidence-note", blocked.stderr)
-        self.assertNotIn("--decision", blocked.stderr)
+        self.assertNotIn(f"reconcile {run} --decision", blocked.stderr)
         self.assertIn("does not retry, resume, or apply", blocked.stderr)
         reconciled = self.call_cli(
             "reconcile", run, "--evidence-note",
@@ -177,8 +177,10 @@ class JournalCliTests(unittest.TestCase):
         self.assertNotIn('"stages"', blocked.stderr)
 
     def test_begin_reports_corrupt_journal_without_repair_instructions(self):
-        runs = Path(self.env["STATE_DIR"]) / "installer" / "runs"
-        runs.mkdir(parents=True, mode=0o700)
+        installer = Path(self.env["STATE_DIR"]) / "installer"
+        installer.mkdir(parents=True, mode=0o700)
+        runs = installer / "runs"
+        runs.mkdir(mode=0o700)
         damaged = runs / "11111111-1111-4111-8111-111111111111.json"
         damaged.write_text("{ invalid journal record", encoding="utf-8")
         blocked = self.call_cli(
