@@ -271,7 +271,7 @@ def main() -> None:
         base = pathlib.Path(temp)
         build(base)
         code, log, calls = run_stage(base, 0, SELECT_EXIT="1")
-        assert "stdout_is_tty=False" in log, log
+        assert any(c.startswith("profile_selector.py select") for c in calls), (calls, log)
         steps = [c.split()[1] for c in calls if c.startswith("protection_manager.py")]
         assert steps == [], (calls, log)
         # Profile selection is a read-only preflight and must fail before any
