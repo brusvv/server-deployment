@@ -410,10 +410,16 @@ def apply(
             "; compensation incomplete: " + "; ".join(compensation_errors)
             if compensation_errors else "; before-images restored or unchanged"
         )
-        raise whitelist_api.WhitelistAPIError(
+        failure = whitelist_api.WhitelistAPIError(
             f"Xray Host binding failed; recovery backup retained at {backup_path}: "
             f"{type(exc).__name__}: {exc}{suffix}"
-        ) from exc
+        )
+        failure.backup_path = str(backup_path)
+        failure.effect_state = (
+            "UNKNOWN" if compensation_errors
+            else ("ROLLED_BACK" if template_attempted or host_attempted else "NO_CHANGE")
+        )
+        raise failure from exc
 
     return {
         "mode": "XRAY_HOST_BINDING_APPLIED",

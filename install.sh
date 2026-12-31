@@ -314,6 +314,8 @@ run_stage() {
  elif [[ -n "${SD_INSTALL_RUN_ID:-}" ]]; then
   _installer_journal_cli assert-running "$SD_INSTALL_RUN_ID" "$name" >/dev/null || die "External installer journal does not prove that stage '$name' is RUNNING; stage was not executed."
  fi
+ # Propagate the verified outer run identity to the child module.
+ if [[ -n "$journal_id" ]]; then export SD_INSTALL_RUN_ID="$journal_id"; fi
  if [[ -n "$_log_file" ]]; then
   if SD_FORCE_COLOR_LOGS=1 bash "$ROOT_DIR/modules/$file" 2>&1 | tee >(sed -u 's/\x1B\[[0-9;]*m//g' >> "$_log_file"); then result=0; else result=$?; fi
  else
@@ -327,7 +329,7 @@ run_stage() {
      outcome=SKIPPED; effect=NO_CHANGE
     else
      outcome=FAILED
-     if [[ "$name" == preflight || "$name" == validate ]]; then
+     if [[ "$name" == preflight || "$name" == validate || "$name" == routing-protection" ]]; then
       effect=NO_CHANGE; detail_args=(--detail required-stage-returned-skip)
      else
       effect=UNKNOWN

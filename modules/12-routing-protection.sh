@@ -20,6 +20,7 @@ REMWAVE_API="$SD_ROOT/lib/remnawave_api.py"
 API_STATE_FILE="${SD_REMNAWAVE_API_STATE_FILE:-$STATE_ROOT/remnawave/api.json}"
 WHITELIST_API_STATE_FILE="${SD_CLIENT_WHITELIST_API_STATE_FILE:-$API_STATE_FILE}"
 EXTENDED_PLUS_JOURNAL="$SD_ROOT/lib/routing/extended_plus_journal.py"
+INSTALLER_JOURNAL_CLI="$SD_ROOT/lib/installer_execution_journal_cli.py"
 JOURNAL_FILE="$STATE_ROOT/routing/extended-plus-journal.json"
 RUN_ID=""
 applied_components=()
@@ -69,6 +70,74 @@ run_tty() {
       "$EXTENDED_PLUS_JOURNAL" "$JOURNAL_FILE" "$RUN_ID" >&2
     exit "$result"
   fi
+}
+
+run_host_binding() {
+  local result_file result=0 outcome="" backup="" line failure_code
+  local -a backup_args=()
+  [[ -n "$RUN_ID" ]] || die "Extended+ journal was not initialized before Host binding."
+
+  python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" \
+    component-start "$RUN_ID" --component "Xray Host Binding" >/dev/null || \
+    die "Could not record Xray Host Binding start; no Panel apply was started."
+
+  if [[ -n "${SD_INSTALL_RUN_ID:-}" ]]; then
+    python3 "$INSTALLER_JOURNAL_CLI" link "$SD_INSTALL_RUN_ID" routing-protection \
+      --kind extended-plus --operation-id "$RUN_ID" --journal-ref "$JOURNAL_FILE" >/dev/null || {
+        python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" \
+          component-fail "$RUN_ID" --component "Xray Host Binding" --exit-code 1 \
+          --error "outer installer journal link failed before Host Binding apply" >/dev/null || true
+        die "Could not link the Extended+ journal to the active installer run; no Host Binding apply was started."
+      }
+  fi
+
+  result_file="$(mktemp "${TMPDIR:-/tmp}/sd-host-binding-result.XXXXXX")"
+  chmod 0600 "$result_file"
+  printf 'outcome=UNKNOWN\n' > "$result_file"
+  if python3 "$HOST_BINDING_CLI" apply --config-profile-uuid "$PROFILE_UUID" \
+      --result-file "$result_file" </dev/tty >/dev/tty 2>/dev/tty; then
+    result=0
+  else
+    result=$?
+  fi
+  while IFS= read -r line; do
+    case "$line" in
+      outcome=*) outcome="${line#outcome=}" ;;
+      backup=*) backup="${line#backup=}" ;;
+    esac
+  done < "$result_file"
+  rm -f -- "$result_file"
+
+  if (( result == 0 )) && [[ "$outcome" == APPLIED || "$outcome" == NO_CHANGE ]]; then
+    if [[ -n "$backup" ]]; then backup_args=(--backup-path "$backup" --backup-role pre_apply); fi
+    python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" \
+      component-success "$RUN_ID" --component "Xray Host Binding" "${backup_args[@]}" >/dev/null || \
+      die "Host Binding succeeded, but its Extended+ journal result could not be persisted."
+    applied_components+=("Xray Host Binding")
+    return 0
+  fi
+
+  failure_code="$result"
+  (( failure_code != 0 )) || failure_code=1
+  if [[ -n "$backup" ]]; then backup_args=(--backup-path "$backup" --backup-role recovery); fi
+  case "$outcome" in
+    NO_CHANGE|CANCELLED|ROLLED_BACK)
+      python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" \
+        component-fail "$RUN_ID" --component "Xray Host Binding" --exit-code "$failure_code" \
+        --error "Host Binding apply ended with $outcome; no unresolved Panel mutation was reported" \
+        "${backup_args[@]}" >/dev/null || die "Could not persist the Host Binding failure result."
+      ;;
+    *)
+      python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" \
+        component-fail "$RUN_ID" --component "Xray Host Binding" --exit-code "$failure_code" \
+        --error "Host Binding apply outcome is $outcome; inspect its recovery backup and Panel read-back" \
+        --recovery-required "${backup_args[@]}" >/dev/null || die "Could not persist Host Binding recovery-required state."
+      printf '%s\n  python3 %s --journal %s resolve-recovery %s --note "..."\n' \
+        "$(_sd_msg "Host Binding outcome is uncertain; inspect the Panel and recovery backup before retrying:" "Результат Host Binding не подтверждён; перед повтором проверь Panel и резервную копию:")" \
+        "$EXTENDED_PLUS_JOURNAL" "$JOURNAL_FILE" "$RUN_ID" >&2
+      ;;
+  esac
+  return "$failure_code"
 }
 
 prepare_ru_zone() {
@@ -233,17 +302,16 @@ python3 "$PROFILE_SELECTOR" verify --state-file "$API_STATE_FILE" --uuid "$PROFI
   --name "$PROFILE_NAME" --format "$PROFILE_FORMAT" --candidates "$PROFILE_CANDIDATES" ||
   die "$(_sd_msg "Config Profile selection is stale; no component apply was started." "Выбор Config Profile устарел; применение компонентов не начиналось.")"
 
-info "$(_sd_msg "The next step explicitly applies the Xray Subscription Template and Host binding; it creates a private backup and verifies both Panel objects." "Следующий шаг отдельно применяет привязку Xray Subscription Template и Host, создаёт закрытую резервную копию и проверяет оба объекта Panel.")"
-python3 "$HOST_BINDING_CLI" apply --config-profile-uuid "$PROFILE_UUID"
+printf '\\n%s\\n' "$(_sd_msg "All initial previews passed. Host binding and the remaining component applies each require the exact word APPLY." "Все первоначальные проверки пройдены. Для привязки Host и применения остальных компонентов потребуется отдельно ввести точное слово APPLY.")"
+
+RUN_ID="$(python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" begin --profile "$PROFILE_UUID" --owner-pid "$")" || \
+  die "Could not initialize the durable Extended+ execution journal; no Panel or firewall apply was started."
+info "$(_sd_msg "Extended+ execution journal initialized: $JOURNAL_FILE" "Журнал выполнения Extended+ инициализирован: $JOURNAL_FILE")"
+
+run_host_binding || exit $?
 
 info "$(_sd_msg "Previewing Client Whitelist after the Xray proxy outbound is available." "Проверка Client Whitelist после подготовки Xray proxy outbound.")"
 python3 "$CLIENT_PROTECTION" install-preview --expanded-list "$GENERATED_LIST"
-
-printf '\\n%s\\n' "$(_sd_msg "All previews passed. Each remaining apply below asks for the exact word APPLY." "Все предварительные проверки пройдены. Для каждого оставшегося применения ниже потребуется ввести точное слово APPLY.")"
-
-RUN_ID="$(python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" begin --profile "$PROFILE_UUID" --owner-pid "$$")" || \
-  die "Could not initialize the durable Extended+ execution journal; no component apply was started."
-info "$(_sd_msg "Extended+ execution journal initialized: $JOURNAL_FILE" "Журнал выполнения Extended+ инициализирован: $JOURNAL_FILE")"
 
 run_tty "Client Whitelist" "$(_sd_msg "Client Whitelist apply" "Применение Client Whitelist")" \
   python3 "$CLIENT_PROTECTION" install-enable --expanded-list "$GENERATED_LIST"

@@ -16,7 +16,8 @@ import uuid
 
 DEFAULT_STATE_DIR = Path(os.environ.get("STATE_DIR", "/var/lib/server-deployment"))
 DEFAULT_JOURNAL = DEFAULT_STATE_DIR / "routing" / "extended-plus-journal.json"
-COMPONENTS = ("Client Whitelist", "Xray Server Guard", "nftables Guard")
+LEGACY_COMPONENTS = ("Client Whitelist", "Xray Server Guard", "nftables Guard")
+COMPONENTS = ("Xray Host Binding", *LEGACY_COMPONENTS)
 TERMINAL = {"APPLIED", "FAILED", "PARTIALLY_APPLIED"}
 RUN_STATUSES = TERMINAL | {"IN_PROGRESS", "RECOVERY_REQUIRED"}
 # Component states each run status can hold, as produced by update().
@@ -305,7 +306,7 @@ def _validate(data) -> None:
         status = run["status"]
         _require(type(status) is str and status in RUN_STATUSES, f"{where}.status")
         components = run["components"]
-        _require(type(components) is dict and set(components) == set(COMPONENTS), f"{where}.components")
+        _require(type(components) is dict and set(components) in (set(LEGACY_COMPONENTS), set(COMPONENTS)), f"{where}.components")
         for name, item in components.items():
             _validate_component(item, f"{where}.components[{name!r}]")
         states = [item["status"] for item in components.values()]
@@ -525,7 +526,7 @@ def begin(path: Path, profile: str, owner_pid: int | None = None) -> str:
         if stuck is not None:
             raise JournalError(
                 "previous Extended+ run requires manual reconciliation before a new run. "
-                "Check the state of all three components, then run: "
+                "Check the state of all recorded components, then run: "
                 f"python3 {Path(__file__).resolve()} --journal {path} resolve-recovery {stuck} --note \"what you verified\""
             )
         raise JournalError("another Extended+ run is already in progress")
@@ -572,7 +573,7 @@ def update(
             if _effective_status(run) == "RECOVERY_REQUIRED":
                 raise JournalError("interrupted Extended+ run requires manual recovery reconciliation")
         if action == "component-start":
-            if component not in COMPONENTS:
+            if component not in run["components"]:
                 raise JournalError("unknown Extended+ component")
             state = run["components"][component]["status"]
             if any(item["status"] == "IN_PROGRESS" for item in run["components"].values()):
@@ -583,7 +584,7 @@ def update(
             if capture_path:
                 _record_capture(run["components"][component], capture_path)
         elif action == "component-success":
-            if component not in COMPONENTS or run["components"][component]["status"] != "IN_PROGRESS":
+            if component not in run["components"] or run["components"][component]["status"] != "IN_PROGRESS":
                 raise JournalError("component success requires a matching IN_PROGRESS component")
             run["components"][component].update({"status": "APPLIED", "completed_at": _now()})
             if backup_path:
