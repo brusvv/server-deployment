@@ -231,7 +231,8 @@ for journal_stage in "${PROFILE_STAGES[@]}"; do
   [[ " ${PROFILE_OPTIONAL_STAGES[*]:-} " == *" $journal_stage "* ]] && journal_optional=1
   installer_journal_stages+=(--stage "$journal_stage:$journal_mutating:$journal_optional")
 done
-installer_run_id="$(_installer_journal_cli begin --profile "$PROFILE_ID" --entrypoint profile-menu --owner-pid "$PPID" "${installer_journal_stages[@]}")" || {
+installer_owner_pid="$BASHPID"
+installer_run_id="$(_installer_journal_cli begin --profile "$PROFILE_ID" --entrypoint profile-menu --owner-pid "$installer_owner_pid" "${installer_journal_stages[@]}")" || {
   _menu_warn "Could not initialize the durable installer execution journal; no profile mutation was started."
   exit 1
 }
