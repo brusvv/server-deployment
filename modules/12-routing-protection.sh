@@ -279,6 +279,10 @@ PROFILE_NAME="${selection[1]}"
 PROFILE_FORMAT="${selection[2]}"
 PROFILE_CANDIDATES="${selection[3]}"
 
+python3 "$PROFILE_SELECTOR" verify --state-file "$API_STATE_FILE" --uuid "$PROFILE_UUID" \
+  --name "$PROFILE_NAME" --format "$PROFILE_FORMAT" --candidates "$PROFILE_CANDIDATES" ||
+  die "$(_sd_msg "Config Profile selection is stale; no component apply was started." "Выбор Config Profile устарел; применение компонентов не начиналось.")"
+
 JOURNAL_OWNER_PID="$BASHPID"
 RUN_ID="$(python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" begin --profile "$PROFILE_UUID" --owner-pid "$JOURNAL_OWNER_PID")" || \
   die "Could not initialize the durable Extended+ execution journal; no Panel or firewall apply was started."
@@ -301,7 +305,6 @@ python3 "$PROTECTION_MANAGER" prepare-dlc-stage --ru-zone "$ZONE_FILE" ||
 info "$(_sd_msg "Checking and building the Client Whitelist source artifact." "Проверка и сборка исходного артефакта Client Whitelist.")"
 python3 "$PROTECTION_MANAGER" client-source-preview --ru-zone "$ZONE_FILE"
 python3 "$PROTECTION_MANAGER" client-build --ru-zone "$ZONE_FILE" --output "$GENERATED_LIST"
-
 
 
 info "$(_sd_msg "Single-server topology selected; VPS-A outbound selection is not required." "Выбрана топология одного сервера; выбирать исходящий узел VPS A не требуется.")"
