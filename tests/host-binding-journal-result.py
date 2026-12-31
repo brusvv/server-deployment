@@ -36,9 +36,13 @@ class HostBindingJournalResultTests(unittest.TestCase):
         plan = {"status": "READY", "plan_sha256": "a" * 64}
         stdout = _TTY()
         stderr = io.StringIO()
+        if isinstance(apply_result, BaseException):
+            apply_patch = mock.patch.object(cli.host_binding, "apply", side_effect=apply_result)
+        else:
+            apply_patch = mock.patch.object(cli.host_binding, "apply", return_value=apply_result)
         with (
             mock.patch.object(cli.host_binding, "preview", return_value=plan),
-            mock.patch.object(cli.host_binding, "apply", side_effect=apply_result) as apply,
+            apply_patch as apply,
             mock.patch.object(cli.sys, "stdin", _TTY("")),
             mock.patch.object(cli.sys, "stdout", stdout),
             mock.patch.object(cli.sys, "stderr", stderr),

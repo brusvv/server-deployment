@@ -321,6 +321,7 @@ run_stage() {
  else
   if bash "$ROOT_DIR/modules/$file"; then result=0; else result=$?; fi
  fi
+ if [[ -n "$journal_id" ]]; then unset SD_INSTALL_RUN_ID; fi
  if [[ -n "$journal_id" ]]; then
   case "$result" in
    0) outcome=SUCCEEDED; [[ "$name" == preflight || "$name" == validate ]] && effect=NO_CHANGE || effect=APPLIED ;;

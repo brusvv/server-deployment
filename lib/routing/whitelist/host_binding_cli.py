@@ -29,7 +29,8 @@ def _write_result(path: str | None, outcome: str, *, backup: str | None = None,
         return
     if outcome not in {"APPLIED", "NO_CHANGE", "CANCELLED", "ROLLED_BACK", "PARTIAL", "UNKNOWN"}:
         raise WhitelistAPIError("invalid Host binding result outcome")
-    flags = os.O_WRONLY | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    flags = (os.O_WRONLY | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+             | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0))
     try:
         fd = os.open(path, flags)
     except OSError as exc:
