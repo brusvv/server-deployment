@@ -104,7 +104,8 @@ is created only after the read-only eGamesAPI admission guard and before the
 Domain Wizard. Optional stage exit 11 is treated as an uncertain effect and
 stops the profile; it is not silently continued merely because the stage is
 optional. Manual hand-off exit 12 is recorded as MANUAL_REQUIRED and may be
-followed by later declared stages.
+followed by later declared stages. Optional exit 11 is also fail-closed when
+its effects are unknown; optionality does not prove rollback.
 
 The CLI reconciliation form is
 `reconcile RUN_ID --decision STAGE_ID:EFFECT_STATE --evidence-note TEXT`.
