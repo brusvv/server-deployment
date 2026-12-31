@@ -184,7 +184,7 @@ def check_profile_flow(base: pathlib.Path) -> None:
     assert links == [[
         "installer_execution_journal_cli.py", "link", "11111111-1111-4111-8111-111111111111",
         "routing-protection", "--kind", "extended-plus", "--operation-id", "run-1",
-        "--journal-ref", str(base / "state" / "routing" / "extended-plus-journal.json"),
+        "--journal-ref", "routing/extended-plus-journal.json",
     ]], links
     # The journal owner must be the stage shell itself, or a live run looks dead.
     parents = (base / "calls.ppid").read_text().splitlines()

@@ -119,8 +119,9 @@ with the original three components remain readable and reconcilable.
 
 The routing-protection module links the inner Extended+ run ID and journal path
 to the active outer `routing-protection` stage through `link_operation`.
-The outer journal stores only the child reference; the specialized journal
-retains component outcomes, Host Binding backup references and recovery state.
+The outer journal stores a `STATE_DIR`-relative reference
+(`routing/extended-plus-journal.json`) and the child run ID; the specialized
+journal retains component outcomes, Host Binding backup references and recovery state.
 The Host Binding CLI writes a private, machine-readable result file under the
 routing state directory. Its path is recorded as the component capture reference
 before the apply starts, and the recovery backup path is written as soon as the
