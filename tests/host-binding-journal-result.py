@@ -94,6 +94,12 @@ class HostBindingJournalResultTests(unittest.TestCase):
         self.assertEqual(fields["outcome"], "UNKNOWN")
         self.assertEqual(fields["backup"], error.backup_path)
 
+    def test_unclassified_apply_exception_is_unknown(self) -> None:
+        error = WhitelistAPIError("result persistence or apply outcome is ambiguous")
+        code, fields, _ = self.invoke(apply_result=error)
+        self.assertEqual(code, 1)
+        self.assertEqual(fields["outcome"], "UNKNOWN")
+
     def test_not_required_does_not_call_apply(self) -> None:
         plan = {"status": "NOT_REQUIRED", "plan_sha256": "b" * 64}
         stdout = _TTY()

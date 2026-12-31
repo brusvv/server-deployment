@@ -173,7 +173,7 @@ def main(argv: list[str] | None = None) -> int:
     except (WhitelistAPIError, WhitelistApplyCancelled, remnawave_api.RemnawaveAPIError) as exc:
         if result_file:
             if apply_started:
-                outcome = getattr(exc, "effect_state", "NO_CHANGE")
+                outcome = getattr(exc, "effect_state", "UNKNOWN")
                 if outcome not in {"NO_CHANGE", "ROLLED_BACK", "PARTIAL", "UNKNOWN"}:
                     outcome = "UNKNOWN"
                 _write_result(result_file, outcome, backup=getattr(exc, "backup_path", None),
