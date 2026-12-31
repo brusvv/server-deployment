@@ -84,3 +84,16 @@ operator's evidence must cover them.
 ## For the integration step
 The module has no command-line interface; shell callers will need one. The
 owner should be the long-lived installer process, which must call `finish_run`.
+
+
+## Installer CLI integration
+
+`lib/installer_execution_journal_cli.py` is the narrow command-line adapter
+used by Bash. It exposes `begin`, `start`, `finish`, `finish-run`,
+`status`, and `link`; it does not add a second persistence implementation.
+
+Direct `install.sh --run` and `install.sh --run --stage NAME` create a
+standalone run. `--check` and `--dry-run` do not create a journal. The
+profile orchestrator integration is the next layer: it must own one run across
+the Domain Wizard and all child stages, rather than creating one run per child.
+A mutating failure without proof of rollback/no-change is recorded UNKNOWN.

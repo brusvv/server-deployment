@@ -269,6 +269,9 @@ fi
 # Shadowsocks bridge settings are opt-in and must be requested explicitly
 # through --configure-bridge; a single-host --run must never prompt for cascade setup.
 init_logging
+if [[ "$MODE" == "run" && "$DRY_RUN" == "0" && -z "${SD_INSTALL_RUN_ID:-}" ]]; then
+ _installer_journal_run_id="$(_installer_journal_begin_direct)" || die "Could not initialize the durable installer execution journal; no stage was started."
+fi
 stage_title() {
  local name="$1"
  case "$name" in
@@ -289,17 +292,46 @@ stage_title() {
   *) printf '%s' "$name" ;;
  esac
 }
+_installer_journal_cli() { python3 "$ROOT_DIR/lib/installer_execution_journal_cli.py" "$@"; }
+_installer_journal_run_id=""
+_installer_journal_begin_direct() {
+ local stage mutating optional
+ local -a args=() plan=()
+ if [[ "$STAGE" == "all" ]]; then plan=(preflight backup system remnawave api proxy-stack validate warp-masque); else plan=("$STAGE"); fi
+ for stage in "${plan[@]}"; do
+  mutating=1; optional=0
+  case "$stage" in preflight|validate) mutating=0;; esac
+  case "$stage" in backup|api|proxy-stack|warp-masque) optional=1;; esac
+  args+=(--stage "$stage:$mutating:$optional")
+ done
+ _installer_journal_cli begin --profile "${SD_INSTALL_PROFILE:-legacy-direct}" --entrypoint legacy-direct --owner-pid "$$" "${args[@]}"
+}
 run_stage() {
- local name="$1" file="$2"
+ local name="$1" file="$2" result=0 journal_id="" outcome effect detail=""
+ local -a detail_args=()
  info "===== $(stage_title "$name") ====="
- if [[ -n "$_log_file" ]]; then
-  # Child stage stderr is piped through tee, so it is not a TTY. Enable the
-  # same ANSI level colors for the live console, but strip them from the log.
-  SD_FORCE_COLOR_LOGS=1 bash "$ROOT_DIR/modules/$file" 2>&1 \
-   | tee >(sed -u 's/\x1B\[[0-9;]*m//g' >> "$_log_file")
- else
-  bash "$ROOT_DIR/modules/$file"
+ if [[ -z "${SD_INSTALL_RUN_ID:-}" && -n "$_installer_journal_run_id" ]]; then
+  journal_id="$_installer_journal_run_id"
+  _installer_journal_cli start "$journal_id" "$name" >/dev/null || die "Could not durably start installer stage '$name'; stage was not executed."
  fi
+ if [[ -n "$_log_file" ]]; then
+  if SD_FORCE_COLOR_LOGS=1 bash "$ROOT_DIR/modules/$file" 2>&1 | tee >(sed -u 's/\\x1B\\[[0-9;]*m//g' >> "$_log_file"); then result=0; else result=$?; fi
+ else
+  if bash "$ROOT_DIR/modules/$file"; then result=0; else result=$?; fi
+ fi
+ if [[ -n "$journal_id" ]]; then
+  case "$result" in
+   0) outcome=SUCCEEDED; [[ "$name" == preflight || "$name" == validate ]] && effect=NO_CHANGE || effect=APPLIED ;;
+   10) outcome=SKIPPED; effect=NO_CHANGE ;;
+   12) outcome=MANUAL_REQUIRED; [[ "$name" == preflight || "$name" == validate ]] && effect=NO_CHANGE || effect=APPLIED ;;
+   11) outcome=FAILED; effect=UNKNOWN ;;
+   *) outcome=FAILED; [[ "$name" == preflight || "$name" == validate ]] && effect=NO_CHANGE || effect=UNKNOWN ;;
+  esac
+  [[ "$outcome" == FAILED && "$effect" == NO_CHANGE ]] && detail_args=(--detail non-mutating-stage-failed)
+  _installer_journal_cli finish "$journal_id" "$name" --outcome "$outcome" --exit-code "$result" --effect-state "$effect" "${detail_args[@]}" >/dev/null || die "Could not durably record installer stage '$name'; inspect the execution journal."
+  if (( result != 0 )) && [[ "$outcome" == FAILED ]]; then _installer_journal_cli finish-run "$journal_id" >/dev/null || true; fi
+ fi
+ return "$result"
 }
 MANUAL_STAGES=()
 run_optional_stage() {
@@ -312,8 +344,8 @@ run_optional_stage() {
    info "$(sd_msg "Optional stage $(stage_title "$name") skipped." "Необязательный этап «$(stage_title "$name")» пропущен.")"
    return 0
   elif (( result == 11 )); then
-   warn "$(sd_msg "Optional stage $(stage_title "$name") failed; continuing with the remaining stages." "Необязательный этап «$(stage_title "$name")» не выполнен. Продолжаем остальные этапы.")"
-   return 0
+   warn "$(sd_msg "Optional stage $(stage_title "$name") failed with an uncertain effect; stopping for journal reconciliation." "Необязательный этап «$(stage_title "$name")» завершился с неопределённым результатом; остановка до сверки журнала.")"
+   return 11
   elif (( result == 12 )); then
    MANUAL_STAGES+=("$name")
    warn "$(sd_msg "Optional stage $(stage_title "$name") requires MANUAL_REQUIRED hand-off; continuing without claiming it was configured." "Для необязательного этапа «$(stage_title "$name")» требуется MANUAL_REQUIRED: продолжаем без заявления, что он настроен.")"
@@ -347,4 +379,7 @@ fi
 
 if [[ "$STAGE" == all && "$MODE" == run && "${#MANUAL_STAGES[@]}" -gt 0 ]]; then
  warn "$(sd_msg "MANUAL_REQUIRED stages still need operator completion and runtime verification: ${MANUAL_STAGES[*]}. The direct run is not fully deployed." "Требуется ручная настройка и проверка runtime для этапов: ${MANUAL_STAGES[*]}. Прямой запуск не считается полностью завершённым.")"
+fi
+if [[ -n "$_installer_journal_run_id" ]]; then
+ _installer_journal_cli finish-run "$_installer_journal_run_id" || die "Installer execution journal did not reach a terminal safe state; inspect it before retrying."
 fi

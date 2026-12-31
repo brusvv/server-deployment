@@ -1818,7 +1818,8 @@
       ],
       "notes": "Tests standalone CLI bootstrap, automatic Host discovery by selected Config Profile, fail-closed zero/multiple/ineligible Host handling, preservation of existing Xray template directives, static-proxy no-op and injectHosts tag collision, explicit plan fingerprint, private before-image backup/read-back, Host and Subscription Template PATCH/read-back, immediate compensation, manual idempotent CAS rollback after interruption, and preservation of concurrent operator edits. Uses mocked Panel API; does not prove compatibility with the deployed live Panel."
     },
-    {"id": "installer-execution-journal", "path": "tests/installer-execution-journal.py", "area": "installer", "lifecycle": "active", "suite": "fast", "evidence_level": "local_fixture_and_fault_injection", "requires": ["python3"], "notes": "Journal states, stale owner recovery, locking, persistence faults and redaction. Core only; no installer integration."}
+    {"id": "installer-execution-journal", "path": "tests/installer-execution-journal.py", "area": "installer", "lifecycle": "active", "suite": "fast", "evidence_level": "local_fixture_and_fault_injection", "requires": ["python3"], "notes": "Journal states, stale owner recovery, locking, persistence faults and redaction. Core only; no installer integration."},
+    {"id": "installer-execution-journal-cli", "path": "tests/installer-execution-journal-cli.py", "area": "installer", "lifecycle": "active", "suite": "fast", "evidence_level": "local_fixture_and_subprocess", "requires": ["python3"], "notes": "Exercises the shell-facing CLI, ordered stage transitions, terminal run status and fail-closed recovery status using isolated STATE_DIR."}
   ],
   "required_coverage": [
     {

@@ -52,6 +52,7 @@ python3 -m py_compile \
   lib/warp_masque.py \
   lib/durable_fs.py \
   lib/installer_execution_journal.py \
+  lib/installer_execution_journal_cli.py \
   lib/remnawave_api.py \
   lib/remnawave_config_inspector.py \
   checks/profile_acceptance.py \
@@ -161,6 +162,7 @@ python3 tests/routing-dlc-prepare-resolver.py
 
 echo "== Test manifest integrity =="
 python3 tests/validate-test-manifest.py
+python3 tests/installer-execution-journal-cli.py -v
 python3 tests/dependency-lock.py
 python3 tests/oci-image-resolver.py
 python3 tests/oci-image-resolver-ghcr.py
