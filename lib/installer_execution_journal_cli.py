@@ -55,11 +55,10 @@ def _begin_failure_diagnostics(exc):
 
     invalid = snapshot.get("invalid", [])
     if invalid:
-        filename = invalid[0].get("file", "unknown journal file")
         print(
-            "installer journal: automatic continuation is blocked because a journal "
-            f"record is unreadable ({filename}). Preserve the file and arrange manual "
-            "diagnostics; do not delete or move the damaged record automatically.",
+            "installer journal: automatic continuation is blocked because one or more "
+            "journal records are unreadable. Preserve the journal files for manual "
+            "diagnostics; do not delete or move damaged records automatically.",
             file=sys.stderr,
         )
         print(
@@ -184,9 +183,9 @@ def main():
             print(record["status"])
             return 0
     except (JournalError, OSError, ValueError) as exc:
-        print(f"installer journal: {exc}", file=sys.stderr)
-        if args.command == "begin":
-            _begin_failure_diagnostics(exc)
+        handled = args.command == "begin" and _begin_failure_diagnostics(exc)
+        if not handled:
+            print(f"installer journal: {exc}", file=sys.stderr)
         return 2
     return 2
 
