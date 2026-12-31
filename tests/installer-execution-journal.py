@@ -519,6 +519,8 @@ class ContentTests(Base):
         (self.runs / f"{run}.json").write_text(json.dumps(data), encoding="utf-8")
         self.assertNotIn("J05LegacyValue", json.dumps(self.view(run)))
         self.assertIn("preserve context", self.view(run)["stages"][0]["detail"])
+        # Close this completed fixture before creating the separate recovery run.
+        self.close(run)
         # Evidence notes are equally sensitive and are redacted on write/read.
         recovery_run = self.dead_owner()
         reconciled = self.reconcile(
