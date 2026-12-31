@@ -18,10 +18,14 @@ COMMON = '''require_root(){ :; }
 die(){ printf 'ERROR: %s\\n' "$*" >&2; exit 1; }
 info(){ printf 'INFO: %s\\n' "$*" >&2; }
 warn(){ printf 'WARN: %s\\n' "$*" >&2; }
-confirm(){ return 0; }
+confirm(){
+  if [[ "${CONFIRM_DECLINE:-0}" == "1" ]]; then return 1; fi
+  if [[ "${CONFIRM_SIGNAL:-0}" == "1" ]]; then kill -INT "$"; fi
+  return 0
+}
 _ui_prompt_text(){ printf '%s' "$1"; }
 '''
-STUB = '''import json, os, sys
+STUB = '''import json, os, signal, sys, time
 with open(os.environ["CALLS"], "a") as log:
     log.write(" ".join([os.path.basename(__file__)] + sys.argv[1:2]) + "\\n")
 with open(os.environ["CALLS"] + ".argv", "a") as log:
@@ -29,6 +33,9 @@ with open(os.environ["CALLS"] + ".argv", "a") as log:
 with open(os.environ["CALLS"] + ".ppid", "a") as log:
     log.write("%s %d\\n" % (" ".join(sys.argv[1:]), os.getppid()))
 name, action = os.path.basename(__file__), (sys.argv[1:2] or [""])[0]
+if os.environ.get("HANDLED_SIGNAL_AT") == f"{name}:{action}":
+    os.kill(os.getppid(), signal.SIGINT)
+    time.sleep(0.1)
 if name == "extended_plus_journal.py" and "begin" in sys.argv:
     print("run-1")
 if name == "profile_selector.py":
@@ -277,6 +284,86 @@ def check_profile_flow(base: pathlib.Path) -> None:
     assert code == 0 and "пересечения IPv6 НЕ проверяются" in log, log
 
 
+
+def check_exit_codes(base: pathlib.Path) -> None:
+    # Before the first mutation, an operator cancellation keeps its original code.
+    code, log, _ = run_stage(base, 0, CONFIRM_DECLINE="1")
+    assert code == 10, (code, log)
+    code, log, _ = run_stage(base, 0, CONFIRM_SIGNAL="1")
+    assert code == 130, (code, log)
+
+    # After the first mutation, neither cancellation code may look like NO_CHANGE.
+    for inner_exit in ("10", "130"):
+        code, log, _ = run_stage(
+            base, 0, FAIL_NAME="protection_manager.py",
+            FAIL_ACTION="client-source-preview", FAIL_EXIT=inner_exit
+        )
+        assert code == 11, (inner_exit, code, log)
+
+    # A handled SIGINT after preparation starts is also fail-closed.
+    code, log, _ = run_stage(
+        base, 0, HANDLED_SIGNAL_AT="protection_manager.py:prepare-dlc-stage"
+    )
+    assert code == 11, (code, log)
+
+    # A verified rollback remains distinct from an unknown component outcome.
+    for outcome, recovery_required in (("ROLLED_BACK", False), ("UNKNOWN", True)):
+        code, log, calls = run_stage(
+            base, 0, HOST_BINDING_OUTCOME=outcome, HOST_BINDING_EXIT="130"
+        )
+        assert code == 11, (outcome, code, log)
+        failed = next(
+            c for c in argv_calls(base)
+            if c[0] == "extended_plus_journal.py" and "component-fail" in c
+        )
+        assert ("--recovery-required" in failed) is recovery_required, (outcome, failed)
+
+
+def check_unresolved_journal_blocks(base: pathlib.Path) -> None:
+    """J-03: unresolved Extended+ state blocks before the first routing mutation."""
+    build(base)
+    journal_module = base / "lib" / "routing" / "extended_plus_journal.py"
+    shutil.copy(ROOT / "lib" / "routing" / "extended_plus_journal.py", journal_module)
+    shutil.copy(ROOT / "lib" / "journal_redaction.py", base / "lib" / "journal_redaction.py")
+
+    state_root = base / "state"
+    (state_root / "routing").chmod(0o700)
+    state_root.chmod(0o700)
+    etc = base / "etc"
+    etc.mkdir()
+    zone = etc / "ru.zone"
+    ipv6 = etc / "ru6.zone"
+    zone_bytes = b"198.51.100.0/24\\n"
+    ipv6_bytes = b"2001:db8::/32\\n"
+    zone.write_bytes(zone_bytes)
+    ipv6.write_bytes(ipv6_bytes)
+
+    # Seed a journal whose owner PID is known to be absent. Its next begin()
+    # must classify it as RECOVERY_REQUIRED and reject a new run.
+    seeded = subprocess.run(
+        [sys.executable, str(journal_module), "--journal",
+         str(state_root / "routing" / "extended-plus-journal.json"),
+         "begin", "--profile", UUID, "--owner-pid", "2147483000"],
+        text=True, capture_output=True, check=True
+    )
+    assert seeded.stdout.strip(), seeded
+    code, log, calls = run_stage(base, 0)
+    assert code == 1, (code, log)
+    assert "manual reconciliation" in log.lower(), log
+    assert zone.read_bytes() == zone_bytes, "RU-zone changed before unresolved journal was rejected"
+    assert ipv6.read_bytes() == ipv6_bytes, "IPv6 RU-zone changed before unresolved journal was rejected"
+    assert not any(
+        c.startswith(("protection_manager.py ", "source_auto_update.py "))
+        for c in calls
+    ), calls
+    assert not any(
+        any(token in c for token in ("preview", "apply", "install-enable", "prepare-dlc-stage"))
+        for c in calls
+    ), calls
+    # A blocked run is a hard failure, never the outer installer's harmless exit 10.
+    assert code not in (10, 130), code
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as temp:
         base = pathlib.Path(temp)
@@ -304,6 +391,9 @@ def main() -> None:
             # implementation-specific ownership command.
             assert (base / "etc" / "ru.zone").is_file(), calls
         check_profile_flow(base)
+        check_exit_codes(base)
+    with tempfile.TemporaryDirectory() as temp:
+        check_unresolved_journal_blocks(pathlib.Path(temp))
     print("routing-protection staged DLC preparation tests passed.")
 
 

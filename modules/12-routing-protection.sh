@@ -26,6 +26,29 @@ RUN_ID=""
 stage_mutation_started=0
 applied_components=()
 
+# Cancellation is harmless only before the first local or remote mutation.
+# Once preparation starts, preserve a fail-closed result for the outer installer.
+exit_on_interrupt() {
+  if (( stage_mutation_started != 0 )); then
+    warn "Interrupted after routing preparation started; the result may be partial. Inspect the Extended+ journal before retrying."
+    exit 11
+  fi
+  exit 130
+}
+
+exit_on_exit() {
+  local result=$?
+  trap - EXIT
+  if (( stage_mutation_started != 0 )) && (( result == 10 || result == 130 )); then
+    warn "Routing preparation or apply had already started; converting cancellation to a fail-closed result (11)."
+    exit 11
+  fi
+  exit "$result"
+}
+
+trap 'exit_on_exit' EXIT
+trap 'exit_on_interrupt' INT
+
 _sd_msg() {
   local en="$1" ru="$2"
   if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then printf '%s' "$ru"; else printf '%s' "$en"; fi
