@@ -491,7 +491,7 @@ class ContentTests(Base):
             ("Authorization: Basic Sk9C...J05BasicCredential", "J05BasicCredential"),
             ("Authorization: Digest username=operator, response=J05DigestCredential; retry later", "J05DigestCredential"),
             ("https://user:J05UrlPassword@panel.example/api/status", "J05UrlPassword"),
-            ("https://panel.example/sub/J05SubscriptionPathToken123456789", "J05SubscriptionPathToken123456789"),
+            ("https://panel.example/sub/J05SubscriptionPathToken123456789; keep this diagnostic", "J05SubscriptionPathToken123456789"),
             ("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.J05SignatureValue", "J05SignatureValue"),
             ("-----BEGIN PRIVATE KEY-----\\nJ05PrivateKeyMaterial\\n-----END PRIVATE KEY-----", "J05PrivateKeyMaterial"),
             ("REMNAWAVE_API_TOKEN=J05RemnawaveTokenValue", "J05RemnawaveTokenValue"),

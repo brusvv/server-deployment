@@ -54,7 +54,7 @@ _PATTERNS = (
     (re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://)([^/@\s:]+(?::[^/@\s]*)?@)"), rf"\1{REDACTED}@"),
     # Token-like segments in common subscription URL paths.
     (re.compile(
-        r"(?i)(https?://[^\s/?#]+/(?:sub|subscription|subscribe|s|api/sub|api/subscription)/)([A-Za-z0-9._~-]{12,})(?=([/?#\s]|$))"
+        r"(?i)(https?://[^\s/?#]+/(?:sub|subscription|subscribe|s|api/sub|api/subscription)/)([A-Za-z0-9._~-]{12,})(?=([/?#\s;,]|$))"
     ), rf"\1{REDACTED}"),
     # Recognized provider/API credential prefixes.
     (re.compile(
@@ -64,11 +64,48 @@ _PATTERNS = (
 
 
 def redact_free_text(value: object, *, limit: int) -> str:
-    """Redact recognized credentials, normalize controls and bound output."""
+    """Redact recognized credentials, normalize controls and bound output.
+
+    The result is idempotent at the length boundary: if truncation leaves one
+    trailing separator, a subsequent read-back pass preserves that byte rather
+    than shrinking the field by another character.
+    """
     if not isinstance(value, str):
         raise TypeError("journal free-text field must be text")
+    if type(limit) is not int or limit < 1:
+        raise ValueError("redaction limit must be a positive integer")
     text = value
     for pattern, replacement in _PATTERNS:
         text = pattern.sub(replacement, text)
-    text = " ".join("".join(ch if ch.isprintable() else " " for ch in text).split())
-    return text[:limit]
+    normalized = re.sub(
+        r"\s+", " ",
+        "".join(ch if ch.isprintable() else " " for ch in text),
+    ).lstrip()
+    if len(normalized) >= limit:
+        return normalized[:limit]
+    return normalized.rstrip()
+
+
+def has_safe_context(value: object) -> bool:
+    """Return whether text contains meaningful non-credential context.
+
+    Used for operator evidence/recovery notes. A note consisting only of a
+    redacted credential declaration, such as password=[REDACTED], is not
+    useful evidence and must not be accepted as such.
+    """
+    if not isinstance(value, str):
+        return False
+    candidate = value.replace(REDACTED, "")
+    candidate = re.sub(
+        r"(?i)\b(?:password|passwd|passphrase|secret|token|credential|api[_-]?key|"
+        r"access[_-]?key|client[_-]?secret|auth[_-]?key)\b\s*(?::|=|\bis\b)\s*",
+        "",
+        candidate,
+    )
+    candidate = re.sub(
+        r"(?i)\b(?:authorization|proxy-authorization|cookie|set-cookie|"
+        r"x-[a-z0-9-]*(?:auth|token|key|secret)[a-z0-9-]*|api-key)\b\s*:\s*",
+        "",
+        candidate,
+    )
+    return bool(re.sub(r"[\W_]+", "", candidate))

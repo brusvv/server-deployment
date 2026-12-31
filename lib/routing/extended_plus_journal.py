@@ -18,7 +18,7 @@ import uuid
 LIB_ROOT = str(Path(__file__).resolve().parents[1])
 if LIB_ROOT not in sys.path:
     sys.path.insert(0, LIB_ROOT)
-from journal_redaction import redact_free_text
+from journal_redaction import has_safe_context, redact_free_text
 
 DEFAULT_STATE_DIR = Path(os.environ.get("STATE_DIR", "/var/lib/server-deployment"))
 DEFAULT_JOURNAL = DEFAULT_STATE_DIR / "routing" / "extended-plus-journal.json"
@@ -646,8 +646,8 @@ def update(
             if not isinstance(component, str) or not component.strip() or len(component) > 512:
                 raise JournalError("a manual reconciliation note (1-512 characters) is required")
             note = _sanitize_text(component, "recovery_note").strip()
-            if not note:
-                raise JournalError("a manual reconciliation note (1-512 characters) is required")
+            if not has_safe_context(note):
+                raise JournalError("a manual reconciliation note with non-secret context is required")
             for item in run["components"].values():
                 if item.get("status") == "IN_PROGRESS":
                     item.update({"status": "UNKNOWN", "reconciled_at": _now()})

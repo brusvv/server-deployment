@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import durable_fs
-from journal_redaction import redact_free_text
+from journal_redaction import has_safe_context, redact_free_text
 
 SCHEMA_VERSION = 1
 LOCK_TIMEOUT = 30.0
@@ -612,8 +612,8 @@ def reconcile(run_id: str, decisions: list[dict], evidence_note: str, *,
     The run is closed as FAILED or CANCELLED; nothing is resumed.
     """
     note = _sanitize(evidence_note, "evidence_note")
-    if not note.replace("[REDACTED]", "").strip():
-        raise JournalError("an evidence note is required")
+    if not has_safe_context(note):
+        raise JournalError("an evidence note with non-secret context is required")
     if not isinstance(decisions, list):
         raise JournalError("decisions must be a list")
     chosen: dict[str, str] = {}

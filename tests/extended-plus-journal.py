@@ -675,8 +675,11 @@ with tempfile.TemporaryDirectory() as temp:
     assert "service healthy" in legacy_view["recovery_note"]
 
 # Shared policy is byte-for-byte identical for equivalent text and field limits.
-from journal_redaction import redact_free_text
+from journal_redaction import has_safe_context, redact_free_text
 import installer_execution_journal as installer_journal
+assert not has_safe_context("password=[REDACTED]")
+assert not has_safe_context("X-Auth: [REDACTED]")
+assert has_safe_context("operator checked password=[REDACTED]; service healthy")
 for sample in ("password is J05SharedSecret", "X-Auth: J05SharedHeader", "DNS lookup failed"):
     assert journal._sanitize_text(sample, "error") == redact_free_text(sample, limit=512)
     assert installer_journal._sanitize(sample, "detail") == journal._sanitize_text(sample, "error")
