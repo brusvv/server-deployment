@@ -182,7 +182,7 @@ def assert_case(name, inputs, expected, *, profile="", fail="", optional="", opt
         assert phrase in output, f"{name}: missing output {phrase!r}\n{output}"
 
 
-def run_routing_protection_module(auto_answer: str, schedule: str = "", *, fail_auto_update: bool = False):
+def run_routing_protection_module(auto_answer: str, schedule: str = "", *, fail_auto_update: bool = False, expected_exit: int = 0):
     """Run the real Extended+ Routing & Protection module with fake external commands."""
     with tempfile.TemporaryDirectory(prefix="extended-plus-routing-test-") as tmp:
         fixture = pathlib.Path(tmp)
@@ -228,7 +228,7 @@ case "$*" in
       shift
     done
     ;;
-  *"source_auto_update.py configure --enable"*)
+  *"source_auto_update.py configure"*)
     if [[ "$FAIL_AUTO_UPDATE" == "1" ]]; then exit 9; fi
     ;;
 esac
@@ -368,7 +368,7 @@ exit 2
         except ChildProcessError:
             pass
         rendered = bytes(output).decode(errors="replace")
-        assert status is not None and os.waitstatus_to_exitcode(status) == 0, rendered
+        assert status is not None and os.waitstatus_to_exitcode(status) == expected_exit, rendered
         commands = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
         return rendered, commands
 
@@ -535,9 +535,14 @@ def run():
     assert any("source_auto_update.py configure --enable --schedule daily" in item for item in daily_commands)
     assert "Автоматическое обновление источников включено (daily)" in daily_output
 
-    failed_output, failed_commands = run_routing_protection_module("y", "1", fail_auto_update=True)
+    failed_output, failed_commands = run_routing_protection_module("y", "1", fail_auto_update=True, expected_exit=11)
     assert any("source_auto_update.py configure --enable --schedule weekly" in item for item in failed_commands)
     assert "Не удалось включить таймер автообновления источников" in failed_output
+    assert "состояние таймера автообновления не подтверждено" in failed_output
+
+    failed_disable_output, failed_disable_commands = run_routing_protection_module("n", fail_auto_update=True, expected_exit=11)
+    assert any("source_auto_update.py configure --disable" in item for item in failed_disable_commands)
+    assert "Не удалось подтвердить отключение таймера" in failed_disable_output
 
     english_output, _stages, _profiles, english_code = run_profile(
         "1\n1\n1\n" + "\n" * 6 + "n\n\ny\n",
