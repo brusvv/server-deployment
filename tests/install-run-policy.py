@@ -174,6 +174,11 @@ def main() -> None:
     assert stages == expected[:6], (stages, expected[:6], output)
     assert "uncertain effect" in output, output
 
+    # A required stage cannot be silently skipped with exit code 10.
+    code, stages, output = run_case(skip_stages="preflight")
+    assert code == 10, output
+    assert stages == ["preflight"], (stages, output)
+
     # A required base stage failure still stops the route.
     code, stages, output = run_case(fail_stage="remnawave")
     assert code == 42, output

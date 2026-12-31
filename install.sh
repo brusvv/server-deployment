@@ -304,8 +304,9 @@ _installer_journal_begin_direct() {
  _installer_journal_cli begin --profile "${SD_INSTALL_PROFILE:-legacy-direct}" --entrypoint legacy-direct --owner-pid "$$" "${args[@]}"
 }
 run_stage() {
- local name="$1" file="$2" result=0 journal_id="" outcome effect
+ local name="$1" file="$2" result=0 journal_id="" outcome effect optional=0
  local -a detail_args=()
+ case "$name" in backup|api|proxy-stack|warp-masque) optional=1;; esac
  info "===== $(stage_title "$name") ====="
  if [[ -z "${SD_INSTALL_RUN_ID:-}" && -n "$_installer_journal_run_id" ]]; then
   journal_id="$_installer_journal_run_id"
@@ -321,14 +322,27 @@ run_stage() {
  if [[ -n "$journal_id" ]]; then
   case "$result" in
    0) outcome=SUCCEEDED; [[ "$name" == preflight || "$name" == validate ]] && effect=NO_CHANGE || effect=APPLIED ;;
-   10) outcome=SKIPPED; effect=NO_CHANGE ;;
+   10)
+    if (( optional )); then
+     outcome=SKIPPED; effect=NO_CHANGE
+    else
+     outcome=FAILED
+     if [[ "$name" == preflight || "$name" == validate ]]; then
+      effect=NO_CHANGE; detail_args=(--detail required-stage-returned-skip)
+     else
+      effect=UNKNOWN
+     fi
+    fi
+    ;;
    12) outcome=MANUAL_REQUIRED; [[ "$name" == preflight || "$name" == validate ]] && effect=NO_CHANGE || effect=APPLIED ;;
    11) outcome=FAILED; effect=UNKNOWN ;;
    *) outcome=FAILED; [[ "$name" == preflight || "$name" == validate ]] && effect=NO_CHANGE || effect=UNKNOWN ;;
   esac
   [[ "$outcome" == FAILED && "$effect" == NO_CHANGE ]] && detail_args=(--detail non-mutating-stage-failed)
   _installer_journal_cli finish "$journal_id" "$name" --outcome "$outcome" --exit-code "$result" --effect-state "$effect" "${detail_args[@]}" >/dev/null || die "Could not durably record installer stage '$name'; inspect the execution journal."
-  if (( result != 0 )) && [[ "$outcome" == FAILED ]]; then _installer_journal_cli finish-run "$journal_id" >/dev/null || true; fi
+  if (( result != 0 )) && { [[ "$outcome" == FAILED ]] || [[ "$STAGE" != all ]]; }; then
+   _installer_journal_cli finish-run "$journal_id" >/dev/null || true
+  fi
  fi
  return "$result"
 }
