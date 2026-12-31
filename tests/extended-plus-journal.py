@@ -473,7 +473,7 @@ with tempfile.TemporaryDirectory() as temp:
     journal.begin(sample, "Profile sample", owner_pid=os.getpid())
     good = json.loads(sample.read_text(encoding="utf-8"))
 good_run = good["runs"][0]
-WHITELIST, GUARD, NFT = journal.COMPONENTS
+WHITELIST, GUARD, NFT = journal.LEGACY_COMPONENTS
 
 
 def run_with(**changes):
