@@ -134,10 +134,10 @@ def steps(calls: list[list[str]]) -> list[str]:
 
 
 def check_profile_flow(base: pathlib.Path) -> None:
-    previews = ["profile_selector:select", "source_auto_update:prepare-ipv6-zone",
-                "host_binding_cli:preview", "server_guard:preview", "nft_guard:preview",
-                "profile_selector:verify", "host_binding_cli:apply",
-                "client_protection:install-preview"]
+    previews = ["profile_selector:select", "profile_selector:verify",
+                "source_auto_update:prepare-ipv6-zone", "host_binding_cli:preview",
+                "server_guard:preview", "nft_guard:preview", "profile_selector:verify",
+                "host_binding_cli:apply", "client_protection:install-preview"]
     applies = ["client_protection:install-enable", "server_guard:apply", "nft_guard:apply"]
 
     code, log, _ = run_stage(base, 0)
