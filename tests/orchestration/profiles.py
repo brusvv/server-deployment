@@ -374,15 +374,19 @@ exit 2
 
 
 def assert_extended_plus_journal_sequence(commands):
-    """The PTY fake journal must be called around, not after, component apply."""
+    """The journals must be linked before the first routing preparation mutation."""
     expected = [
+        "profile_selector.py select",
+        "profile_selector.py verify",
+        "begin --profile 22222222-2222-4222-8222-222222222222",
+        "installer_execution_journal_cli.py link",
+        "source_auto_update.py prepare-ipv6-zone",
+        "prepare-dlc-stage",
         "host_binding_cli.py preview",
         "server_guard.py preview",
         "nft_guard.py preview",
         "profile_selector.py verify",
-        "begin --profile 22222222-2222-4222-8222-222222222222",
         "component-start fixture-extended-plus-run --component Xray Host Binding",
-        "installer_execution_journal_cli.py link",
         "host_binding_cli.py apply",
         "component-success fixture-extended-plus-run --component Xray Host Binding",
         "install-preview",
