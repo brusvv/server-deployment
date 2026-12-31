@@ -42,7 +42,8 @@ def _write_result(path: str | None, outcome: str, *, backup: str | None = None,
             raise WhitelistAPIError("Host binding result file must be a private single-link regular file")
         lines = [f"outcome={outcome}"]
         if backup:
-            if any(ch in backup for ch in "\r\n\x00"):
+            if (not Path(backup).is_absolute() or len(backup) > 1024
+                    or any(ch in backup for ch in "\r\n\x00")):
                 raise WhitelistAPIError("invalid Host binding backup reference")
             lines.append(f"backup={backup}")
         if plan_sha256:

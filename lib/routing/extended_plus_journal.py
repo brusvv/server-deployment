@@ -591,7 +591,7 @@ def update(
                 _record_backup(run["components"][component], backup_path, backup_role or "pre_apply")
             run["components"][component].pop("capture_path", None)
         elif action == "component-fail":
-            if component not in COMPONENTS or run["components"][component]["status"] != "IN_PROGRESS":
+            if component not in run["components"] or run["components"][component]["status"] != "IN_PROGRESS":
                 raise JournalError("component failure requires a matching IN_PROGRESS component")
             failed_state = "UNKNOWN" if recovery_required else "FAILED"
             run["components"][component].update({"status": failed_state, "completed_at": _now()})

@@ -66,7 +66,7 @@ run_tty() {
       printf '%s\n' "$(_sd_msg "Review these components before retrying; this stage is not a cross-system transaction." "Перед повторным запуском проверь эти компоненты: этап не является транзакцией между разными системами.")" >&2
     fi
     printf '%s\n  python3 %s --journal %s resolve-recovery %s --note "..."\n' \
-      "$(_sd_msg "A new run stays blocked until you check all three components and record the result:" "Новый запуск заблокирован, пока ты не проверишь все три компонента и не запишешь результат:")" \
+      "$(_sd_msg "A new run stays blocked until you check all recorded components and record the result:" "Новый запуск заблокирован, пока ты не проверишь все записанные компоненты и не зафиксируешь результат:")" \
       "$EXTENDED_PLUS_JOURNAL" "$JOURNAL_FILE" "$RUN_ID" >&2
     exit "$result"
   fi
