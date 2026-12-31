@@ -51,6 +51,7 @@ python3 -m py_compile \
   lib/haproxy_bootstrap_manager.py \
   lib/warp_masque.py \
   lib/durable_fs.py \
+  lib/installer_execution_journal.py \
   lib/remnawave_api.py \
   lib/remnawave_config_inspector.py \
   checks/profile_acceptance.py \
@@ -233,6 +234,7 @@ python3 tests/remnawave-api-dispatch.py
 python3 tests/architecture-dependencies.py
 python3 tests/whitelist-package-exports.py
 python3 tests/install-resume.py
+python3 tests/installer-execution-journal.py
 python3 tests/client-whitelist-import-graph.py
 python3 tests/architecture-rules.py
 python3 tests/durable-publication.py

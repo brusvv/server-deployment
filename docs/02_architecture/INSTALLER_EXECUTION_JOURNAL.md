@@ -1,0 +1,86 @@
+# Installer execution journal (core)
+
+`lib/installer_execution_journal.py` records installer runs and stages. It does
+not apply, roll back, resume or retry, and never reads the specialized journals
+it links to. **It is not yet wired into the installer.**
+
+## Storage
+`STATE_DIR/installer/runs/<run_id>.json` (schema_version 1) and
+`STATE_DIR/installer/locks/journal.lock`. Directories `0700`, files `0600`.
+Records are replaced through `durable_fs.replace_bytes`; writers hold one
+`flock`; `status()` takes no lock and creates nothing.
+
+## API
+Every function takes a keyword-only `state_dir` (default `$STATE_DIR`).
+
+| Function | Returns | Notes |
+|---|---|---|
+| `begin_run(profile_id, stages, entrypoint, owner_pid, source_revision=None)` | run id | stage: `id`, `mutating` (required), `optional` |
+| `start_stage(run_id, stage_id)` | `"RUNNING"` | declared order; never repeatable |
+| `finish_stage(run_id, stage_id, outcome, exit_code, effect_state, detail=None)` | record | identical repeat rewrites the record |
+| `link_operation(run_id, stage_id, kind, operation_id, journal_ref)` | `None` | |
+| `finish_run(run_id, *, cancelled=False)` | record | **check `status` in the result** |
+| `status(run_id=None)` | view | effective state plus `invalid` files |
+| `reconcile(run_id, decisions, evidence_note)` | record | decisions: `stage_id`, `effect_state` |
+
+Slugs match `[a-z0-9][a-z0-9-]{0,63}`; `source_revision` is 7-64 hex digits.
+Kinds: `backup-restore`, `warp-masque`, `client-whitelist`, `extended-plus`,
+`source-provider`. Refusals raise `JournalError`. Filesystem errors may raise
+`OSError`; treat both as failure and do not run the stage.
+
+## Stage transitions
+| From | To | exit_code | effect_state (mutating stage) |
+|---|---|---|---|
+| PENDING | RUNNING | - | - |
+| PENDING | SKIPPED | any | NO_CHANGE, NOT_APPLICABLE |
+| RUNNING | SUCCEEDED | 0 | APPLIED, NO_CHANGE |
+| RUNNING | SKIPPED | any | NO_CHANGE, NOT_APPLICABLE |
+| RUNNING | FAILED | not 0 | NO_CHANGE\*, ROLLED_BACK\*, APPLIED, PARTIAL, UNKNOWN |
+| RUNNING | MANUAL_REQUIRED | any | NO_CHANGE, APPLIED, ROLLED_BACK, PARTIAL, UNKNOWN |
+| RUNNING | UNKNOWN | any | UNKNOWN |
+| RUNNING | RECOVERY_REQUIRED | any | PARTIAL, UNKNOWN |
+
+\* requires `detail` as rollback or no-change evidence. A non-mutating stage
+reports NO_CHANGE or NOT_APPLICABLE for SUCCEEDED, FAILED and MANUAL_REQUIRED.
+
+A stage is *uncertain* when it is UNKNOWN or RECOVERY_REQUIRED, its effect is
+PARTIAL or UNKNOWN, or it FAILED with APPLIED.
+
+## Run states
+| State | When |
+|---|---|
+| IN_PROGRESS | open, owner alive |
+| RECOVERY_REQUIRED | a stage is uncertain, or the owner is gone |
+| FAILED | a required stage failed; or reconciled with a failed stage |
+| COMPLETED_WITH_WARNINGS | optional failure, manual step, or skipped required stage |
+| COMPLETED | otherwise |
+| CANCELLED | `finish_run(cancelled=True)`; or reconciled with no failed stage |
+
+## Crash recovery
+The owner is PID + start ticks + boot id. Another boot, a different start time,
+a zombie or a missing process means dead. If `/proc` or the boot id cannot be
+read, the owner is *unverifiable*: status reports RECOVERY_REQUIRED and nothing
+is written. `begin_run` is refused while any run is active, unresolved or
+unreadable, so a new run cannot be used to retry uncertain work.
+
+`reconcile` needs a note and a decision for exactly the uncertain stages. It
+closes the run, keeps the previous values under `reconciliation`, and resumes
+nothing. The journal cannot see child processes that outlived their owner: the
+operator's evidence must cover them.
+
+## Guarantees and limits
+- A returned success means the record and its directory entry were fsynced.
+- After an `OSError` the new state may still be visible. A stage left RUNNING
+  this way stays blocked until the owner exits and the run is reconciled.
+- A damaged record blocks all new runs. There is no automatic repair: move the
+  file aside after inspecting it.
+- Records are never pruned.
+- Redaction of `detail` and `evidence_note` is best effort; pass reason codes,
+  never command output. Identifiers and references are stored verbatim.
+- Path checks reject symlinks and untrusted directories but do not protect
+  against root or the same user. STATE_DIR must not be reached through a symlink.
+- Power loss has not been tested.
+
+## For the integration step
+The module has no command-line interface; shell callers will need one. The
+owner should be the long-lived installer process, which must call `finish_run`.
