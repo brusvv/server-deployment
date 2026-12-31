@@ -515,6 +515,25 @@ class ContentTests(Base):
         (self.runs / f"{run}.json").write_text(json.dumps(data), encoding="utf-8")
         self.assertNotIn("J05LegacyValue", json.dumps(self.view(run)))
         self.assertIn("preserve context", self.view(run)["stages"][0]["detail"])
+        # Evidence notes are equally sensitive and are redacted on write/read.
+        recovery_run = self.dead_owner()
+        reconciled = self.reconcile(
+            recovery_run,
+            [{"stage_id": "system", "effect_state": "ROLLED_BACK"}],
+            "operator verified host; password is J05EvidenceNoteSecret; service healthy",
+        )
+        note = reconciled["reconciliation"]["evidence_note"]
+        evidence_path = self.runs / f"{recovery_run}.json"
+        self.assertNotIn("J05EvidenceNoteSecret", evidence_path.read_text(encoding="utf-8"))
+        self.assertIn("operator verified host", note)
+        self.assertIn("service healthy", note)
+        # Simulate an older schema-v1 evidence_note and verify read-back redacts it.
+        legacy = self.stored(recovery_run)
+        legacy["reconciliation"]["evidence_note"] = "legacy token is J05LegacyEvidenceSecret; keep context"
+        evidence_path.write_text(json.dumps(legacy), encoding="utf-8")
+        view = self.view(recovery_run)
+        self.assertNotIn("J05LegacyEvidenceSecret", json.dumps(view))
+        self.assertIn("keep context", view["reconciliation"]["evidence_note"])
         long = "diagnostic " + ("ordinary " * 200)
         limited = journal._sanitize(long, "detail")
         self.assertEqual(len(limited), journal.MAX_DETAIL)
