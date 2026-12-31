@@ -97,3 +97,10 @@ standalone run. `--check` and `--dry-run` do not create a journal. The
 profile orchestrator integration is the next layer: it must own one run across
 the Domain Wizard and all child stages, rather than creating one run per child.
 A mutating failure without proof of rollback/no-change is recorded UNKNOWN.
+
+Profile orchestration is covered by the installer PTY fixture. The profile run
+is created only after the read-only eGamesAPI admission guard and before the
+Domain Wizard. Optional stage exit 11 is treated as an uncertain effect and
+stops the profile; it is not silently continued merely because the stage is
+optional. Manual hand-off exit 12 is recorded as MANUAL_REQUIRED and may be
+followed by later declared stages.

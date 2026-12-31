@@ -2,6 +2,7 @@
 """Shared paths and imports for installer orchestration tests."""
 from __future__ import annotations
 
+import atexit
 import os
 import pathlib
 import pty
@@ -13,9 +14,18 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
+def _cleanup_profile_state(path: pathlib.Path) -> None:
+    if os.geteuid() == 0:
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        subprocess.run(["sudo", "-n", "rm", "-rf", "--", str(path)],
+                       check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
 def run_profile(inputs: str, fail_stage: str = "", optional_stages: str = "", optional_fail_stages: str = "", manual_stages: str = "", language: str = "ru"):
     with tempfile.TemporaryDirectory(prefix="installer-profile-test-") as tmp:
         fixture = pathlib.Path(tmp)
+        state_dir = pathlib.Path("/tmp") / f"sd-installer-profile-journal-{os.getpid()}-{fixture.name}"
+        atexit.register(_cleanup_profile_state, state_dir)
         (fixture / "installer").mkdir()
         (fixture / "installer" / "lang").mkdir()
         (fixture / "config").mkdir()
@@ -24,6 +34,16 @@ def run_profile(inputs: str, fail_stage: str = "", optional_stages: str = "", op
         # fixture exercises menu/stage policy, so provide an isolated no-op guard
         # rather than querying the CI host's Docker daemon or component paths.
         (fixture / "lib").mkdir()
+        for name in ("common.sh", "config.sh", "durable_fs.py",
+                     "installer_execution_journal.py", "installer_execution_journal_cli.py"):
+            shutil.copy(ROOT / "lib" / name, fixture / "lib" / name)
+        (fixture / "config" / "ports.env").write_text(
+            'PUBLIC_HTTP_PORT="80"\nPUBLIC_HTTPS_PORT="443"\n'
+            'SS_BRIDGE_ENABLED="0"\nSS_BRIDGE_PORT="9999"\n', encoding="utf-8"
+        )
+        (fixture / "config" / "services.env").write_text(
+            f'BACKUP_DIR="/tmp/unused-backups"\nSTATE_DIR="{state_dir}"\n', encoding="utf-8"
+        )
         (fixture / "lib" / "egamesapi-install-state.sh").write_text(
             "#!/usr/bin/env bash\negamesapi_install_state_check() { return 0; }\n",
             encoding="utf-8",
@@ -96,11 +116,12 @@ exit 0
             TEST_OPTIONAL_FAIL_STAGES=optional_fail_stages,
             TEST_MANUAL_STAGES=manual_stages,
             SD_LANGUAGE=language,
+            STATE_DIR=str(state_dir),
         )
         pid, fd = pty.fork()
         if pid == 0:
             if os.geteuid() != 0:
-                os.execvpe("sudo", ["sudo", "-n", "env", f"TEST_STAGE_LOG={log}", f"TEST_PROFILE_LOG={profile_log}", f"TEST_FAIL_STAGE={fail_stage}", f"TEST_OPTIONAL_STAGES={optional_stages}", f"TEST_OPTIONAL_FAIL_STAGES={optional_fail_stages}", f"TEST_MANUAL_STAGES={manual_stages}", f"SD_LANGUAGE={language}", "bash", str(fixture / "installer" / "main.sh")], env)
+                os.execvpe("sudo", ["sudo", "-n", "env", f"TEST_STAGE_LOG={log}", f"TEST_PROFILE_LOG={profile_log}", f"TEST_FAIL_STAGE={fail_stage}", f"TEST_OPTIONAL_STAGES={optional_stages}", f"TEST_OPTIONAL_FAIL_STAGES={optional_fail_stages}", f"TEST_MANUAL_STAGES={manual_stages}", f"SD_LANGUAGE={language}", f"STATE_DIR={state_dir}", "bash", str(fixture / "installer" / "main.sh")], env)
             os.execvpe("bash", ["bash", str(fixture / "installer" / "main.sh")], env)
 
         os.write(fd, inputs.encode())
@@ -414,13 +435,14 @@ def run():
         output_contains=("Extended+ — защита сервера и клиентов", "╭─ 04/09", "Установка Remnawave", "Маршрутизация и защита", "Этап «Резервное копирование» пропущен (необязательный).", "Этап «Входящий прокси MTProxyL + HAProxy» пропущен (необязательный).", "Этап «Cloudflare WARP / MASQUE» пропущен (необязательный)."),
     )
     assert_case(
-        "optional API setup failure does not abort profile",
+        "optional API failure with uncertain effects stops for reconciliation",
         "1\n1\n1\n",
-        ["preflight", "backup", "system", "remnawave", "api", "validate"],
+        ["preflight", "backup", "system", "remnawave", "api"],
         profile="remnawave-standard",
         optional="api",
         optional_fail="api",
-        output_contains=("Необязательный этап «Авторизация Remnawave API» не выполнен", "Не удалось выполнить необязательные этапы: Авторизация Remnawave API", "Профиль не следует считать полностью развёрнутым"),
+        expected_code=11,
+        output_contains=("установка остановлена",),
     )
     assert_case(
         "cascade Entry",
