@@ -73,4 +73,8 @@ Direct CLI entry points have a deliberately narrower contract:
 The Standard and Extended profiles treat Backup as optional because a clean VPS has
 no existing source tree to archive and the Backup stage can return exit code 10 for
 a deliberate skip. Extended+ already declares Backup optional and remains unchanged.
-A non-optional stage failure still stops the profile.
+A deliberate optional skip (exit code 10) is recorded and later stages continue.
+A stage failure with unknown effects (exit code 11 or another unproven mutating
+failure) stops the profile for journal reconciliation, even when that stage is
+optional; optionality does not prove rollback. A manual hand-off (exit code 12)
+is recorded as MANUAL_REQUIRED and later declared stages may continue.

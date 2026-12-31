@@ -100,7 +100,7 @@ _installer_stage_result() {
     case "$kind" in
       success) message="Этап «$stage_label»: успешно." ;;
       skipped) message="Этап «$stage_label» пропущен (необязательный)." ;;
-      warning) message="Необязательный этап «$stage_label» не выполнен; продолжаем установку." ;;
+      warning) message="Необязательный этап «$stage_label» завершился с неопределённым результатом; установка остановлена до сверки журнала." ;;
       manual_required) message="Этап «$stage_label» требует ручной проверки; профиль остаётся незавершённым, остальные безопасные этапы будут продолжены." ;;
       error) message="Этап «$stage_label» завершился с кодом $result; установка остановлена." ;;
     esac
@@ -108,7 +108,7 @@ _installer_stage_result() {
     case "$kind" in
       success) message="Stage $stage_label: completed." ;;
       skipped) message="Stage $stage_label: skipped (optional)." ;;
-      warning) message="Optional stage $stage_label failed; continuing the installation." ;;
+      warning) message="Optional stage $stage_label has an uncertain effect; the profile is stopped for journal reconciliation." ;;
       manual_required) message="Stage $stage_label requires manual verification; the profile remains incomplete while later safe stages continue." ;;
       error) message="Stage $stage_label exited with code $result; installation stopped." ;;
     esac
