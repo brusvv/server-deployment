@@ -11,7 +11,7 @@ fixture="$tmp/repo"
 log_dir="$tmp/logs"
 mkdir -p "$fixture/lib" "$fixture/config" "$fixture/modules"
 cp "$ROOT/install.sh" "$fixture/install.sh"
-cp "$ROOT/lib/common.sh" "$ROOT/lib/config.sh" "$ROOT/lib/durable_fs.py" "$ROOT/lib/installer_execution_journal.py" "$ROOT/lib/installer_execution_journal_cli.py" "$fixture/lib/"
+cp "$ROOT/lib/common.sh" "$ROOT/lib/config.sh" "$ROOT/lib/durable_fs.py" "$ROOT/lib/journal_redaction.py" "$ROOT/lib/installer_execution_journal.py" "$ROOT/lib/installer_execution_journal_cli.py" "$fixture/lib/"
 cat > "$fixture/config/ports.env" <<'EOF'
 PUBLIC_HTTP_PORT="80"
 PUBLIC_HTTPS_PORT="443"
