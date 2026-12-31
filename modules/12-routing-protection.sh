@@ -315,7 +315,7 @@ python3 "$PROFILE_SELECTOR" verify --state-file "$API_STATE_FILE" --uuid "$PROFI
 
 printf '\\n%s\\n' "$(_sd_msg "All initial previews passed. Host binding and the remaining component applies each require the exact word APPLY." "Все первоначальные проверки пройдены. Для привязки Host и применения остальных компонентов потребуется отдельно ввести точное слово APPLY.")"
 
-RUN_ID="$(python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" begin --profile "$PROFILE_UUID" --owner-pid "$")" || \
+RUN_ID="$(python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" begin --profile "$PROFILE_UUID" --owner-pid "$BASHPID")" || \
   die "Could not initialize the durable Extended+ execution journal; no Panel or firewall apply was started."
 info "$(_sd_msg "Extended+ execution journal initialized: $JOURNAL_FILE" "Журнал выполнения Extended+ инициализирован: $JOURNAL_FILE")"
 
