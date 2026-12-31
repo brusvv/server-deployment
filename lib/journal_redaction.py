@@ -22,10 +22,13 @@ _PATTERNS = (
     (re.compile(
         r"(?im)(\b(?:authorization|proxy-authorization)\b\s*:\s*)([^;\r\n]+)"
     ), rf"\1{REDACTED}"),
+    # Cookie headers may contain several credentials; redact the complete field.
+    (re.compile(r"(?im)(\b(?:cookie|set-cookie)\b\s*:\s*)([^\r\n]+)"),
+     rf"\1{REDACTED}"),
     # Single-value credential headers; preserve following diagnostic fields.
     (re.compile(
-        rf"(?im)(\b(?:x-auth|x-auth-token|x-api-key|x-access-token|x-client-token|x-subscription-token|x-remnawave-token|x-secret-key|api-key|x-amz-security-token|cookie|set-cookie)\b\s*:\s*)(?:(Bearer|Basic)\s+)?({_VALUE})"
-    ), rf"\1\2{REDACTED}"),
+        rf"(?im)(\b(?:x-auth|x-authentication|x-auth-token|x-api-key|x-api-token|x-access-token|x-client-token|x-client-secret|x-subscription-token|x-subscription-secret|x-remnawave-token|x-remnawave-api-token|x-secret-key|api-key|x-amz-security-token)\b\s*:\s*)(?:(Bearer|Basic)\s+)?({_VALUE})"
+    ), rf"\1\2 {REDACTED}"),
     # Authorization tokens in prose and standalone Bearer/Basic credentials.
     (re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*"), f"Bearer {REDACTED}"),
     (re.compile(r"(?i)\bBasic\s+[A-Za-z0-9+/]+=*"), f"Basic {REDACTED}"),

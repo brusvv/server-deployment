@@ -466,8 +466,8 @@ class ContentTests(Base):
             "hunter2-pass": "password={}", "two words secret": 'token: "{}"',
             "abc123def": "REMNAWAVE_API_TOKEN={}", "Zm9vOmJhcg==": "Authorization: Basic {}",
             "s3cretvalue": "curl --api-key {}", "pa55word": "https://admin:{}@panel.example",
-            "3f2b8c1e-9d4a-4f6b-8a2c-1e5d7b9c0a4f": "client_token {}",
-            "cGF5bG9hZHBheWxvYWRwYXlsb2FkMTIzNDU2Nzg5MA==": "api_key {}",
+            "3f2b8c1e-9d4a-4f6b-8a2c-1e5d7b9c0a4f": "client_token: {}",
+            "cGF5bG9hZHBheWxvYWRwYXlsb2FkMTIzNDU2Nzg5MA==": "api_key: {}",
             "MIIEvQIBADANBg": "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----",
         }
         run = self.begin([{"id": f"s{i}", "mutating": True} for i in range(len(secrets) + 1)])
@@ -486,6 +486,7 @@ class ContentTests(Base):
             ("password is J05PasswordValue", "J05PasswordValue"),
             ('token: "J05 token value"', "J05 token value"),
             ("X-Auth: J05XAuthValue; retry stage", "J05XAuthValue"),
+            ("Cookie: session=J05CookieA; refresh=J05CookieB", "J05CookieA"),
             ("Authorization: Bearer J05BearerCredential123; request failed", "J05BearerCredential123"),
             ("Authorization: Basic Sk9C...J05BasicCredential", "J05BasicCredential"),
             ("https://user:J05UrlPassword@panel.example/api/status", "J05UrlPassword"),
