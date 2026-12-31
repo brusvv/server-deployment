@@ -343,6 +343,9 @@ run_stage() {
   if (( result != 0 )) && { [[ "$outcome" == FAILED ]] || [[ "$STAGE" != all ]]; }; then
    _installer_journal_cli finish-run "$journal_id" >/dev/null || true
   fi
+  if (( result != 0 )) && [[ "$STAGE" == all && "$optional" -eq 0 && "$outcome" == MANUAL_REQUIRED ]]; then
+   _installer_journal_cli finish-run "$journal_id" --cancelled >/dev/null || true
+  fi
  fi
  return "$result"
 }

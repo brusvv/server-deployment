@@ -179,6 +179,11 @@ def main() -> None:
     assert code == 10, output
     assert stages == ["preflight"], (stages, output)
 
+    # A manual hand-off from a required direct stage closes the run as cancelled.
+    code, stages, output = run_case(manual_stage="system")
+    assert code == 12, output
+    assert stages == ["preflight", "backup", "system"], (stages, output)
+
     # A required base stage failure still stops the route.
     code, stages, output = run_case(fail_stage="remnawave")
     assert code == 42, output
