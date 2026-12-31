@@ -621,7 +621,7 @@ def update(
                 raise JournalError("component failure requires a matching IN_PROGRESS component")
             failed_state = "UNKNOWN" if recovery_required else "FAILED"
             run["components"][component].update({"status": failed_state, "completed_at": _now()})
-            if error is not None:
+            if error:
                 run["components"][component]["error"] = _sanitize_text(error, "error")
             if exit_code is not None:
                 run["components"][component]["exit_code"] = int(exit_code)
@@ -643,8 +643,10 @@ def update(
         elif action == "resolve-recovery":
             if _effective_status(run) != "RECOVERY_REQUIRED":
                 raise JournalError("only an interrupted Extended+ run can be reconciled")
-            note = _sanitize_text(component or "", "recovery_note").strip()
-            if not note or len(note) > 512:
+            if not isinstance(component, str) or not component.strip() or len(component) > 512:
+                raise JournalError("a manual reconciliation note (1-512 characters) is required")
+            note = _sanitize_text(component, "recovery_note").strip()
+            if not note:
                 raise JournalError("a manual reconciliation note (1-512 characters) is required")
             for item in run["components"].values():
                 if item.get("status") == "IN_PROGRESS":

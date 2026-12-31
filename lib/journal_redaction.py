@@ -18,10 +18,14 @@ _PATTERNS = (
         r"(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)(.*?)(-----END [A-Z0-9 ]*PRIVATE KEY-----)",
         re.I | re.S,
     ), rf"\1{REDACTED}\3"),
-    # Header value only, retaining the header name and an optional auth scheme.
+    # Authorization values can be multi-part; keep only a semicolon-delimited suffix.
     (re.compile(
-        rf"(?im)(\b(?:authorization|proxy-authorization|x-auth|x-api-key|x-access-token|api-key|x-amz-security-token|cookie|set-cookie)\b\s*:\s*)(?:(Bearer|Basic)\s+)?({_VALUE})"
-    ), rf"\1\2 {REDACTED}"),
+        r"(?im)(\b(?:authorization|proxy-authorization)\b\s*:\s*)([^;\r\n]+)"
+    ), rf"\1{REDACTED}"),
+    # Single-value credential headers; preserve following diagnostic fields.
+    (re.compile(
+        rf"(?im)(\b(?:x-auth|x-auth-token|x-api-key|x-access-token|x-client-token|x-subscription-token|x-remnawave-token|x-secret-key|api-key|x-amz-security-token|cookie|set-cookie)\b\s*:\s*)(?:(Bearer|Basic)\s+)?({_VALUE})"
+    ), rf"\1\2{REDACTED}"),
     # Authorization tokens in prose and standalone Bearer/Basic credentials.
     (re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*"), f"Bearer {REDACTED}"),
     (re.compile(r"(?i)\bBasic\s+[A-Za-z0-9+/]+=*"), f"Basic {REDACTED}"),
@@ -46,6 +50,7 @@ _PATTERNS = (
         r"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk_live_[A-Za-z0-9]{16,}|rk_live_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{16})\b"
     ), REDACTED),
 )
+
 
 def redact_free_text(value: object, *, limit: int) -> str:
     """Redact recognized credentials, normalize controls and bound output."""

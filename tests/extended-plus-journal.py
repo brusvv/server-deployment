@@ -625,7 +625,7 @@ with tempfile.TemporaryDirectory() as temp:
         ("password is J05ExtPasswordValue", "J05ExtPasswordValue"),
         ('secret: "J05 extended secret with spaces"', "J05 extended secret with spaces"),
         ("X-Auth: J05ExtHeaderValue; keep suffix", "J05ExtHeaderValue"),
-        ("Authorization: Bearer J05ExtBearerCredential123", "J05ExtBearerCredential123"),
+        ("Authorization: Bearer J05ExtBearerCredential123; TLS handshake failed", "J05ExtBearerCredential123"),
         ("https://user:J05ExtUrlPass@panel.example/sub/J05ExtSubscriptionToken123456", "J05ExtUrlPass"),
         ("https://panel.example/sub/J05ExtSubscriptionToken123456", "J05ExtSubscriptionToken123456"),
         ("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.J05ExtSignatureValue", "J05ExtSignatureValue"),
@@ -662,10 +662,23 @@ with tempfile.TemporaryDirectory() as temp:
     assert "checked panel" in readback and "service is healthy" in readback and "[REDACTED]" in readback
     assert len(journal._sanitize_text("diagnostic " + ("ordinary " * 200), "error")) == 512
     assert "DNS timeout" in journal._sanitize_text("DNS timeout", "error")
+    # Simulate a pre-existing schema-v1 record written before redaction existed.
+    legacy = json.loads(raw)
+    legacy_run = legacy["runs"][-1]
+    legacy_run["components"][comp]["error"] = "legacy password is J05LegacyExtError; keep detail"
+    legacy_run["recovery_note"] = "legacy X-Auth: J05LegacyExtNote; service healthy"
+    path.write_text(json.dumps(legacy), encoding="utf-8")
+    legacy_view = journal.status(path)["runs"][-1]
+    assert "J05LegacyExtError" not in json.dumps(legacy_view)
+    assert "J05LegacyExtNote" not in json.dumps(legacy_view)
+    assert "keep detail" in legacy_view["components"][comp]["error"]
+    assert "service healthy" in legacy_view["recovery_note"]
 
 # Shared policy is byte-for-byte identical for equivalent text and field limits.
 from journal_redaction import redact_free_text
+import installer_execution_journal as installer_journal
 for sample in ("password is J05SharedSecret", "X-Auth: J05SharedHeader", "DNS lookup failed"):
     assert journal._sanitize_text(sample, "error") == redact_free_text(sample, limit=512)
+    assert installer_journal._sanitize(sample, "detail") == journal._sanitize_text(sample, "error")
 
 print("Extended+ execution journal tests passed.")
