@@ -218,11 +218,12 @@ Extended+ — маршрутизация и защита для одного з�
 
 Этап подготовит закреплённый источник DLC и снимок RU-zone, соберёт Client
 Whitelist, затем покажет предварительный план и отдельно предложит применить
-три компонента:
+четыре компонента:
 
-  1. Client Whitelist — обновляет пять поддерживаемых Subscription Templates.
-  2. Xray Server RU Guard — обновляет выбранный Config Profile Remnawave.
-  3. nftables RU Guard — фильтрует новые IPv4-соединения в OUTPUT/FORWARD на всём хосте.
+  1. Xray Host Binding — связывает выбранный Config Profile с Xray Subscription Template и Host.
+  2. Client Whitelist — обновляет пять поддерживаемых Subscription Templates.
+  3. Xray Server RU Guard — обновляет выбранный Config Profile Remnawave.
+  4. nftables RU Guard — фильтрует новые IPv4-соединения в OUTPUT/FORWARD на всём хосте.
 
 Область воздействия:
   - Выбранный Xray Config Profile влияет на весь трафик, использующий этот профиль;
@@ -238,11 +239,12 @@ cat <<'EOF'
 Extended+ — Foreign Single Routing & Protection
 
 This stage will prepare the pinned DLC source and RU-zone snapshot, build the
-Client Whitelist, then preview and explicitly apply three components:
+Client Whitelist, then preview and explicitly apply four components:
 
-  1. Client Whitelist — updates the five supported Subscription Templates.
-  2. Xray Server RU Guard — updates the selected Remnawave Config Profile.
-  3. nftables RU Guard — host-wide IPv4 filtering for new OUTPUT/FORWARD traffic.
+  1. Xray Host Binding — links the selected Config Profile to its Xray Subscription Template and Host.
+  2. Client Whitelist — updates the five supported Subscription Templates.
+  3. Xray Server RU Guard — updates the selected Remnawave Config Profile.
+  4. nftables RU Guard — host-wide IPv4 filtering for new OUTPUT/FORWARD traffic.
 
 Important scope:
   - The selected Xray Config Profile affects all traffic that uses that profile;

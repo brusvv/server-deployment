@@ -45,6 +45,8 @@ grep -Fq 'component-success "$RUN_ID" --component "Xray Host Binding"' "$routing
 grep -Fq 'component-fail "$RUN_ID" --component "Xray Host Binding"' "$routing_module"
 grep -Fq 'link "$SD_INSTALL_RUN_ID" routing-protection' "$routing_module"
 grep -Fq -- '--result-file "$result_file"' "$routing_module"
+grep -Fq 'четыре компонента:' "$routing_module"
+grep -Fq 'routing-protection-declined' "$ROOT/installer/main.sh"
 grep -Fq 'JOURNAL_FILE="$STATE_ROOT/routing/extended-plus-journal.json"' "$routing_module"
 grep -Fq 'component-start "$RUN_ID" --component "$component"' "$routing_module"
 grep -Fq 'component-success "$RUN_ID" --component "$component"' "$routing_module"

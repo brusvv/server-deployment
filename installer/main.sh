@@ -299,6 +299,12 @@ for stage in "${PROFILE_STAGES[@]}"; do
       skipped_stages+=("$stage")
       _installer_stage_result skipped "$stage"
       continue
+    elif (( result == 10 )) && [[ "$stage" == routing-protection ]]; then
+      _installer_journal_finish_stage "$stage" FAILED 10 NO_CHANGE routing-protection-declined || exit 1
+      _installer_journal_cli finish-run "$installer_run_id" >/dev/null || true
+      _installer_stage_result error "$stage" "$result" >&2
+      _installer_resume_hint "$stage" >&2
+      exit "$result"
     elif (( result == 12 )); then
       if [[ "$stage" == preflight || "$stage" == validate ]]; then
         _installer_journal_finish_stage "$stage" MANUAL_REQUIRED 12 NO_CHANGE || exit 1
