@@ -121,9 +121,13 @@ The routing-protection module links the inner Extended+ run ID and journal path
 to the active outer `routing-protection` stage through `link_operation`.
 The outer journal stores only the child reference; the specialized journal
 retains component outcomes, Host Binding backup references and recovery state.
-The Host Binding CLI writes a private, machine-readable result file. Missing or
-interrupted results remain UNKNOWN and require manual recovery; verified
-compensation is recorded as ROLLED_BACK. No automatic apply or retry is added.
+The Host Binding CLI writes a private, machine-readable result file under the
+routing state directory. Its path is recorded as the component capture reference
+before the apply starts, and the recovery backup path is written as soon as the
+backup is durably created, before the first Panel PATCH. If the process is
+interrupted, both references remain available for operator inspection.
+Verified compensation is recorded as ROLLED_BACK; missing or unproven results
+remain UNKNOWN and require manual recovery. No automatic apply or retry is added.
 
 A child `install.sh` process receiving `SD_INSTALL_RUN_ID` must pass
 `assert-running RUN_ID STAGE_ID` before executing the module. This verifies

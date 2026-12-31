@@ -92,6 +92,7 @@ run_host_binding() {
         python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" \
           component-fail "$RUN_ID" --component "Xray Host Binding" --exit-code 1 \
           --error "outer installer journal link failed before Host Binding apply" >/dev/null || true
+        rm -f -- "$result_file"
         die "Could not link the Extended+ journal to the active installer run; no Host Binding apply was started."
       }
   fi

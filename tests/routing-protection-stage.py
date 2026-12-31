@@ -55,7 +55,7 @@ if sys.argv[1:2] == ["prepare-dlc-stage"]:
 
 def build(base: pathlib.Path) -> None:
     lib, routing, bin_dir = base / "lib", base / "lib" / "routing", base / "bin"
-    for path in (routing, bin_dir, base / "modules"):
+    for path in (routing, bin_dir, base / "modules", base / "state" / "routing"):
         path.mkdir(parents=True)
     shutil.copy(ROOT / "modules" / "12-routing-protection.sh", base / "modules")
     (lib / "common.sh").write_text(COMMON)
@@ -165,9 +165,13 @@ def check_profile_flow(base: pathlib.Path) -> None:
     begin = next(c for c in calls if "begin" in c)
     assert begin[begin.index("--profile") + 1] == UUID
     journal = [c[3:] for c in calls if c[0] == "extended_plus_journal.py"]
+    binding_start = next(c for c in journal if c[:2] == ["component-start", "run-1"]
+                         and c[c.index("--component") + 1] == "Xray Host Binding")
+    capture_path = binding_start[binding_start.index("--capture-path") + 1]
+    assert Path(capture_path).parent == base / "state" / "routing", capture_path
     expected = [["begin", "--profile", UUID, "--owner-pid", begin[-1]]]
     expected += [
-        ["component-start", "run-1", "--component", "Xray Host Binding"],
+        binding_start,
         ["component-success", "run-1", "--component", "Xray Host Binding",
          "--backup-path", "/tmp/host-binding-fixture-backup.json", "--backup-role", "pre_apply"],
     ]
@@ -175,6 +179,7 @@ def check_profile_flow(base: pathlib.Path) -> None:
         expected += [[verb, "run-1", "--component", component]
                      for verb in ("component-start", "component-success")]
     assert journal == expected + [["finish", "run-1"]], journal
+    assert not Path(capture_path).exists(), capture_path
     links = [c for c in calls if c[0] == "installer_execution_journal_cli.py"]
     assert links == [[
         "installer_execution_journal_cli.py", "link", "11111111-1111-4111-8111-111111111111",
@@ -202,6 +207,10 @@ def check_profile_flow(base: pathlib.Path) -> None:
     failed_binding = next(c for c in calls if c[0] == "extended_plus_journal.py" and "component-fail" in c)
     assert failed_binding[failed_binding.index("--component") + 1] == "Xray Host Binding", failed_binding
     assert "--recovery-required" in failed_binding and not any("finish" in c for c in calls), failed_binding
+    binding_start = next(c for c in calls if c[0] == "extended_plus_journal.py"
+                         and c[3:5] == ["component-start", "run-1"])
+    capture_path = Path(binding_start[binding_start.index("--capture-path") + 1])
+    assert capture_path.is_file() and "outcome=UNKNOWN" in capture_path.read_text(encoding="utf-8"), capture_path
     assert not any(c[0] == "extended_plus_journal.py" and c[3:5] == ["component-start", "run-1"]
                    and c[c.index("--component") + 1] != "Xray Host Binding" for c in calls), calls
 

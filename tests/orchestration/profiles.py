@@ -285,6 +285,7 @@ exit 2
         fake_install.chmod(0o755)
         zone = fixture / "etc" / "nftables.d" / "ru.zone"
         state = fixture / "state"
+        (state / "routing").mkdir(parents=True)
         log = fixture / "python-commands.log"
         env = os.environ.copy()
         env.update({

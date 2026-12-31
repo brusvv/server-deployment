@@ -36,7 +36,7 @@ class HostBindingJournalResultTests(unittest.TestCase):
         plan = {"status": "READY", "plan_sha256": "a" * 64}
         stdout = _TTY()
         stderr = io.StringIO()
-        if isinstance(apply_result, BaseException):
+        if isinstance(apply_result, BaseException) or callable(apply_result):
             apply_patch = mock.patch.object(cli.host_binding, "apply", side_effect=apply_result)
         else:
             apply_patch = mock.patch.object(cli.host_binding, "apply", return_value=apply_result)
@@ -59,10 +59,17 @@ class HostBindingJournalResultTests(unittest.TestCase):
         return code, fields, apply
 
     def test_applied_result_includes_recovery_backup(self) -> None:
-        code, fields, apply = self.invoke(apply_result={"applied": True, "backup": "/var/lib/server-deployment/routing/backups/xray-host-binding.json"})
+        backup = "/var/lib/server-deployment/routing/backups/xray-host-binding.json"
+
+        def apply_with_callback(*_args, result_callback=None, **_kwargs):
+            self.assertIsNotNone(result_callback)
+            result_callback(backup)
+            return {"applied": True, "backup": backup}
+
+        code, fields, apply = self.invoke(apply_result=apply_with_callback)
         self.assertEqual(code, 0)
         self.assertEqual(fields["outcome"], "APPLIED")
-        self.assertEqual(fields["backup"], "/var/lib/server-deployment/routing/backups/xray-host-binding.json")
+        self.assertEqual(fields["backup"], backup)
         apply.assert_called_once()
 
     def test_no_change_result(self) -> None:

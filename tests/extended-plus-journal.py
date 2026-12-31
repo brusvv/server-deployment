@@ -250,6 +250,25 @@ with tempfile.TemporaryDirectory() as temp:
     assert set(completed["components"]) == set(journal.LEGACY_COMPONENTS)
 
 
+# Recovery-required component failures retain the capture path for operator inspection.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal.json"
+    capture = Path(temp) / "host-binding-result"
+    capture.write_text("outcome=UNKNOWN\\n", encoding="utf-8")
+    run_id = journal.begin(path, "Host Binding interrupted", owner_pid=os.getpid())
+    journal.update(path, run_id, "component-start", "Xray Host Binding", capture_path=str(capture))
+    journal.update(
+        path, run_id, "component-fail", "Xray Host Binding",
+        error="interrupted Host Binding", exit_code=137, recovery_required=True,
+        backup_path=str(Path(temp) / "recovery.json"), backup_role="recovery",
+    )
+    component = journal.status(path)["runs"][-1]["components"]["Xray Host Binding"]
+    assert component["status"] == "UNKNOWN"
+    assert component["capture_path"] == str(capture)
+    reconciled = journal.update(path, run_id, "resolve-recovery", "Panel read-back checked; no retry.")
+    assert reconciled["components"]["Xray Host Binding"]["capture_path"] == str(capture)
+
+
 # Existing shared routing namespace directories may be 0755: the journal file
 # and lock remain 0600, while the parent must not be writable by other users.
 with tempfile.TemporaryDirectory() as temp:
