@@ -18,6 +18,7 @@ def parser():
     begin.add_argument("--owner-pid", required=True, type=int); begin.add_argument("--source-revision")
     begin.add_argument("--stage", action="append", required=True, type=_stage)
     start = commands.add_parser("start"); start.add_argument("run_id"); start.add_argument("stage_id")
+    check = commands.add_parser("assert-running"); check.add_argument("run_id"); check.add_argument("stage_id")
     finish = commands.add_parser("finish"); finish.add_argument("run_id"); finish.add_argument("stage_id")
     finish.add_argument("--outcome", required=True); finish.add_argument("--exit-code", required=True, type=int)
     finish.add_argument("--effect-state", required=True); finish.add_argument("--detail")
@@ -37,6 +38,14 @@ def main():
         if args.command == "begin":
             print(begin_run(args.profile, args.stage, args.entrypoint, args.owner_pid, args.source_revision)); return 0
         if args.command == "start": start_stage(args.run_id, args.stage_id); return 0
+        if args.command == "assert-running":
+            record = status(args.run_id)
+            if record["status"] != "IN_PROGRESS" or record["owner_state"] != "ALIVE":
+                raise JournalError("external installer run is not active with a verifiable live owner")
+            if not any(stage["id"] == args.stage_id and stage["status"] == "RUNNING"
+                       for stage in record["stages"]):
+                raise JournalError("external installer stage is not RUNNING")
+            return 0
         if args.command == "finish":
             finish_stage(args.run_id, args.stage_id, args.outcome, args.exit_code, args.effect_state, args.detail); return 0
         if args.command == "finish-run":

@@ -18,6 +18,9 @@ class JournalCliTests(unittest.TestCase):
             "--owner-pid", str(os.getpid()), "--stage", "domain-wizard:1:0",
             "--stage", "preflight:0:0", "--stage", "system:1:0").stdout.strip()
         self.call_cli("start", run, "domain-wizard")
+        self.call_cli("assert-running", run, "domain-wizard")
+        refused = self.call_cli("assert-running", run, "preflight", check=False)
+        self.assertEqual(refused.returncode, 2)
         self.call_cli("finish", run, "domain-wizard", "--outcome", "SUCCEEDED", "--exit-code", "0", "--effect-state", "APPLIED")
         self.call_cli("start", run, "preflight")
         self.call_cli("finish", run, "preflight", "--outcome", "SUCCEEDED", "--exit-code", "0", "--effect-state", "NO_CHANGE")

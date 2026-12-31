@@ -90,7 +90,7 @@ identity makes the run recoverable as RECOVERY_REQUIRED.
 ## Installer CLI integration
 
 `lib/installer_execution_journal_cli.py` is the narrow command-line adapter
-used by Bash. It exposes `begin`, `start`, `finish`, `finish-run`,
+used by Bash. It exposes `begin`, `start`, `assert-running`, `finish`, `finish-run`,
 `status`, `link`, and evidence-gated `reconcile`; it does not add a second persistence implementation.
 
 Direct `install.sh --run` and `install.sh --run --stage NAME` create a
@@ -115,3 +115,8 @@ operator's evidence-backed decision; it never retries or resumes a stage.
 The Extended+ component journal remains independent. Linking the outer
 `routing-protection` stage to the inner Extended+ run is a follow-up adapter
 task; this integration does not claim that cross-journal linkage is complete.
+
+A child `install.sh` process receiving `SD_INSTALL_RUN_ID` must pass
+`assert-running RUN_ID STAGE_ID` before executing the module. This verifies
+that the parent-owned run is live and that the parent already marked the exact
+stage RUNNING; the environment variable alone is never treated as authority.
