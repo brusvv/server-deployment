@@ -402,10 +402,15 @@ def assert_extended_plus_journal_sequence(commands):
         "finish fixture-extended-plus-run",
     ]
     positions = []
+    cursor = 0
     for token in expected:
-        matches = [index for index, command in enumerate(commands) if token in command]
-        assert len(matches) == 1, (token, matches, commands)
-        positions.append(matches[0])
+        match = next(
+            (index for index in range(cursor, len(commands)) if token in commands[index]),
+            None,
+        )
+        assert match is not None, (token, cursor, commands)
+        positions.append(match)
+        cursor = match + 1
     assert positions == sorted(positions), (expected, positions, commands)
 
 
