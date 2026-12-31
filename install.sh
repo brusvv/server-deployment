@@ -312,7 +312,7 @@ run_stage() {
   _installer_journal_cli start "$journal_id" "$name" >/dev/null || die "Could not durably start installer stage '$name'; stage was not executed."
  fi
  if [[ -n "$_log_file" ]]; then
-  if SD_FORCE_COLOR_LOGS=1 bash "$ROOT_DIR/modules/$file" 2>&1 | tee >(sed -u 's/\\x1B\\[[0-9;]*m//g' >> "$_log_file"); then result=0; else result=$?; fi
+  if SD_FORCE_COLOR_LOGS=1 bash "$ROOT_DIR/modules/$file" 2>&1 | tee >(sed -u 's/\x1B\[[0-9;]*m//g' >> "$_log_file"); then result=0; else result=$?; fi
  else
   if bash "$ROOT_DIR/modules/$file"; then result=0; else result=$?; fi
  fi
