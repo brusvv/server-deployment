@@ -28,7 +28,7 @@ def parser():
     link.add_argument("--kind", required=True); link.add_argument("--operation-id", required=True); link.add_argument("--journal-ref", required=True)
     recovery = commands.add_parser("reconcile")
     recovery.add_argument("run_id")
-    recovery.add_argument("--decision", action="append", required=True)
+    recovery.add_argument("--decision", action="append", default=[])
     recovery.add_argument("--evidence-note", required=True)
     return root
 

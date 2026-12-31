@@ -38,6 +38,35 @@ class JournalCliTests(unittest.TestCase):
         closed = self.call_cli("finish-run", run, check=False)
         self.assertEqual(closed.returncode, 3)
         self.assertEqual(closed.stdout.strip(), "RECOVERY_REQUIRED")
+    def test_cli_reconciles_dead_owner_between_stages_without_decisions(self):
+        state = self.env["STATE_DIR"]
+        child_code = (
+            "import os,sys,time; "
+            f"sys.path.insert(0, {str(ROOT / 'lib')!r}); "
+            "import installer_execution_journal as j; "
+            f"run=j.begin_run('test-profile',[{{'id':'system','mutating':True}},{{'id':'remnawave','mutating':True}}],'legacy-direct',os.getpid(),state_dir={state!r}); "
+            f"j.start_stage(run,'system',state_dir={state!r}); "
+            f"j.finish_stage(run,'system','SUCCEEDED',0,'APPLIED',state_dir={state!r}); "
+            "print(run,flush=True); time.sleep(30)"
+        )
+        child = subprocess.Popen([sys.executable, "-B", "-c", child_code],
+                                 text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            run = child.stdout.readline().strip()
+            self.assertTrue(run)
+        finally:
+            child.kill()
+            child.wait(timeout=5)
+        state_view = json.loads(self.call_cli("status", run).stdout)
+        self.assertEqual(state_view["status"], "RECOVERY_REQUIRED")
+        self.assertEqual([x["status"] for x in state_view["stages"]], ["SUCCEEDED", "PENDING"])
+        reconciled = self.call_cli("reconcile", run, "--evidence-note",
+                                   "verified completed stage and confirmed no later stage started")
+        self.assertEqual(reconciled.stdout.strip(), "CANCELLED")
+        new_run = self.call_cli("begin", "--profile", "test-profile", "--entrypoint", "legacy-direct",
+                                "--owner-pid", str(os.getpid()), "--stage", "system:1:0")
+        self.assertTrue(new_run.stdout.strip())
+
     def test_cli_reconciles_a_dead_owner_with_explicit_evidence(self):
         state = self.env["STATE_DIR"]
         child_code = (
@@ -54,6 +83,10 @@ class JournalCliTests(unittest.TestCase):
         run = child.stdout.strip()
         state_view = json.loads(self.call_cli("status", run).stdout)
         self.assertEqual(state_view["status"], "RECOVERY_REQUIRED")
+        missing = self.call_cli("reconcile", run, "--evidence-note",
+                                "verified system stage effects on disposable fixture", check=False)
+        self.assertEqual(missing.returncode, 2)
+        self.assertIn("decisions must cover exactly", missing.stderr)
         reconciled = self.call_cli("reconcile", run, "--decision", "system:APPLIED",
                                    "--evidence-note", "verified system stage effects on disposable fixture")
         self.assertEqual(reconciled.stdout.strip(), "FAILED")

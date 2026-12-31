@@ -369,6 +369,7 @@ if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
 else
   read -e -r -p "$(_ui_prompt_text "Enable automatic routing source refresh? Default is weekly. Panel and firewall are never changed by this updater. [y/N]: ")" auto_update_answer </dev/tty
 fi
+auto_update_failed=0
 case "$auto_update_answer" in
   y|Y|yes|YES)
     if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
@@ -386,6 +387,7 @@ case "$auto_update_answer" in
       info "$(_sd_msg "Routing source auto-update enabled ($auto_update_schedule)." "Автоматическое обновление источников включено ($auto_update_schedule).")"
     else
       warn "$(_sd_msg "Could not enable the source auto-update timer. Extended+ remains installed; enable it later from Manage → Routing." "Не удалось включить таймер автообновления источников. Extended+ остаётся установленным; включи обновление позже через меню управления → Маршрутизация.")"
+      auto_update_failed=1
     fi
     ;;
   *)
@@ -396,6 +398,12 @@ case "$auto_update_answer" in
       info "$(_sd_msg "Routing source auto-update is disabled. Enable it later from Manage → Routing." "Автоматическое обновление источников оставлено выключенным. Его можно включить позже через меню управления → Маршрутизация.")"
     else
       warn "$(_sd_msg "Could not verify scheduler disable. The updater config guard is disabled; existing units were preserved. Inspect ownership before retrying." "Не удалось подтвердить отключение таймера. Конфигурация обновления выключена; существующие units сохранены. Перед повтором проверь ownership.")"
+      auto_update_failed=1
     fi
     ;;
 esac
+
+if (( auto_update_failed != 0 )); then
+  warn "$(_sd_msg "The routing components remain applied, but auto-update scheduler state is unverified. Inspect systemd ownership before retrying this stage." "Компоненты маршрутизации применены, но состояние таймера автообновления не подтверждено. Перед повтором проверь ownership systemd.")"
+  exit 11
+fi

@@ -84,7 +84,7 @@ def build(base: pathlib.Path) -> None:
         tool.chmod(0o755)
 
 
-def run_stage(base: pathlib.Path, dlc_exit: int, **extra: str) -> tuple[int, str, list[str]]:
+def run_stage(base: pathlib.Path, dlc_exit: int, *, tty_input: bytes = b"n\n", **extra: str) -> tuple[int, str, list[str]]:
     calls = base / "calls"
     calls.write_text("")
     (base / "calls.argv").write_text("")
@@ -100,7 +100,7 @@ def run_stage(base: pathlib.Path, dlc_exit: int, **extra: str) -> tuple[int, str
     pid, fd = pty.fork()
     if pid == 0:
         os.execvpe("bash", ["bash", "-c", script], env)
-    os.write(fd, b"n\n")  # answer the final auto-update question on success
+    os.write(fd, tty_input)  # answer the final auto-update question on success
     output, status, deadline = bytearray(), None, time.monotonic() + 30
     while time.monotonic() < deadline and status is None:
         if select.select([fd], [], [], 0.1)[0]:
@@ -227,6 +227,20 @@ def check_profile_flow(base: pathlib.Path) -> None:
         failed = next(c for c in calls if "component-fail" in c)
         assert "--recovery-required" in failed and not any("finish" in c for c in calls), failed
         assert "resolve-recovery run-1" in log, log
+
+    # A failed scheduler configure must fail the outer routing stage after
+    # the three already-applied components; it must never return success.
+    for answer, extra in (
+        (b"y\n1\n", {"FAIL_NAME": "source_auto_update.py", "FAIL_ACTION": "configure", "FAIL_EXIT": "1"}),
+        (b"n\n", {"FAIL_NAME": "source_auto_update.py", "FAIL_ACTION": "configure", "FAIL_EXIT": "1"}),
+    ):
+        code, log, _ = run_stage(base, 0, tty_input=answer, **extra)
+        calls = argv_calls(base)
+        assert code == 11, (answer, log)
+        configure = next(c for c in calls if c[0] == "source_auto_update.py" and c[1] == "configure")
+        assert ("--enable" in configure) == answer.startswith(b"y"), configure
+        journal_calls = [c for c in calls if c[0] == "extended_plus_journal.py"]
+        assert any(c[3:5] == ["finish", "run-1"] for c in journal_calls), journal_calls
 
     # A missing IPv6 snapshot is stated, never presented as checked.
     code, log, _ = run_stage(base, 0, IPV6_EXIT="1")
