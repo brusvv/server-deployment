@@ -583,5 +583,64 @@ class PublicationDurabilityTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
 
 
+
+class PrimitiveGuaranteeTests(unittest.TestCase):
+    """Guarantees that ordering logs alone do not observe."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+
+    def observe_syncs(self, publish):
+        """Record what is on disk each time a file or directory is fsynced."""
+        real, seen = os.fsync, []
+
+        def observe(descriptor):
+            info = os.fstat(descriptor)
+            if stat.S_ISDIR(info.st_mode):
+                seen.append(("dir", info.st_ino, sorted(os.listdir(descriptor))))
+            else:
+                seen.append(("file", info.st_ino, info.st_size))
+            real(descriptor)
+
+        with mock.patch.object(os, "fsync", observe):
+            publish()
+        return seen
+
+    def test_the_whole_content_is_in_the_file_when_it_is_synced(self):
+        data = b"x" * 100  # smaller than the stream buffer: needs a flush
+        for name, publish in (("r", durable_fs.replace_bytes), ("c", durable_fs.create_bytes)):
+            with self.subTest(publish=name):
+                seen = self.observe_syncs(lambda: publish(self.root / name, data))
+                self.assertEqual(seen[0], ("file", (self.root / name).stat().st_ino, len(data)))
+
+    def test_the_target_directory_is_synced_in_its_final_state(self):
+        for name, publish in (("r", durable_fs.replace_bytes), ("c", durable_fs.create_bytes)):
+            with self.subTest(publish=name):
+                directory = self.root / name
+                directory.mkdir()
+                seen = self.observe_syncs(lambda: publish(directory / "f", b"x"))
+                # The right inode, and no temporary name left to be persisted.
+                self.assertEqual(seen[-1], ("dir", directory.stat().st_ino, ["f"]))
+
+    def test_requested_owner_is_applied_to_the_published_file(self):
+        applied = []
+        with mock.patch.object(os, "fchown",
+                               lambda fd, uid, gid: applied.append((os.fstat(fd).st_ino, uid, gid))):
+            durable_fs.replace_bytes(self.root / "f", b"x", owner=(123, 456))
+        self.assertEqual(applied, [((self.root / "f").stat().st_ino, 123, 456)])
+
+    def test_sync_directory_refuses_a_regular_file_and_closes_descriptors(self):
+        (self.root / "f").write_bytes(b"x")
+        before = len(os.listdir("/proc/self/fd"))
+        with self.assertRaises(NotADirectoryError):
+            durable_fs.sync_directory(self.root / "f")
+        for _ in range(5):
+            durable_fs.sync_directory(self.root)
+            durable_fs.sync_file(self.root / "f")
+        self.assertEqual(len(os.listdir("/proc/self/fd")), before)
+
+
 if __name__ == "__main__":
     unittest.main()
