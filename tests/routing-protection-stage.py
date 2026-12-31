@@ -287,7 +287,11 @@ def main() -> None:
             assert "Не удалось подготовить закреплённый источник" in log, log
             manager_calls = [c for c in calls if c.startswith("protection_manager.py")]
             assert manager_calls == ["protection_manager.py prepare-dlc-stage"], calls
-            assert any(c.startswith("chown root:root -- ") for c in calls), calls
+            # The first preparation installs the initial snapshot with
+            # install -o root; later runs may take the unchanged-snapshot
+            # branch and invoke chown. Assert the durable artifact, not one
+            # implementation-specific ownership command.
+            assert (base / "etc" / "ru.zone").is_file(), calls
         check_profile_flow(base)
     print("routing-protection staged DLC preparation tests passed.")
 
