@@ -111,7 +111,7 @@ class ExternalHaproxyConfigTests(unittest.TestCase):
 
     def test_renders_remnawave_route_before_web_and_preserves_mtproto_fallback(self):
         rendered = render_external_nginx_config(VALID, "api.example.test sync.example.test")
-        frontend = rendered.split("backend mtproxyl_web_nginx", 1)[0]
+        frontend = rendered.split("\\nbackend mtproxyl_web_nginx", 1)[0]
         self.assertLess(frontend.index("use_backend remnawave_xray if remnawave_sni"),
                         frontend.index("use_backend mtproxyl_web_nginx if mtproxyl_web_sni"))
         self.assertIn("default_backend mtproxyl_mtproto", frontend)
