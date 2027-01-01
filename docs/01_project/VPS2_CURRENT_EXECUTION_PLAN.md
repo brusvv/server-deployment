@@ -54,7 +54,7 @@ J-01 through J-06 must not be copied forward as all-open work. J-01/J-02 and the
 
 ### MUP-01 — Final targeted source and integration review
 
-**Status:** implementation/CI present; targeted independent acceptance review still required.
+**Status:** source integration review PASS with one open P2 recovery-boundary limitation (IJ-01); exact-head CI PASS. See [Installer Journal Integration Review](../07_repository_audit/INSTALLER_JOURNAL_INTEGRATION_REVIEW_20270101.md). Disposable-host crash/recovery acceptance remains NOT_RUN.
 
 Review only the critical Extended+ execution path:
 - installer entrypoint → run admission → journal begin → stage ownership;
@@ -65,7 +65,7 @@ Review only the critical Extended+ execution path:
 - cancellation, non-zero exit, optional skip/failure and uncertain-effect mapping;
 - redaction of detail/evidence/recovery diagnostics.
 
-Acceptance: no journal begins after a relevant mutation; no uncertain effect is marked safe to retry; every child operation is linked or explicitly classified; no specialized transaction journal is replaced; no secrets are persisted. Do not start a broad repository refactor.
+Acceptance: no journal begins after a relevant mutation; no uncertain effect is marked safe to retry; every child operation is linked or explicitly classified; no specialized transaction journal is replaced; no secrets are persisted. The review confirmed these source properties. IJ-01 remains: outer owner PID does not prove all child processes have stopped; add parent/child interruption fixture and verify recovery instructions/worker identity on a disposable VM. Do not start a broad repository refactor.
 
 ### MUP-02 — Client Whitelist / Panel concurrency disposition
 
