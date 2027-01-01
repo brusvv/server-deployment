@@ -231,31 +231,51 @@ def query_resolver(
 def _aggregate(results: Iterable[ResolverResult]) -> str:
     """Aggregate resolver status while allowing legitimate CDN/GeoDNS RRset variance.
 
-    Every configured resolver must agree on the DNS outcome class. When all
-    resolvers return RESOLVED, their canonical address sets are unioned by
-    :func:`lookup` and every returned address is checked against its matching
-    IPv4/IPv6 RU-zone. Equal RRsets are not required: CDN, anycast and GeoDNS
-    commonly return different valid addresses from different resolver regions.
+    A strict majority of configured resolvers must agree on the DNS outcome
+    class, with at least two agreeing responses whenever two or more resolvers
+    are configured. This tolerates a minority of exhausted TIMEOUT/NETWORK_ERROR
+    results without treating a failed resolver as proof of absence. SERVFAIL,
+    REFUSED, malformed responses, and conflicting positive/negative outcomes
+    remain fail-closed and make the result UNVERIFIED.
 
-    Negative answers remain strict: all resolvers must agree on NODATA or all
-    must agree on NXDOMAIN. Any mixed status, timeout, transport failure,
-    SERVFAIL, REFUSED or malformed response remains incomplete/UNVERIFIED at
-    the domain level. A NODATA result for only one family is normal when the
-    other family resolves; both families NODATA is a no-address warning.
+    When the quorum agrees on RESOLVED, canonical address sets from every
+    successful RESOLVED response are unioned by :func:`lookup`; equal RRsets
+    are not required because CDN, anycast and GeoDNS commonly return different
+    valid addresses from different resolver regions. Every observed address
+    is retained for matching IPv4/IPv6 RU-zone overlap checks, including when
+    the final status is UNVERIFIED.
+
+    NODATA and NXDOMAIN require the same strict-majority quorum independently
+    for each record type. A NODATA result for only one family is normal when
+    the other family resolves; both families NODATA is a no-address warning.
     """
     rows = tuple(results)
     if not rows:
         return UNVERIFIED
 
-    statuses = {item.status for item in rows}
+    # A strict majority is required; with two configured resolvers both
+    # must answer. This allows one exhausted transient transport failure when
+    # at least two of three (or a majority of a larger set) independently agree.
+    quorum = len(rows) // 2 + 1
+    valid = [item for item in rows if item.status in {RESOLVED, NODATA, NXDOMAIN}]
+    if len(valid) < quorum:
+        return UNVERIFIED
+
+    # Do not vote away authoritative/semantic failures. Only exhausted
+    # transport failures (TIMEOUT/NETWORK_ERROR) may be outvoted by a majority.
+    if any(item.status not in {RESOLVED, NODATA, NXDOMAIN, TIMEOUT, NETWORK_ERROR}
+           for item in rows):
+        return UNVERIFIED
+
+    statuses = {item.status for item in valid}
     if len(statuses) != 1:
         return UNVERIFIED
 
     status = next(iter(statuses))
     if status == RESOLVED:
-        # query_resolver guarantees non-empty, normalized addresses. Keep this
-        # defensive check so an incomplete injected/test result cannot pass.
-        if any(not item.addresses for item in rows):
+        # Every positive response must carry addresses; lookup() unions all
+        # successful RRsets, including divergent CDN/GeoDNS answers.
+        if any(not item.addresses for item in valid):
             return UNVERIFIED
         return RESOLVED
 

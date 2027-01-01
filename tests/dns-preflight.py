@@ -108,13 +108,53 @@ for spec, status, attempts in (
     assert [r.attempts for r in report.resolver_results] == [attempts] * 4
     assert len(calls) == 4 * attempts, "retries must be bounded"
 
-# Any resolver timeout or transport failure makes consensus incomplete,
-# even when another resolver returns a positive or negative answer.
+# With only two configured resolvers, one transient failure cannot form a
+# quorum. Positive addresses remain available for RU-zone diagnostics.
 report = look({ONE: "timeout", TWO: ["198.18.0.9"]})
 assert report.status == "UNVERIFIED" and not report.complete
 assert report.ipv4 == ("198.18.0.9",)
 assert look({ONE: "network", TWO: "nxdomain"}).status == "UNVERIFIED"
 assert look({ONE: "timeout", TWO: "timeout"}).status == "UNVERIFIED"
+
+# With three resolvers, a strict majority of two valid outcomes can outvote
+# one exhausted transient transport failure. Divergent positive RRsets are
+# unioned; NODATA/NXDOMAIN are independently quorum-checked per record type.
+THREE = "192.0.2.3"
+quorum_positive = look({
+    ONE: ["198.18.0.10", "2001:db8::10"],
+    TWO: ["198.18.0.11", "2001:db8::11"],
+    THREE: "timeout",
+}, resolvers=(ONE, TWO, THREE))
+assert (quorum_positive.a_status, quorum_positive.aaaa_status, quorum_positive.status) == (
+    "RESOLVED", "RESOLVED", "RESOLVED"
+), quorum_positive
+assert quorum_positive.ipv4 == ("198.18.0.10", "198.18.0.11")
+assert quorum_positive.ipv6 == ("2001:db8::10", "2001:db8::11")
+assert [r.attempts for r in quorum_positive.resolver_results if r.resolver == THREE] == [2, 2]
+
+quorum_nodata = look({
+    ONE: "nodata", TWO: "nodata", THREE: "timeout",
+}, resolvers=(ONE, TWO, THREE))
+assert (quorum_nodata.a_status, quorum_nodata.aaaa_status, quorum_nodata.status) == (
+    "NODATA", "NODATA", "NODATA"
+), quorum_nodata
+
+quorum_nxdomain = look({
+    ONE: "nxdomain", TWO: "nxdomain", THREE: "timeout",
+}, resolvers=(ONE, TWO, THREE))
+assert quorum_nxdomain.status == "NXDOMAIN", quorum_nxdomain
+
+# A strict majority is not enough to hide a semantic DNS failure or a
+# contradictory successful response.
+assert look({
+    ONE: ["198.18.0.10"], TWO: ["198.18.0.11"], THREE: "servfail",
+}, resolvers=(ONE, TWO, THREE)).status == "UNVERIFIED"
+assert look({
+    ONE: ["198.18.0.10"], TWO: "nodata", THREE: "timeout",
+}, resolvers=(ONE, TWO, THREE)).status == "UNVERIFIED"
+assert look({
+    ONE: "timeout", TWO: "network", THREE: ["198.18.0.10"],
+}, resolvers=(ONE, TWO, THREE)).status == "UNVERIFIED"
 # A positive answer conflicts with either negative outcome from another resolver.
 # The positive addresses must remain available for RU-zone overlap diagnostics.
 for negative in ("nxdomain", "nodata"):
@@ -314,10 +354,11 @@ with tempfile.TemporaryDirectory() as temp:
     def cdn_resolver(domain):
         return dp.lookup(
             domain,
-            resolvers=(ONE, TWO),
+            resolvers=(ONE, TWO, THREE),
             exchange=server({
                 ONE: ["100.64.0.1", "2001:db8:1::5"],
                 TWO: ["198.18.0.2", "2001:db8:ffff::5"],
+                THREE: "timeout",
             }),
         )
 
