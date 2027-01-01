@@ -94,10 +94,10 @@ set +a
 case "${INGRESS_PROVIDER:-MTPROXYL_MANAGED}" in
   MTPROXYL_MANAGED) ;;
   EXTERNAL_HAPROXY)
-    die "EXTERNAL_HAPROXY is not supported by this MTProxyL-managed stage; refusing to change the embedded HAProxy topology."
+    die "EXTERNAL_HAPROXY is not supported by this MTProxyL-managed stage; refusing to change the embedded HAProxy topology." "Режим EXTERNAL_HAPROXY не поддерживается этим этапом MTProxyL; изменение встроенной топологии HAProxy запрещено."
     ;;
   *)
-    die "Unsupported INGRESS_PROVIDER: ${INGRESS_PROVIDER}"
+    die "Unsupported INGRESS_PROVIDER: ${INGRESS_PROVIDER}" "Неподдерживаемое значение INGRESS_PROVIDER: ${INGRESS_PROVIDER}"
     ;;
 esac
 
