@@ -24,7 +24,7 @@ def _sections(text: str) -> list[tuple[str, str, list[str]]]:
         line = raw.split("#", 1)[0].strip()
         if not line:
             continue
-        match = re.fullmatch(r"(global|defaults|frontend|backend|listen)\s+([^\s]+)?", line)
+        match = re.fullmatch(r"(global|defaults)(?:\s+([^\s]+))?|(frontend|backend|listen)\s+([^\s]+)", line)
         if match:
             if current is not None:
                 sections.append(current)
@@ -90,7 +90,11 @@ def validate_external_nginx_fragment(
     errors: list[str] = []
     if not isinstance(fragment, str) or not fragment.strip():
         return {"status": "INVALID", "errors": ["fragment is empty or not text"]}
-    if len(fragment.encode("utf-8", "strict")) > 128 * 1024 or "\x00" in fragment:
+    try:
+        encoded = fragment.encode("utf-8", "strict")
+    except UnicodeEncodeError:
+        return {"status": "INVALID", "errors": ["fragment is not valid UTF-8 text"]}
+    if len(encoded) > 128 * 1024 or "\x00" in fragment:
         return {"status": "INVALID", "errors": ["fragment is too large or contains NUL"]}
     for value, label in ((public_port, "public_port"),
                          (web_backend_port, "web_backend_port"),
