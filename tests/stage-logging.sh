@@ -2,22 +2,25 @@
 set -Eeuo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 tmp="$(mktemp -d)"
-cleanup() { if [[ "$EUID" == 0 ]]; then rm -rf -- "$tmp"; else sudo -n rm -rf -- "$tmp"; fi; }
+state_dir="/tmp/server-deployment-stage-logging-$BASHPID"
+cleanup() {
+  if [[ "$EUID" == 0 ]]; then rm -rf -- "$tmp" "$state_dir"; else sudo -n rm -rf -- "$tmp" "$state_dir"; fi
+}
 trap cleanup EXIT
 fixture="$tmp/repo"
 log_dir="$tmp/logs"
 mkdir -p "$fixture/lib" "$fixture/config" "$fixture/modules"
 cp "$ROOT/install.sh" "$fixture/install.sh"
-cp "$ROOT/lib/common.sh" "$ROOT/lib/config.sh" "$fixture/lib/"
+cp "$ROOT/lib/common.sh" "$ROOT/lib/config.sh" "$ROOT/lib/durable_fs.py" "$ROOT/lib/journal_redaction.py" "$ROOT/lib/installer_execution_journal.py" "$ROOT/lib/installer_execution_journal_cli.py" "$fixture/lib/"
 cat > "$fixture/config/ports.env" <<'EOF'
 PUBLIC_HTTP_PORT="80"
 PUBLIC_HTTPS_PORT="443"
 SS_BRIDGE_ENABLED="0"
 SS_BRIDGE_PORT="9999"
 EOF
-cat > "$fixture/config/services.env" <<'EOF'
+cat > "$fixture/config/services.env" <<EOF
 BACKUP_DIR="/tmp/unused-backups"
-STATE_DIR="/tmp/unused-state"
+STATE_DIR="$state_dir"
 EOF
 cat > "$fixture/config/domains.env" <<'EOF'
 REMNAWAVE_SNI_DOMAINS="panel.example.com"

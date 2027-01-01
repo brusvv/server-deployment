@@ -2,6 +2,7 @@
 """Shared paths and imports for installer orchestration tests."""
 from __future__ import annotations
 
+import atexit
 import os
 import pathlib
 import pty
@@ -13,9 +14,18 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
+def _cleanup_profile_state(path: pathlib.Path) -> None:
+    if os.geteuid() == 0:
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        subprocess.run(["sudo", "-n", "rm", "-rf", "--", str(path)],
+                       check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
 def run_profile(inputs: str, fail_stage: str = "", optional_stages: str = "", optional_fail_stages: str = "", manual_stages: str = "", language: str = "ru"):
     with tempfile.TemporaryDirectory(prefix="installer-profile-test-") as tmp:
         fixture = pathlib.Path(tmp)
+        state_dir = pathlib.Path("/tmp") / f"sd-installer-profile-journal-{os.getpid()}-{fixture.name}"
+        atexit.register(_cleanup_profile_state, state_dir)
         (fixture / "installer").mkdir()
         (fixture / "installer" / "lang").mkdir()
         (fixture / "config").mkdir()
@@ -24,6 +34,17 @@ def run_profile(inputs: str, fail_stage: str = "", optional_stages: str = "", op
         # fixture exercises menu/stage policy, so provide an isolated no-op guard
         # rather than querying the CI host's Docker daemon or component paths.
         (fixture / "lib").mkdir()
+        for name in ("common.sh", "config.sh", "durable_fs.py",
+                     "journal_redaction.py", "installer_execution_journal.py",
+                     "installer_execution_journal_cli.py"):
+            shutil.copy(ROOT / "lib" / name, fixture / "lib" / name)
+        (fixture / "config" / "ports.env").write_text(
+            'PUBLIC_HTTP_PORT="80"\nPUBLIC_HTTPS_PORT="443"\n'
+            'SS_BRIDGE_ENABLED="0"\nSS_BRIDGE_PORT="9999"\n', encoding="utf-8"
+        )
+        (fixture / "config" / "services.env").write_text(
+            f'BACKUP_DIR="/tmp/unused-backups"\nSTATE_DIR="{state_dir}"\n', encoding="utf-8"
+        )
         (fixture / "lib" / "egamesapi-install-state.sh").write_text(
             "#!/usr/bin/env bash\negamesapi_install_state_check() { return 0; }\n",
             encoding="utf-8",
@@ -96,11 +117,13 @@ exit 0
             TEST_OPTIONAL_FAIL_STAGES=optional_fail_stages,
             TEST_MANUAL_STAGES=manual_stages,
             SD_LANGUAGE=language,
+            STATE_DIR=str(state_dir),
+            PYTHONDONTWRITEBYTECODE="1",
         )
         pid, fd = pty.fork()
         if pid == 0:
             if os.geteuid() != 0:
-                os.execvpe("sudo", ["sudo", "-n", "env", f"TEST_STAGE_LOG={log}", f"TEST_PROFILE_LOG={profile_log}", f"TEST_FAIL_STAGE={fail_stage}", f"TEST_OPTIONAL_STAGES={optional_stages}", f"TEST_OPTIONAL_FAIL_STAGES={optional_fail_stages}", f"TEST_MANUAL_STAGES={manual_stages}", f"SD_LANGUAGE={language}", "bash", str(fixture / "installer" / "main.sh")], env)
+                os.execvpe("sudo", ["sudo", "-n", "env", f"TEST_STAGE_LOG={log}", f"TEST_PROFILE_LOG={profile_log}", f"TEST_FAIL_STAGE={fail_stage}", f"TEST_OPTIONAL_STAGES={optional_stages}", f"TEST_OPTIONAL_FAIL_STAGES={optional_fail_stages}", f"TEST_MANUAL_STAGES={manual_stages}", f"SD_LANGUAGE={language}", f"STATE_DIR={state_dir}", "PYTHONDONTWRITEBYTECODE=1", "bash", str(fixture / "installer" / "main.sh")], env)
             os.execvpe("bash", ["bash", str(fixture / "installer" / "main.sh")], env)
 
         os.write(fd, inputs.encode())
@@ -160,7 +183,7 @@ def assert_case(name, inputs, expected, *, profile="", fail="", optional="", opt
         assert phrase in output, f"{name}: missing output {phrase!r}\n{output}"
 
 
-def run_routing_protection_module(auto_answer: str, schedule: str = "", *, fail_auto_update: bool = False):
+def run_routing_protection_module(auto_answer: str, schedule: str = "", *, fail_auto_update: bool = False, expected_exit: int = 0):
     """Run the real Extended+ Routing & Protection module with fake external commands."""
     with tempfile.TemporaryDirectory(prefix="extended-plus-routing-test-") as tmp:
         fixture = pathlib.Path(tmp)
@@ -198,7 +221,15 @@ case "$*" in
       printf 'fixture-extended-plus-run\\n'
     fi
     ;;
-  *"source_auto_update.py configure --enable"*)
+  *"host_binding_cli.py apply"*)
+    while (($#)); do
+      if [[ "$1" == "--result-file" ]]; then
+        printf 'outcome=APPLIED\\nbackup=/tmp/host-binding-fixture-backup.json\\n' > "$2"
+      fi
+      shift
+    done
+    ;;
+  *"source_auto_update.py configure"*)
     if [[ "$FAIL_AUTO_UPDATE" == "1" ]]; then exit 9; fi
     ;;
 esac
@@ -255,6 +286,7 @@ exit 2
         fake_install.chmod(0o755)
         zone = fixture / "etc" / "nftables.d" / "ru.zone"
         state = fixture / "state"
+        (state / "routing").mkdir(parents=True)
         log = fixture / "python-commands.log"
         env = os.environ.copy()
         env.update({
@@ -265,6 +297,7 @@ exit 2
             "FAIL_AUTO_UPDATE": "1" if fail_auto_update else "0",
             # This PTY fixture asserts Russian prompt text; do not inherit host locale.
             "SD_LANGUAGE": "ru",
+            "SD_INSTALL_RUN_ID": "11111111-1111-4111-8111-111111111111",
             "PATH": str(fixture / "fakebin") + os.pathsep + env.get("PATH", ""),
         })
         pid, fd = pty.fork()
@@ -336,21 +369,28 @@ exit 2
         except ChildProcessError:
             pass
         rendered = bytes(output).decode(errors="replace")
-        assert status is not None and os.waitstatus_to_exitcode(status) == 0, rendered
+        assert status is not None and os.waitstatus_to_exitcode(status) == expected_exit, rendered
         commands = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
         return rendered, commands
 
 
 def assert_extended_plus_journal_sequence(commands):
-    """The PTY fake journal must be called around, not after, component apply."""
+    """The journals must be linked before the first routing preparation mutation."""
     expected = [
+        "profile_selector.py select",
+        "profile_selector.py verify",
+        "begin --profile 22222222-2222-4222-8222-222222222222",
+        "installer_execution_journal_cli.py link",
+        "source_auto_update.py prepare-ipv6-zone",
+        "prepare-dlc-stage",
         "host_binding_cli.py preview",
         "server_guard.py preview",
         "nft_guard.py preview",
         "profile_selector.py verify",
+        "component-start fixture-extended-plus-run --component Xray Host Binding",
         "host_binding_cli.py apply",
+        "component-success fixture-extended-plus-run --component Xray Host Binding",
         "install-preview",
-        "begin --profile 22222222-2222-4222-8222-222222222222",
         "component-start fixture-extended-plus-run --component Client Whitelist",
         "client_protection.py install-enable",
         "component-success fixture-extended-plus-run --component Client Whitelist",
@@ -363,10 +403,15 @@ def assert_extended_plus_journal_sequence(commands):
         "finish fixture-extended-plus-run",
     ]
     positions = []
+    cursor = 0
     for token in expected:
-        matches = [index for index, command in enumerate(commands) if token in command]
-        assert len(matches) == 1, (token, matches, commands)
-        positions.append(matches[0])
+        match = next(
+            (index for index in range(cursor, len(commands)) if token in commands[index]),
+            None,
+        )
+        assert match is not None, (token, cursor, commands)
+        positions.append(match)
+        cursor = match + 1
     assert positions == sorted(positions), (expected, positions, commands)
 
 
@@ -414,13 +459,14 @@ def run():
         output_contains=("Extended+ — защита сервера и клиентов", "╭─ 04/09", "Установка Remnawave", "Маршрутизация и защита", "Этап «Резервное копирование» пропущен (необязательный).", "Этап «Входящий прокси MTProxyL + HAProxy» пропущен (необязательный).", "Этап «Cloudflare WARP / MASQUE» пропущен (необязательный)."),
     )
     assert_case(
-        "optional API setup failure does not abort profile",
+        "optional API failure with uncertain effects stops for reconciliation",
         "1\n1\n1\n",
-        ["preflight", "backup", "system", "remnawave", "api", "validate"],
+        ["preflight", "backup", "system", "remnawave", "api"],
         profile="remnawave-standard",
         optional="api",
         optional_fail="api",
-        output_contains=("Необязательный этап «Авторизация Remnawave API» не выполнен", "Не удалось выполнить необязательные этапы: Авторизация Remnawave API", "Профиль не следует считать полностью развёрнутым"),
+        expected_code=11,
+        output_contains=("установка остановлена",),
     )
     assert_case(
         "cascade Entry",
@@ -499,9 +545,14 @@ def run():
     assert any("source_auto_update.py configure --enable --schedule daily" in item for item in daily_commands)
     assert "Автоматическое обновление источников включено (daily)" in daily_output
 
-    failed_output, failed_commands = run_routing_protection_module("y", "1", fail_auto_update=True)
+    failed_output, failed_commands = run_routing_protection_module("y", "1", fail_auto_update=True, expected_exit=11)
     assert any("source_auto_update.py configure --enable --schedule weekly" in item for item in failed_commands)
     assert "Не удалось включить таймер автообновления источников" in failed_output
+    assert "состояние таймера автообновления не подтверждено" in failed_output
+
+    failed_disable_output, failed_disable_commands = run_routing_protection_module("n", fail_auto_update=True, expected_exit=11)
+    assert any("source_auto_update.py configure --disable" in item for item in failed_disable_commands)
+    assert "Не удалось подтвердить отключение таймера" in failed_disable_output
 
     english_output, _stages, _profiles, english_code = run_profile(
         "1\n1\n1\n" + "\n" * 6 + "n\n\ny\n",

@@ -82,8 +82,11 @@ def main() -> None:
     require("modules/12-routing-protection.sh", '--profile-name "$PROFILE_UUID"', "the Config Profile UUID is the identity for preview and apply")
     require("modules/11-remnawave-api.sh", "exit 10", "shared API setup must remain an optional stage")
     require("modules/11-remnawave-api.sh", "exit 11", "API setup failures must be distinguishable from a declined optional stage")
-    require("install.sh", "result == 11", "direct full-run mode must continue after optional API setup failure")
-    require("installer/main.sh", "result == 11", "profile orchestration must report and continue after optional API failure")
+    require("install.sh", "uncertain effect", "optional direct-run failures without rollback evidence must stop for reconciliation")
+    require("installer/main.sh", "UNKNOWN", "profile orchestration must record unproven mutating failures as uncertain")
+    require("installer/main.sh", "finish-run", "profile orchestration must close or leave recoverable run evidence")
+    if 'elif (( result == 11 )) && [[ " ${PROFILE_OPTIONAL_STAGES[*]:-} " == *" $stage "* ]]' in read("installer/main.sh"):
+        raise AssertionError("optional profile failures with unknown effects must not continue")
     require("modules/11-remnawave-api.sh", "2>/dev/tty", "administrator password prompt must bypass installer logs")
     require("modules/11-remnawave-api.sh", '${STATE_DIR:-/var/lib/server-deployment}/remnawave/api.json', "API state path must honor configured STATE_DIR")
     require("installer/manage.sh", 'export STATE_DIR="${STATE_DIR:-/var/lib/server-deployment}"', "management helpers must share the configured state path")

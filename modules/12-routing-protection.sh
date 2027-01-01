@@ -20,9 +20,34 @@ REMWAVE_API="$SD_ROOT/lib/remnawave_api.py"
 API_STATE_FILE="${SD_REMNAWAVE_API_STATE_FILE:-$STATE_ROOT/remnawave/api.json}"
 WHITELIST_API_STATE_FILE="${SD_CLIENT_WHITELIST_API_STATE_FILE:-$API_STATE_FILE}"
 EXTENDED_PLUS_JOURNAL="$SD_ROOT/lib/routing/extended_plus_journal.py"
+INSTALLER_JOURNAL_CLI="$SD_ROOT/lib/installer_execution_journal_cli.py"
 JOURNAL_FILE="$STATE_ROOT/routing/extended-plus-journal.json"
 RUN_ID=""
+stage_mutation_started=0
 applied_components=()
+
+# Cancellation is harmless only before the first local or remote mutation.
+# Once preparation starts, preserve a fail-closed result for the outer installer.
+exit_on_interrupt() {
+  if (( stage_mutation_started != 0 )); then
+    warn "Interrupted after routing preparation started; the result may be partial. Inspect the Extended+ journal before retrying."
+    exit 11
+  fi
+  exit 130
+}
+
+exit_on_exit() {
+  local result=$?
+  trap - EXIT
+  if (( stage_mutation_started != 0 )) && (( result == 10 || result == 130 )); then
+    warn "Routing preparation or apply had already started; converting cancellation to a fail-closed result (11)."
+    exit 11
+  fi
+  exit "$result"
+}
+
+trap 'exit_on_exit' EXIT
+trap 'exit_on_interrupt' INT
 
 _sd_msg() {
   local en="$1" ru="$2"
@@ -65,10 +90,76 @@ run_tty() {
       printf '%s\n' "$(_sd_msg "Review these components before retrying; this stage is not a cross-system transaction." "Перед повторным запуском проверь эти компоненты: этап не является транзакцией между разными системами.")" >&2
     fi
     printf '%s\n  python3 %s --journal %s resolve-recovery %s --note "..."\n' \
-      "$(_sd_msg "A new run stays blocked until you check all three components and record the result:" "Новый запуск заблокирован, пока ты не проверишь все три компонента и не запишешь результат:")" \
+      "$(_sd_msg "A new run stays blocked until you check all recorded components and record the result:" "Новый запуск заблокирован, пока ты не проверишь все записанные компоненты и не зафиксируешь результат:")" \
       "$EXTENDED_PLUS_JOURNAL" "$JOURNAL_FILE" "$RUN_ID" >&2
-    exit "$result"
+    # The Extended+ journal is now RECOVERY_REQUIRED. Do not propagate an inner
+    # skip/cancel code (notably 10) to the outer installer: it would falsely
+    # classify the entire routing stage as NO_CHANGE after earlier applies.
+    exit 11
   fi
+}
+
+run_host_binding() {
+  local result_file result=0 outcome="" backup="" line failure_code
+  local -a backup_args=()
+  [[ -n "$RUN_ID" ]] || die "Extended+ journal was not initialized before Host binding."
+
+  result_file="$(mktemp "$STATE_ROOT/routing/.host-binding-result-$RUN_ID.XXXXXX")"
+  chmod 0600 "$result_file"
+  printf 'outcome=UNKNOWN\n' > "$result_file"
+  python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" \
+    component-start "$RUN_ID" --component "Xray Host Binding" --capture-path "$result_file" >/dev/null || {
+      rm -f -- "$result_file"
+      die "Could not record Xray Host Binding start; no Panel apply was started."
+    }
+
+  if python3 "$HOST_BINDING_CLI" apply --config-profile-uuid "$PROFILE_UUID" \
+      --result-file "$result_file" </dev/tty >/dev/tty 2>/dev/tty; then
+    result=0
+  else
+    result=$?
+  fi
+  while IFS= read -r line; do
+    case "$line" in
+      outcome=*) outcome="${line#outcome=}" ;;
+      backup=*) backup="${line#backup=}" ;;
+    esac
+  done < "$result_file"
+
+  if (( result == 0 )) && [[ "$outcome" == APPLIED || "$outcome" == NO_CHANGE ]]; then
+    if [[ -n "$backup" ]]; then backup_args=(--backup-path "$backup" --backup-role pre_apply); fi
+    python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" \
+      component-success "$RUN_ID" --component "Xray Host Binding" "${backup_args[@]}" >/dev/null || \
+      die "Host Binding succeeded, but its Extended+ journal result could not be persisted."
+    rm -f -- "$result_file"
+    applied_components+=("Xray Host Binding")
+    return 0
+  fi
+
+  failure_code="$result"
+  (( failure_code != 0 )) || failure_code=1
+  if [[ -n "$backup" ]]; then backup_args=(--backup-path "$backup" --backup-role recovery); fi
+  case "$outcome" in
+    NO_CHANGE|CANCELLED|ROLLED_BACK)
+      python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" \
+        component-fail "$RUN_ID" --component "Xray Host Binding" --exit-code "$failure_code" \
+        --error "Host Binding apply ended with $outcome; no unresolved Panel mutation was reported" \
+        "${backup_args[@]}" >/dev/null || die "Could not persist the Host Binding failure result."
+      rm -f -- "$result_file"
+      ;;
+    *)
+      python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" \
+        component-fail "$RUN_ID" --component "Xray Host Binding" --exit-code "$failure_code" \
+        --error "Host Binding apply outcome is $outcome; inspect its recovery backup and Panel read-back" \
+        --recovery-required "${backup_args[@]}" >/dev/null || die "Could not persist Host Binding recovery-required state."
+      printf '%s\n  python3 %s --journal %s resolve-recovery %s --note "..."\n' \
+        "$(_sd_msg "Host Binding outcome is uncertain; inspect the Panel and recovery backup before retrying:" "Результат Host Binding не подтверждён; перед повтором проверь Panel и резервную копию:")" \
+        "$EXTENDED_PLUS_JOURNAL" "$JOURNAL_FILE" "$RUN_ID" >&2
+      # Keep the private result file: capture_path remains in the journal so
+      # an operator can inspect the last known outcome and recovery backup.
+      ;;
+  esac
+  return "$failure_code"
 }
 
 prepare_ru_zone() {
@@ -149,11 +240,12 @@ Extended+ — маршрутизация и защита для одного з�
 
 Этап подготовит закреплённый источник DLC и снимок RU-zone, соберёт Client
 Whitelist, затем покажет предварительный план и отдельно предложит применить
-три компонента:
+четыре компонента:
 
-  1. Client Whitelist — обновляет пять поддерживаемых Subscription Templates.
-  2. Xray Server RU Guard — обновляет выбранный Config Profile Remnawave.
-  3. nftables RU Guard — фильтрует новые IPv4-соединения в OUTPUT/FORWARD на всём хосте.
+  1. Xray Host Binding — связывает выбранный Config Profile с Xray Subscription Template и Host.
+  2. Client Whitelist — обновляет пять поддерживаемых Subscription Templates.
+  3. Xray Server RU Guard — обновляет выбранный Config Profile Remnawave.
+  4. nftables RU Guard — фильтрует новые IPv4-соединения в OUTPUT/FORWARD на всём хосте.
 
 Область воздействия:
   - Выбранный Xray Config Profile влияет на весь трафик, использующий этот профиль;
@@ -169,11 +261,12 @@ cat <<'EOF'
 Extended+ — Foreign Single Routing & Protection
 
 This stage will prepare the pinned DLC source and RU-zone snapshot, build the
-Client Whitelist, then preview and explicitly apply three components:
+Client Whitelist, then preview and explicitly apply four components:
 
-  1. Client Whitelist — updates the five supported Subscription Templates.
-  2. Xray Server RU Guard — updates the selected Remnawave Config Profile.
-  3. nftables RU Guard — host-wide IPv4 filtering for new OUTPUT/FORWARD traffic.
+  1. Xray Host Binding — links the selected Config Profile to its Xray Subscription Template and Host.
+  2. Client Whitelist — updates the five supported Subscription Templates.
+  3. Xray Server RU Guard — updates the selected Remnawave Config Profile.
+  4. nftables RU Guard — host-wide IPv4 filtering for new OUTPUT/FORWARD traffic.
 
 Important scope:
   - The selected Xray Config Profile affects all traffic that uses that profile;
@@ -190,18 +283,6 @@ confirm "$(_sd_msg "I understand the host-wide nftables scope and want to prepar
   info "$(_sd_msg "Extended+ Routing & Protection declined; no routing rules or Panel templates changed." "Настройка защиты Extended+ отменена; правила маршрутизации и шаблоны Panel не изменены.")"
   exit 10
 }
-
-prepare_ru_zone
-prepare_ru_ipv6_zone
-python3 -c 'import dns.query' 2>/dev/null || warn "$(_sd_msg "python3-dnspython is not installed: the ALLOW DNS check cannot be verified and nothing will be applied. Install it with: apt-get install python3-dnspython" "Пакет python3-dnspython не установлен: DNS-проверку ALLOW нельзя выполнить, и ничего не будет применено. Установи: apt-get install python3-dnspython")"
-
-info "$(_sd_msg "Preparing the manifest-pinned Domain List Community checkout." "Подготавливается закреплённая в манифесте копия Domain List Community.")"
-python3 "$PROTECTION_MANAGER" prepare-dlc-stage --ru-zone "$ZONE_FILE" ||
-  die "$(_sd_msg "Could not prepare the pinned Domain List Community source; nothing was applied. Fix the reported error, then rerun only this stage: --run --stage routing-protection" "Не удалось подготовить закреплённый источник Domain List Community; ничего не применялось. Устрани указанную ошибку и повтори только этот этап: --run --stage routing-protection")"
-
-info "$(_sd_msg "Checking and building the Client Whitelist source artifact." "Проверка и сборка исходного артефакта Client Whitelist.")"
-python3 "$PROTECTION_MANAGER" client-source-preview --ru-zone "$ZONE_FILE"
-python3 "$PROTECTION_MANAGER" client-build --ru-zone "$ZONE_FILE" --output "$GENERATED_LIST"
 
 info "$(_sd_msg "Validating the dedicated Client Whitelist API token created during the initial Panel authorization." "Проверка отдельного API-токена Client Whitelist, созданного при первоначальной авторизации в Panel.")"
 python3 "$REMWAVE_API" status-client-whitelist --state-file "$WHITELIST_API_STATE_FILE" >/dev/null ||
@@ -221,6 +302,34 @@ PROFILE_NAME="${selection[1]}"
 PROFILE_FORMAT="${selection[2]}"
 PROFILE_CANDIDATES="${selection[3]}"
 
+python3 "$PROFILE_SELECTOR" verify --state-file "$API_STATE_FILE" --uuid "$PROFILE_UUID" \
+  --name "$PROFILE_NAME" --format "$PROFILE_FORMAT" --candidates "$PROFILE_CANDIDATES" ||
+  die "$(_sd_msg "Config Profile selection is stale; no component apply was started." "Выбор Config Profile устарел; применение компонентов не начиналось.")"
+
+JOURNAL_OWNER_PID="$BASHPID"
+RUN_ID="$(python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" begin --profile "$PROFILE_UUID" --owner-pid "$JOURNAL_OWNER_PID")" || \
+  die "Could not initialize the durable Extended+ execution journal; no Panel or firewall apply was started."
+info "$(_sd_msg "Extended+ execution journal initialized: $JOURNAL_FILE" "Журнал выполнения Extended+ инициализирован: $JOURNAL_FILE")"
+if [[ -n "${SD_INSTALL_RUN_ID:-}" ]]; then
+  python3 "$INSTALLER_JOURNAL_CLI" link "$SD_INSTALL_RUN_ID" routing-protection \
+    --kind extended-plus --operation-id "$RUN_ID" --journal-ref "routing/extended-plus-journal.json" >/dev/null ||
+    die "Could not link the Extended+ journal to the active installer run; no routing preparation was started."
+fi
+
+stage_mutation_started=1
+prepare_ru_zone
+prepare_ru_ipv6_zone
+python3 -c 'import dns.query' 2>/dev/null || warn "$(_sd_msg "python3-dnspython is not installed: the ALLOW DNS check cannot be verified and nothing will be applied. Install it with: apt-get install python3-dnspython" "Пакет python3-dnspython не установлен: DNS-проверку ALLOW нельзя выполнить, и ничего не будет применено. Установи: apt-get install python3-dnspython")"
+
+info "$(_sd_msg "Preparing the manifest-pinned Domain List Community checkout." "Подготавливается закреплённая в манифесте копия Domain List Community.")"
+python3 "$PROTECTION_MANAGER" prepare-dlc-stage --ru-zone "$ZONE_FILE" ||
+  die "$(_sd_msg "Could not prepare the pinned Domain List Community source; nothing was applied. Fix the reported error, then rerun only this stage: --run --stage routing-protection" "Не удалось подготовить закреплённый источник Domain List Community; ничего не применялось. Устрани указанную ошибку и повтори только этот этап: --run --stage routing-protection")"
+
+info "$(_sd_msg "Checking and building the Client Whitelist source artifact." "Проверка и сборка исходного артефакта Client Whitelist.")"
+python3 "$PROTECTION_MANAGER" client-source-preview --ru-zone "$ZONE_FILE"
+python3 "$PROTECTION_MANAGER" client-build --ru-zone "$ZONE_FILE" --output "$GENERATED_LIST"
+
+
 info "$(_sd_msg "Single-server topology selected; VPS-A outbound selection is not required." "Выбрана топология одного сервера; выбирать исходящий узел VPS A не требуется.")"
 info "$(_sd_msg "The optional VPS-A selector remains available for a separate cascade deployment." "Выбор VPS A остаётся доступен для отдельного каскадного развёртывания.")"
 
@@ -233,17 +342,23 @@ python3 "$PROFILE_SELECTOR" verify --state-file "$API_STATE_FILE" --uuid "$PROFI
   --name "$PROFILE_NAME" --format "$PROFILE_FORMAT" --candidates "$PROFILE_CANDIDATES" ||
   die "$(_sd_msg "Config Profile selection is stale; no component apply was started." "Выбор Config Profile устарел; применение компонентов не начиналось.")"
 
-info "$(_sd_msg "The next step explicitly applies the Xray Subscription Template and Host binding; it creates a private backup and verifies both Panel objects." "Следующий шаг отдельно применяет привязку Xray Subscription Template и Host, создаёт закрытую резервную копию и проверяет оба объекта Panel.")"
-python3 "$HOST_BINDING_CLI" apply --config-profile-uuid "$PROFILE_UUID"
+printf '\\n%s\\n' "$(_sd_msg "All initial previews passed. Host binding and the remaining component applies each require the exact word APPLY." "Все первоначальные проверки пройдены. Для привязки Host и применения остальных компонентов потребуется отдельно ввести точное слово APPLY.")"
+
+if run_host_binding; then
+  :
+else
+  host_binding_exit=$?
+  # Preparation may already have changed local routing state. Do not let an
+  # inner CANCELLED/NO_CHANGE/ROLLED_BACK code mark the outer mutating stage
+  # as harmless NO_CHANGE after those earlier mutations.
+  if (( stage_mutation_started != 0 )) && (( host_binding_exit == 10 || host_binding_exit == 130 )); then
+    exit 11
+  fi
+  exit "$host_binding_exit"
+fi
 
 info "$(_sd_msg "Previewing Client Whitelist after the Xray proxy outbound is available." "Проверка Client Whitelist после подготовки Xray proxy outbound.")"
 python3 "$CLIENT_PROTECTION" install-preview --expanded-list "$GENERATED_LIST"
-
-printf '\\n%s\\n' "$(_sd_msg "All previews passed. Each remaining apply below asks for the exact word APPLY." "Все предварительные проверки пройдены. Для каждого оставшегося применения ниже потребуется ввести точное слово APPLY.")"
-
-RUN_ID="$(python3 "$EXTENDED_PLUS_JOURNAL" --journal "$JOURNAL_FILE" begin --profile "$PROFILE_UUID" --owner-pid "$$")" || \
-  die "Could not initialize the durable Extended+ execution journal; no component apply was started."
-info "$(_sd_msg "Extended+ execution journal initialized: $JOURNAL_FILE" "Журнал выполнения Extended+ инициализирован: $JOURNAL_FILE")"
 
 run_tty "Client Whitelist" "$(_sd_msg "Client Whitelist apply" "Применение Client Whitelist")" \
   python3 "$CLIENT_PROTECTION" install-enable --expanded-list "$GENERATED_LIST"
@@ -289,6 +404,7 @@ if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
 else
   read -e -r -p "$(_ui_prompt_text "Enable automatic routing source refresh? Default is weekly. Panel and firewall are never changed by this updater. [y/N]: ")" auto_update_answer </dev/tty
 fi
+auto_update_failed=0
 case "$auto_update_answer" in
   y|Y|yes|YES)
     if [[ "${SD_LANGUAGE:-ru}" == ru* ]]; then
@@ -306,6 +422,7 @@ case "$auto_update_answer" in
       info "$(_sd_msg "Routing source auto-update enabled ($auto_update_schedule)." "Автоматическое обновление источников включено ($auto_update_schedule).")"
     else
       warn "$(_sd_msg "Could not enable the source auto-update timer. Extended+ remains installed; enable it later from Manage → Routing." "Не удалось включить таймер автообновления источников. Extended+ остаётся установленным; включи обновление позже через меню управления → Маршрутизация.")"
+      auto_update_failed=1
     fi
     ;;
   *)
@@ -316,6 +433,12 @@ case "$auto_update_answer" in
       info "$(_sd_msg "Routing source auto-update is disabled. Enable it later from Manage → Routing." "Автоматическое обновление источников оставлено выключенным. Его можно включить позже через меню управления → Маршрутизация.")"
     else
       warn "$(_sd_msg "Could not verify scheduler disable. The updater config guard is disabled; existing units were preserved. Inspect ownership before retrying." "Не удалось подтвердить отключение таймера. Конфигурация обновления выключена; существующие units сохранены. Перед повтором проверь ownership.")"
+      auto_update_failed=1
     fi
     ;;
 esac
+
+if (( auto_update_failed != 0 )); then
+  warn "$(_sd_msg "The routing components remain applied, but auto-update scheduler state is unverified. Inspect systemd ownership before retrying this stage." "Компоненты маршрутизации применены, но состояние таймера автообновления не подтверждено. Перед повтором проверь ownership systemd.")"
+  exit 11
+fi

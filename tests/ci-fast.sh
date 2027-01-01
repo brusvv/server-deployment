@@ -51,6 +51,8 @@ python3 -m py_compile \
   lib/haproxy_bootstrap_manager.py \
   lib/warp_masque.py \
   lib/durable_fs.py \
+  lib/installer_execution_journal.py \
+  lib/installer_execution_journal_cli.py \
   lib/remnawave_api.py \
   lib/remnawave_config_inspector.py \
   checks/profile_acceptance.py \
@@ -160,6 +162,7 @@ python3 tests/routing-dlc-prepare-resolver.py
 
 echo "== Test manifest integrity =="
 python3 tests/validate-test-manifest.py
+python3 tests/installer-execution-journal-cli.py -v
 python3 tests/dependency-lock.py
 python3 tests/oci-image-resolver.py
 python3 tests/oci-image-resolver-ghcr.py
@@ -233,6 +236,7 @@ python3 tests/remnawave-api-dispatch.py
 python3 tests/architecture-dependencies.py
 python3 tests/whitelist-package-exports.py
 python3 tests/install-resume.py
+python3 tests/installer-execution-journal.py
 python3 tests/client-whitelist-import-graph.py
 python3 tests/architecture-rules.py
 python3 tests/durable-publication.py
@@ -276,6 +280,7 @@ python3 tests/client-protection.py
 python3 tests/whitelist-renderers.py
 python3 tests/whitelist-api.py
 python3 tests/xray-host-binding.py
+python3 tests/host-binding-journal-result.py
 python3 tests/f05-panel-concurrency.py
 python3 tests/client-whitelist-crash-recovery.py
 python3 tests/client-whitelist-candidate.py

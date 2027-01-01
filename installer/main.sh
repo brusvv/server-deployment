@@ -100,7 +100,7 @@ _installer_stage_result() {
     case "$kind" in
       success) message="Этап «$stage_label»: успешно." ;;
       skipped) message="Этап «$stage_label» пропущен (необязательный)." ;;
-      warning) message="Необязательный этап «$stage_label» не выполнен; продолжаем установку." ;;
+      warning) message="Необязательный этап «$stage_label» завершился с неопределённым результатом; установка остановлена до сверки журнала." ;;
       manual_required) message="Этап «$stage_label» требует ручной проверки; профиль остаётся незавершённым, остальные безопасные этапы будут продолжены." ;;
       error) message="Этап «$stage_label» завершился с кодом $result; установка остановлена." ;;
     esac
@@ -108,7 +108,7 @@ _installer_stage_result() {
     case "$kind" in
       success) message="Stage $stage_label: completed." ;;
       skipped) message="Stage $stage_label: skipped (optional)." ;;
-      warning) message="Optional stage $stage_label failed; continuing the installation." ;;
+      warning) message="Optional stage $stage_label has an uncertain effect; the profile is stopped for journal reconciliation." ;;
       manual_required) message="Stage $stage_label requires manual verification; the profile remains incomplete while later safe stages continue." ;;
       error) message="Stage $stage_label exited with code $result; installation stopped." ;;
     esac
@@ -185,6 +185,26 @@ if [[ "${EUID:-$(id -u)}" != 0 ]]; then
   exit 1
 fi
 
+source "$ROOT_DIR/lib/common.sh"
+source "$ROOT_DIR/lib/config.sh"
+set -a
+load_config
+set +a
+_installer_journal_cli() { python3 "$ROOT_DIR/lib/installer_execution_journal_cli.py" "$@"; }
+_installer_journal_finish_stage() {
+  local stage="$1" outcome="$2" code="$3" effect="$4" detail="${5:-}"
+  local -a args=()
+  [[ -z "$detail" ]] || args+=(--detail "$detail")
+  _installer_journal_cli finish "$installer_run_id" "$stage" --outcome "$outcome" --exit-code "$code" --effect-state "$effect" "${args[@]}" >/dev/null
+}
+_installer_journal_stage_start() {
+  _installer_journal_cli start "$installer_run_id" "$1" >/dev/null || {
+    _menu_warn "Could not durably start stage '$1'; it was not executed."
+    exit 1
+  }
+}
+
+
 # Full profile admission must happen before the Domain Wizard or any stage that
 # can mutate the host. Profiles without the eGamesAPI hand-off (for example
 # Cascade Entry) intentionally do not run this fresh-install guard.
@@ -198,17 +218,46 @@ if [[ " ${PROFILE_STAGES[*]:-} " == *" remnawave "* ]]; then
   fi
 fi
 
+
+installer_run_id=""
+installer_journal_stages=()
+run_domain_wizard=1
+[[ "$PROFILE_ID" == "remnawave-cascade-entry" ]] && run_domain_wizard=0
+(( run_domain_wizard == 0 )) || installer_journal_stages+=(--stage "domain-wizard:1:0")
+for journal_stage in "${PROFILE_STAGES[@]}"; do
+  journal_mutating=1
+  [[ "$journal_stage" == preflight || "$journal_stage" == validate ]] && journal_mutating=0
+  journal_optional=0
+  [[ " ${PROFILE_OPTIONAL_STAGES[*]:-} " == *" $journal_stage "* ]] && journal_optional=1
+  installer_journal_stages+=(--stage "$journal_stage:$journal_mutating:$journal_optional")
+done
+installer_owner_pid="$BASHPID"
+installer_run_id="$(_installer_journal_cli begin --profile "$PROFILE_ID" --entrypoint profile-menu --owner-pid "$installer_owner_pid" "${installer_journal_stages[@]}")" || {
+  _menu_warn "Could not initialize the durable installer execution journal; no profile mutation was started."
+  exit 1
+}
+export SD_INSTALL_RUN_ID="$installer_run_id"
+
+
 printf '\n'
 # VPS A / Entry is host preparation only; all other profiles use application domains.
-if [[ "$PROFILE_ID" != "remnawave-cascade-entry" ]]; then
+if (( run_domain_wizard )); then
+  _installer_journal_stage_start domain-wizard
   if installer_domain_wizard "$ROOT_DIR/config/domains.env"; then
-    :
+    _installer_journal_finish_stage domain-wizard SUCCEEDED 0 APPLIED || {
+      _menu_warn "Could not durably finish the Domain Wizard stage."
+      exit 1
+    }
   else
     result=$?
     if (( result == 10 )); then
+      _installer_journal_finish_stage domain-wizard SKIPPED 10 NO_CHANGE || exit 1
+      _installer_journal_cli finish-run "$installer_run_id" --cancelled >/dev/null || true
       printf '\n%s\n' "$(_menu_t closed)"
       exit 0
     fi
+    _installer_journal_finish_stage domain-wizard FAILED "$result" UNKNOWN || true
+    _installer_journal_cli finish-run "$installer_run_id" >/dev/null || true
     exit "$result"
   fi
 fi
@@ -228,7 +277,6 @@ fi
 export SD_INSTALL_PROFILE="$PROFILE_ID"
 
 skipped_stages=()
-failed_optional_stages=()
 manual_stages=()
 stage_index=0
 stage_total="${#PROFILE_STAGES[@]}"
@@ -236,40 +284,58 @@ for stage in "${PROFILE_STAGES[@]}"; do
   ((stage_index += 1))
   stage_title="$(_installer_stage_title "$stage")"
   _installer_stage_header "$stage_index" "$stage_total" "$stage" "$stage_title"
+  _installer_journal_stage_start "$stage"
   if bash "$ROOT_DIR/install.sh" --run --stage "$stage"; then
+    if [[ "$stage" == preflight || "$stage" == validate ]]; then
+      _installer_journal_finish_stage "$stage" SUCCEEDED 0 NO_CHANGE || exit 1
+    else
+      _installer_journal_finish_stage "$stage" SUCCEEDED 0 APPLIED || exit 1
+    fi
     _installer_stage_result success "$stage"
   else
     result=$?
     if (( result == 10 )) && [[ " ${PROFILE_OPTIONAL_STAGES[*]:-} " == *" $stage "* ]]; then
+      _installer_journal_finish_stage "$stage" SKIPPED 10 NO_CHANGE || exit 1
       skipped_stages+=("$stage")
       _installer_stage_result skipped "$stage"
       continue
-    elif (( result == 11 )) && [[ " ${PROFILE_OPTIONAL_STAGES[*]:-} " == *" $stage "* ]]; then
-      failed_optional_stages+=("$stage")
-      _installer_stage_result warning "$stage"
-      continue
+    elif (( result == 10 )) && [[ "$stage" == routing-protection ]]; then
+      _installer_journal_finish_stage "$stage" FAILED 10 NO_CHANGE routing-protection-declined || exit 1
+      _installer_journal_cli finish-run "$installer_run_id" >/dev/null || true
+      _installer_stage_result error "$stage" "$result" >&2
+      _installer_resume_hint "$stage" >&2
+      exit "$result"
     elif (( result == 12 )); then
+      if [[ "$stage" == preflight || "$stage" == validate ]]; then
+        _installer_journal_finish_stage "$stage" MANUAL_REQUIRED 12 NO_CHANGE || exit 1
+      else
+        _installer_journal_finish_stage "$stage" MANUAL_REQUIRED 12 APPLIED || exit 1
+      fi
       manual_stages+=("$stage")
       _installer_stage_result manual_required "$stage"
       continue
     fi
+    if [[ "$stage" == preflight || "$stage" == validate ]]; then
+      _installer_journal_finish_stage "$stage" FAILED "$result" NO_CHANGE non-mutating-stage-failed || true
+    else
+      _installer_journal_finish_stage "$stage" FAILED "$result" UNKNOWN || true
+    fi
+    _installer_journal_cli finish-run "$installer_run_id" >/dev/null || true
     _installer_stage_result error "$stage" "$result" >&2
     _installer_resume_hint "$stage" >&2
     exit "$result"
   fi
 done
 
-if (("${#skipped_stages[@]}" > 0 || "${#failed_optional_stages[@]}" > 0 || "${#manual_stages[@]}" > 0)); then
+if (("${#skipped_stages[@]}" > 0 || "${#manual_stages[@]}" > 0)); then
   if [[ "${SD_LANGUAGE:-en}" == ru* ]]; then
     printf "\nПрофиль %s завершил обязательные этапы.\n" "$PROFILE_ID"
     if (("${#skipped_stages[@]}" > 0)); then printf "Пропущены необязательные этапы: %s\n" "$(_installer_stage_list "${skipped_stages[@]}")"; fi
-    if (("${#failed_optional_stages[@]}" > 0)); then printf "Не удалось выполнить необязательные этапы: %s\n" "$(_installer_stage_list "${failed_optional_stages[@]}")"; fi
     if (("${#manual_stages[@]}" > 0)); then printf "Требуют ручной настройки и проверки: %s\n" "$(_installer_stage_list "${manual_stages[@]}")"; fi
     printf "Профиль не следует считать полностью развёрнутым до выполнения этих действий.\n"
   else
     printf "\nProfile %s completed its required stages.\n" "$PROFILE_ID"
     if (("${#skipped_stages[@]}" > 0)); then printf "Optional stages skipped: %s\n" "$(_installer_stage_list "${skipped_stages[@]}")"; fi
-    if (("${#failed_optional_stages[@]}" > 0)); then printf "Optional stages failed: %s\n" "$(_installer_stage_list "${failed_optional_stages[@]}")"; fi
     if (("${#manual_stages[@]}" > 0)); then printf "Manual hand-off stages requiring completion and verification: %s\n" "$(_installer_stage_list "${manual_stages[@]}")"; fi
     printf "The profile is not fully deployed until these actions are completed.\n"
   fi
@@ -279,4 +345,12 @@ else
   else
     printf "\nProfile %s completed all declared stages.\n" "$PROFILE_ID"
   fi
+fi
+
+if _installer_journal_cli finish-run "$installer_run_id"; then
+  :
+else
+  result=$?
+  _menu_warn "Installer run did not close safely (journal status: RECOVERY_REQUIRED or FAILED). Inspect the journal before retrying."
+  exit "$result"
 fi
