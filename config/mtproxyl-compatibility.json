@@ -65,6 +65,38 @@
       },
       "review_note": "Source-reviewed common Selfmask/front paths for the Remnawave -> Telemt/MTProto -> embedded HAProxy topology. New direct mtdd WEB/TLS features are inactive for Telemt; WEB remains disabled during bootstrap. Source pins gate the later WEB preflight.",
       "topology": "remnawave-to-mtproxyl-haproxy; binary; mtproto; selfmask; web-disabled-bootstrap"
+    },
+    "1.9.7": {
+      "status": "blocked",
+      "commit": "a21b81cfcf6168a920176ffab197b8d7d2effb15",
+      "installer_blob": "30bf2f9e1e2e40dfd6aa41ba17608192c56e33df",
+      "archive_sha256": "f0eba287f4fcba13e9917f0eebb8fcf589dee9bd2a11808c5e91ef7f2935c934",
+      "web_source_blobs": {
+        "mtproxyl.sh": "911f4c51ff6ec2b53223de4c8ab49bd62099d6bd",
+        "lib/front.sh": "752fa53ba12d2d735a5878b1a3a8c44dd6df81e1",
+        "lib/web.sh": "a029a7df57d365bf940b2b2e739bce4972b9e887",
+        "lib/web_hosts.sh": "fed36e9336a4f720da332fe7395e4035d8a6bffe",
+        "lib/selfmask.sh": "5176f282d899e99a2677b3bb450e9ca42cec502e",
+        "lib/settings.sh": "f6a12333a1944b08e0353eef1d11d7912748e970"
+      },
+      "topology": "variant-b; external-haproxy-to-mtproxyl-nginx; selfmask; acme-http-80",
+      "review_note": "Immutable release commit, archive SHA-256, installer blob and all six WEB source blobs are recorded. Upstream source review confirms external-nginx keeps MTProxyL Nginx/Selfmask and ACME ownership. Server Deployment end-to-end Variant B fixture/runtime acceptance is not complete; deliberately BLOCKED from verified compatibility."
+    },
+    "1.9.9": {
+      "status": "blocked",
+      "commit": "9d608686ff41e51d4a076afd05fad992b4ecbeb2",
+      "installer_blob": "7e6e1ae57b246b414977ea50043c7f8197b5ec60",
+      "archive_sha256": "3ce918c722fc30d6d166fc668684a501e6af64670a3a879ca9ce893a635d6223",
+      "web_source_blobs": {
+        "mtproxyl.sh": "627f67f059091c210422bc1b7ecef932ccd35103",
+        "lib/front.sh": "752fa53ba12d2d735a5878b1a3a8c44dd6df81e1",
+        "lib/web.sh": "a029a7df57d365bf940b2b2e739bce4972b9e887",
+        "lib/web_hosts.sh": "a7eeb4777892a78d1cca6a72cd7f8e1798e5daab",
+        "lib/selfmask.sh": "5176f282d899e99a2677b3bb450e9ca42cec502e",
+        "lib/settings.sh": "f6a12333a1944b08e0353eef1d11d7912748e970"
+      },
+      "topology": "variant-b; external-haproxy-to-mtproxyl-nginx; selfmask; acme-http-80",
+      "review_note": "Immutable release commit, archive SHA-256, installer blob and all six WEB source blobs are recorded. Upstream source review confirms external-nginx keeps MTProxyL Nginx/Selfmask and ACME ownership. Server Deployment end-to-end Variant B fixture/runtime acceptance is not complete; deliberately BLOCKED from verified compatibility."
     }
   }
 }
