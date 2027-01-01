@@ -3,7 +3,9 @@
 from __future__ import annotations
 import tempfile
 import unittest
+import sys
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lib.haproxy_runtime import DiscoveryError, _argv_from_execstart, _config_paths, _listeners, discover_haproxy_runtime
 
 
