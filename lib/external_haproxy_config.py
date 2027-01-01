@@ -193,7 +193,7 @@ def validate_external_nginx_fragment(
         errors.append("public frontend must contain exactly one MTProxyL WEB SNI ACL")
     else:
         acl_match = re.fullmatch(
-            r"acl\\s+mtproxyl_web_sni\\s+req\\.ssl_sni\\s+-m\\s+reg\\s+-i\\s+(.+)",
+            r"acl\s+mtproxyl_web_sni\s+req\.ssl_sni\s+-m\s+reg\s+-i\s+(.+)",
             web_acl_lines[0],
         )
         patterns = acl_match.group(1).split() if acl_match else []
