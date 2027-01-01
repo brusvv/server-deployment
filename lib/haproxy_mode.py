@@ -95,7 +95,14 @@ def _provider_conflict(runtime: Any, provider: str) -> str:
         if status != "ACTIVE":
             continue
         if provider == "MTPROXYL_MANAGED" and name != LEGACY_UNIT:
-            return f"another active HAProxy unit exists: {name}"
+            listeners = unit.get("listeners")
+            if not isinstance(listeners, list):
+                return f"listener ownership is unavailable for active HAProxy unit: {name}"
+            if listeners:
+                return f"another active HAProxy unit owns listeners: {name}"
+            # An active but listener-free unit (for example, an installed distro
+            # haproxy.service with an empty config) does not own an ingress socket.
+            # Do not block the MTProxyL-managed mode on service state alone.
         if provider == "MTPROXYL_MANAGED" and name == LEGACY_UNIT:
             proven, reason = _legacy_proven(runtime)
             if not proven:
