@@ -42,6 +42,22 @@ RESOLV_CONF = "/etc/resolv.conf"
 RESOLVED_UPLINK_CONF = "/run/systemd/resolve/resolv.conf"
 # Two listeners of one systemd-resolved instance, never two independent sources.
 _SYSTEMD_STUBS = frozenset({"127.0.0.53", "127.0.0.54"})
+# Alternate addresses of the same public recursive DNS service count as one
+# source for quorum purposes; two Google endpoints cannot outvote Cloudflare.
+_RESOLVER_GROUPS = {
+    "8.8.8.8": "google-public-dns",
+    "8.8.4.4": "google-public-dns",
+    "2001:4860:4860::8888": "google-public-dns",
+    "2001:4860:4860::8844": "google-public-dns",
+    "1.1.1.1": "cloudflare-dns",
+    "1.0.0.1": "cloudflare-dns",
+    "2606:4700:4700::1111": "cloudflare-dns",
+    "2606:4700:4700::1001": "cloudflare-dns",
+    "9.9.9.9": "quad9-dns",
+    "149.112.112.112": "quad9-dns",
+    "2620:fe::fe": "quad9-dns",
+    "2620:fe::9": "quad9-dns",
+}
 
 
 @dataclass(frozen=True)
@@ -228,15 +244,25 @@ def query_resolver(
     return ResolverResult(resolver, qtype, status, attempt, addresses)
 
 
-def _aggregate(results: Iterable[ResolverResult]) -> str:
-    """Aggregate resolver status while allowing legitimate CDN/GeoDNS RRset variance.
+def _resolver_group(resolver: str) -> str:
+    """Group known alternate IPs of one public recursive DNS service."""
+    normalized = _normalize_address(resolver)
+    return _RESOLVER_GROUPS.get(normalized or resolver, normalized or resolver)
 
-    A strict majority of configured resolvers must agree on the DNS outcome
-    class, with at least two agreeing responses whenever two or more resolvers
-    are configured. This tolerates a minority of exhausted TIMEOUT/NETWORK_ERROR
-    results without treating a failed resolver as proof of absence. SERVFAIL,
-    REFUSED, malformed responses, and conflicting positive/negative outcomes
-    remain fail-closed and make the result UNVERIFIED.
+
+def _aggregate(results: Iterable[ResolverResult]) -> str:
+    """Aggregate resolver outcomes with a strict majority of resolver sources.
+
+    Alternate addresses of the same known public DNS service count as one
+    source (for example, 8.8.4.4 and 8.8.8.8 are both Google Public DNS).
+    A strict majority of distinct sources is required. With one explicitly
+    supplied resolver, its single response remains usable for focused callers;
+    production resolver discovery always requires at least two endpoints.
+
+    Within one source, valid outcomes must agree. A minority of exhausted
+    TIMEOUT/NETWORK_ERROR responses may be tolerated when another endpoint in
+    that same source succeeded. SERVFAIL, REFUSED, malformed responses, and
+    conflicting positive/negative outcomes remain fail-closed.
 
     When the quorum agrees on RESOLVED, canonical address sets from every
     successful RESOLVED response are unioned by :func:`lookup`; equal RRsets
@@ -253,34 +279,41 @@ def _aggregate(results: Iterable[ResolverResult]) -> str:
     if not rows:
         return UNVERIFIED
 
-    # A strict majority is required; with two configured resolvers both
-    # must answer. This allows one exhausted transient transport failure when
-    # at least two of three (or a majority of a larger set) independently agree.
-    quorum = len(rows) // 2 + 1
-    valid = [item for item in rows if item.status in {RESOLVED, NODATA, NXDOMAIN}]
-    if len(valid) < quorum:
+    grouped: dict[str, list[ResolverResult]] = {}
+    for item in rows:
+        grouped.setdefault(_resolver_group(item.resolver), []).append(item)
+
+    # Multiple aliases of one provider are not independent corroboration.
+    # Preserve single-resolver test/API use, but never claim a quorum from
+    # multiple endpoints that are known to share one public DNS service.
+    if len(grouped) == 1 and len(rows) > 1:
         return UNVERIFIED
 
-    # Do not vote away authoritative/semantic failures. Only exhausted
-    # transport failures (TIMEOUT/NETWORK_ERROR) may be outvoted by a majority.
-    if any(item.status not in {RESOLVED, NODATA, NXDOMAIN, TIMEOUT, NETWORK_ERROR}
-           for item in rows):
-        return UNVERIFIED
+    quorum = len(grouped) // 2 + 1
+    source_outcomes: list[str] = []
+    allowed = {RESOLVED, NODATA, NXDOMAIN, TIMEOUT, NETWORK_ERROR}
 
-    statuses = {item.status for item in valid}
-    if len(statuses) != 1:
-        return UNVERIFIED
-
-    status = next(iter(statuses))
-    if status == RESOLVED:
-        # Every positive response must carry addresses; lookup() unions all
-        # successful RRsets, including divergent CDN/GeoDNS answers.
-        if any(not item.addresses for item in valid):
+    for source_rows in grouped.values():
+        if any(item.status not in allowed for item in source_rows):
             return UNVERIFIED
-        return RESOLVED
 
-    return status
+        valid = [item for item in source_rows if item.status in {RESOLVED, NODATA, NXDOMAIN}]
+        if not valid:
+            continue
 
+        statuses = {item.status for item in valid}
+        if len(statuses) != 1:
+            return UNVERIFIED
+
+        status = next(iter(statuses))
+        if status == RESOLVED and any(not item.addresses for item in valid):
+            return UNVERIFIED
+        source_outcomes.append(status)
+
+    if len(source_outcomes) < quorum or len(set(source_outcomes)) != 1:
+        return UNVERIFIED
+
+    return source_outcomes[0]
 
 def _final_status(a_status: str, aaaa_status: str) -> str:
     pair = {a_status, aaaa_status}

@@ -155,6 +155,21 @@ assert look({
 assert look({
     ONE: "timeout", TWO: "network", THREE: ["198.18.0.10"],
 }, resolvers=(ONE, TWO, THREE)).status == "UNVERIFIED"
+
+# Known alternate addresses of one provider are one quorum source. Two Google
+# endpoints must not outvote a failed Cloudflare endpoint; one Google endpoint
+# plus Cloudflare can corroborate a transient failure at the other Google IP.
+GOOGLE_A, GOOGLE_B, CLOUDFLARE = "8.8.4.4", "8.8.8.8", "1.1.1.1"
+same_provider_only = look({
+    GOOGLE_A: ["198.18.0.20"], GOOGLE_B: ["198.18.0.21"], CLOUDFLARE: "timeout",
+}, resolvers=(GOOGLE_A, GOOGLE_B, CLOUDFLARE))
+assert same_provider_only.status == "UNVERIFIED", same_provider_only
+
+provider_quorum = look({
+    GOOGLE_A: ["198.18.0.20"], GOOGLE_B: "timeout", CLOUDFLARE: ["198.18.0.21"],
+}, resolvers=(GOOGLE_A, GOOGLE_B, CLOUDFLARE))
+assert provider_quorum.a_status == "RESOLVED" and provider_quorum.status == "RESOLVED", provider_quorum
+assert provider_quorum.ipv4 == ("198.18.0.20", "198.18.0.21")
 # A positive answer conflicts with either negative outcome from another resolver.
 # The positive addresses must remain available for RU-zone overlap diagnostics.
 for negative in ("nxdomain", "nodata"):
