@@ -16,6 +16,9 @@ cat > "$fixture/config/services.env" <<'EOF'
 STATE_DIR="/tmp/mtproxyl-guard-test"
 BACKUP_DIR="/tmp/mtproxyl-guard-test/backups"
 EOF
+cat > "$fixture/config/ingress.env" <<'EOF'
+INGRESS_PROVIDER="MTPROXYL_MANAGED"
+EOF
 cat > "$fixture/lib/common.sh" <<'EOF'
 #!/usr/bin/env bash
 set -Eeuo pipefail
