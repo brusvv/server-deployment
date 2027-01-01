@@ -1,10 +1,10 @@
 # VPS-2 — Current Execution and Acceptance Plan
 
-**Checkpoint:** 2027-01-01  
+**Checkpoint:** 2027-01-02  
 **Repository:** `brusvv/server-deployment`  
 **Working branch:** `work/vps2-extendedplus-final-audit-20261229`  
 **Code/test baseline:** `88902477a7cb2bd4a901804aa2cead2bbcbe6aa1` (IJ-01 worker-survival fixture, CLI recovery guard and final diagnostics).  
-**CI:** GitHub Actions run [#9608](https://github.com/brusvv/server-deployment/actions/runs/53177325989) — both `Fast and static regressions` and `Integration and filesystem regressions` **PASS** on the exact code/test baseline. F-05 audit commit `9243df2` is documentation-only; exact-head CI #9609 also PASS.
+**CI:** GitHub Actions run [#9608](https://github.com/brusvv/server-deployment/actions/runs/53177325989) — both primary jobs **PASS** on the exact code/test baseline. F-05 audit commit `9243df2` is documentation-only; exact-head runs [#9609](https://github.com/brusvv/server-deployment/actions/runs/53196401265) and [#9610](https://github.com/brusvv/server-deployment/actions/runs/53196950069) also **PASS**.
 
 > This is the current execution/status document for the working branch. Older roadmap, acceptance and audit documents remain useful for detailed historical requirements, but their branch names, dates, status tables and release-specific statements must not override this checkpoint.
 
@@ -87,6 +87,8 @@ Do not add speculative headers/body fields or claim GET/compare/PATCH is atomic.
 ### MUP-03 — Disposable Ubuntu 24.04 Extended+ acceptance
 
 **Status:** NOT_RUN. The execution contract is split across two runbooks because the existing Extended+ Runtime Acceptance Runbook is explicitly post-install and is not an installation guide.
+
+**Provisioning preflight:** `scripts/provision-runtime-acceptance-do.sh` is present and defaults to plan-only. Its `--execute` path creates billable DigitalOcean resources and requires a dedicated Ed25519 SSH keypair, the operator's public IPv4 `/32`, verified provider-console/snapshot recovery, and two typed confirmations. No disposable VM has been provisioned and no paid resource has been created. Do not execute or create provider resources without explicit owner approval.
 
 1. Run [Extended+ Clean Install Acceptance — Disposable Ubuntu 24.04](../05_quality/EXTENDED_PLUS_CLEAN_INSTALL_ACCEPTANCE_RUNBOOK.md) on a fresh isolated VM. It covers the first install, exact profile/stage ordering and outer Installer Journal lifecycle.
 2. After installation, run [Extended+ Runtime Acceptance Runbook](../05_quality/EXTENDED_PLUS_RUNTIME_ACCEPTANCE_RUNBOOK.md) from its read-only baseline phase. It covers already-installed service health, protection component evidence, real traffic and reboot/recovery.
