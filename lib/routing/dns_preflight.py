@@ -279,6 +279,15 @@ def _aggregate(results: Iterable[ResolverResult]) -> str:
     if not rows:
         return UNVERIFIED
 
+    # Preserve a unanimous diagnostic failure class for callers and reports.
+    # It is still incomplete at the domain level, but must not be collapsed
+    # into a generic UNVERIFIED before operator diagnostics can explain why.
+    unanimous = {item.status for item in rows}
+    if len(unanimous) == 1:
+        only = next(iter(unanimous))
+        if only in {SERVFAIL, REFUSED, TIMEOUT, NETWORK_ERROR, UNVERIFIED}:
+            return only
+
     grouped: dict[str, list[ResolverResult]] = {}
     for item in rows:
         grouped.setdefault(_resolver_group(item.resolver), []).append(item)
