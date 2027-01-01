@@ -141,7 +141,7 @@ class ExternalHaproxyConfigTests(unittest.TestCase):
         malicious = VALID.replace(
             "^web[.]example[.]test$ ^www[.]example[.]test$",
             "^(a+)+$")
-        with self.assertRaisesRegex(ValueError, "unsupported regex pattern"):
+        with self.assertRaisesRegex(ValueError, "unsupported hostname pattern"):
             render_external_nginx_config(malicious, "api.example.test")
 
     def test_renderer_allows_unrelated_domain_with_multiple_upstream_patterns(self):
