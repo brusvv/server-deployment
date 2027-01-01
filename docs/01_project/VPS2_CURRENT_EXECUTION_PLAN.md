@@ -3,8 +3,9 @@
 **Checkpoint:** 2027-01-01  
 **Repository:** `brusvv/server-deployment`  
 **Working branch:** `work/vps2-extendedplus-final-audit-20261229`  
-**Code/test baseline:** `0bc3e87660fb2a17579d9faa22bfe424cae4d3da`  
-**CI:** GitHub Actions run [#9594](https://github.com/brusvv/server-deployment/actions/runs/53169863178) — both `Fast and static regressions` and `Integration and filesystem regressions` **PASS** on this code/test baseline. Later commits in this documentation checkpoint are docs-only; re-check the live branch ref and exact-head CI before the next code change.
+**Exact branch HEAD:** `b42b4aab2e302720baf6db3e22dcfd6ad1b91e3b`  
+**Code/test baseline:** `84553014f38de0e95cda37fbab17a81a0aff3411` (parent of this docs-only checkpoint)  
+**CI:** GitHub Actions run [#9598](https://github.com/brusvv/server-deployment/actions/runs/53172661434) — both `Fast and static regressions` and `Integration and filesystem regressions` **PASS** on the exact branch HEAD `b42b4aab...`. The code/test baseline is unchanged by the docs-only checkpoint.
 
 > This is the current execution/status document for the working branch. Older roadmap, acceptance and audit documents remain useful for detailed historical requirements, but their branch names, dates, status tables and release-specific statements must not override this checkpoint.
 
@@ -38,6 +39,15 @@ Do not infer runtime readiness from source presence, documentation, unit tests o
 
 **Overall MUP verdict: NOT READY.** The current CI is green, but no current disposable Ubuntu 24.04 Extended+ acceptance bundle or end-to-end client traffic evidence is established by this checkpoint.
 
+### Two-track priority — explicit project decision
+
+The plan deliberately separates two goals and their release gates:
+
+1. **Extended+ MUP is the primary delivery objective.** Finish the current integration, perform the bounded independent source review, then prove the complete product path on a clean disposable Ubuntu Server 24.04. Do not call MUP accepted from CI or source review alone.
+2. **Variant B is a separate, bounded ingress-development track.** Preserve the provider foundations, release discovery and read-only preflight already implemented. Continue with WP2.1b as a separately scoped package, followed by the independent HAProxy adapter, lifecycle/recovery and its own runtime acceptance. Variant B work must not replace, delay or be counted as completion of the primary Extended+ MUP gate.
+
+**Immediate order:** exact-head CI → limited independent Installer Journal / Extended+ integration review → disposable Ubuntu 24.04 Extended+ acceptance. Variant B WP2.1b may proceed in parallel only as a bounded package with separate ownership and acceptance. No broad architecture expansion while the primary runtime gate remains open.
+
 ### Installer Journal findings
 
 The current branch history includes:
@@ -54,7 +64,7 @@ J-01 through J-06 must not be copied forward as all-open work. J-01/J-02 and the
 
 ### MUP-01 — Final targeted source and integration review
 
-**Status:** source integration review PASS with one open P2 recovery-boundary limitation (IJ-01); exact-head CI PASS. See [Installer Journal Integration Review](../07_repository_audit/INSTALLER_JOURNAL_INTEGRATION_REVIEW_20270101.md). Disposable-host crash/recovery acceptance remains NOT_RUN.
+**Status:** bounded independent source review of Installer Journal and Extended+ orchestration PASS with one open P2 recovery-boundary limitation (IJ-01); exact-head CI #9598 PASS. See [Installer Journal Integration Review](../07_repository_audit/INSTALLER_JOURNAL_INTEGRATION_REVIEW_20270101.md). The next MUP gate is disposable-host crash/recovery and full Extended+ runtime acceptance; both remain NOT_RUN.
 
 Review only the critical Extended+ execution path:
 - installer entrypoint → run admission → journal begin → stage ownership;
@@ -153,7 +163,7 @@ Use separate evidence levels and never promote a result between levels without t
 | L5 | Real client sessions, traffic, IPv4/IPv6, external reachability | End-to-end product behavior |
 | L6 | Separately approved reboot/recovery and destructive lifecycle acceptance | Operational persistence and recovery |
 
-Current exact-head evidence: L3 PASS on `0bc3e87660fb2a17579d9faa22bfe424cae4d3da`, run #9594. L4-L6 remain NOT_RUN for the full Extended+ MUP and Variant B.
+Current exact-head evidence: L3 PASS on `b42b4aab2e302720baf6db3e22dcfd6ad1b91e3b`, run #9598. Code/test baseline: `84553014f38de0e95cda37fbab17a81a0aff3411`. L4-L6 remain NOT_RUN for the full Extended+ MUP and Variant B.
 
 ## 6. Release gates and stop conditions
 
