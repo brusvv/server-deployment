@@ -60,7 +60,7 @@ class JournalCliTests(unittest.TestCase):
         state_view = json.loads(self.call_cli("status", run).stdout)
         self.assertEqual(state_view["status"], "RECOVERY_REQUIRED")
         self.assertEqual([x["status"] for x in state_view["stages"]], ["SUCCEEDED", "PENDING"])
-        reconciled = self.call_cli("reconcile", run, "--evidence-note",
+        reconciled = self.call_cli("reconcile", run, "--confirm-workers-stopped", "--evidence-note",
                                    "verified completed stage and confirmed no later stage started")
         self.assertEqual(reconciled.stdout.strip(), "CANCELLED")
         new_run = self.call_cli("begin", "--profile", "test-profile", "--entrypoint", "legacy-direct",
@@ -87,7 +87,7 @@ class JournalCliTests(unittest.TestCase):
                                 "verified system stage effects on disposable fixture", check=False)
         self.assertEqual(missing.returncode, 2)
         self.assertIn("decisions must cover exactly", missing.stderr)
-        reconciled = self.call_cli("reconcile", run, "--decision", "system:APPLIED",
+        reconciled = self.call_cli("reconcile", run, "--decision", "system:APPLIED", "--confirm-workers-stopped",
                                    "--evidence-note", "verified system stage effects on disposable fixture")
         self.assertEqual(reconciled.stdout.strip(), "FAILED")
         self.assertEqual(json.loads(self.call_cli("status", run).stdout)["status"], "FAILED")
@@ -115,6 +115,8 @@ class JournalCliTests(unittest.TestCase):
         self.assertIn(f"reconcile {run}", blocked.stderr)
         self.assertIn("--decision system:EFFECT_STATE", blocked.stderr)
         self.assertIn("--evidence-note", blocked.stderr)
+        self.assertIn("--confirm-workers-stopped", blocked.stderr)
+        self.assertIn("descendant/worker processes", blocked.stderr)
         self.assertIn("does not retry, resume, or apply", blocked.stderr)
         self.assertNotIn('"stages"', blocked.stderr)
         self.assertNotIn("recovery_note", blocked.stderr)
@@ -144,7 +146,7 @@ class JournalCliTests(unittest.TestCase):
         )
         self.assertEqual(blocked.returncode, 2)
         self.assertIn(f"status {run}", blocked.stderr)
-        self.assertIn(f"reconcile {run} --evidence-note", blocked.stderr)
+        self.assertIn(f"reconcile {run} --confirm-workers-stopped --evidence-note", blocked.stderr)
         self.assertNotIn(f"reconcile {run} --decision", blocked.stderr)
         self.assertIn("does not retry, resume, or apply", blocked.stderr)
         reconciled = self.call_cli(
@@ -159,6 +161,62 @@ class JournalCliTests(unittest.TestCase):
         )
         self.assertEqual(next_run.returncode, 0)
         self.assertTrue(next_run.stdout.strip())
+
+    def test_parent_death_leaves_worker_alive_and_reconcile_requires_explicit_confirmation(self):
+        state = self.env["STATE_DIR"]
+        owner_code = (
+            "import os,subprocess,sys,time; "
+            f"sys.path.insert(0, {str(ROOT / 'lib')!r}); "
+            "import installer_execution_journal as j; "
+            f"run=j.begin_run('test-profile',[{{'id':'system','mutating':True}}],'profile-menu',os.getpid(),state_dir={state!r}); "
+            f"j.start_stage(run,'system',state_dir={state!r}); "
+            "worker=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)']); "
+            "print(str(run)+' '+str(worker.pid),flush=True); time.sleep(60)"
+        )
+        owner = subprocess.Popen([sys.executable, "-B", "-c", owner_code], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        worker_pid = None
+        try:
+            line = owner.stdout.readline().strip()
+            self.assertEqual(len(line.split()), 2, line)
+            run, worker_text = line.split()
+            worker_pid = int(worker_text)
+            owner.kill()
+            owner.wait(timeout=5)
+            state_view = json.loads(self.call_cli("status", run).stdout)
+            self.assertEqual(state_view["status"], "RECOVERY_REQUIRED")
+            self.assertEqual(state_view["owner_state"], "DEAD")
+            stat_path = Path(f"/proc/{worker_pid}/stat")
+            self.assertTrue(stat_path.exists(), "worker unexpectedly exited with owner")
+            raw = stat_path.read_text(encoding="ascii")
+            worker_state = raw[raw.rfind(")") + 1:].split()[0]
+            self.assertNotIn(worker_state, {"Z", "X"})
+            refused = self.call_cli("reconcile", run, "--decision", "system:APPLIED", "--evidence-note", "fixture effects checked", check=False)
+            self.assertEqual(refused.returncode, 2)
+            self.assertIn("--confirm-workers-stopped", refused.stderr)
+            os.kill(worker_pid, 15)
+            for _ in range(100):
+                try:
+                    raw = stat_path.read_text(encoding="ascii")
+                    worker_state = raw[raw.rfind(")") + 1:].split()[0]
+                except FileNotFoundError:
+                    worker_state = "X"
+                    break
+                if worker_state in {"Z", "X"}:
+                    break
+                import time
+                time.sleep(0.02)
+            self.assertIn(worker_state, {"Z", "X"})
+            reconciled = self.call_cli("reconcile", run, "--decision", "system:APPLIED", "--confirm-workers-stopped", "--evidence-note", "worker stopped, linked child journals inspected, effects checked on fixture")
+            self.assertEqual(reconciled.stdout.strip(), "FAILED")
+        finally:
+            if owner.poll() is None:
+                owner.kill()
+                owner.wait(timeout=5)
+            if worker_pid is not None:
+                try:
+                    os.kill(worker_pid, 9)
+                except ProcessLookupError:
+                    pass
 
     def test_begin_reports_live_owner_without_parallel_mutation(self):
         run = self.call_cli(
