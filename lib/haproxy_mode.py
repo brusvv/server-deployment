@@ -89,13 +89,17 @@ def _provider_conflict(runtime: Any, provider: str) -> str:
         if not isinstance(unit, Mapping):
             return "runtime inventory contains a malformed unit record"
         status = unit.get("status")
-        if status == "UNKNOWN":
-            return f"runtime ownership is unknown for unit: {unit.get('unit', 'unnamed')}"
+        name = unit.get("unit", "unnamed")
+        if status not in {"ACTIVE", "INACTIVE", "FAILED", "NOT_FOUND"}:
+            return f"runtime ownership is not conclusive for unit: {name}"
         if status != "ACTIVE":
             continue
-        name = unit.get("unit")
         if provider == "MTPROXYL_MANAGED" and name != LEGACY_UNIT:
             return f"another active HAProxy unit exists: {name}"
+        if provider == "MTPROXYL_MANAGED" and name == LEGACY_UNIT:
+            proven, reason = _legacy_proven(runtime)
+            if not proven:
+                return f"active MTProxyL unit identity is not verified: {reason}"
         if provider == "EXTERNAL_HAPROXY" and name == LEGACY_UNIT:
             return "the MTProxyL-managed HAProxy unit is still active"
     return ""

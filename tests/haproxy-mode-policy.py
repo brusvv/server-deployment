@@ -55,6 +55,19 @@ class IngressProviderModeTests(unittest.TestCase):
         result = resolve_ingress_provider({"INGRESS_PROVIDER": "EXTERNAL_HAPROXY"}, legacy_runtime)
         self.assertEqual(result["status"], "RUNTIME_CONFLICT")
 
+
+    def test_explicit_provider_rejects_unverified_active_legacy_unit(self):
+        runtime = {"units": [{"unit": "mtproxyl-haproxy.service", "status": "ACTIVE",
+                              "binary_binding": "UNIT_DECLARATION_ONLY",
+                              "listeners": [{"protocol": "tcp", "port": 443}]}]}
+        result = resolve_ingress_provider({"INGRESS_PROVIDER": "MTPROXYL_MANAGED"}, runtime)
+        self.assertEqual(result["status"], "RUNTIME_CONFLICT")
+
+    def test_explicit_provider_rejects_transitional_unit_state(self):
+        runtime = {"units": [{"unit": "haproxy.service", "status": "ACTIVATING"}]}
+        result = resolve_ingress_provider({"INGRESS_PROVIDER": "MTPROXYL_MANAGED"}, runtime)
+        self.assertEqual(result["status"], "RUNTIME_CONFLICT")
+
     def test_new_install_requires_successful_inventory_and_no_footprint(self):
         runtime = {"read_only": True, "listener_inventory_status": "OBSERVED",
                    "units": [{"status": "NOT_FOUND"}, {"status": "NOT_FOUND"}]}
