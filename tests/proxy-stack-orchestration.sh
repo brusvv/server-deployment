@@ -6,12 +6,27 @@ ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
 
 make_common() {
   local repo="$1"
-  mkdir -p "$repo/lib" "$repo/modules" "$repo/mtproxyl" "$repo/scripts"
+  mkdir -p "$repo/lib" "$repo/modules" "$repo/mtproxyl" "$repo/scripts" "$repo/bin"
+  cp "$ROOT/lib/haproxy_mode.py" "$repo/lib/haproxy_mode.py"
+  cp "$ROOT/lib/haproxy_runtime.py" "$repo/lib/haproxy_runtime.py"
+  cat > "$repo/bin/systemctl" <<'EOF'
+#!/usr/bin/env bash
+printf 'LoadState=not-found\n'
+EOF
+  cat > "$repo/bin/ss" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+  chmod 0700 "$repo/bin/systemctl" "$repo/bin/ss"
   printf '#!/usr/bin/env bash\\nexit 0\\n' > "$repo/scripts/mtproxyl-bootstrap-wrapper.sh"
   chmod 0700 "$repo/scripts/mtproxyl-bootstrap-wrapper.sh"
   cat > "$repo/lib/common.sh" <<'EOF'
 #!/usr/bin/env bash
 set -Eeuo pipefail
+export PATH="$SD_ROOT/bin:$PATH"
+# This fixture explicitly exercises the MTProxyL-managed branch; the real
+# installer loads the operator's choice from config/ingress.env.
+export INGRESS_PROVIDER="${INGRESS_PROVIDER:-MTPROXYL_MANAGED}"
 require_root() { :; }
 info() { printf 'INFO: %s\n' "$*"; }
 warn() { printf 'WARN: %s\n' "$*"; }

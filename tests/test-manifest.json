@@ -1831,6 +1831,30 @@
       "notes": "Verifies the Host Binding CLI private result-file contract for applied, no-change, cancelled, compensated and uncertain outcomes. No live Panel calls."
     },
     {
+      "id": "ingress-provider-mode-policy",
+      "path": "tests/haproxy-mode-policy.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Canonical INGRESS_PROVIDER selection, new-install default and fail-closed legacy MTProxyL ownership inference."
+    },
+    {
+      "id": "haproxy-runtime-discovery",
+      "path": "tests/haproxy-runtime-discovery.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Read-only systemd/process/config/listener inventory with IPv4/IPv6 parsing and fail-closed handling; no host mutation."
+    },
+    {
       "id": "installer-execution-journal",
       "path": "tests/installer-execution-journal.py",
       "area": "installer",
@@ -1853,6 +1877,18 @@
         "python3"
       ],
       "notes": "Exercises the shell-facing CLI, ordered stage transitions, terminal run status and fail-closed recovery status using isolated STATE_DIR."
+    },
+    {
+      "id": "haproxy-port-ownership",
+      "path": "tests/haproxy-port-ownership.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Address-family-aware TCP/UDP bind overlap, IPv4/IPv6 wildcard semantics, conservative dual-stack handling and unknown owner conflicts. Pure fixture tests."
     }
   ],
   "required_coverage": [
@@ -1995,6 +2031,27 @@
       "priority": "P1",
       "evidence_level": "disposable_vm",
       "description": "Resolve every selected Compose image for the target platform, rewrite/render all image references as repository@sha256 digest before pull/up, reject unlisted images, and verify post-install container Image IDs against locked RepoDigests."
+    },
+    {
+      "id": "acceptance-haproxy-mode-policy",
+      "area": "haproxy",
+      "priority": "P1",
+      "evidence_level": "local_fixture",
+      "description": "Explicit mtproxyl/independent selection and conservative legacy inference; no mode migration or runtime cutover."
+    },
+    {
+      "id": "acceptance-haproxy-runtime-discovery",
+      "area": "haproxy",
+      "priority": "P1",
+      "evidence_level": "local_fixture",
+      "description": "Read-only HAProxy systemd/process/config/listener discovery; no service or config mutation, and no claim of backend health or public traffic acceptance."
+    },
+    {
+      "id": "acceptance-haproxy-port-ownership",
+      "area": "haproxy",
+      "priority": "P1",
+      "evidence_level": "local_fixture",
+      "description": "Address-family-aware bind conflict evaluation must fail closed for unknown listener ownership and ambiguous IPv6 dual-stack wildcard overlap."
     }
   ],
   "latest_verified_sha": "662fe050d98c3ea7c5f445baae428bf3f18e302a"
