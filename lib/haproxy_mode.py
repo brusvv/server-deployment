@@ -37,12 +37,12 @@ def _legacy_proven(runtime: Any) -> tuple[bool, str]:
 
 
 def resolve_ingress_provider(config: Any, runtime: Any = None, *, new_install: bool = False) -> dict[str, Any]:
-    """Resolve explicit config; default only for new installs; never guess independent."""
+    """Resolve explicit INGRESS_PROVIDER; default only for new installs; never infer EXTERNAL_HAPROXY."""
     if not isinstance(config, Mapping):
         return {"status": "INVALID_CONFIG", "provider": None, "source": "CONFIG"}
     value = config.get("INGRESS_PROVIDER", "")
     if value is not None and not isinstance(value, str):
-        return {"status": "INVALID_CONFIG", "mode": None, "source": "CONFIG"}
+        return {"status": "INVALID_CONFIG", "provider": None, "source": "CONFIG"}
     value = value.strip() if isinstance(value, str) else ""
     if value:
         if value not in VALID_PROVIDERS:

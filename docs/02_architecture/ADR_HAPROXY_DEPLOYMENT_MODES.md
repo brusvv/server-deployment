@@ -14,7 +14,7 @@ Server Deployment will support two explicit HAProxy deployment modes:
 
 The installer must show the choice explicitly. The selected mode is persisted in project configuration. No automatic mode switching is allowed.
 
-This ADR does **not** assert that the current pinned MTProxyL release already supports a fully external HAProxy topology. That capability must be established from the exact pinned upstream installer/runtime and tested before the `EXTERNAL_HAPROXY` mode can be marked supported. If MTProxyL cannot operate its required backend services without its embedded HAProxy, the independent mode remains BLOCKED until a supported adapter or upstream configuration is identified. Do not emulate an undocumented upstream option.
+This ADR records source-level confirmation that MTProxyL 1.9.7 and 1.9.9 support the `external-nginx` WEB frontend topology. That does not yet prove the complete Server Deployment `EXTERNAL_HAPROXY` provider can provision and preserve every required backend service. The project-level provider remains BLOCKED until the exact pinned installer transition, generated fragment, service ownership and disposable-host runtime behavior pass acceptance. Do not emulate an undocumented upstream option.
 
 ## 2. Context and current implementation
 
@@ -111,7 +111,7 @@ The implementation must enforce these invariants before any write, service actio
 
 ## 6. MTProxyL compatibility gate (blocking)
 
-The current repository wrapper provides two concrete constraints: it invokes the pinned installer with the literal `--front haproxy` argument, and it refuses to run when an MTProxyL installation already exists. Therefore the current wrapper cannot implement an independent mode by changing only `INGRESS_PROVIDER`; a new-install path and a separate, explicitly reviewed existing-install migration path are required. The exact upstream meaning of the frontend argument and any supported external-frontend option remain unverified.
+The current repository wrapper invokes the pinned installer with the literal `--front haproxy` argument and refuses to run when an MTProxyL installation already exists. It therefore cannot implement the `EXTERNAL_HAPROXY` provider by changing only `INGRESS_PROVIDER`; a new-install path and a separate, explicitly reviewed existing-install migration path are required. The upstream `external-nginx` WEB frontend is source-verified for 1.9.7/1.9.9, but this is distinct from the installer's `--front` holder selection.
 
 A read-only review of the repository's `config/mtproxyl-compatibility.json` narrows this further: versions 1.8.21–1.8.24 are marked reviewed only for the topology `remnawave-to-mtproxyl-haproxy; binary; mtproto; selfmask; web-disabled-bootstrap`. The registry pins source blobs for the built-in frontend and WEB code, but does not claim that an external HAProxy topology was reviewed. The current bootstrap wrapper's hard-coded `--front haproxy` therefore selects MTProxyL's embedded frontend, not the independent Server Deployment service.
 
