@@ -152,6 +152,10 @@ class ExternalHaproxyConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "127.0.0.1"):
             render_external_nginx_config(VALID, "api.example.test", xray_host="0.0.0.0")
 
+    def test_renderer_accepts_valid_idna_ascii_hostname(self):
+        rendered = render_external_nginx_config(VALID, "xn--e1afmkfd.xn--p1ai")
+        self.assertIn("acl remnawave_sni req.ssl_sni -i xn--e1afmkfd.xn--p1ai", rendered)
+
     def test_renderer_rejects_duplicate_or_existing_managed_route(self):
         with self.assertRaisesRegex(ValueError, "duplicate Remnawave"):
             render_external_nginx_config(VALID, "api.example.test api.example.test")
