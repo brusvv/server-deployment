@@ -102,15 +102,16 @@ def _begin_failure_diagnostics(exc):
     if record.get("status") == "RECOVERY_REQUIRED":
         print(f"installer journal: run {run_id} requires operator reconciliation.", file=sys.stderr)
         print(f"Inspect run state: {status_command}", file=sys.stderr)
+        print(
+            "Before reconciliation, inspect descendant/worker processes from the interrupted stage "
+            "and every linked child journal; stop or contain survivors and verify their effects.",
+            file=sys.stderr,
+        )
         uncertain = _uncertain_stages(record)
         if uncertain:
             decisions = " ".join(
                 "--decision " + shlex.quote(f"{stage_id}:EFFECT_STATE")
                 for stage_id in uncertain
-            )
-            print(
-                "Before reconciliation, inspect descendant/worker processes from the interrupted stage and every linked child journal; stop or contain survivors and verify their effects.",
-                file=sys.stderr,
             )
             print(
                 "Reconcile after verifying each uncertain stage (replace EFFECT_STATE "
