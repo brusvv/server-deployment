@@ -111,6 +111,8 @@ The implementation must enforce these invariants before any write, service actio
 
 ## 6. MTProxyL compatibility gate (blocking)
 
+The current repository wrapper provides two concrete constraints: it invokes the pinned installer with the literal `--front haproxy` argument, and it refuses to run when an MTProxyL installation already exists. Therefore the current wrapper cannot implement an independent mode by changing only `HAPROXY_MODE`; a new-install path and a separate, explicitly reviewed existing-install migration path are required. The exact upstream meaning of the frontend argument and any supported external-frontend option remain unverified.
+
 Before implementation of the independent runtime adapter, inspect the exact pinned MTProxyL release and establish:
 
 - Supported values and behavior for `FRONT_SERVER`.
