@@ -1877,6 +1877,18 @@
         "python3"
       ],
       "notes": "Exercises the shell-facing CLI, ordered stage transitions, terminal run status and fail-closed recovery status using isolated STATE_DIR."
+    },
+    {
+      "id": "haproxy-port-ownership",
+      "path": "tests/haproxy-port-ownership.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Address-family-aware TCP/UDP bind overlap, IPv4/IPv6 wildcard semantics, conservative dual-stack handling and unknown owner conflicts. Pure fixture tests."
     }
   ],
   "required_coverage": [
@@ -2033,6 +2045,13 @@
       "priority": "P1",
       "evidence_level": "local_fixture",
       "description": "Read-only HAProxy systemd/process/config/listener discovery; no service or config mutation, and no claim of backend health or public traffic acceptance."
+    },
+    {
+      "id": "acceptance-haproxy-port-ownership",
+      "area": "haproxy",
+      "priority": "P1",
+      "evidence_level": "local_fixture",
+      "description": "Address-family-aware bind conflict evaluation must fail closed for unknown listener ownership and ambiguous IPv6 dual-stack wildcard overlap."
     }
   ],
   "latest_verified_sha": "662fe050d98c3ea7c5f445baae428bf3f18e302a"

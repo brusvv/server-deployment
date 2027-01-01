@@ -48,6 +48,7 @@ python3 -m py_compile \
   lib/haproxy_config.py \
   lib/haproxy_runtime.py \
   lib/haproxy_mode.py \
+  lib/ingress/port_ownership.py \
   lib/haproxy_bootstrap_config.py \
   tests/haproxy-config-i18n.py \
   lib/haproxy_bootstrap_manager.py \
@@ -227,6 +228,7 @@ python3 tests/haproxy-optional-sni.py
 python3 tests/haproxy-bootstrap-sni.py
 python3 tests/haproxy-runtime-discovery.py
 python3 tests/haproxy-mode-policy.py
+python3 tests/haproxy-port-ownership.py
 python3 tests/haproxy-config-i18n.py
 python3 tests/haproxy-bootstrap-manager-ux.py
 python3 tests/mtproxyl-readiness.py
