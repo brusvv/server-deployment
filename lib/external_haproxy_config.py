@@ -192,3 +192,109 @@ def validate_external_nginx_fragment(
         "tls_termination": "MTPROXYL_NGINX",
         "proxy_protocol": "SEND_PROXY_TO_BOTH_LOOPBACK_BACKENDS",
     }
+
+
+def render_external_nginx_config(
+    fragment: Any,
+    domains: Any,
+    *,
+    xray_host: str = "127.0.0.1",
+    xray_port: int = 1443,
+    xray_send_proxy: bool = False,
+) -> str:
+    """Add the Server Deployment Remnawave SNI route to a clean upstream fragment.
+
+    The Remnawave route is inserted before the WEB SNI route so it has
+    precedence. The MTProto default route and upstream WEB/backend sections
+    are retained verbatim. This function only renders text; it never writes
+    files or applies a service change.
+    """
+    base = validate_external_nginx_fragment(fragment)
+    if base["status"] != "READY":
+        raise ValueError("upstream external-nginx fragment failed validation: "
+                         + "; ".join(base["errors"]))
+    if not isinstance(domains, (str, list, tuple)):
+        raise ValueError("Remnawave SNI domains must be text or a sequence of text")
+    raw_domains = re.split(r"[\\s,]+", domains.strip()) if isinstance(domains, str) else list(domains)
+    normalized: list[str] = []
+    seen: set[str] = set()
+    domain_re = re.compile(
+        r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z]{2,63}$"
+    )
+    for item in raw_domains:
+        if not isinstance(item, str):
+            raise ValueError("Remnawave SNI domain entries must be text")
+        domain = item.strip().lower()
+        if not domain:
+            continue
+        if not domain_re.fullmatch(domain):
+            raise ValueError(f"invalid Remnawave SNI domain: {item}")
+        if domain in seen:
+            raise ValueError(f"duplicate Remnawave SNI domain: {domain}")
+        seen.add(domain)
+        normalized.append(domain)
+    if not normalized:
+        raise ValueError("at least one Remnawave SNI domain is required")
+    if xray_host != "127.0.0.1":
+        raise ValueError("Xray backend must be 127.0.0.1")
+    if not isinstance(xray_port, int) or isinstance(xray_port, bool) or not 1 <= xray_port <= 65535:
+        raise ValueError("Xray backend port is outside 1..65535")
+    if not isinstance(xray_send_proxy, bool):
+        raise ValueError("xray_send_proxy must be boolean")
+
+    lines = fragment.splitlines(keepends=True)
+    headers = [
+        index for index, line in enumerate(lines)
+        if re.match(r"^\\s*(?:global|defaults|frontend\\s+\\S+|backend\\s+\\S+|listen\\s+\\S+)\\s*(?:#.*)?$", line.rstrip("\\r\\n"))
+    ]
+    front_headers = [
+        index for index in headers
+        if lines[index].strip() == f"frontend {EXPECTED_FRONTEND}"
+    ]
+    if len(front_headers) != 1:
+        raise ValueError("expected exactly one mtproxyl_public frontend")
+    front_start = front_headers[0]
+    front_end = next((index for index in headers if index > front_start), len(lines))
+    frontend = lines[front_start:front_end]
+    if any(re.match(r"^\\s*acl\\s+remnawave_sni\\b", line) for line in frontend):
+        raise ValueError("Remnawave SNI ACL already exists; refusing ambiguous re-application")
+    if any(re.match(r"^\\s*use_backend\\s+remnawave_xray\\b", line) for line in frontend):
+        raise ValueError("Remnawave SNI route already exists; refusing ambiguous re-application")
+    if any(line.strip() == "backend remnawave_xray" for line in lines):
+        raise ValueError("Remnawave Xray backend already exists; refusing ambiguous re-application")
+
+    web_acl = [
+        line.strip() for line in frontend
+        if re.match(r"^\\s*acl\\s+mtproxyl_web_sni\\s+req\\.ssl_sni\\s+-i\\s+", line)
+    ]
+    if len(web_acl) != 1:
+        raise ValueError("expected exactly one parseable MTProxyL WEB SNI ACL")
+    web_domains = set(web_acl[0].split()[5:])
+    if not web_domains or any(domain in web_domains for domain in normalized):
+        raise ValueError("Remnawave SNI domains must not overlap the MTProxyL WEB SNI domain list")
+
+    route_indexes = [
+        index for index in range(front_start + 1, front_end)
+        if lines[index].strip() == "use_backend mtproxyl_web_nginx if mtproxyl_web_sni"
+    ]
+    if len(route_indexes) != 1:
+        raise ValueError("expected exactly one MTProxyL WEB SNI route")
+    route_index = route_indexes[0]
+    indent_match = re.match(r"^\\s*", lines[route_index])
+    indent = indent_match.group(0) if indent_match else "    "
+    newline = "\\r\\n" if lines[route_index].endswith("\\r\\n") else "\\n"
+    owned = [
+        f"{indent}acl remnawave_sni req.ssl_sni -i {' '.join(normalized)}{newline}",
+        f"{indent}use_backend remnawave_xray if remnawave_sni{newline}",
+    ]
+    lines[route_index:route_index] = owned
+    if lines and not lines[-1].endswith(("\\n", "\\r")):
+        lines[-1] += newline
+    lines.extend([
+        newline,
+        f"backend remnawave_xray{newline}",
+        f"    mode tcp{newline}",
+        f"    server remnawave {xray_host}:{xray_port}"
+        + (" send-proxy" if xray_send_proxy else "") + newline,
+    ])
+    return "".join(lines)
