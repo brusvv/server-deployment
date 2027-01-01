@@ -123,6 +123,7 @@ esac
     env = os.environ.copy()
     env.update(
         SD_ROOT=str(root),
+        INGRESS_PROVIDER="MTPROXYL_MANAGED",
         SD_MODE="run",
         SD_DRY_RUN="0",
         SD_ASSUME_YES="0",
