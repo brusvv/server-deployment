@@ -269,7 +269,7 @@ def render_external_nginx_config(
     ]
     if len(web_acl) != 1:
         raise ValueError("expected exactly one parseable MTProxyL WEB SNI ACL")
-    web_domains = set(web_acl[0].split()[5:])
+    web_domains = {item.lower() for item in web_acl[0].split()[4:]}
     if not web_domains or any(domain in web_domains for domain in normalized):
         raise ValueError("Remnawave SNI domains must not overlap the MTProxyL WEB SNI domain list")
 
