@@ -13,6 +13,7 @@ def legacy():
         "binary_binding": "MATCH", "config_binding": "PROCESS",
         "process": {"available": True, "executable": "/opt/mtproxyl-haproxy/sbin/haproxy"},
         "effective_config_paths": ["/opt/mtproxyl-haproxy/conf/haproxy.cfg"],
+        "unit_config_paths": ["/opt/mtproxyl-haproxy/conf/haproxy.cfg"],
         "listeners": [{"protocol": "tcp", "port": 443}],
     }]}
 
