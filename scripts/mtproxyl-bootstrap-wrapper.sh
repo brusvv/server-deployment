@@ -91,6 +91,17 @@ source "$SERVICES_FILE"
 source "$DOMAINS_FILE"
 set +a
 
+case "${INGRESS_PROVIDER:-MTPROXYL_MANAGED}" in
+  MTPROXYL_MANAGED) ;;
+  EXTERNAL_HAPROXY)
+    die "EXTERNAL_HAPROXY is not supported by this MTProxyL-managed stage; refusing to change the embedded HAProxy topology."
+    ;;
+  *)
+    die "Unsupported INGRESS_PROVIDER: ${INGRESS_PROVIDER}"
+    ;;
+esac
+
+
 # Normalize hostnames because DNS names are case-insensitive.
 SELFMASK_DOMAIN="${SELFMASK_DOMAIN:-}"; SELFMASK_DOMAIN="${SELFMASK_DOMAIN,,}"
 WEB_DOMAIN="${WEB_DOMAIN:-}"; WEB_DOMAIN="${WEB_DOMAIN,,}"

@@ -3,6 +3,16 @@ set -Eeuo pipefail
 source "$SD_ROOT/lib/common.sh"
 source "$SD_ROOT/lib/config.sh"
 load_config
+case "${INGRESS_PROVIDER:-MTPROXYL_MANAGED}" in
+  MTPROXYL_MANAGED) ;;
+  EXTERNAL_HAPROXY)
+    die "EXTERNAL_HAPROXY is not supported by this MTProxyL-managed stage; refusing to change the embedded HAProxy topology."
+    ;;
+  *)
+    die "Unsupported INGRESS_PROVIDER: ${INGRESS_PROVIDER}"
+    ;;
+esac
+
 require_root
 
 settings="${MTPROXYL_SETTINGS:-${MTProxyL_DIR:-/opt/mtproxyl}/settings.conf}"
