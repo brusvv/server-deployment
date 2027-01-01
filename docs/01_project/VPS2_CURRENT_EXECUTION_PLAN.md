@@ -3,9 +3,9 @@
 **Checkpoint:** 2027-01-01  
 **Repository:** `brusvv/server-deployment`  
 **Working branch:** `work/vps2-extendedplus-final-audit-20261229`  
-**Current exact branch HEAD:** `524220c2dff8a36c2e7e2e224feae171a9ef79e2`  
+**Current exact branch HEAD:** `ca8f9ef411b61cc5c15b599c7ee857321a28431a`  
 **Code/test baseline:** `8c99e769d00f6adf050b2eee83e9d1ff16e48bfa` (IJ-01 worker-survival fixture and CLI recovery guard).  
-**CI:** GitHub Actions run [#9602](https://github.com/brusvv/server-deployment/actions/runs/53176047290) — both `Fast and static regressions` and `Integration and filesystem regressions` **PASS** on the code/test baseline. The current HEAD adds documentation and recovery guidance only.
+**CI:** GitHub Actions run [#9602](https://github.com/brusvv/server-deployment/actions/runs/53176047290) — both `Fast and static regressions` and `Integration and filesystem regressions` **PASS** on the code/test baseline. The current HEAD adds documentation and status updates only.
 
 > This is the current execution/status document for the working branch. Older roadmap, acceptance and audit documents remain useful for detailed historical requirements, but their branch names, dates, status tables and release-specific statements must not override this checkpoint.
 
@@ -163,7 +163,7 @@ Use separate evidence levels and never promote a result between levels without t
 | L5 | Real client sessions, traffic, IPv4/IPv6, external reachability | End-to-end product behavior |
 | L6 | Separately approved reboot/recovery and destructive lifecycle acceptance | Operational persistence and recovery |
 
-Current code/test evidence: L3 PASS on `8c99e769d00f6adf050b2eee83e9d1ff16e48bfa`, run #9602. Documentation checkpoint: `524220c2dff8a36c2e7e2e224feae171a9ef79e2`. L4-L6 remain NOT_RUN. L4-L6 remain NOT_RUN for the full Extended+ MUP and Variant B.
+Current code/test evidence: L3 PASS on `8c99e769d00f6adf050b2eee83e9d1ff16e48bfa`, run #9602. Current documentation checkpoint: `ca8f9ef411b61cc5c15b599c7ee857321a28431a`. L4-L6 remain NOT_RUN. L4-L6 remain NOT_RUN for the full Extended+ MUP and Variant B.
 
 ## 6. Release gates and stop conditions
 

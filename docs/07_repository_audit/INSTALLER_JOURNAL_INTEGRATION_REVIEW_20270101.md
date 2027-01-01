@@ -55,11 +55,12 @@ Do not run SIGKILL/fault injection on the production VPS.
 
 ## Follow-up — IJ-01 bounded hardening package (2027-01-01)
 
-The implementation package is intentionally limited to the shell-facing recovery boundary:
+The bounded hardening package is implemented in code/test commit `8c99e769d00f6adf050b2eee83e9d1ff16e48bfa`:
 
-- Add a parent-SIGKILL/child-survives fixture to the Installer Journal CLI tests.
-- Require the explicit `--confirm-workers-stopped` option before CLI reconciliation.
-- Make recovery diagnostics instruct the operator to inspect descendant/worker processes and every linked child journal before acknowledging.
-- Keep the generic journal core API and automatic resume behavior unchanged.
+- Added a parent-SIGKILL/child-survives fixture to the Installer Journal CLI tests.
+- Required the explicit `--confirm-workers-stopped` option before CLI reconciliation.
+- Added recovery diagnostics instructing the operator to inspect descendant/worker processes and every linked child journal before acknowledging.
+- Kept the generic journal core API and automatic resume behavior unchanged.
+- GitHub Actions run [#9602](https://github.com/brusvv/server-deployment/actions/runs/53176047290): Fast/static PASS and Integration/filesystem PASS.
 
-The flag is an explicit operator attestation. It does **not** make descendant tracking machine-verifiable and does not close IJ-01 by itself. Final closure requires disposable Ubuntu 24.04 acceptance to prove the operational sequence and determine whether a worker-identity hand-off is necessary. No production fault injection is permitted.
+The flag is an explicit operator attestation. It does **not** make descendant tracking machine-verifiable and does not close IJ-01 by itself. IJ-01 remains OPEN pending disposable Ubuntu 24.04 acceptance and a decision, based on runtime evidence, whether worker-identity hand-off is necessary. No production fault injection is permitted.
