@@ -3,9 +3,8 @@
 **Checkpoint:** 2027-01-01  
 **Repository:** `brusvv/server-deployment`  
 **Working branch:** `work/vps2-extendedplus-final-audit-20261229`  
-**Current exact branch HEAD:** `ca8f9ef411b61cc5c15b599c7ee857321a28431a`  
 **Code/test baseline:** `8c99e769d00f6adf050b2eee83e9d1ff16e48bfa` (IJ-01 worker-survival fixture and CLI recovery guard).  
-**CI:** GitHub Actions run [#9602](https://github.com/brusvv/server-deployment/actions/runs/53176047290) — both `Fast and static regressions` and `Integration and filesystem regressions` **PASS** on the code/test baseline. The current HEAD adds documentation and status updates only.
+**CI:** GitHub Actions run [#9602](https://github.com/brusvv/server-deployment/actions/runs/53176047290) — both `Fast and static regressions` and `Integration and filesystem regressions` **PASS** on the exact code/test baseline. Subsequent commits in this checkpoint are documentation-only.
 
 > This is the current execution/status document for the working branch. Older roadmap, acceptance and audit documents remain useful for detailed historical requirements, but their branch names, dates, status tables and release-specific statements must not override this checkpoint.
 
@@ -85,9 +84,12 @@ Retain the declared trust boundary of local supported-writer serialization. Do n
 
 ### MUP-03 — Disposable Ubuntu 24.04 Extended+ acceptance
 
-**Status:** NOT_RUN.
+**Status:** NOT_RUN. The execution contract is split across two runbooks because the existing Extended+ Runtime Acceptance Runbook is explicitly post-install and is not an installation guide.
 
-Use a separate disposable VM, not the user's production VPS. Pin exact checkout SHA, OS image, architecture, resources and snapshot. Run the existing Extended+ Runtime Acceptance Runbook and capture sanitized, checksummed evidence.
+1. Run [Extended+ Clean Install Acceptance — Disposable Ubuntu 24.04](../05_quality/EXTENDED_PLUS_CLEAN_INSTALL_ACCEPTANCE_RUNBOOK.md) on a fresh isolated VM. It covers the first install, exact profile/stage ordering and outer Installer Journal lifecycle.
+2. After installation, run [Extended+ Runtime Acceptance Runbook](../05_quality/EXTENDED_PLUS_RUNTIME_ACCEPTANCE_RUNBOOK.md) from its read-only baseline phase. It covers already-installed service health, protection component evidence, real traffic and reboot/recovery.
+
+Use a separate disposable VM, not the user's production VPS. Pin exact checkout SHA, OS image, architecture, resources and snapshot. Capture sanitized, checksummed evidence. The two runbooks together form the MUP-03 acceptance contract; neither one alone is a full MUP PASS.
 
 Required coverage:
 1. Clean install and profile stage ordering.
@@ -163,7 +165,7 @@ Use separate evidence levels and never promote a result between levels without t
 | L5 | Real client sessions, traffic, IPv4/IPv6, external reachability | End-to-end product behavior |
 | L6 | Separately approved reboot/recovery and destructive lifecycle acceptance | Operational persistence and recovery |
 
-Current code/test evidence: L3 PASS on `8c99e769d00f6adf050b2eee83e9d1ff16e48bfa`, run #9602. Current documentation checkpoint: `ca8f9ef411b61cc5c15b599c7ee857321a28431a`. L4-L6 remain NOT_RUN. L4-L6 remain NOT_RUN for the full Extended+ MUP and Variant B.
+Current code/test evidence: L3 PASS on `8c99e769d00f6adf050b2eee83e9d1ff16e48bfa`, run #9602. Clean-install companion runbook added in `961bcbb25caeaecd18d659ef680093dcb9e5212a`. L4-L6 remain NOT_RUN. L4-L6 remain NOT_RUN for the full Extended+ MUP and Variant B.
 
 ## 6. Release gates and stop conditions
 
