@@ -111,5 +111,9 @@ Those are separate blockers. The project compatibility entries for 1.9.7 and
 
 The fixture `tests/external-haproxy-config.py` now models the source-generated
 shared fragment, including the regex ACL representation, comments and
-frontend directives. Fixture success is not a substitute for executing the
-exact pinned MTProxyL CLI on a disposable Ubuntu 24.04 host.
+frontend directives. The renderer accepts only the anchored exact-host,
+wildcard-suffix and catch-all patterns emitted by the pinned upstream helper;
+arbitrary regex is rejected rather than evaluated. This avoids treating a
+general-purpose regex from a mutable config file as trusted input. Fixture
+success is not a substitute for executing the exact pinned MTProxyL CLI on a
+disposable Ubuntu 24.04 host.
