@@ -78,9 +78,11 @@ Acceptance: no journal begins after a relevant mutation; no uncertain effect is 
 
 ### MUP-02 — Client Whitelist / Panel concurrency disposition
 
-**Status:** source and fixture evidence present; server-side conditional Panel update remains unproven.
+**Status:** local supported-writer serialization and transaction compensation are implemented; bounded source audit reconfirmed that Panel-side conditional update is NOT_VERIFIED. F-05 remains OPEN.
 
-Retain the declared trust boundary of local supported-writer serialization. Do not describe GET/compare/PATCH as server-side atomic CAS. F-05 remains OPEN until the exact supported Remnawave Panel API demonstrably provides and enforces a revision/ETag/conditional update or equivalent server-side serialization contract. If upstream does not provide it, document the residual limitation and the exact supported concurrency guarantee; do not overstate safety.
+The current Client Whitelist path sends ordinary `PATCH /api/subscription-templates` and then performs GET/read-back. The shared Remnawave transport accepts method/path/body but has no conditional-header argument. The checked public API reference and Python SDK controller do not document an ETag/If-Match/revision precondition. This is not proof that no private upstream mechanism exists, but there is no supported contract on which to build safe CAS. See [F-05 Panel Conditional Update Capability Audit](../07_repository_audit/F05_PANEL_CONDITIONAL_UPDATE_AUDIT_20270101.md).
+
+Do not add speculative headers/body fields or claim GET/compare/PATCH is atomic. Closure requires a version-specific official contract plus a disposable Panel stale-write test, or an explicit upstream confirmation that no CAS exists and a documented single-writer/maintenance-window operational boundary. Production mutation was not performed.
 
 ### MUP-03 — Disposable Ubuntu 24.04 Extended+ acceptance
 
