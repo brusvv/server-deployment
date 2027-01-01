@@ -86,7 +86,7 @@ def _upstream_web_patterns(patterns: list[str]) -> list[tuple[str, str]]:
             parsed.append(("all", ""))
             continue
         if pattern.startswith("^.+[.]") and pattern.endswith("$"):
-            suffix = pattern[5:-1].split("[.]")
+            suffix = pattern[6:-1].split("[.]")
             if len(suffix) < 2 or any(
                 re.fullmatch(r"[a-z0-9-]{1,63}", label, re.IGNORECASE) is None
                 for label in suffix
