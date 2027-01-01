@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# One profile-level option for the temporary Remnawave -> MTProxyL ingress.
+# One profile-level option for HAProxy ingress ownership.
 # The final WEB + public :443 cutover is deliberately a later, separately
 # gated operation. Individual lower-level stages remain available by CLI.
 source "$SD_ROOT/lib/common.sh"
@@ -18,6 +18,10 @@ HAPROXY_CONFIG="${HAPROXY_CONFIG:-$MTPROXYL_DIR/haproxy-custom.cfg}"
 HAPROXY_BIN="${HAPROXY_BIN:-/opt/mtproxyl-haproxy/sbin/haproxy}"
 HAPROXY_SERVICE="${HAPROXY_SERVICE:-mtproxyl-haproxy.service}"
 MANAGER="$ROOT/lib/haproxy_bootstrap_manager.py"
+
+mtproxyl_footprint_exists() {
+  [[ -e "$MTPROXYL_CLI" || -e "$MTPROXYL_SETTINGS" || -e "$HAPROXY_BIN" || -e "$HAPROXY_CONFIG" ]]
+}
 
 # Resolve ingress ownership before any adapter preparation or third-party installer
 # hand-off. Discovery is read-only; an ambiguous existing host must be configured
@@ -105,10 +109,6 @@ run_component() {
 
 is_mtproxyl_installed() {
   [[ -x "$MTPROXYL_CLI" && -f "$MTPROXYL_SETTINGS" && -x "$HAPROXY_BIN" && -f "$HAPROXY_CONFIG" ]]
-}
-
-mtproxyl_footprint_exists() {
-  [[ -e "$MTPROXYL_CLI" || -e "$MTPROXYL_SETTINGS" || -e "$HAPROXY_BIN" || -e "$HAPROXY_CONFIG" ]]
 }
 
 custom_config_is_active() {
