@@ -2006,7 +2006,7 @@
       "evidence_level": "disposable_vm",
       "description": "Resolve every selected Compose image for the target platform, rewrite/render all image references as repository@sha256 digest before pull/up, reject unlisted images, and verify post-install container Image IDs against locked RepoDigests."
     }    ,{
-      "id": "haproxy-runtime-discovery",
+      "id": "acceptance-haproxy-runtime-discovery",
       "area": "haproxy",
       "priority": "P1",
       "evidence_level": "local_fixture",
