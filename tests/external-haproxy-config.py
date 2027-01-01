@@ -55,6 +55,32 @@ class ExternalHaproxyConfigTests(unittest.TestCase):
         self.assertEqual(result["status"], "INVALID")
         self.assertTrue(any("PROXY protocol" in item for item in result["errors"]))
 
+    def test_rejects_duplicate_web_sni_route(self):
+        candidate = VALID.replace(
+            "    use_backend mtproxyl_web_nginx if mtproxyl_web_sni\\n",
+            "    use_backend mtproxyl_web_nginx if mtproxyl_web_sni\\n"
+            "    use_backend mtproxyl_web_nginx if mtproxyl_web_sni\\n")
+        result = validate_external_nginx_fragment(candidate)
+        self.assertEqual(result["status"], "INVALID")
+        self.assertTrue(any("exactly one WEB SNI backend route" in item for item in result["errors"]))
+
+    def test_rejects_duplicate_mtproto_fallback(self):
+        candidate = VALID.replace(
+            "    default_backend mtproxyl_mtproto\\n",
+            "    default_backend mtproxyl_mtproto\\n"
+            "    default_backend mtproxyl_mtproto\\n")
+        result = validate_external_nginx_fragment(candidate)
+        self.assertEqual(result["status"], "INVALID")
+        self.assertTrue(any("exactly one MTProto fallback route" in item for item in result["errors"]))
+
+    def test_rejects_unsupported_upstream_sni_regex(self):
+        candidate = VALID.replace(
+            "^web[.]example[.]test$ ^www[.]example[.]test$",
+            "^(a+)+$")
+        result = validate_external_nginx_fragment(candidate)
+        self.assertEqual(result["status"], "INVALID")
+        self.assertTrue(any("unsupported hostname pattern" in item for item in result["errors"]))
+
     def test_rejects_external_tls_termination(self):
         result = validate_external_nginx_fragment(VALID.replace("bind :443", "bind :443 ssl crt /etc/ssl/site.pem"))
         self.assertEqual(result["status"], "INVALID")
