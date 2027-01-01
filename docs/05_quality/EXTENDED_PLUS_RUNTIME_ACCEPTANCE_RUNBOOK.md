@@ -471,7 +471,54 @@ Use positive and negative controls. A single successful website request
 does not prove a routing policy. For each controlled destination, record its
 class, address family, expected route, actual route and evidence source.
 
-## 10. Phase 6 — reboot and recovery
+## 10. Phase 6 — Installer Journal crash/recovery acceptance
+
+Run this subsection on the **disposable Ubuntu 24.04 VM only**, from the
+exact code/test checkout that contains the IJ-01 hardening commit
+`8c99e769d00f6adf050b2eee83e9d1ff16e48bfa`. Do not run these fault-injection
+tests on the production VPS and do not point the tests at
+`/var/lib/server-deployment`.
+
+The test suite creates isolated temporary state directories and kills only
+processes created by its own fixtures. Run it as an unprivileged test account:
+
+~~~bash
+cd /opt/server-deployment
+test "$(git rev-parse HEAD)" = "8c99e769d00f6adf050b2eee83e9d1ff16e48bfa"
+test -z "$(git status --porcelain)"
+sudo -u nobody env PYTHONDONTWRITEBYTECODE=1 python3 tests/installer-execution-journal.py -v
+sudo -u nobody env PYTHONDONTWRITEBYTECODE=1 python3 tests/installer-execution-journal-cli.py -v
+~~~
+
+Required IJ-01 assertions:
+
+1. A fixture creates an outer run and starts a mutating stage.
+2. The owner process creates a child worker and is then killed with SIGKILL.
+3. The outer journal reports `RECOVERY_REQUIRED` and the owner as `DEAD`.
+4. The child worker is independently observed to remain alive after the owner dies.
+5. CLI reconciliation without `--confirm-workers-stopped` is refused.
+6. The test stops the child worker, verifies it is no longer executing, and
+   only then reconciles with the explicit confirmation and evidence note.
+7. Existing stale-owner, PID-reuse, reboot identity, corrupt-state, concurrent
+   writer, no-auto-resume and redaction tests continue to pass.
+
+Capture the exact checkout SHA, `/etc/os-release`, kernel, Python version,
+both complete test outputs, exit codes and a SHA-256 manifest. Do not include
+tokens, passwords, private keys, full subscription URLs or live journal
+contents. This test proves the CLI guard and the fixture's process behavior;
+it does not establish automatic tracking of arbitrary daemonized descendants.
+
+If the fixture fails, preserve its sanitized output and mark IJ-01 FAIL or
+BLOCKED as appropriate. Do not bypass the guard or manually edit the test
+journal to obtain PASS.
+
+Before any manual reconciliation of a real interrupted disposable run,
+inspect the process tree for the interrupted stage, stop/contain surviving
+workers, inspect every linked child journal and verify live effects. Then
+supply `--confirm-workers-stopped` together with the evidence-backed stage
+decisions. The flag is an operator attestation, not a machine proof.
+
+## 11. Phase 7 — reboot and recovery
 
 Reboot acceptance is a separate owner-approved operation. Do not reboot as
 part of initial validation or while any component is IN_PROGRESS or
@@ -490,7 +537,7 @@ After approval, reboot once and repeat Phase 0 plus client connection, traffic,
 SSH, Docker, Panel, Node, IPv4 and IPv6 tests. Reboot persistence is PASS only
 when intended policy and runtime behavior are re-read after reboot.
 
-## 11. Phase 7 — final acceptance report
+## 12. Phase 8 — final acceptance report
 
 Report these statuses independently:
 
@@ -506,7 +553,7 @@ Report these statuses independently:
 No status is inferred from CI, generated files, Preview output or installer exit
 codes alone.
 
-## 12. Safe diagnostic for a future "=====: command not found"
+## 13. Safe diagnostic for a future "=====: command not found"
 
 The source of the historical line has not been proven from the repository
 snapshot. Do not rerun the full installer or routing orchestration to
@@ -534,7 +581,7 @@ output from the first line before the failed stage through the last line after
 it, with secrets redacted; include the command used to start the stage. Do not
 send .env files, API state files, tokens, private keys or full client configs.
 
-## 13. Rollback reference and stop conditions
+## 14. Rollback reference and stop conditions
 
 For any approved mutation, keep the exact pre-Apply baseline, immutable
 candidate fingerprint, action plan, backup location, journal record and
