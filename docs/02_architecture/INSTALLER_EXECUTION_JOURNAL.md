@@ -65,8 +65,11 @@ unreadable, so a new run cannot be used to retry uncertain work.
 
 `reconcile` needs a note and a decision for exactly the uncertain stages. It
 closes the run, keeps the previous values under `reconciliation`, and resumes
-nothing. The journal cannot see child processes that outlived their owner: the
-operator's evidence must cover them.
+nothing. The journal cannot see child processes that outlived their owner. The CLI
+therefore requires the explicit `--confirm-workers-stopped` acknowledgement before
+manual reconciliation. This reduces accidental recovery but does not prove worker
+termination programmatically; operator evidence must cover descendant processes and
+linked child journals.
 
 ## Guarantees and limits
 - A returned success means the record and its directory entry were fsynced.
@@ -118,9 +121,13 @@ followed by later declared stages. Optional exit 11 is also fail-closed when
 its effects are unknown; optionality does not prove rollback.
 
 The CLI reconciliation form is
-`reconcile RUN_ID --decision STAGE_ID:EFFECT_STATE --evidence-note TEXT`.
-Supply one `--decision` per uncertain stage. If there are no uncertain stages,
-omit `--decision`; the core rejects missing, extra or duplicate decisions.
+`reconcile RUN_ID [--decision STAGE_ID:EFFECT_STATE] --confirm-workers-stopped --evidence-note TEXT`.
+The explicit `--confirm-workers-stopped` acknowledgement is mandatory: before using it,
+inspect descendant/worker processes from the interrupted stage, stop or contain any
+survivors, inspect every linked child journal, and verify live effects on the host.
+This is an operator attestation, not machine-verified descendant tracking. Supply one
+`--decision` per uncertain stage. If there are no uncertain stages, omit
+`--decision`; the core rejects missing, extra or duplicate decisions.
 The command only records the operator's evidence-backed decision; it never
 retries, resumes or applies installer changes.
 

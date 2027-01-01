@@ -52,3 +52,14 @@ The architecture document explicitly acknowledges that the journal cannot see ch
 Keep the primary MUP track moving. On a disposable Ubuntu 24.04 host, execute the installer journal crash/recovery matrix including parent/child interruption. If IJ-01 is reproducible, implement only the minimal worker-identity/recovery-diagnostic change and add the fixture before moving on to full Extended+ traffic acceptance.
 
 Do not run SIGKILL/fault injection on the production VPS.
+
+## Follow-up — IJ-01 bounded hardening package (2027-01-01)
+
+The implementation package is intentionally limited to the shell-facing recovery boundary:
+
+- Add a parent-SIGKILL/child-survives fixture to the Installer Journal CLI tests.
+- Require the explicit `--confirm-workers-stopped` option before CLI reconciliation.
+- Make recovery diagnostics instruct the operator to inspect descendant/worker processes and every linked child journal before acknowledging.
+- Keep the generic journal core API and automatic resume behavior unchanged.
+
+The flag is an explicit operator attestation. It does **not** make descendant tracking machine-verifiable and does not close IJ-01 by itself. Final closure requires disposable Ubuntu 24.04 acceptance to prove the operational sequence and determine whether a worker-identity hand-off is necessary. No production fault injection is permitted.

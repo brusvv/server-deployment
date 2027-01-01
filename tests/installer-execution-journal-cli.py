@@ -83,7 +83,7 @@ class JournalCliTests(unittest.TestCase):
         run = child.stdout.strip()
         state_view = json.loads(self.call_cli("status", run).stdout)
         self.assertEqual(state_view["status"], "RECOVERY_REQUIRED")
-        missing = self.call_cli("reconcile", run, "--evidence-note",
+        missing = self.call_cli("reconcile", run, "--confirm-workers-stopped", "--evidence-note",
                                 "verified system stage effects on disposable fixture", check=False)
         self.assertEqual(missing.returncode, 2)
         self.assertIn("decisions must cover exactly", missing.stderr)
@@ -150,7 +150,7 @@ class JournalCliTests(unittest.TestCase):
         self.assertNotIn(f"reconcile {run} --decision", blocked.stderr)
         self.assertIn("does not retry, resume, or apply", blocked.stderr)
         reconciled = self.call_cli(
-            "reconcile", run, "--evidence-note",
+            "reconcile", run, "--confirm-workers-stopped", "--evidence-note",
             "verified completed stage and confirmed no later stage started",
         )
         self.assertEqual(reconciled.returncode, 0)

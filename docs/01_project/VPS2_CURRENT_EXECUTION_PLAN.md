@@ -3,9 +3,9 @@
 **Checkpoint:** 2027-01-01  
 **Repository:** `brusvv/server-deployment`  
 **Working branch:** `work/vps2-extendedplus-final-audit-20261229`  
-**Exact branch HEAD:** `b42b4aab2e302720baf6db3e22dcfd6ad1b91e3b`  
-**Code/test baseline:** `84553014f38de0e95cda37fbab17a81a0aff3411` (parent of this docs-only checkpoint)  
-**CI:** GitHub Actions run [#9598](https://github.com/brusvv/server-deployment/actions/runs/53172661434) — both `Fast and static regressions` and `Integration and filesystem regressions` **PASS** on the exact branch HEAD `b42b4aab...`. The code/test baseline is unchanged by the docs-only checkpoint.
+**Exact branch HEAD before IJ-01 hardening:** `341bbc92b35d0b4e0e0b2ef5dfca9682fb1c7860`  
+**Code/test baseline:** `84553014f38de0e95cda37fbab17a81a0aff3411` (parent of the documentation-only checkpoints)  
+**CI:** GitHub Actions run [#9599](https://github.com/brusvv/server-deployment/actions/runs/53173573272) — both `Fast and static regressions` and `Integration and filesystem regressions` **PASS** on exact branch HEAD `341bbc92...`. The IJ-01 source/test changes below require a new exact-head CI run.
 
 > This is the current execution/status document for the working branch. Older roadmap, acceptance and audit documents remain useful for detailed historical requirements, but their branch names, dates, status tables and release-specific statements must not override this checkpoint.
 
@@ -64,7 +64,7 @@ J-01 through J-06 must not be copied forward as all-open work. J-01/J-02 and the
 
 ### MUP-01 — Final targeted source and integration review
 
-**Status:** bounded independent source review of Installer Journal and Extended+ orchestration PASS with one open P2 recovery-boundary limitation (IJ-01); exact-head CI #9598 PASS. See [Installer Journal Integration Review](../07_repository_audit/INSTALLER_JOURNAL_INTEGRATION_REVIEW_20270101.md). The next MUP gate is disposable-host crash/recovery and full Extended+ runtime acceptance; both remain NOT_RUN.
+**Status:** bounded independent source review of Installer Journal and Extended+ orchestration PASS with one open P2 recovery-boundary limitation (IJ-01); exact-head CI #9599 PASS. A focused parent/child crash fixture and explicit CLI worker-stop acknowledgement are being added as the next limited hardening package. This acknowledgement is operator attestation, not machine-verified descendant tracking. Disposable-host crash/recovery and full Extended+ runtime acceptance remain NOT_RUN. See [Installer Journal Integration Review](../07_repository_audit/INSTALLER_JOURNAL_INTEGRATION_REVIEW_20270101.md).
 
 Review only the critical Extended+ execution path:
 - installer entrypoint → run admission → journal begin → stage ownership;
@@ -75,7 +75,7 @@ Review only the critical Extended+ execution path:
 - cancellation, non-zero exit, optional skip/failure and uncertain-effect mapping;
 - redaction of detail/evidence/recovery diagnostics.
 
-Acceptance: no journal begins after a relevant mutation; no uncertain effect is marked safe to retry; every child operation is linked or explicitly classified; no specialized transaction journal is replaced; no secrets are persisted. The review confirmed these source properties. IJ-01 remains: outer owner PID does not prove all child processes have stopped; add parent/child interruption fixture and verify recovery instructions/worker identity on a disposable VM. Do not start a broad repository refactor.
+Acceptance: no journal begins after a relevant mutation; no uncertain effect is marked safe to retry; every child operation is linked or explicitly classified; no specialized transaction journal is replaced; no secrets are persisted. The source review confirmed these properties. IJ-01 follow-up is deliberately narrow: reproduce a live child surviving parent SIGKILL; require explicit `--confirm-workers-stopped` before CLI reconciliation; print instructions to inspect descendants and linked child journals; verify the operator sequence in a disposable Ubuntu 24.04 fixture. The flag is an operator attestation, not automated proof. If runtime evidence justifies it, evaluate PID/start-ticks/boot-id worker hand-off; do not add a generic process-group check without proving it cannot include unrelated processes or miss daemonized workers. Do not start a broad repository refactor.
 
 ### MUP-02 — Client Whitelist / Panel concurrency disposition
 
@@ -96,7 +96,7 @@ Required coverage:
 4. Client Whitelist preview/apply/read-back, fresh subscription and positive/negative client controls.
 5. Server Guard preview/apply, Xray config read-back, reload/health and real traffic.
 6. nftables preview/apply, SSH/control-plane preservation, Docker coexistence, IPv4 scope and reboot persistence.
-7. Installer Journal normal completion, optional skip, required failure, SIGINT/SIGTERM/SIGKILL, stale owner, concurrent run, corrupt state and evidence-based reconciliation.
+7. Installer Journal normal completion, optional skip, required failure, SIGINT/SIGTERM/SIGKILL, stale owner, parent SIGKILL with surviving child worker, concurrent run, corrupt state and evidence-based reconciliation. Recovery must inspect linked child journals and live worker processes before the explicit CLI confirmation.
 8. Restart/reboot and post-reboot policy/traffic verification.
 9. Recovery from interrupted operations using the component-specific journals and outer Installer Journal.
 
@@ -163,7 +163,7 @@ Use separate evidence levels and never promote a result between levels without t
 | L5 | Real client sessions, traffic, IPv4/IPv6, external reachability | End-to-end product behavior |
 | L6 | Separately approved reboot/recovery and destructive lifecycle acceptance | Operational persistence and recovery |
 
-Current exact-head evidence: L3 PASS on `b42b4aab2e302720baf6db3e22dcfd6ad1b91e3b`, run #9598. Code/test baseline: `84553014f38de0e95cda37fbab17a81a0aff3411`. L4-L6 remain NOT_RUN for the full Extended+ MUP and Variant B.
+Current exact-head evidence before the IJ-01 hardening package: L3 PASS on `341bbc92b35d0b4e0e0b2ef5dfca9682fb1c7860`, run #9599. The next code/test commit requires a new exact-head L3 run. L4-L6 remain NOT_RUN for the full Extended+ MUP and Variant B.
 
 ## 6. Release gates and stop conditions
 
