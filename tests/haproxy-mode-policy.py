@@ -68,6 +68,24 @@ class IngressProviderModeTests(unittest.TestCase):
         result = resolve_ingress_provider({"INGRESS_PROVIDER": "MTPROXYL_MANAGED"}, runtime)
         self.assertEqual(result["status"], "RUNTIME_CONFLICT")
 
+    def test_listener_free_active_distro_unit_does_not_block_mtproxyl_mode(self):
+        runtime = {"units": [
+            legacy()["units"][0],
+            {"unit": "haproxy.service", "status": "ACTIVE", "listeners": []},
+        ]}
+        result = resolve_ingress_provider({"INGRESS_PROVIDER": "MTPROXYL_MANAGED"}, runtime)
+        self.assertEqual((result["status"], result["provider"]),
+                         ("RESOLVED", "MTPROXYL_MANAGED"))
+
+    def test_active_other_unit_with_listener_still_blocks_mtproxyl_mode(self):
+        runtime = {"units": [
+            legacy()["units"][0],
+            {"unit": "haproxy.service", "status": "ACTIVE",
+             "listeners": [{"protocol": "tcp", "address": "0.0.0.0", "port": 80}]},
+        ]}
+        result = resolve_ingress_provider({"INGRESS_PROVIDER": "MTPROXYL_MANAGED"}, runtime)
+        self.assertEqual(result["status"], "RUNTIME_CONFLICT")
+
     def test_new_install_requires_successful_inventory_and_no_footprint(self):
         runtime = {"read_only": True, "listener_inventory_status": "OBSERVED",
                    "units": [{"status": "NOT_FOUND"}, {"status": "NOT_FOUND"}]}
