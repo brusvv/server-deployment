@@ -45,6 +45,16 @@ class IngressProviderModeTests(unittest.TestCase):
         self.assertEqual((result["status"], result["provider"]), ("AMBIGUOUS_LEGACY", None))
 
 
+
+    def test_explicit_mode_cannot_override_conflicting_active_listener_owner(self):
+        external = {"units": [{"unit": "haproxy.service", "status": "ACTIVE",
+                               "listeners": [{"protocol": "tcp", "port": 443}]}]}
+        result = resolve_ingress_provider({"INGRESS_PROVIDER": "MTPROXYL_MANAGED"}, external)
+        self.assertEqual(result["status"], "RUNTIME_CONFLICT")
+        legacy_runtime = legacy()
+        result = resolve_ingress_provider({"INGRESS_PROVIDER": "EXTERNAL_HAPROXY"}, legacy_runtime)
+        self.assertEqual(result["status"], "RUNTIME_CONFLICT")
+
     def test_new_install_requires_successful_inventory_and_no_footprint(self):
         runtime = {"read_only": True, "listener_inventory_status": "OBSERVED",
                    "units": [{"status": "NOT_FOUND"}, {"status": "NOT_FOUND"}]}

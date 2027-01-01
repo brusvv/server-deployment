@@ -50,6 +50,10 @@ def resolve_ingress_provider(config: Any, runtime: Any = None, *, new_install: b
     if value:
         if value not in VALID_PROVIDERS:
             return {"status": "INVALID_CONFIG", "provider": None, "source": "CONFIG"}
+        conflict = _provider_conflict(runtime, value)
+        if conflict:
+            return {"status": "RUNTIME_CONFLICT", "provider": None, "source": "RUNTIME",
+                    "requested_provider": value, "reason": conflict}
         return {"status": "RESOLVED", "provider": value, "source": "CONFIG"}
     if new_install:
         return {"status": "RESOLVED", "provider": "MTPROXYL_MANAGED", "source": "NEW_INSTALL_DEFAULT"}
@@ -74,3 +78,22 @@ def is_new_install(runtime: Any, *, mtproxyl_footprint: bool) -> bool:
         isinstance(unit, Mapping) and unit.get("status") == "NOT_FOUND"
         for unit in units
     )
+
+
+
+def _provider_conflict(runtime: Any, provider: str) -> str:
+    """Reject explicit mode choices that contradict observed active listener ownership."""
+    if not isinstance(runtime, Mapping) or not isinstance(runtime.get("units"), list):
+        return ""
+    for unit in runtime["units"]:
+        if not isinstance(unit, Mapping) or unit.get("status") != "ACTIVE":
+            continue
+        listeners = unit.get("listeners")
+        if not isinstance(listeners, list) or not listeners:
+            continue
+        name = unit.get("unit")
+        if provider == "MTPROXYL_MANAGED" and name != LEGACY_UNIT:
+            return f"another active HAProxy unit owns listeners: {name}"
+        if provider == "EXTERNAL_HAPROXY" and name == LEGACY_UNIT:
+            return "the MTProxyL-managed HAProxy unit still owns listeners"
+    return ""
