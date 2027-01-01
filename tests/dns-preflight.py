@@ -83,11 +83,12 @@ assert report.ipv4 == ("198.18.0.1",) and report.ipv6 == ("2001:db8::1",)
 assert report.complete and len(report.resolver_results) == 4
 assert {r.resolver for r in report.resolver_results} == {ONE, TWO}
 
-# Same status but different complete RRsets is not consensus; retain the union
-# only for diagnostic overlap reporting.
+# Different positive RRsets are normal for CDN/GeoDNS. All resolver
+# observations are retained as a canonical union and establish RESOLVED.
 divergent = look({ONE: ["198.18.0.1"], TWO: ["198.18.0.2"]})
-assert divergent.a_status == "UNVERIFIED" and not divergent.complete
+assert divergent.a_status == "RESOLVED" and divergent.complete
 assert divergent.ipv4 == ("198.18.0.1", "198.18.0.2")
+assert divergent.status == "RESOLVED"
 
 for spec, status in (("nxdomain", "NXDOMAIN"), ("nodata", "NODATA")):
     report = look({ONE: spec, TWO: spec})
@@ -202,9 +203,9 @@ with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"SD_DNS_RESO
         dp.lookup("example.test", exchange=server({}))
     assert [(r, q) for r, q, _ in calls] == [(r, q) for q in ("A", "AAAA") for r in selected]
 
-# Overlapping but unequal RRsets are not consensus and get no relaxed status.
+# Partially overlapping CDN RRsets are also valid: the full union is kept.
 overlapping = look({ONE: ["198.18.0.1", "198.18.0.2"], TWO: ["198.18.0.2", "198.18.0.3"]})
-assert (overlapping.a_status, overlapping.status, overlapping.complete) == ("UNVERIFIED", "UNVERIFIED", False)
+assert (overlapping.a_status, overlapping.status, overlapping.complete) == ("RESOLVED", "RESOLVED", True)
 assert overlapping.ipv4 == ("198.18.0.1", "198.18.0.2", "198.18.0.3")
 assert {r.status for r in overlapping.resolver_results if r.qtype == "A"} == {"RESOLVED"}
 # One address family may be absent.
@@ -308,6 +309,35 @@ with tempfile.TemporaryDirectory() as temp:
     zone6.write_text("".join(f"2001:db8:{i:x}::/48\n" for i in range(1, 1101)), encoding="utf-8")
     bad = source.allow_domains[0]
 
+    # Every positive address from every resolver is checked against the
+    # matching RU-zone, even when CDN/GeoDNS RRsets differ.
+    def cdn_resolver(domain):
+        return dp.lookup(
+            domain,
+            resolvers=(ONE, TWO),
+            exchange=server({
+                ONE: ["100.64.0.1", "2001:db8:1::5"],
+                TWO: ["198.18.0.2", "2001:db8:ffff::5"],
+            }),
+        )
+
+    cdn_resolution = sg.validate_allow_domains(
+        source.allow_domains, sg.load_ru_zone(zone),
+        resolver=cdn_resolver, ipv6_zone=sg.load_ru_ipv6_zone(zone6),
+    )
+    assert cdn_resolution.domain_count == len(source.allow_domains)
+    assert cdn_resolution.address_count == len(source.allow_domains) * 4
+    assert cdn_resolution.ipv4_address_count == len(source.allow_domains) * 2
+    assert cdn_resolution.ipv6_address_count == len(source.allow_domains) * 2
+    assert all(report.complete and report.status == "RESOLVED" for report in cdn_resolution.dns_reports)
+    assert len(cdn_resolution.ru_zone_overlaps) == len(source.allow_domains) * 2
+    assert all(item[1] == "100.64.0.1" or item[1] == "2001:db8:1::5"
+               for item in cdn_resolution.ru_zone_overlaps)
+    assert all(
+        "198.18.0.2" in row[2] and "2001:db8:ffff::5" in row[2]
+        for row in cdn_resolution.domain_diagnostics
+    )
+
     def resolver(domain):
         spec = "servfail" if domain == bad else ["100.64.0.1", "2001:db8:1::5"]
         return dp.lookup(domain, resolvers=(ONE,), exchange=server({ONE: spec}))
@@ -323,6 +353,33 @@ with tempfile.TemporaryDirectory() as temp:
     failed = preflight["domain_reports"][0]
     assert (failed["a_status"], failed["final_status"], failed["complete"]) == ("SERVFAIL", "UNVERIFIED", False)
     assert preflight["apex_not_found"] == [] and preflight["apex_without_addresses"] == []
+
+    # Whole-name NODATA and NXDOMAIN are separately reported warnings. A
+    # single-family NODATA with the other family resolved is not a warning.
+    def warning_resolver(domain):
+        if domain == source.allow_domains[0]:
+            return dp.lookup(domain, resolvers=(ONE, TWO),
+                             exchange=server({ONE: "nxdomain", TWO: "nxdomain"}))
+        if domain == source.allow_domains[1]:
+            return dp.lookup(domain, resolvers=(ONE, TWO),
+                             exchange=server({ONE: "nodata", TWO: "nodata"}))
+        return dp.lookup(domain, resolvers=(ONE, TWO),
+                         exchange=server({ONE: ["198.18.0.10"], TWO: ["198.18.0.11"]}))
+
+    warnings_result = sg.inspect_manual_allowlist(
+        sg.DEFAULT_SOURCE_FILE, zone, zone6, resolver=warning_resolver,
+    )["allow_dns_preflight"]
+    assert warnings_result["result"] == "passed_with_warnings"
+    assert warnings_result["status_counts"]["NXDOMAIN"] == 1
+    assert warnings_result["status_counts"]["NODATA"] == 1
+    assert warnings_result["dns_warnings"] == [
+        {"domain": source.allow_domains[0], "status": "NXDOMAIN",
+         "a_status": "NXDOMAIN", "aaaa_status": "NXDOMAIN"},
+        {"domain": source.allow_domains[1], "status": "NODATA",
+         "a_status": "NODATA", "aaaa_status": "NODATA"},
+    ]
+    assert warnings_result["apex_not_found"] == [source.allow_domains[0]]
+    assert warnings_result["apex_without_addresses"] == [source.allow_domains[1]]
 
     config = {"outbounds": [{"tag": "DIRECT", "protocol": "freedom"}, {"tag": "BLOCK", "protocol": "blackhole"}]}
     allow = sg.build_xray_guard_config(config, source)["routing"]["rules"][0]["domain"]

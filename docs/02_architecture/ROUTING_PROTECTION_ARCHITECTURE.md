@@ -866,13 +866,35 @@ inbounds и все outbounds остаются без изменений.
 До preview/apply модуль требует:
 - IPv4 `ru.zone` — регулярный файл, не symlink, не более 32 MiB;
 - минимум 1,000 записей и 1,000 уникальных валидных IPv4 CIDR;
-- разрешение всех 16 ALLOW names через системный resolver;
-- отсутствие пересечений каждого полученного A address с RU networks.
+- каждый настроенный DNS resolver должен вернуть согласованный результат
+  отдельно для A и AAAA;
+- все положительные адреса из всех resolver RRsets объединяются и проверяются
+  против соответствующей IPv4 `ru.zone` или IPv6 `ru6.zone`;
+- при наличии хотя бы одного AAAA-адреса IPv6 RU-zone обязательна.
 
-Поскольку handoff не содержит IPv6 RU database, любой AAAA result останавливает
-операцию. Он не считается заведомо вне RU. DNS check — снимок текущего
-разрешения, не постоянная гарантия географии CDN/Anycast; повторный preview и
-apply повторяют DNS check.
+Разные положительные RRsets от разных resolver endpoints допустимы: CDN,
+Anycast и GeoDNS могут выдавать разные адреса в зависимости от региона и
+резолвера. Это не majority vote и не доказательство независимости провайдеров:
+все выбранные endpoints должны вернуть `RESOLVED` для данного record type,
+а полный union адресов включается в диагностику и plan fingerprint.
+
+DNS-состояния A и AAAA оцениваются независимо:
+- `RESOLVED + NODATA` или `NODATA + RESOLVED` — успешное dual-family
+  preflight; отсутствие одного семейства нормально;
+- `NODATA + NODATA` — отдельное предупреждение: у apex нет адресов;
+- `NXDOMAIN + NXDOMAIN` — отдельное предупреждение: apex не существует;
+- смешанные статусы, `SERVFAIL`, `REFUSED`, `TIMEOUT`, сетевые или
+  некорректные ответы — `UNVERIFIED`, применение блокируется.
+
+Полный-name `NODATA` и `NXDOMAIN` видны в `dns_warnings`, status counts,
+`apex_without_addresses` и `apex_not_found`. Они не маскируются под
+`RESOLVED`. Если весь ALLOW-набор не содержит ни одного пригодного адреса,
+preflight также блокируется. Одно семейство с `NODATA` не создаёт warning,
+если другое семейство успешно разрешилось.
+
+DNS check — снимок текущего разрешения, не постоянная гарантия географии
+CDN/Anycast. Повторный preview и apply повторяют DNS check; любой найденный
+IPv4/IPv6 адрес проверяется против соответствующего RU-zone snapshot.
 
 ### Config Profile API
 

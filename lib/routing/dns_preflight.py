@@ -229,10 +229,19 @@ def query_resolver(
 
 
 def _aggregate(results: Iterable[ResolverResult]) -> str:
-    """Require every configured resolver to agree on status and, if positive, RRset.
+    """Aggregate resolver status while allowing legitimate CDN/GeoDNS RRset variance.
 
-    Addresses from divergent positive answers remain available in the report for
-    overlap diagnostics, but they never establish a verified consensus.
+    Every configured resolver must agree on the DNS outcome class. When all
+    resolvers return RESOLVED, their canonical address sets are unioned by
+    :func:`lookup` and every returned address is checked against its matching
+    IPv4/IPv6 RU-zone. Equal RRsets are not required: CDN, anycast and GeoDNS
+    commonly return different valid addresses from different resolver regions.
+
+    Negative answers remain strict: all resolvers must agree on NODATA or all
+    must agree on NXDOMAIN. Any mixed status, timeout, transport failure,
+    SERVFAIL, REFUSED or malformed response remains incomplete/UNVERIFIED at
+    the domain level. A NODATA result for only one family is normal when the
+    other family resolves; both families NODATA is a no-address warning.
     """
     rows = tuple(results)
     if not rows:
@@ -244,12 +253,11 @@ def _aggregate(results: Iterable[ResolverResult]) -> str:
 
     status = next(iter(statuses))
     if status == RESOLVED:
-        rrsets = {
-            tuple(sorted(set(item.addresses)))
-            for item in rows
-        }
-        if len(rrsets) != 1 or not next(iter(rrsets)):
+        # query_resolver guarantees non-empty, normalized addresses. Keep this
+        # defensive check so an incomplete injected/test result cannot pass.
+        if any(not item.addresses for item in rows):
             return UNVERIFIED
+        return RESOLVED
 
     return status
 

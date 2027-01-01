@@ -620,11 +620,22 @@ def _dns_report_fields(dns: AllowResolution) -> dict[str, Any]:
             "final_status": report.status,
             "complete": report.complete,
         })
+    warnings = [
+        {
+            "domain": report.domain,
+            "status": report.status,
+            "a_status": report.a_status,
+            "aaaa_status": report.aaaa_status,
+        }
+        for report in dns.dns_reports
+        if report.status in (dns_preflight.NODATA, dns_preflight.NXDOMAIN)
+    ]
     return {
         "complete": not counts["UNVERIFIED"] and bool(dns.address_count),
         "no_usable_addresses": bool(dns.domain_count and dns.address_count == 0),
         "status_counts": counts,
         "unverified_domains": [r.domain for r in dns.dns_reports if not r.complete],
+        "dns_warnings": warnings,
         "domain_reports": rows,
     }
 
