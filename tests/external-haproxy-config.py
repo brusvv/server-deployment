@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from lib.external_haproxy_config import validate_external_nginx_fragment
+from lib.external_haproxy_config import render_external_nginx_config, validate_external_nginx_fragment
 
 
 VALID = """frontend mtproxyl_public
@@ -107,6 +107,34 @@ class ExternalHaproxyConfigTests(unittest.TestCase):
 
     def test_rejects_invalid_unicode(self):
         self.assertEqual(validate_external_nginx_fragment("\ud800")["status"], "INVALID")
+
+
+    def test_renders_remnawave_route_before_web_and_preserves_mtproto_fallback(self):
+        rendered = render_external_nginx_config(VALID, "api.example.test sync.example.test")
+        frontend = rendered.split("backend mtproxyl_web_nginx", 1)[0]
+        self.assertLess(frontend.index("use_backend remnawave_xray if remnawave_sni"),
+                        frontend.index("use_backend mtproxyl_web_nginx if mtproxyl_web_sni"))
+        self.assertIn("default_backend mtproxyl_mtproto", frontend)
+        self.assertIn("server remnawave 127.0.0.1:1443", rendered)
+
+    def test_renderer_adds_proxy_protocol_only_when_explicitly_enabled(self):
+        rendered = render_external_nginx_config(VALID, ["api.example.test"], xray_send_proxy=True)
+        self.assertIn("server remnawave 127.0.0.1:1443 send-proxy", rendered)
+
+    def test_renderer_rejects_web_domain_overlap(self):
+        with self.assertRaisesRegex(ValueError, "must not overlap"):
+            render_external_nginx_config(VALID, "web.example.test")
+
+    def test_renderer_rejects_non_loopback_xray(self):
+        with self.assertRaisesRegex(ValueError, "127.0.0.1"):
+            render_external_nginx_config(VALID, "api.example.test", xray_host="0.0.0.0")
+
+    def test_renderer_rejects_duplicate_or_existing_managed_route(self):
+        with self.assertRaisesRegex(ValueError, "duplicate Remnawave"):
+            render_external_nginx_config(VALID, "api.example.test api.example.test")
+        already = render_external_nginx_config(VALID, "api.example.test")
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            render_external_nginx_config(already, "api.example.test")
 
 
 if __name__ == "__main__":
