@@ -232,6 +232,43 @@ with tempfile.TemporaryDirectory() as temp:
 
 
 
+# A schema-v1 three-component run remains readable and reconcilable after
+# Host Binding was added to newly-created runs.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "legacy-journal.json"
+    run_id = journal.begin(path, "Legacy three-component run", owner_pid=os.getpid())
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["runs"][-1]["components"].pop("Xray Host Binding")
+    path.write_text(json.dumps(data), encoding="utf-8")
+    legacy = journal.status(path)["runs"][-1]
+    assert set(legacy["components"]) == set(journal.LEGACY_COMPONENTS)
+    for component in journal.LEGACY_COMPONENTS:
+        journal.update(path, run_id, "component-start", component)
+        journal.update(path, run_id, "component-success", component)
+    completed = journal.update(path, run_id, "finish")
+    assert completed["status"] == "APPLIED"
+    assert set(completed["components"]) == set(journal.LEGACY_COMPONENTS)
+
+
+# Recovery-required component failures retain the capture path for operator inspection.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal.json"
+    capture = Path(temp) / "host-binding-result"
+    capture.write_text("outcome=UNKNOWN\\n", encoding="utf-8")
+    run_id = journal.begin(path, "Host Binding interrupted", owner_pid=os.getpid())
+    journal.update(path, run_id, "component-start", "Xray Host Binding", capture_path=str(capture))
+    journal.update(
+        path, run_id, "component-fail", "Xray Host Binding",
+        error="interrupted Host Binding", exit_code=137, recovery_required=True,
+        backup_path=str(Path(temp) / "recovery.json"), backup_role="recovery",
+    )
+    component = journal.status(path)["runs"][-1]["components"]["Xray Host Binding"]
+    assert component["status"] == "UNKNOWN"
+    assert component["capture_path"] == str(capture)
+    reconciled = journal.update(path, run_id, "resolve-recovery", "Panel read-back checked; no retry.")
+    assert reconciled["components"]["Xray Host Binding"]["capture_path"] == str(capture)
+
+
 # Existing shared routing namespace directories may be 0755: the journal file
 # and lock remain 0600, while the parent must not be writable by other users.
 with tempfile.TemporaryDirectory() as temp:
@@ -455,7 +492,7 @@ with tempfile.TemporaryDirectory() as temp:
     journal.begin(sample, "Profile sample", owner_pid=os.getpid())
     good = json.loads(sample.read_text(encoding="utf-8"))
 good_run = good["runs"][0]
-WHITELIST, GUARD, NFT = journal.COMPONENTS
+WHITELIST, GUARD, NFT = journal.LEGACY_COMPONENTS
 
 
 def run_with(**changes):
@@ -578,5 +615,73 @@ with tempfile.TemporaryDirectory() as temp:
     else:
         raise AssertionError("overlapping components were recorded")
     assert path.read_bytes() == before
+
+
+# J-05: free-text fields share the Installer Journal redaction policy.
+with tempfile.TemporaryDirectory() as temp:
+    path = Path(temp) / "journal.json"
+    run_id = journal.begin(path, "Profile J05")
+    messages = [
+        ("password is J05ExtPasswordValue", "J05ExtPasswordValue"),
+        ('secret: "J05 extended secret with spaces"', "J05 extended secret with spaces"),
+        ("X-Auth: J05ExtHeaderValue; keep suffix", "J05ExtHeaderValue"),
+        ("Authorization: Bearer J05ExtBearerCredential123; TLS handshake failed", "J05ExtBearerCredential123"),
+        ("https://user:J05ExtUrlPass@panel.example/sub/J05ExtSubscriptionToken123456", "J05ExtUrlPass"),
+        ("https://panel.example/sub/J05ExtSubscriptionToken123456", "J05ExtSubscriptionToken123456"),
+        ("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.J05ExtSignatureValue", "J05ExtSignatureValue"),
+        ("-----BEGIN PRIVATE KEY-----\\nJ05ExtPrivateKey\\n-----END PRIVATE KEY-----", "J05ExtPrivateKey"),
+        ("X-API-KEY: J05ExtKnownApiKeyValue", "J05ExtKnownApiKeyValue"),
+        ("--token J05ExtCliTokenValue", "J05ExtCliTokenValue"),
+    ]
+    for index, (message, secret) in enumerate(messages):
+        component = journal.COMPONENTS[index % len(journal.COMPONENTS)]
+        journal.update(path, run_id, "component-start", component)
+        failed = journal.update(
+            path, run_id, "component-fail", component,
+            error="apply diagnostic; " + message + "; inspect response",
+            exit_code=23, recovery_required=True,
+        )
+        stored = path.read_text(encoding="utf-8")
+        assert secret not in stored
+        shown = journal.status(path)["runs"][-1]["components"][component]["error"]
+        assert "[REDACTED]" in shown and "apply diagnostic;" in shown and "inspect response" in shown
+        # Resolve between samples to permit the next component start.
+        journal.update(path, run_id, "resolve-recovery", "operator inspected state; no retry")
+        run_id = journal.begin(path, "Profile J05 next")
+
+    # A recovery note is sanitized before serialization and remains sanitized on read.
+    comp = journal.COMPONENTS[0]
+    journal.update(path, run_id, "component-start", comp)
+    journal.update(path, run_id, "component-fail", comp, error="ordinary apply failure",
+                   exit_code=9, recovery_required=True)
+    note = "checked panel; password is J05RecoveryNoteSecret; service is healthy"
+    result = journal.update(path, run_id, "resolve-recovery", note)
+    raw = path.read_text(encoding="utf-8")
+    assert "J05RecoveryNoteSecret" not in raw
+    readback = journal.status(path)["runs"][-1]["recovery_note"]
+    assert "checked panel" in readback and "service is healthy" in readback and "[REDACTED]" in readback
+    assert len(journal._sanitize_text("diagnostic " + ("ordinary " * 200), "error")) == 512
+    assert "DNS timeout" in journal._sanitize_text("DNS timeout", "error")
+    # Simulate a pre-existing schema-v1 record written before redaction existed.
+    legacy = json.loads(raw)
+    legacy_run = legacy["runs"][-1]
+    legacy_run["components"][comp]["error"] = "legacy password is J05LegacyExtError; keep detail"
+    legacy_run["recovery_note"] = "legacy X-Auth: J05LegacyExtNote; service healthy"
+    path.write_text(json.dumps(legacy), encoding="utf-8")
+    legacy_view = journal.status(path)["runs"][-1]
+    assert "J05LegacyExtError" not in json.dumps(legacy_view)
+    assert "J05LegacyExtNote" not in json.dumps(legacy_view)
+    assert "keep detail" in legacy_view["components"][comp]["error"]
+    assert "service healthy" in legacy_view["recovery_note"]
+
+# Shared policy is byte-for-byte identical for equivalent text and field limits.
+from journal_redaction import has_safe_context, redact_free_text
+import installer_execution_journal as installer_journal
+assert not has_safe_context("password=[REDACTED]")
+assert not has_safe_context("X-Auth: [REDACTED]")
+assert has_safe_context("operator checked password=[REDACTED]; service healthy")
+for sample in ("password is J05SharedSecret", "X-Auth: J05SharedHeader", "DNS lookup failed"):
+    assert journal._sanitize_text(sample, "error") == redact_free_text(sample, limit=512)
+    assert installer_journal._sanitize(sample, "detail") == journal._sanitize_text(sample, "error")
 
 print("Extended+ execution journal tests passed.")

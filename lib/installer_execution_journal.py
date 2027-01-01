@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import durable_fs
+from journal_redaction import has_safe_context, redact_free_text
 
 SCHEMA_VERSION = 1
 LOCK_TIMEOUT = 30.0
@@ -128,15 +129,22 @@ def _match(pattern: re.Pattern, value: object, name: str) -> str:
 
 
 def _sanitize(text: object, name: str) -> str:
-    """Best-effort redaction. Callers should pass reason codes, not output."""
-    if not isinstance(text, str):
-        raise JournalError(f"{name} must be text")
-    if "PRIVATE KEY" in text:
-        return "[REDACTED]"
-    for pattern in _SECRET_PATTERNS:
-        text = pattern.sub("[REDACTED]", text)
-    text = " ".join("".join(c if c.isprintable() else " " for c in text).split())
-    return text[:MAX_DETAIL]
+    """Best-effort contextual redaction; callers should pass reason codes."""
+    try:
+        return redact_free_text(text, limit=MAX_DETAIL)
+    except TypeError as exc:
+        raise JournalError(f"{name} must be text") from exc
+
+
+def _sanitize_record_text(record: dict) -> dict:
+    """Defend both publication and read-back, including older schema-v1 files."""
+    for stage in record.get("stages", []):
+        if stage.get("detail") is not None:
+            stage["detail"] = _sanitize(stage["detail"], "detail")
+    reconciliation = record.get("reconciliation")
+    if isinstance(reconciliation, dict) and reconciliation.get("evidence_note") is not None:
+        reconciliation["evidence_note"] = _sanitize(reconciliation["evidence_note"], "evidence_note")
+    return record
 
 
 def _now() -> str:
@@ -199,6 +207,7 @@ def _read_record(path: Path) -> dict:
     try:
         record = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
         _validate(record, path.stem)
+        _sanitize_record_text(record)
     except JournalError:
         raise
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError) as exc:
@@ -268,6 +277,7 @@ def _validate(record: object, run_id: str) -> None:
 
 
 def _write(runs: Path, record: dict) -> None:
+    _sanitize_record_text(record)
     record["updated_at"] = _now()
     _validate(record, record["run_id"])
     data = (json.dumps(record, indent=2, sort_keys=True) + "\n").encode("utf-8")
@@ -602,8 +612,8 @@ def reconcile(run_id: str, decisions: list[dict], evidence_note: str, *,
     The run is closed as FAILED or CANCELLED; nothing is resumed.
     """
     note = _sanitize(evidence_note, "evidence_note")
-    if not note.replace("[REDACTED]", "").strip():
-        raise JournalError("an evidence note is required")
+    if not has_safe_context(note):
+        raise JournalError("an evidence note with non-secret context is required")
     if not isinstance(decisions, list):
         raise JournalError("decisions must be a list")
     chosen: dict[str, str] = {}

@@ -46,6 +46,35 @@ def asset(name, digest, size=100, tag=None):
             )}
 
 
+class VariantBCompatibilityPinTests(unittest.TestCase):
+    def test_mtproxyl_19_variant_b_pins_are_recorded_but_not_verified(self):
+        registry = load_registry()
+        expected = {
+            "1.9.7": {
+                "commit": "a21b81cfcf6168a920176ffab197b8d7d2effb15",
+                "installer_blob": "30bf2f9e1e2e40dfd6aa41ba17608192c56e33df",
+                "archive_sha256": "f0eba287f4fcba13e9917f0eebb8fcf589dee9bd2a11808c5e91ef7f2935c934",
+            },
+            "1.9.9": {
+                "commit": "9d608686ff41e51d4a076afd05fad992b4ecbeb2",
+                "installer_blob": "7e6e1ae57b246b414977ea50043c7f8197b5ec60",
+                "archive_sha256": "3ce918c722fc30d6d166fc668684a501e6af64670a3a879ca9ce893a635d6223",
+            },
+        }
+        for version, pins in expected.items():
+            with self.subTest(version=version):
+                entry = registry["versions"][version]
+                self.assertEqual(entry["status"], "blocked")
+                for key, value in pins.items():
+                    self.assertEqual(entry[key], value)
+                self.assertEqual(set(entry["web_source_blobs"]), {
+                    "mtproxyl.sh", "lib/front.sh", "lib/web.sh",
+                    "lib/web_hosts.sh", "lib/selfmask.sh", "lib/settings.sh",
+                })
+                with self.assertRaises(CompatibilityRegistryError):
+                    verified_version(version, registry)
+
+
 class ReleaseDiscoveryTests(unittest.TestCase):
     def test_resolve_version_uses_dynamic_release_metadata_not_registry(self):
         commit = "a" * 40
@@ -279,9 +308,13 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         fetch, _ = self.fetch_payload(payload)
         self.assertEqual(discover(fetch), [])
 
-    def test_shared_registry_contains_only_reviewed_baseline(self):
+    def test_shared_registry_keeps_only_18x_baseline_verified(self):
         registry = load_registry()
-        self.assertEqual(list(registry["versions"]), ["1.8.21", "1.8.22", "1.8.23", "1.8.24"])
+        verified = [version for version, entry in registry["versions"].items()
+                    if entry["status"] == "verified"]
+        self.assertEqual(verified, ["1.8.21", "1.8.22", "1.8.23", "1.8.24"])
+        self.assertEqual(registry["versions"]["1.9.7"]["status"], "blocked")
+        self.assertEqual(registry["versions"]["1.9.9"]["status"], "blocked")
         self.assertEqual(verified_version("1.8.21", registry)["commit"],
                          "10b789b29a079be295a3bf850660832716a8bb83")
         self.assertEqual(verified_version("1.8.24", registry)["commit"],

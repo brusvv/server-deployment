@@ -466,8 +466,8 @@ class ContentTests(Base):
             "hunter2-pass": "password={}", "two words secret": 'token: "{}"',
             "abc123def": "REMNAWAVE_API_TOKEN={}", "Zm9vOmJhcg==": "Authorization: Basic {}",
             "s3cretvalue": "curl --api-key {}", "pa55word": "https://admin:{}@panel.example",
-            "3f2b8c1e-9d4a-4f6b-8a2c-1e5d7b9c0a4f": "client {}",
-            "cGF5bG9hZHBheWxvYWRwYXlsb2FkMTIzNDU2Nzg5MA==": "key {}",
+            "3f2b8c1e-9d4a-4f6b-8a2c-1e5d7b9c0a4f": "client_token: {}",
+            "cGF5bG9hZHBheWxvYWRwYXlsb2FkMTIzNDU2Nzg5MA==": "api_key: {}",
             "MIIEvQIBADANBg": "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----",
         }
         run = self.begin([{"id": f"s{i}", "mutating": True} for i in range(len(secrets) + 1)])
@@ -479,6 +479,72 @@ class ContentTests(Base):
         detail = self.stages(record)[last]["detail"]
         self.assertTrue(detail.startswith("token expired a a"))
         self.assertEqual(len(detail), journal.MAX_DETAIL)
+
+
+    def test_j05_contextual_redaction_preserves_diagnostics_and_readback(self):
+        cases = [
+            ("password is J05PasswordValue", "J05PasswordValue"),
+            ('token: "J05 token value"', "J05 token value"),
+            ("X-Auth: J05XAuthValue; retry stage", "J05XAuthValue"),
+            ("Cookie: session=J05CookieA; refresh=J05CookieB", "J05CookieA"),
+            ("Authorization: Bearer J05BearerCredential123; request failed", "J05BearerCredential123"),
+            ("Authorization: Basic Sk9C...J05BasicCredential", "J05BasicCredential"),
+            ("Authorization: Digest username=operator, response=J05DigestCredential; retry later", "J05DigestCredential"),
+            ("https://user:J05UrlPassword@panel.example/api/status", "J05UrlPassword"),
+            ("https://panel.example/sub/J05SubscriptionPathToken123456789; keep this diagnostic", "J05SubscriptionPathToken123456789"),
+            ("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.J05SignatureValue", "J05SignatureValue"),
+            ("-----BEGIN PRIVATE KEY-----\\nJ05PrivateKeyMaterial\\n-----END PRIVATE KEY-----", "J05PrivateKeyMaterial"),
+            ("REMNAWAVE_API_TOKEN=J05RemnawaveTokenValue", "J05RemnawaveTokenValue"),
+            ("credential ghp_J05GitHubTokenCredential0123456789012345", "ghp_J05GitHubTokenCredential0123456789012345"),
+            ("curl --api-key J05CommandLineApiKey", "J05CommandLineApiKey"),
+        ]
+        run = self.begin([{"id": f"j{i}", "mutating": True} for i in range(len(cases))])
+        for index, (message, secret) in enumerate(cases):
+            self.run_stage(run, f"j{index}", effect="APPLIED", detail="stage failed; " + message + "; retry later")
+        raw = (self.runs / f"{run}.json").read_text(encoding="utf-8")
+        for _message, secret in cases:
+            self.assertNotIn(secret, raw)
+        record = self.view(run)
+        details = [stage["detail"] for stage in record["stages"]]
+        for index, detail in enumerate(details):
+            self.assertIn("stage failed;", detail)
+            self.assertIn("[REDACTED]", detail)
+            if index == 3:  # Cookie/Set-Cookie is redacted as one complete header.
+                self.assertNotIn("retry later", detail)
+            else:
+                self.assertIn("retry later", detail)
+        # Read-back applies the same policy to a pre-existing schema-v1 field.
+        data = self.stored(run)
+        data["stages"][0]["detail"] = "legacy password is J05LegacyValue; preserve context"
+        (self.runs / f"{run}.json").write_text(json.dumps(data), encoding="utf-8")
+        self.assertNotIn("J05LegacyValue", json.dumps(self.view(run)))
+        self.assertIn("preserve context", self.view(run)["stages"][0]["detail"])
+        # Close this completed fixture before creating the separate recovery run.
+        self.close(run)
+        # Evidence notes are equally sensitive and are redacted on write/read.
+        recovery_run = self.dead_owner()
+        reconciled = self.reconcile(
+            recovery_run,
+            [{"stage_id": "system", "effect_state": "ROLLED_BACK"}],
+            "operator verified host; password is J05EvidenceNoteSecret; service healthy",
+        )
+        note = reconciled["reconciliation"]["evidence_note"]
+        evidence_path = self.runs / f"{recovery_run}.json"
+        self.assertNotIn("J05EvidenceNoteSecret", evidence_path.read_text(encoding="utf-8"))
+        self.assertIn("operator verified host", note)
+        self.assertIn("service healthy", note)
+        # Simulate an older schema-v1 evidence_note and verify read-back redacts it.
+        legacy = self.stored(recovery_run)
+        legacy["reconciliation"]["evidence_note"] = "legacy token is J05LegacyEvidenceSecret; keep context"
+        evidence_path.write_text(json.dumps(legacy), encoding="utf-8")
+        view = self.view(recovery_run)
+        self.assertNotIn("J05LegacyEvidenceSecret", json.dumps(view))
+        self.assertIn("keep context", view["reconciliation"]["evidence_note"])
+        long = "diagnostic " + ("ordinary " * 200)
+        limited = journal._sanitize(long, "detail")
+        self.assertEqual(len(limited), journal.MAX_DETAIL)
+        self.assertTrue(limited.startswith("diagnostic"))
+        self.assertIn("DNS lookup failed", journal._sanitize("DNS lookup failed", "detail"))
 
 
 if __name__ == "__main__":

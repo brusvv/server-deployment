@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# One profile-level option for the temporary Remnawave -> MTProxyL ingress.
+# One profile-level option for HAProxy ingress ownership.
 # The final WEB + public :443 cutover is deliberately a later, separately
 # gated operation. Individual lower-level stages remain available by CLI.
 source "$SD_ROOT/lib/common.sh"
@@ -18,6 +18,79 @@ HAPROXY_CONFIG="${HAPROXY_CONFIG:-$MTPROXYL_DIR/haproxy-custom.cfg}"
 HAPROXY_BIN="${HAPROXY_BIN:-/opt/mtproxyl-haproxy/sbin/haproxy}"
 HAPROXY_SERVICE="${HAPROXY_SERVICE:-mtproxyl-haproxy.service}"
 MANAGER="$ROOT/lib/haproxy_bootstrap_manager.py"
+
+mtproxyl_footprint_exists() {
+  [[ -e "$MTPROXYL_CLI" || -e "$MTPROXYL_SETTINGS" || -e "$HAPROXY_BIN" || -e "$HAPROXY_CONFIG" ]]
+}
+
+# Resolve ingress ownership before any adapter preparation or third-party installer
+# hand-off. Discovery is read-only; an ambiguous existing host must be configured
+# explicitly in config/ingress.env.
+resolve_ingress_mode() {
+  local footprint=0
+  mtproxyl_footprint_exists && footprint=1
+  INGRESS_PROVIDER="${INGRESS_PROVIDER:-}" MTProxyL_DIR="$MTPROXYL_DIR" \
+    python3 - "$ROOT" "$footprint" <<'PY'
+import json
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]).resolve()))
+from lib.haproxy_mode import is_new_install, resolve_ingress_provider
+from lib.haproxy_runtime import DiscoveryError, discover_haproxy_runtime
+
+root = Path(sys.argv[1])
+footprint = sys.argv[2] == "1"
+try:
+    runtime = discover_haproxy_runtime()
+except DiscoveryError as exc:
+    print(json.dumps({"status": "DISCOVERY_FAILED", "provider": None, "reason": str(exc)}))
+    raise SystemExit(0)
+
+config = {"INGRESS_PROVIDER": __import__("os").environ.get("INGRESS_PROVIDER", "")}
+result = resolve_ingress_provider(
+    config,
+    runtime,
+    new_install=is_new_install(runtime, mtproxyl_footprint=footprint),
+)
+print(json.dumps(result, sort_keys=True))
+PY
+}
+
+ingress_resolution="$(resolve_ingress_mode)" || {
+  warn "$(sd_msg "Could not resolve HAProxy ingress ownership." "Не удалось определить владельца HAProxy ingress.")"
+  exit 11
+}
+ingress_status="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("status", "UNKNOWN"))' <<<"$ingress_resolution")"
+ingress_provider="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("provider") or "")' <<<"$ingress_resolution")"
+case "$ingress_status" in
+  RESOLVED) ;;
+  *)
+    warn "$(sd_msg "HAProxy ingress ownership is ambiguous or runtime discovery failed. No proxy component was started." "Владелец HAProxy ingress не определён или runtime discovery завершился ошибкой. Компоненты прокси не запускались.")"
+    printf '%s\n' "$ingress_resolution" >&2
+    warn "$(sd_msg "For an existing host, copy config/ingress.env.example to config/ingress.env and set INGRESS_PROVIDER explicitly after reviewing current listeners and services." "Для существующего сервера скопируй config/ingress.env.example в config/ingress.env и явно задай INGRESS_PROVIDER после проверки действующих listener и служб.")"
+    exit 11
+    ;;
+esac
+
+case "$ingress_provider" in
+  MTPROXYL_MANAGED) ;;
+  EXTERNAL_HAPROXY)
+    if mtproxyl_footprint_exists; then
+      warn "$(sd_msg "EXTERNAL_HAPROXY is selected but MTProxyL-owned files still exist. WP1 does not migrate or stop the existing stack; refusing to continue." "Выбран EXTERNAL_HAPROXY, но обнаружены файлы стека под управлением MTProxyL. WP1 не выполняет миграцию и не останавливает существующий стек; продолжение запрещено.")"
+      exit 11
+    fi
+    if [[ "${SD_MODE:-run}" == "check" || "${SD_DRY_RUN:-0}" == "1" ]]; then
+      info "$(sd_msg "EXTERNAL_HAPROXY selected. Read-only check complete; no service or configuration was changed." "Выбран EXTERNAL_HAPROXY. Read-only проверка завершена; службы и конфигурация не изменялись.")"
+      exit 0
+    fi
+    warn "$(sd_msg "EXTERNAL_HAPROXY is selected. Independent HAProxy provisioning is not part of WP1; no service was started." "Выбран EXTERNAL_HAPROXY. Установка независимого HAProxy не входит в WP1; службы не запускались.")"
+    exit 12
+    ;;
+  *)
+    warn "$(sd_msg "Unsupported HAProxy ingress provider." "Неподдерживаемый режим HAProxy ingress.")"
+    exit 11
+    ;;
+esac
 
 run_component() {
   local label="$1" module="$2"
@@ -36,10 +109,6 @@ run_component() {
 
 is_mtproxyl_installed() {
   [[ -x "$MTPROXYL_CLI" && -f "$MTPROXYL_SETTINGS" && -x "$HAPROXY_BIN" && -f "$HAPROXY_CONFIG" ]]
-}
-
-mtproxyl_footprint_exists() {
-  [[ -e "$MTPROXYL_CLI" || -e "$MTPROXYL_SETTINGS" || -e "$HAPROXY_BIN" || -e "$HAPROXY_CONFIG" ]]
 }
 
 custom_config_is_active() {
