@@ -185,12 +185,38 @@ def validate_external_nginx_fragment(
 
     if not any(line.startswith("mode tcp") for line in frontend):
         errors.append("public frontend must use TCP mode")
-    if not any(line.startswith("acl mtproxyl_web_sni ") and "req.ssl_sni -m reg -i " in line for line in frontend):
-        errors.append("public frontend must route the WEB hostname by TLS SNI")
-    if "use_backend mtproxyl_web_nginx if mtproxyl_web_sni" not in frontend:
-        errors.append("WEB SNI must select the MTProxyL Nginx backend")
-    if "default_backend mtproxyl_mtproto" not in frontend:
-        errors.append("non-WEB traffic must fall back to the MTProto backend")
+    web_acl_lines = [
+        line for line in frontend
+        if line.startswith("acl mtproxyl_web_sni ")
+    ]
+    if len(web_acl_lines) != 1:
+        errors.append("public frontend must contain exactly one MTProxyL WEB SNI ACL")
+    else:
+        acl_match = re.fullmatch(
+            r"acl\\s+mtproxyl_web_sni\\s+req\\.ssl_sni\\s+-m\\s+reg\\s+-i\\s+(.+)",
+            web_acl_lines[0],
+        )
+        patterns = acl_match.group(1).split() if acl_match else []
+        if not patterns:
+            errors.append("public frontend must route the WEB hostname by TLS SNI")
+        else:
+            try:
+                _upstream_web_patterns(patterns)
+            except ValueError as exc:
+                errors.append(str(exc))
+
+    web_routes = [
+        line for line in frontend
+        if line == "use_backend mtproxyl_web_nginx if mtproxyl_web_sni"
+    ]
+    if len(web_routes) != 1:
+        errors.append("public frontend must contain exactly one WEB SNI backend route")
+    mtproto_defaults = [
+        line for line in frontend
+        if line == "default_backend mtproxyl_mtproto"
+    ]
+    if len(mtproto_defaults) != 1:
+        errors.append("public frontend must contain exactly one MTProto fallback route")
 
     backend_summary: dict[str, dict[str, Any]] = {}
     expected_backends = {
