@@ -74,6 +74,48 @@ def _server_endpoint(line: str) -> tuple[str, int, list[str]]:
     return host, int(port_text), fields[3:]
 
 
+def _upstream_web_patterns(patterns: list[str]) -> list[tuple[str, str]]:
+    """Parse only the exact anchored regex shapes emitted by MTProxyL web_hosts.sh.
+
+    Arbitrary regex is rejected: this is an upstream-generated hostname ACL,
+    not a general-purpose regex input surface.
+    """
+    parsed: list[tuple[str, str]] = []
+    for pattern in patterns:
+        if pattern == "^[a-z0-9.-]+$":
+            parsed.append(("all", ""))
+            continue
+        if pattern.startswith("^.+[.]") and pattern.endswith("$"):
+            suffix = pattern[5:-1].split("[.]")
+            if len(suffix) < 2 or any(
+                re.fullmatch(r"[a-z0-9-]{1,63}", label, re.IGNORECASE) is None
+                for label in suffix
+            ):
+                raise ValueError("MTProxyL WEB wildcard ACL contains an unsupported hostname pattern")
+            parsed.append(("wildcard", ".".join(suffix).lower()))
+            continue
+        if pattern.startswith("^") and pattern.endswith("$"):
+            labels = pattern[1:-1].split("[.]")
+            if len(labels) < 2 or any(
+                re.fullmatch(r"[a-z0-9-]{1,63}", label, re.IGNORECASE) is None
+                for label in labels
+            ):
+                raise ValueError("MTProxyL WEB exact ACL contains an unsupported hostname pattern")
+            parsed.append(("exact", ".".join(labels).lower()))
+            continue
+        raise ValueError("MTProxyL WEB ACL contains an unsupported regex pattern")
+    return parsed
+
+
+def _web_pattern_matches(domain: str, pattern: tuple[str, str]) -> bool:
+    kind, value = pattern
+    if kind == "all":
+        return True
+    if kind == "exact":
+        return domain == value
+    return domain.endswith("." + value) and domain != value
+
+
 def validate_external_nginx_fragment(
     fragment: Any,
     *,
@@ -281,15 +323,11 @@ def render_external_nginx_config(
     patterns = web_match.group(1).split() if web_match else []
     if not patterns:
         raise ValueError("MTProxyL WEB SNI ACL has no hostname patterns")
-    try:
-        compiled_patterns = []
-        for pattern in patterns:
-            if len(pattern) > 512 or not pattern.startswith("^") or not pattern.endswith("$"):
-                raise ValueError("MTProxyL WEB SNI ACL contains an unsafe hostname pattern")
-            compiled_patterns.append(re.compile(pattern, re.IGNORECASE))
-    except re.error as exc:
-        raise ValueError(f"MTProxyL WEB SNI ACL contains an invalid regex: {exc}") from exc
-    if any(any(pattern.fullmatch(domain) for pattern in compiled_patterns) for domain in normalized):
+    parsed_patterns = _upstream_web_patterns(patterns)
+    if any(
+        _web_pattern_matches(domain, pattern)
+        for domain in normalized for pattern in parsed_patterns
+    ):
         raise ValueError("Remnawave SNI domains must not overlap the MTProxyL WEB SNI domain list")
 
     route_indexes = [
