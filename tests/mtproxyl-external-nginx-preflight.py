@@ -70,6 +70,8 @@ class ExternalNginxPreflightTests(unittest.TestCase):
         self.fragment.write_text(FRAGMENT)
         self.registry = self.root / "registry.json"
         self.registry.write_text(json.dumps({
+            "schema_version": 1,
+            "upstream": "Liafanx/MTProxyL",
             "versions": {"1.9.7": {
                 "status": "verified", "commit": "a" * 40,
                 "web_source_blobs": {rel: git_blob_sha(data) for rel, data in SOURCES.items()},
