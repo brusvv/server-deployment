@@ -127,6 +127,15 @@ Sources for the upstream documentation reviewed on 2027-01-01:
 
 These current-main sources are newer than the repository's compatibility registry and must not be used to silently upgrade the supported baseline. Before declaring 1.8.21–1.8.24 compatible, compare their exact pinned `lib/web.sh`, `lib/front.sh`, `lib/selfmask.sh`, `lib/settings.sh` and `mtproxyl.sh` blobs against the required external-frontend behavior and test the resulting generated fragment.
 
+### 6.1 Two independent MTProxyL frontend dimensions
+
+Do not collapse these settings into one option:
+
+- `--front nginx|caddy|haproxy` / `mtproxyl front set ...` selects MTProxyL's own holder for Selfmask/TLS/site functionality.
+- `WEB_FRONTEND=haproxy|haproxy-nginx` selects how an already-running external HAProxy participates in the WEB path.
+
+The top-level Server Deployment choice remains only `mtproxyl` versus `independent`. The independent adapter must choose and validate the compatible MTProxyL backend arrangement. It must not blindly pass `--front haproxy` and then start a second HAProxy. A likely candidate to test is an external HAProxy with MTProxyL Nginx retained as the TLS/site backend (`haproxy-nginx`); a bare external HAProxy (`haproxy`) is another candidate when Server Deployment owns the certificate and TLS termination. Neither is approved for the pinned baseline until the exact version's source and Selfmask/WEB behavior are verified.
+
 Before implementation of the independent runtime adapter, inspect the exact pinned MTProxyL release and establish:
 
 - Supported values and behavior for `FRONT_SERVER`.
