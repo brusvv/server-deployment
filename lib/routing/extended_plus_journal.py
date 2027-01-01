@@ -12,7 +12,13 @@ import json
 import os
 from pathlib import Path
 import stat
+import sys
 import uuid
+
+LIB_ROOT = str(Path(__file__).resolve().parents[1])
+if LIB_ROOT not in sys.path:
+    sys.path.insert(0, LIB_ROOT)
+from journal_redaction import has_safe_context, redact_free_text
 
 DEFAULT_STATE_DIR = Path(os.environ.get("STATE_DIR", "/var/lib/server-deployment"))
 DEFAULT_JOURNAL = DEFAULT_STATE_DIR / "routing" / "extended-plus-journal.json"
@@ -320,6 +326,24 @@ def _validate(data) -> None:
             )
 
 
+def _sanitize_text(value: object, field: str) -> str:
+    try:
+        return redact_free_text(value, limit=512)
+    except TypeError as exc:
+        raise JournalError(f"{field} must be text") from exc
+
+
+def _sanitize_record_text(data: dict) -> dict:
+    """Redact persisted free-text on reads and before every publication."""
+    for run in data.get("runs", []):
+        if run.get("recovery_note") is not None:
+            run["recovery_note"] = _sanitize_text(run["recovery_note"], "recovery_note")
+        for component in run.get("components", {}).values():
+            if component.get("error") is not None:
+                component["error"] = _sanitize_text(component["error"], "error")
+    return data
+
+
 def _read_at(directory_fd: int, filename: str) -> tuple[dict, tuple | None]:
     opened = _read_file_at(directory_fd, filename)
     if opened is None:
@@ -330,6 +354,7 @@ def _read_at(directory_fd: int, filename: str) -> tuple[dict, tuple | None]:
     except (UnicodeError, ValueError, RecursionError) as exc:
         raise JournalError(f"cannot read Extended+ journal: {exc}") from exc
     _validate(data)
+    _sanitize_record_text(data)
     return data, revision
 
 
@@ -340,6 +365,7 @@ def _write_at(
     expected_revision: tuple | None,
 ) -> None:
     target = _normalized_path(path)
+    _sanitize_record_text(data)
     _validate(data)
     payload = (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     if len(payload) > 2 * 1024 * 1024:
@@ -596,7 +622,7 @@ def update(
             failed_state = "UNKNOWN" if recovery_required else "FAILED"
             run["components"][component].update({"status": failed_state, "completed_at": _now()})
             if error:
-                run["components"][component]["error"] = str(error)[:512]
+                run["components"][component]["error"] = _sanitize_text(error, "error")
             if exit_code is not None:
                 run["components"][component]["exit_code"] = int(exit_code)
             if backup_path:
@@ -617,9 +643,11 @@ def update(
         elif action == "resolve-recovery":
             if _effective_status(run) != "RECOVERY_REQUIRED":
                 raise JournalError("only an interrupted Extended+ run can be reconciled")
-            note = str(component or "").strip()
-            if not note or len(note) > 512:
+            if not isinstance(component, str) or not component.strip() or len(component) > 512:
                 raise JournalError("a manual reconciliation note (1-512 characters) is required")
+            note = _sanitize_text(component, "recovery_note").strip()
+            if not has_safe_context(note):
+                raise JournalError("a manual reconciliation note with non-secret context is required")
             for item in run["components"].values():
                 if item.get("status") == "IN_PROGRESS":
                     item.update({"status": "UNKNOWN", "reconciled_at": _now()})

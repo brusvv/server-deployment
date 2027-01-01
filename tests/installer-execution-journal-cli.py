@@ -91,4 +91,109 @@ class JournalCliTests(unittest.TestCase):
                                    "--evidence-note", "verified system stage effects on disposable fixture")
         self.assertEqual(reconciled.stdout.strip(), "FAILED")
         self.assertEqual(json.loads(self.call_cli("status", run).stdout)["status"], "FAILED")
+    def test_begin_reports_safe_recovery_commands_for_uncertain_run(self):
+        state = self.env["STATE_DIR"]
+        child_code = (
+            "import os,signal,sys; "
+            f"sys.path.insert(0, {str(ROOT / 'lib')!r}); "
+            "import installer_execution_journal as j; "
+            f"run=j.begin_run('test-profile',[{{'id':'system','mutating':True}}],'legacy-direct',os.getpid(),state_dir={state!r}); "
+            f"j.start_stage(run,'system',state_dir={state!r}); "
+            "print(run,flush=True); os.kill(os.getpid(),signal.SIGKILL)"
+        )
+        child = subprocess.run([sys.executable, "-B", "-c", child_code], text=True,
+                               capture_output=True, check=False)
+        self.assertLess(child.returncode, 0)
+        run = child.stdout.strip()
+        blocked = self.call_cli(
+            "begin", "--profile", "next-profile", "--entrypoint", "legacy-direct",
+            "--owner-pid", str(os.getpid()), "--stage", "system:1:0", check=False,
+        )
+        self.assertEqual(blocked.returncode, 2)
+        self.assertIn(f"run {run} requires operator reconciliation", blocked.stderr)
+        self.assertIn(f"status {run}", blocked.stderr)
+        self.assertIn(f"reconcile {run}", blocked.stderr)
+        self.assertIn("--decision system:EFFECT_STATE", blocked.stderr)
+        self.assertIn("--evidence-note", blocked.stderr)
+        self.assertIn("does not retry, resume, or apply", blocked.stderr)
+        self.assertNotIn('"stages"', blocked.stderr)
+        self.assertNotIn("recovery_note", blocked.stderr)
+
+    def test_begin_reports_no_decision_recovery_and_allows_new_run_after_reconcile(self):
+        state = self.env["STATE_DIR"]
+        child_code = (
+            "import os,sys,time; "
+            f"sys.path.insert(0, {str(ROOT / 'lib')!r}); "
+            "import installer_execution_journal as j; "
+            f"run=j.begin_run('test-profile',[{{'id':'system','mutating':True}},{{'id':'remnawave','mutating':True}}],'legacy-direct',os.getpid(),state_dir={state!r}); "
+            f"j.start_stage(run,'system',state_dir={state!r}); "
+            f"j.finish_stage(run,'system','SUCCEEDED',0,'APPLIED',state_dir={state!r}); "
+            "print(run,flush=True); time.sleep(30)"
+        )
+        child = subprocess.Popen([sys.executable, "-B", "-c", child_code],
+                                 text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            run = child.stdout.readline().strip()
+            self.assertTrue(run)
+        finally:
+            child.kill()
+            child.wait(timeout=5)
+        blocked = self.call_cli(
+            "begin", "--profile", "next-profile", "--entrypoint", "legacy-direct",
+            "--owner-pid", str(os.getpid()), "--stage", "system:1:0", check=False,
+        )
+        self.assertEqual(blocked.returncode, 2)
+        self.assertIn(f"status {run}", blocked.stderr)
+        self.assertIn(f"reconcile {run} --evidence-note", blocked.stderr)
+        self.assertNotIn(f"reconcile {run} --decision", blocked.stderr)
+        self.assertIn("does not retry, resume, or apply", blocked.stderr)
+        reconciled = self.call_cli(
+            "reconcile", run, "--evidence-note",
+            "verified completed stage and confirmed no later stage started",
+        )
+        self.assertEqual(reconciled.returncode, 0)
+        self.assertEqual(reconciled.stdout.strip(), "CANCELLED")
+        next_run = self.call_cli(
+            "begin", "--profile", "next-profile", "--entrypoint", "legacy-direct",
+            "--owner-pid", str(os.getpid()), "--stage", "system:1:0",
+        )
+        self.assertEqual(next_run.returncode, 0)
+        self.assertTrue(next_run.stdout.strip())
+
+    def test_begin_reports_live_owner_without_parallel_mutation(self):
+        run = self.call_cli(
+            "begin", "--profile", "test-profile", "--entrypoint", "legacy-direct",
+            "--owner-pid", str(os.getpid()), "--stage", "system:1:0",
+        ).stdout.strip()
+        blocked = self.call_cli(
+            "begin", "--profile", "next-profile", "--entrypoint", "legacy-direct",
+            "--owner-pid", str(os.getpid()), "--stage", "system:1:0", check=False,
+        )
+        self.assertEqual(blocked.returncode, 2)
+        self.assertIn(run, blocked.stderr)
+        self.assertIn("live installer process", blocked.stderr)
+        self.assertIn(f"status {run}", blocked.stderr)
+        self.assertIn("Do not start a parallel mutating installer operation", blocked.stderr)
+        self.assertNotIn('"stages"', blocked.stderr)
+
+    def test_begin_reports_corrupt_journal_without_repair_instructions(self):
+        installer = Path(self.env["STATE_DIR"]) / "installer"
+        installer.mkdir(parents=True, mode=0o700)
+        runs = installer / "runs"
+        runs.mkdir(mode=0o700)
+        damaged = runs / "11111111-1111-4111-8111-111111111111.json"
+        damaged.write_text("{ invalid journal record", encoding="utf-8")
+        blocked = self.call_cli(
+            "begin", "--profile", "next-profile", "--entrypoint", "legacy-direct",
+            "--owner-pid", str(os.getpid()), "--stage", "system:1:0", check=False,
+        )
+        self.assertEqual(blocked.returncode, 2)
+        self.assertIn("automatic continuation is blocked", blocked.stderr)
+        self.assertIn("one or more journal records are unreadable", blocked.stderr)
+        self.assertIn("Preserve the journal files", blocked.stderr)
+        self.assertNotIn(damaged.name, blocked.stderr)
+        self.assertIn("do not delete or move", blocked.stderr)
+        self.assertNotIn("invalid journal record", blocked.stderr)
+        self.assertTrue(damaged.exists())
+
 if __name__ == "__main__": unittest.main()

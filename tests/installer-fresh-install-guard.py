@@ -33,7 +33,8 @@ def fixture_run(
 
         state_dir = pathlib.Path("/tmp") / f"sd-installer-fresh-guard-{os.getpid()}-{root.name}"
         for name in ("common.sh", "config.sh", "durable_fs.py",
-                     "installer_execution_journal.py", "installer_execution_journal_cli.py"):
+                     "journal_redaction.py", "installer_execution_journal.py",
+                     "installer_execution_journal_cli.py"):
             shutil.copy(ROOT / "lib" / name, root / "lib" / name)
         (root / "config" / "ports.env").write_text(
             'PUBLIC_HTTP_PORT="80"\nPUBLIC_HTTPS_PORT="443"\n'

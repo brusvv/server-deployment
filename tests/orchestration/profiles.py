@@ -35,7 +35,8 @@ def run_profile(inputs: str, fail_stage: str = "", optional_stages: str = "", op
         # rather than querying the CI host's Docker daemon or component paths.
         (fixture / "lib").mkdir()
         for name in ("common.sh", "config.sh", "durable_fs.py",
-                     "installer_execution_journal.py", "installer_execution_journal_cli.py"):
+                     "journal_redaction.py", "installer_execution_journal.py",
+                     "installer_execution_journal_cli.py"):
             shutil.copy(ROOT / "lib" / name, fixture / "lib" / name)
         (fixture / "config" / "ports.env").write_text(
             'PUBLIC_HTTP_PORT="80"\nPUBLIC_HTTPS_PORT="443"\n'
@@ -374,15 +375,19 @@ exit 2
 
 
 def assert_extended_plus_journal_sequence(commands):
-    """The PTY fake journal must be called around, not after, component apply."""
+    """The journals must be linked before the first routing preparation mutation."""
     expected = [
+        "profile_selector.py select",
+        "profile_selector.py verify",
+        "begin --profile 22222222-2222-4222-8222-222222222222",
+        "installer_execution_journal_cli.py link",
+        "source_auto_update.py prepare-ipv6-zone",
+        "prepare-dlc-stage",
         "host_binding_cli.py preview",
         "server_guard.py preview",
         "nft_guard.py preview",
         "profile_selector.py verify",
-        "begin --profile 22222222-2222-4222-8222-222222222222",
         "component-start fixture-extended-plus-run --component Xray Host Binding",
-        "installer_execution_journal_cli.py link",
         "host_binding_cli.py apply",
         "component-success fixture-extended-plus-run --component Xray Host Binding",
         "install-preview",
@@ -398,10 +403,15 @@ def assert_extended_plus_journal_sequence(commands):
         "finish fixture-extended-plus-run",
     ]
     positions = []
+    cursor = 0
     for token in expected:
-        matches = [index for index, command in enumerate(commands) if token in command]
-        assert len(matches) == 1, (token, matches, commands)
-        positions.append(matches[0])
+        match = next(
+            (index for index in range(cursor, len(commands)) if token in commands[index]),
+            None,
+        )
+        assert match is not None, (token, cursor, commands)
+        positions.append(match)
+        cursor = match + 1
     assert positions == sorted(positions), (expected, positions, commands)
 
 

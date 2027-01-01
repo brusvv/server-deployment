@@ -9,6 +9,8 @@ import pathlib
 import pty
 import select
 import shutil
+import subprocess
+import sys
 import tempfile
 import time
 
@@ -18,10 +20,14 @@ COMMON = '''require_root(){ :; }
 die(){ printf 'ERROR: %s\\n' "$*" >&2; exit 1; }
 info(){ printf 'INFO: %s\\n' "$*" >&2; }
 warn(){ printf 'WARN: %s\\n' "$*" >&2; }
-confirm(){ return 0; }
+confirm(){
+  if [[ "${CONFIRM_DECLINE:-0}" == "1" ]]; then return 1; fi
+  if [[ "${CONFIRM_SIGNAL:-0}" == "1" ]]; then kill -INT "$BASHPID"; fi
+  return 0
+}
 _ui_prompt_text(){ printf '%s' "$1"; }
 '''
-STUB = '''import json, os, sys
+STUB = '''import json, os, signal, sys, time
 with open(os.environ["CALLS"], "a") as log:
     log.write(" ".join([os.path.basename(__file__)] + sys.argv[1:2]) + "\\n")
 with open(os.environ["CALLS"] + ".argv", "a") as log:
@@ -29,6 +35,9 @@ with open(os.environ["CALLS"] + ".argv", "a") as log:
 with open(os.environ["CALLS"] + ".ppid", "a") as log:
     log.write("%s %d\\n" % (" ".join(sys.argv[1:]), os.getppid()))
 name, action = os.path.basename(__file__), (sys.argv[1:2] or [""])[0]
+if os.environ.get("HANDLED_SIGNAL_AT") == f"{name}:{action}":
+    os.kill(os.getppid(), signal.SIGINT)
+    time.sleep(0.1)
 if name == "extended_plus_journal.py" and "begin" in sys.argv:
     print("run-1")
 if name == "profile_selector.py":
@@ -44,9 +53,10 @@ if action == os.environ.get("FAIL_ACTION") and name == os.environ.get("FAIL_NAME
     sys.exit(int(os.environ.get("FAIL_EXIT", "1")))
 if name == "host_binding_cli.py" and action == "apply":
     target = sys.argv[sys.argv.index("--result-file") + 1]
+    outcome = os.environ.get("HOST_BINDING_OUTCOME", "APPLIED")
     with open(target, "w", encoding="utf-8") as out:
-        out.write("outcome=APPLIED\\nbackup=/tmp/host-binding-fixture-backup.json\\n")
-    sys.exit(0)
+        out.write("outcome=%s\\nbackup=/tmp/host-binding-fixture-backup.json\\n" % outcome)
+    sys.exit(int(os.environ.get("HOST_BINDING_EXIT", "0")))
 if sys.argv[1:2] == ["prepare-dlc-stage"]:
     print("stdout_is_tty=%s" % sys.stdout.isatty())
     sys.exit(int(os.environ.get("DLC_EXIT", "0")))
@@ -133,10 +143,10 @@ def steps(calls: list[list[str]]) -> list[str]:
 
 
 def check_profile_flow(base: pathlib.Path) -> None:
-    previews = ["source_auto_update:prepare-ipv6-zone", "profile_selector:select",
-                "host_binding_cli:preview", "server_guard:preview", "nft_guard:preview",
-                "profile_selector:verify", "host_binding_cli:apply",
-                "client_protection:install-preview"]
+    previews = ["profile_selector:select", "profile_selector:verify",
+                "source_auto_update:prepare-ipv6-zone", "host_binding_cli:preview",
+                "server_guard:preview", "nft_guard:preview", "profile_selector:verify",
+                "host_binding_cli:apply", "client_protection:install-preview"]
     applies = ["client_protection:install-enable", "server_guard:apply", "nft_guard:apply"]
 
     code, log, _ = run_stage(base, 0)
@@ -186,19 +196,48 @@ def check_profile_flow(base: pathlib.Path) -> None:
         "routing-protection", "--kind", "extended-plus", "--operation-id", "run-1",
         "--journal-ref", "routing/extended-plus-journal.json",
     ]], links
+    link_index = calls.index(links[0])
+    prepare_index = next(i for i, call in enumerate(calls)
+                         if call[:2] == ["protection_manager.py", "prepare-dlc-stage"])
+    ipv6_index = next(i for i, call in enumerate(calls)
+                      if call[:2] == ["source_auto_update.py", "prepare-ipv6-zone"])
+    assert link_index < ipv6_index < prepare_index, (link_index, ipv6_index, prepare_index)
     # The journal owner must be the stage shell itself, or a live run looks dead.
     parents = (base / "calls.ppid").read_text().splitlines()
     stage_pid = next(line.rsplit(" ", 1)[1] for line in parents if " component-start " in line)
     assert begin[-1] == stage_pid, (begin, stage_pid)
 
-    # Selection refused or cancelled, stale verification or a failed preview: no journal, no apply.
-    for extra in ({"SELECT_EXIT": "1"}, {"SELECT_EXIT": "10"}, {"VERIFY_EXIT": "1"},
-                  {"FAIL_NAME": "nft_guard.py", "FAIL_ACTION": "preview"}):
+    # Selection/initial verification failures occur before journal creation.
+    for extra in ({"SELECT_EXIT": "1"}, {"SELECT_EXIT": "10"}, {"VERIFY_EXIT": "1"}):
         code, log, _ = run_stage(base, 0, **extra)
         calls = argv_calls(base)
         assert code != 0, (extra, log)
         assert not set(steps(calls)) & set(applies), (extra, steps(calls))
         assert not any("begin" in c for c in calls), calls
+
+    # A later preview failure occurs after journal begin/link and local
+    # preparation. The journal must exist, while no component apply may start.
+    code, log, _ = run_stage(
+        base, 0, FAIL_NAME="nft_guard.py", FAIL_ACTION="preview"
+    )
+    calls = argv_calls(base)
+    assert code != 0, log
+    assert any(c[0] == "extended_plus_journal.py" and "begin" in c for c in calls), calls
+    assert any(c[0] == "installer_execution_journal_cli.py" and c[1] == "link"
+               for c in calls), calls
+    assert not set(steps(calls)) & set(applies), (steps(calls), calls)
+
+    # A Host Binding cancellation after routing preparation cannot be reported
+    # to the outer installer as NO_CHANGE: earlier preparation already mutated state.
+    for outcome, inner_exit in (("CANCELLED", "10"), ("ROLLED_BACK", "130")):
+        code, log, _ = run_stage(
+            base, 0, HOST_BINDING_OUTCOME=outcome, HOST_BINDING_EXIT=inner_exit
+        )
+        calls = argv_calls(base)
+        assert code == 11, (outcome, inner_exit, log)
+        assert any(c[0] == "extended_plus_journal.py" and "component-fail" in c for c in calls), calls
+        assert not any(c[0] == "extended_plus_journal.py" and c[3:5] == ["finish", "run-1"]
+                       for c in calls), calls
 
     # A Host Binding process failure leaves its pre-written UNKNOWN result in place.
     code, log, _ = run_stage(base, 0, FAIL_NAME="host_binding_cli.py", FAIL_ACTION="apply")
@@ -247,22 +286,100 @@ def check_profile_flow(base: pathlib.Path) -> None:
     assert code == 0 and "пересечения IPv6 НЕ проверяются" in log, log
 
 
+
+def check_exit_codes(base: pathlib.Path) -> None:
+    # Before the first mutation, an operator cancellation keeps its original code.
+    code, log, _ = run_stage(base, 0, CONFIRM_DECLINE="1")
+    assert code == 10, (code, log)
+    code, log, _ = run_stage(base, 0, CONFIRM_SIGNAL="1")
+    assert code == 130, (code, log)
+
+    # After the first mutation, neither cancellation code may look like NO_CHANGE.
+    for inner_exit in ("10", "130"):
+        code, log, _ = run_stage(
+            base, 0, FAIL_NAME="protection_manager.py",
+            FAIL_ACTION="client-source-preview", FAIL_EXIT=inner_exit
+        )
+        assert code == 11, (inner_exit, code, log)
+
+    # A handled SIGINT after preparation starts is also fail-closed.
+    code, log, _ = run_stage(
+        base, 0, HANDLED_SIGNAL_AT="protection_manager.py:prepare-dlc-stage"
+    )
+    assert code == 11, (code, log)
+
+    # A verified rollback remains distinct from an unknown component outcome.
+    for outcome, recovery_required in (("ROLLED_BACK", False), ("UNKNOWN", True)):
+        code, log, calls = run_stage(
+            base, 0, HOST_BINDING_OUTCOME=outcome, HOST_BINDING_EXIT="130"
+        )
+        assert code == 11, (outcome, code, log)
+        failed = next(
+            c for c in argv_calls(base)
+            if c[0] == "extended_plus_journal.py" and "component-fail" in c
+        )
+        assert ("--recovery-required" in failed) is recovery_required, (outcome, failed)
+
+
+def check_unresolved_journal_blocks(base: pathlib.Path) -> None:
+    """J-03: unresolved Extended+ state blocks before the first routing mutation."""
+    build(base)
+    journal_module = base / "lib" / "routing" / "extended_plus_journal.py"
+    shutil.copy(ROOT / "lib" / "routing" / "extended_plus_journal.py", journal_module)
+    shutil.copy(ROOT / "lib" / "journal_redaction.py", base / "lib" / "journal_redaction.py")
+
+    state_root = base / "state"
+    (state_root / "routing").chmod(0o700)
+    state_root.chmod(0o700)
+    etc = base / "etc"
+    etc.mkdir()
+    zone = etc / "ru.zone"
+    ipv6 = etc / "ru6.zone"
+    zone_bytes = b"198.51.100.0/24\\n"
+    ipv6_bytes = b"2001:db8::/32\\n"
+    zone.write_bytes(zone_bytes)
+    ipv6.write_bytes(ipv6_bytes)
+
+    # Seed a journal whose owner PID is known to be absent. Its next begin()
+    # must classify it as RECOVERY_REQUIRED and reject a new run.
+    seeded = subprocess.run(
+        [sys.executable, str(journal_module), "--journal",
+         str(state_root / "routing" / "extended-plus-journal.json"),
+         "begin", "--profile", UUID, "--owner-pid", "2147483000"],
+        text=True, capture_output=True, check=True
+    )
+    assert seeded.stdout.strip(), seeded
+    code, log, calls = run_stage(base, 0)
+    assert code == 1, (code, log)
+    assert "manual reconciliation" in log.lower(), log
+    assert zone.read_bytes() == zone_bytes, "RU-zone changed before unresolved journal was rejected"
+    assert ipv6.read_bytes() == ipv6_bytes, "IPv6 RU-zone changed before unresolved journal was rejected"
+    assert not any(
+        c.startswith(("protection_manager.py ", "source_auto_update.py "))
+        for c in calls
+    ), calls
+    assert not any(
+        any(token in c for token in ("preview", "apply", "install-enable", "prepare-dlc-stage"))
+        for c in calls
+    ), calls
+    # A blocked run is a hard failure, never the outer installer's harmless exit 10.
+    assert code not in (10, 130), code
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as temp:
         base = pathlib.Path(temp)
         build(base)
         code, log, calls = run_stage(base, 0, SELECT_EXIT="1")
-        assert "stdout_is_tty=False" in log, log
+        assert any(c.startswith("profile_selector.py select") for c in calls), (calls, log)
         steps = [c.split()[1] for c in calls if c.startswith("protection_manager.py")]
-        assert steps == ["prepare-dlc-stage", "client-source-preview", "client-build"], (calls, log)
-        # No profile can be proven: the stage must fail, not succeed.
+        assert steps == [], (calls, log)
+        # Profile selection is a read-only preflight and must fail before any
+        # routing preparation or journal initialization.
         assert code != 0, log
-        assert not any(word in c for c in calls for word in ("apply", "install-enable")), calls
+        assert not any(word in c for c in calls for word in ("apply", "install-enable", "prepare-dlc-stage")), calls
+        assert not any(c.startswith("chown root:root -- ") for c in calls), calls
         backups = base / "state" / "routing" / "backups"
-
-        code, log, calls = run_stage(base, 0, SELECT_EXIT="1")
-        assert "уже актуальна" in log and not backups.exists(), log
-        assert any(c.startswith("chown root:root -- ") for c in calls), calls
 
         for dlc_exit in (1, 2, 3):
             code, log, calls = run_stage(base, dlc_exit)
@@ -270,8 +387,15 @@ def main() -> None:
             assert "Не удалось подготовить закреплённый источник" in log, log
             manager_calls = [c for c in calls if c.startswith("protection_manager.py")]
             assert manager_calls == ["protection_manager.py prepare-dlc-stage"], calls
-            assert any(c.startswith("chown root:root -- ") for c in calls), calls
+            # The first preparation installs the initial snapshot with
+            # install -o root; later runs may take the unchanged-snapshot
+            # branch and invoke chown. Assert the durable artifact, not one
+            # implementation-specific ownership command.
+            assert (base / "etc" / "ru.zone").is_file(), calls
         check_profile_flow(base)
+        check_exit_codes(base)
+    with tempfile.TemporaryDirectory() as temp:
+        check_unresolved_journal_blocks(pathlib.Path(temp))
     print("routing-protection staged DLC preparation tests passed.")
 
 

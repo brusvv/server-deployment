@@ -51,8 +51,8 @@ egamesapi_install_state_check() { :; }
 '''
         (fixture / "lib" / "common.sh").write_text(common, encoding="utf-8")
         (fixture / "lib" / "config.sh").write_text(config, encoding="utf-8")
-        for name in ("durable_fs.py", "installer_execution_journal.py",
-                     "installer_execution_journal_cli.py"):
+        for name in ("durable_fs.py", "journal_redaction.py",
+                     "installer_execution_journal.py", "installer_execution_journal_cli.py"):
             shutil.copy(ROOT / "lib" / name, fixture / "lib" / name)
         (fixture / "lib" / "egamesapi-install-state.sh").write_text(no_op_state, encoding="utf-8")
         for filename, stage in STAGES:

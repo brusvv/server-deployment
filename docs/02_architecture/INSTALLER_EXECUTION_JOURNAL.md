@@ -75,8 +75,18 @@ operator's evidence must cover them.
 - A damaged record blocks all new runs. There is no automatic repair: move the
   file aside after inspecting it.
 - Records are never pruned.
-- Redaction of `detail` and `evidence_note` is best effort; pass reason codes,
-  never command output. Identifiers and references are stored verbatim.
+- Free-text redaction for Installer Journal `detail`/`evidence_note` and
+  Extended+ `error`/`recovery_note` uses the shared
+  `lib/journal_redaction.py` policy. It preserves surrounding diagnostics while
+  replacing recognized credential values. Read-back also sanitizes legacy
+  schema-v1 text in memory; writes persist the sanitized value without changing
+  the journal schema.
+- Redaction is best effort, not a guarantee that every possible secret will be
+  detected. The operator must not paste full commands, API responses, access
+  tokens, passwords, private keys or other secrets into detail/evidence notes.
+  Record concise reason codes and verification outcomes instead.
+- Structured identifiers, backup/capture paths and journal references are not
+  free-text redaction targets; do not put credentials in their values.
 - Path checks reject symlinks and untrusted directories but do not protect
   against root or the same user. STATE_DIR must not be reached through a symlink.
 - Power loss has not been tested.
@@ -109,8 +119,27 @@ its effects are unknown; optionality does not prove rollback.
 
 The CLI reconciliation form is
 `reconcile RUN_ID --decision STAGE_ID:EFFECT_STATE --evidence-note TEXT`.
-Supply one `--decision` per uncertain stage. The command only records the
-operator's evidence-backed decision; it never retries or resumes a stage.
+Supply one `--decision` per uncertain stage. If there are no uncertain stages,
+omit `--decision`; the core rejects missing, extra or duplicate decisions.
+The command only records the operator's evidence-backed decision; it never
+retries, resumes or applies installer changes.
+
+When a new `begin` is blocked by an existing run, the CLI prints a bounded
+recovery diagnostic rather than dumping the journal. For
+`RECOVERY_REQUIRED`, it shows the run ID, a `status RUN_ID` command and a
+parser-compatible `reconcile RUN_ID --evidence-note "..."` command. If
+uncertain stages exist, the hint includes one `--decision STAGE_ID:EFFECT_STATE`
+placeholder per stage and explains the allowed values. The operator must first
+inspect the state and verify effects on the host. Reconciliation records the
+operator's evidence and closes the journal only; it does not retry, resume or
+apply changes.
+
+If the run still belongs to a live owner, the CLI says so, recommends checking
+the owner with `status RUN_ID`, and warns against parallel mutating work. If
+the journal contains an unreadable record, automatic continuation is blocked;
+preserve the damaged file for manual diagnosis. The CLI does not recommend
+automatically deleting or moving it. Diagnostics do not print stage details,
+recovery notes, credentials or the full journal.
 
 The Extended+ component journal remains an independent specialized journal.
 New runs include Xray Host Binding as the first component, followed by Client

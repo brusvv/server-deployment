@@ -148,6 +148,8 @@ def make_journal_test_project(root: Path) -> Path:
     destination = root / "lib" / "routing" / "extended_plus_journal.py"
     destination.parent.mkdir(parents=True)
     destination.write_bytes(journal_script.read_bytes())
+    redaction_helper = journal_script.resolve().parents[1] / "journal_redaction.py"
+    (root / "lib" / "journal_redaction.py").write_bytes(redaction_helper.read_bytes())
     return root
 
 
