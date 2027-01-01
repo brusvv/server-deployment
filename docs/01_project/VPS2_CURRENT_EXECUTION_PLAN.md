@@ -107,7 +107,7 @@ It is not the same as the existing MTProxyL-managed HAProxy mode.
 
 ### Version and release policy — mandatory
 
-There is **no fixed allowlist of MTProxyL version numbers**. In particular, 1.9.7 and 1.9.9 are not the only permitted versions.
+There is **no global fixed allowlist of MTProxyL version numbers** for release discovery or Variant B. In particular, 1.9.7 and 1.9.9 are not the only permitted versions. Any remaining restriction must be explicitly scoped to a particular legacy topology and must not be presented as a global release limit.
 
 The current release-discovery implementation dynamically discovers official stable SemVer releases. Release provenance/integrity and topology compatibility are separate:
 - Resolve the official stable tag to an immutable commit.
@@ -120,6 +120,8 @@ The current release-discovery implementation dynamically discovers official stab
 
 MTProxyL 1.9.7 and 1.9.9 are historical source-review examples. Their recorded commits/source hashes are evidence for those exact tags only, not a version policy or a ceiling. Newer and older official stable releases must be discovered dynamically and assessed by their actual source capabilities, settings, generated fragment and runtime evidence.
 
+**Residual legacy-path restrictions found during this plan review:** `checks/mtproxyl-web-preflight.py` still calls `verified_version()` and therefore blocks releases absent from the compatibility registry for the legacy MTProxyL-managed WEB transition. `checks/mtproxyl-offline-render.py` still pins its renderer to MTProxyL 1.8.21. These are path-specific restrictions, not the dynamic release selector and not the new Variant B preflight. They must be reviewed in WP2.1b: either replace them with a tested capability/source contract or clearly scope the restriction to that exact legacy renderer workflow. Do not silently remove source-integrity checks or pretend these legacy paths are already version-agnostic.
+
 ### Current Variant B milestones
 
 | WP | Scope | Status |
@@ -127,7 +129,7 @@ MTProxyL 1.9.7 and 1.9.9 are historical source-review examples. Their recorded c
 | WP1 | Explicit ingress provider selection, ownership discovery, address-aware port conflict policy and fail-closed stage guards | Source implemented; merged PR history includes #89; exact-head CI PASS |
 | WP2.0 | External-Nginx fragment parser/validator and Remnawave SNI route renderer | Source and fixture tests present; CI PASS |
 | WP2.1a | Read-only capability-based External-Nginx preflight, dynamic SemVer, actual settings/ports and generated fragment validation | Implemented in `7505776`; CI #9593 PASS and current HEAD CI #9594 PASS |
-| WP2.1b | Dynamic bootstrap/install contract across discovered releases, installer hand-off and installed-source provenance | NEXT; release discovery already dynamic, so do not reimplement it. Audit only the remaining bootstrap/capability gaps |
+| WP2.1b | Dynamic bootstrap/install contract and residual legacy WEB gates across discovered releases | NEXT; release discovery already dynamic. Audit the vendored bootstrap, `verified_version()` callsites and 1.8.21 offline renderer; remove only unjustified version restrictions while retaining integrity/capability checks |
 | WP2.1c | Dedicated independent HAProxy binary/config/systemd adapter with strict ownership | NOT_IMPLEMENTED |
 | WP2.1d | Full provider-aware installer orchestration and supported MTProxyL backend transition | PARTIAL / NOT_ACCEPTED |
 | WP2.1e | Transaction journal, backup, read-back, rollback and interruption recovery for provider transition | NOT_IMPLEMENTED |
