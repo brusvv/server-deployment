@@ -1889,6 +1889,18 @@
         "python3"
       ],
       "notes": "Address-family-aware TCP/UDP bind overlap, IPv4/IPv6 wildcard semantics, conservative dual-stack handling and unknown owner conflicts. Pure fixture tests."
+    },
+    {
+      "id": "external-haproxy-config",
+      "path": "tests/external-haproxy-config.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Validates the pinned MTProxyL external-nginx shared TCP/SNI fragment: one public bind, loopback-only Nginx/MTProto backends, PROXY protocol and TLS pass-through. Does not provision or start HAProxy."
     }
   ],
   "required_coverage": [

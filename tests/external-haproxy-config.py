@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Fixture tests for the pinned MTProxyL external-nginx HAProxy contract."""
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from lib.external_haproxy_config import validate_external_nginx_fragment
+
+
+VALID = """frontend mtproxyl_public
+    bind :443
+    mode tcp
+    tcp-request inspect-delay 5s
+    tcp-request content accept if { req.ssl_hello_type 1 }
+    acl mtproxyl_web_sni req.ssl_sni -i web.example.test
+    use_backend mtproxyl_web_nginx if mtproxyl_web_sni
+    default_backend mtproxyl_mtproto
+
+backend mtproxyl_web_nginx
+    mode tcp
+    retries 0
+    timeout connect 5s
+    timeout server 65s
+    server mtproxyl_web_nginx_1 127.0.0.1:15444 send-proxy
+
+backend mtproxyl_mtproto
+    mode tcp
+    retries 0
+    timeout connect 5s
+    timeout server 300s
+    server mtproxyl_mtproto_1 127.0.0.1:15443 send-proxy
+"""
+
+
+class ExternalHaproxyConfigTests(unittest.TestCase):
+    def test_accepts_expected_shared_external_nginx_fragment(self):
+        result = validate_external_nginx_fragment(VALID)
+        self.assertEqual(result["status"], "READY")
+        self.assertEqual(result["tls_termination"], "MTPROXYL_NGINX")
+        self.assertEqual(result["backends"]["mtproxyl_web_nginx"]["port"], 15444)
+
+    def test_rejects_non_loopback_backend(self):
+        result = validate_external_nginx_fragment(
+            VALID.replace("127.0.0.1:15444", "0.0.0.0:15444"))
+        self.assertEqual(result["status"], "INVALID")
+        self.assertTrue(any("loopback-only" in item for item in result["errors"]))
+
+    def test_rejects_missing_proxy_protocol(self):
+        result = validate_external_nginx_fragment(
+            VALID.replace("127.0.0.1:15444 send-proxy", "127.0.0.1:15444"))
+        self.assertEqual(result["status"], "INVALID")
+        self.assertTrue(any("PROXY protocol" in item for item in result["errors"]))
+
+    def test_rejects_external_tls_termination(self):
+        result = validate_external_nginx_fragment(VALID.replace("bind :443", "bind :443 ssl crt /etc/ssl/site.pem"))
+        self.assertEqual(result["status"], "INVALID")
+        self.assertTrue(any("pass TLS through" in item for item in result["errors"]))
+
+    def test_rejects_wrong_public_port(self):
+        result = validate_external_nginx_fragment(VALID.replace("bind :443", "bind :8443"))
+        self.assertEqual(result["status"], "INVALID")
+        self.assertTrue(any("TCP port 443" in item for item in result["errors"]))
+
+    def test_rejects_public_backend_address(self):
+        result = validate_external_nginx_fragment(
+            VALID.replace("127.0.0.1:15443", "192.0.2.10:15443"))
+        self.assertEqual(result["status"], "INVALID")
+        self.assertTrue(any("loopback-only" in item for item in result["errors"]))
+
+    def test_rejects_unexpected_listener_or_section(self):
+        result = validate_external_nginx_fragment(VALID + "\nfrontend admin\n    bind :8404\n")
+        self.assertEqual(result["status"], "INVALID")
+        self.assertTrue(any("unexpected HAProxy sections" in item for item in result["errors"]))
+
+    def test_rejects_duplicate_bind(self):
+        result = validate_external_nginx_fragment(VALID.replace("    mode tcp", "    bind 127.0.0.1:8443\n    mode tcp"))
+        self.assertEqual(result["status"], "INVALID")
+        self.assertTrue(any("exactly one public bind" in item for item in result["errors"]))
+
+    def test_rejects_empty_or_non_text_input(self):
+        self.assertEqual(validate_external_nginx_fragment("")["status"], "INVALID")
+        self.assertEqual(validate_external_nginx_fragment(None)["status"], "INVALID")
+
+    def test_rejects_invalid_port_arguments(self):
+        self.assertEqual(validate_external_nginx_fragment(VALID, public_port=True)["status"], "INVALID")
+
+
+if __name__ == "__main__":
+    unittest.main()
