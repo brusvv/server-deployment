@@ -428,11 +428,13 @@ with tempfile.TemporaryDirectory() as temp:
     assert callable(apply_mock.call_args.kwargs["revalidate"])
     assert apply_mock.call_args.kwargs["expected_fingerprint"] == "f" * 64
 
-    # apply_server_ru_guard itself: divergent or partly failed DNS never reaches
-    # the Panel write, while NODATA and NXDOMAIN are warnings only.
+    # apply_server_ru_guard itself: incomplete or conflicting DNS never reaches
+    # the Panel write. Different positive CDN RRsets are accepted; an address
+    # overlapping RU-zone is retained as a warning because explicit ALLOW rules
+    # intentionally precede the later geoip:ru BLOCK rule.
     manifest_before = Path(sg.DEFAULT_SOURCE_FILE).read_bytes()
     for first, second, blocked in (
-        (["100.64.0.1"], ["198.18.0.1"], True),
+        (["100.64.0.1"], ["198.18.0.1"], False),
         (["198.18.0.1"], "timeout", True),
         (["198.18.0.1"], "nxdomain", True),
         ("nodata", "nodata", False),
