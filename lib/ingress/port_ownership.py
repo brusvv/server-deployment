@@ -55,7 +55,9 @@ def endpoints_overlap(left: Mapping[str, Any], right: Mapping[str, Any], *,
     if a is None or b is None:
         return True, "wildcard_overlap"
     if a.version == b.version:
-        if a.is_unspecified or b.is_unspecified or a == b:
+        if a.is_unspecified or b.is_unspecified:
+            return True, "wildcard_overlap"
+        if a == b:
             return True, "same_family_address_overlap"
         return False, "different_specific_addresses"
     v6, v4 = (a, b) if a.version == 6 else (b, a)
