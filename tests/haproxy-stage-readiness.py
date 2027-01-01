@@ -14,7 +14,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 def prepare(tmp: pathlib.Path):
     root = tmp / "repo"
-    for directory in ("lib", "modules", "config", "bin", "checks"):
+    for directory in ("lib", "lib/ingress", "modules", "config", "bin", "checks"):
         (root / directory).mkdir(parents=True, exist_ok=True)
     (root / "lib" / "common.sh").write_text("""#!/usr/bin/env bash
 set -Eeuo pipefail
@@ -30,6 +30,9 @@ have() { command -v "$1" >/dev/null 2>&1; }
 require_root() { :; }
 """, encoding="utf-8")
     (root / "lib" / "config.sh").write_bytes((ROOT / "lib" / "config.sh").read_bytes())
+    (root / "lib" / "ingress" / "provider-stage-guard.sh").write_bytes(
+        (ROOT / "lib" / "ingress" / "provider-stage-guard.sh").read_bytes()
+    )
     (root / "lib" / "port-discovery.sh").write_bytes((ROOT / "lib" / "port-discovery.sh").read_bytes())
     (root / "checks" / "mtproxyl-readiness.py").write_bytes((ROOT / "checks" / "mtproxyl-readiness.py").read_bytes())
     module = root / "modules" / "05-haproxy.sh"
