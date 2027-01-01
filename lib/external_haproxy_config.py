@@ -210,8 +210,8 @@ def render_external_nginx_config(
     files or applies a service change.
     """
     if isinstance(fragment, str) and (
-        re.search(r"^\\s*acl\\s+remnawave_sni\\b", fragment, re.MULTILINE)
-        or re.search(r"^\\s*backend\\s+remnawave_xray\\s*$", fragment, re.MULTILINE)
+        re.search(r"^\s*acl\s+remnawave_sni\b", fragment, re.MULTILINE)
+        or re.search(r"^\s*backend\s+remnawave_xray\s*$", fragment, re.MULTILINE)
     ):
         raise ValueError("Remnawave SNI route or backend already exists; refusing ambiguous re-application")
     base = validate_external_nginx_fragment(fragment)
@@ -220,11 +220,11 @@ def render_external_nginx_config(
                          + "; ".join(base["errors"]))
     if not isinstance(domains, (str, list, tuple)):
         raise ValueError("Remnawave SNI domains must be text or a sequence of text")
-    raw_domains = re.split(r"[\\s,]+", domains.strip()) if isinstance(domains, str) else list(domains)
+    raw_domains = re.split(r"[\s,]+", domains.strip()) if isinstance(domains, str) else list(domains)
     normalized: list[str] = []
     seen: set[str] = set()
     domain_re = re.compile(
-        r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z]{2,63}$"
+        r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$"
     )
     for item in raw_domains:
         if not isinstance(item, str):
@@ -250,7 +250,7 @@ def render_external_nginx_config(
     lines = fragment.splitlines(keepends=True)
     headers = [
         index for index, line in enumerate(lines)
-        if re.match(r"^\\s*(?:global|defaults|frontend\\s+\\S+|backend\\s+\\S+|listen\\s+\\S+)\\s*(?:#.*)?$", line.rstrip("\\r\\n"))
+        if re.match(r"^\s*(?:global|defaults|frontend\s+\S+|backend\s+\S+|listen\s+\S+)\s*(?:#.*)?$", line.rstrip("\r\n"))
     ]
     front_headers = [
         index for index in headers
@@ -261,16 +261,16 @@ def render_external_nginx_config(
     front_start = front_headers[0]
     front_end = next((index for index in headers if index > front_start), len(lines))
     frontend = lines[front_start:front_end]
-    if any(re.match(r"^\\s*acl\\s+remnawave_sni\\b", line) for line in frontend):
+    if any(re.match(r"^\s*acl\s+remnawave_sni\b", line) for line in frontend):
         raise ValueError("Remnawave SNI ACL already exists; refusing ambiguous re-application")
-    if any(re.match(r"^\\s*use_backend\\s+remnawave_xray\\b", line) for line in frontend):
+    if any(re.match(r"^\s*use_backend\s+remnawave_xray\b", line) for line in frontend):
         raise ValueError("Remnawave SNI route already exists; refusing ambiguous re-application")
     if any(line.strip() == "backend remnawave_xray" for line in lines):
         raise ValueError("Remnawave Xray backend already exists; refusing ambiguous re-application")
 
     web_acl = [
         line.strip() for line in frontend
-        if re.match(r"^\\s*acl\\s+mtproxyl_web_sni\\s+req\\.ssl_sni\\s+-i\\s+", line)
+        if re.match(r"^\s*acl\s+mtproxyl_web_sni\s+req\.ssl_sni\s+-i\s+", line)
     ]
     if len(web_acl) != 1:
         raise ValueError("expected exactly one parseable MTProxyL WEB SNI ACL")
@@ -285,15 +285,15 @@ def render_external_nginx_config(
     if len(route_indexes) != 1:
         raise ValueError("expected exactly one MTProxyL WEB SNI route")
     route_index = route_indexes[0]
-    indent_match = re.match(r"^\\s*", lines[route_index])
+    indent_match = re.match(r"^\s*", lines[route_index])
     indent = indent_match.group(0) if indent_match else "    "
-    newline = "\\r\\n" if lines[route_index].endswith("\\r\\n") else "\\n"
+    newline = "\r\n" if lines[route_index].endswith("\r\n") else "\n"
     owned = [
         f"{indent}acl remnawave_sni req.ssl_sni -i {' '.join(normalized)}{newline}",
         f"{indent}use_backend remnawave_xray if remnawave_sni{newline}",
     ]
     lines[route_index:route_index] = owned
-    if lines and not lines[-1].endswith(("\\n", "\\r")):
+    if lines and not lines[-1].endswith(("\n", "\r")):
         lines[-1] += newline
     lines.extend([
         newline,
