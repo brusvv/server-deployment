@@ -1843,6 +1843,18 @@
       "notes": "Canonical INGRESS_PROVIDER selection, new-install default and fail-closed legacy MTProxyL ownership inference."
     },
     {
+      "id": "haproxy-provider-stage-guard",
+      "path": "tests/haproxy-provider-stage-guard.sh",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "bash"
+      ],
+      "notes": "Verifies direct MTProxyL/HAProxy stages are gated by an explicit resolved provider: managed mode is allowed; EXTERNAL_HAPROXY, missing and invalid selections fail closed. No services or configurations are changed."
+    },
+    {
       "id": "haproxy-runtime-discovery",
       "path": "tests/haproxy-runtime-discovery.py",
       "area": "haproxy",
