@@ -2,7 +2,7 @@
 from collections.abc import Mapping
 from typing import Any
 
-VALID_MODES = frozenset({"mtproxyl", "independent"})
+VALID_PROVIDERS = frozenset({"MTPROXYL_MANAGED", "EXTERNAL_HAPROXY"})
 LEGACY_UNIT = "mtproxyl-haproxy.service"
 
 
@@ -36,22 +36,22 @@ def _legacy_proven(runtime: Any) -> tuple[bool, str]:
     return True, "MTProxyL unit, process, config and listener ownership verified"
 
 
-def resolve_haproxy_mode(config: Any, runtime: Any = None, *, new_install: bool = False) -> dict[str, Any]:
+def resolve_ingress_provider(config: Any, runtime: Any = None, *, new_install: bool = False) -> dict[str, Any]:
     """Resolve explicit config; default only for new installs; never guess independent."""
     if not isinstance(config, Mapping):
-        return {"status": "INVALID_CONFIG", "mode": None, "source": "CONFIG"}
-    value = config.get("HAPROXY_MODE", "")
+        return {"status": "INVALID_CONFIG", "provider": None, "source": "CONFIG"}
+    value = config.get("INGRESS_PROVIDER", "")
     if value is not None and not isinstance(value, str):
         return {"status": "INVALID_CONFIG", "mode": None, "source": "CONFIG"}
     value = value.strip() if isinstance(value, str) else ""
     if value:
-        if value not in VALID_MODES:
+        if value not in VALID_PROVIDERS:
             return {"status": "INVALID_CONFIG", "mode": None, "source": "CONFIG"}
-        return {"status": "RESOLVED", "mode": value, "source": "CONFIG"}
+        return {"status": "RESOLVED", "provider": value, "source": "CONFIG"}
     if new_install:
-        return {"status": "RESOLVED", "mode": "mtproxyl", "source": "NEW_INSTALL_DEFAULT"}
+        return {"status": "RESOLVED", "provider": "MTPROXYL_MANAGED", "source": "NEW_INSTALL_DEFAULT"}
     proven, reason = _legacy_proven(runtime)
     if proven:
-        return {"status": "RESOLVED", "mode": "mtproxyl", "source": "VERIFIED_LEGACY_RUNTIME",
+        return {"status": "RESOLVED", "provider": "MTPROXYL_MANAGED", "source": "VERIFIED_LEGACY_RUNTIME",
                 "reason": reason}
-    return {"status": "AMBIGUOUS_LEGACY", "mode": None, "source": "RUNTIME", "reason": reason}
+    return {"status": "AMBIGUOUS_LEGACY", "provider": None, "source": "RUNTIME", "reason": reason}

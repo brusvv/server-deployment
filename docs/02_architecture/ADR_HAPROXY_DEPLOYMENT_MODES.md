@@ -14,11 +14,11 @@ Server Deployment will support two explicit HAProxy deployment modes:
 
 The installer must show the choice explicitly. The selected mode is persisted in project configuration. No automatic mode switching is allowed.
 
-This ADR does **not** assert that the current pinned MTProxyL release already supports a fully external HAProxy topology. That capability must be established from the exact pinned upstream installer/runtime and tested before the `independent` mode can be marked supported. If MTProxyL cannot operate its required backend services without its embedded HAProxy, the independent mode remains BLOCKED until a supported adapter or upstream configuration is identified. Do not emulate an undocumented upstream option.
+This ADR does **not** assert that the current pinned MTProxyL release already supports a fully external HAProxy topology. That capability must be established from the exact pinned upstream installer/runtime and tested before the `EXTERNAL_HAPROXY` mode can be marked supported. If MTProxyL cannot operate its required backend services without its embedded HAProxy, the independent mode remains BLOCKED until a supported adapter or upstream configuration is identified. Do not emulate an undocumented upstream option.
 
 ## 2. Context and current implementation
 
-The current repository implements only the `mtproxyl` mode:
+The current repository implements only the `MTPROXYL_MANAGED` mode:
 
 - `modules/04-mtproxyl.sh` hands off to the pinned MTProxyL bootstrap wrapper. The documented bootstrap expects MTProxyL to install Telemt and its embedded HAProxy/Selfmask stack.
 - `modules/05-haproxy.sh` is an adapter, not an installer. It requires MTProxyL settings `FRONT_SERVER='haproxy'` and `NGINX_CUSTOM_ENABLED='true'`, validates the active MTProxyL WEB + Selfmask layout, verifies that the selected systemd unit references the configured binary and config, patches only managed Remnawave SNI/backend portions, validates the candidate, backs up the config and reloads the matching service.
@@ -46,13 +46,13 @@ This is evidence of path/configuration drift and two active HAProxy daemons, not
 Add a single explicit selector:
 
 ```bash
-HAPROXY_MODE="mtproxyl" # allowed: mtproxyl | independent
+INGRESS_PROVIDER="MTPROXYL_MANAGED" # allowed: MTPROXYL_MANAGED | EXTERNAL_HAPROXY
 ```
 
 Rules:
 
 - New-install default: `mtproxyl`.
-- Existing installations with no `HAPROXY_MODE`: resolve to legacy `mtproxyl` only when existing MTProxyL ownership is positively established. Otherwise report an ambiguous legacy configuration and require operator selection; do not infer `independent`.
+- Existing installations with no `INGRESS_PROVIDER`: resolve to legacy `MTPROXYL_MANAGED` only when existing MTProxyL ownership is positively established. Otherwise report an ambiguous legacy configuration and require operator selection; do not infer `EXTERNAL_HAPROXY`.
 - Invalid values fail closed.
 - Persist the value in the normal project configuration, not in an ephemeral shell variable.
 - Do not use `auto` as a persistent mode. Discovery is a preflight input, not an owner-selection policy.
@@ -111,7 +111,7 @@ The implementation must enforce these invariants before any write, service actio
 
 ## 6. MTProxyL compatibility gate (blocking)
 
-The current repository wrapper provides two concrete constraints: it invokes the pinned installer with the literal `--front haproxy` argument, and it refuses to run when an MTProxyL installation already exists. Therefore the current wrapper cannot implement an independent mode by changing only `HAPROXY_MODE`; a new-install path and a separate, explicitly reviewed existing-install migration path are required. The exact upstream meaning of the frontend argument and any supported external-frontend option remain unverified.
+The current repository wrapper provides two concrete constraints: it invokes the pinned installer with the literal `--front haproxy` argument, and it refuses to run when an MTProxyL installation already exists. Therefore the current wrapper cannot implement an independent mode by changing only `INGRESS_PROVIDER`; a new-install path and a separate, explicitly reviewed existing-install migration path are required. The exact upstream meaning of the frontend argument and any supported external-frontend option remain unverified.
 
 A read-only review of the repository's `config/mtproxyl-compatibility.json` narrows this further: versions 1.8.21–1.8.24 are marked reviewed only for the topology `remnawave-to-mtproxyl-haproxy; binary; mtproto; selfmask; web-disabled-bootstrap`. The registry pins source blobs for the built-in frontend and WEB code, but does not claim that an external HAProxy topology was reviewed. The current bootstrap wrapper's hard-coded `--front haproxy` therefore selects MTProxyL's embedded frontend, not the independent Server Deployment service.
 
@@ -134,7 +134,7 @@ Do not collapse these settings into one option:
 - `--front nginx|caddy|haproxy` / `mtproxyl front set ...` selects MTProxyL's own holder for Selfmask/TLS/site functionality.
 - `WEB_FRONTEND=haproxy|haproxy-nginx` selects how an already-running external HAProxy participates in the WEB path.
 
-The top-level Server Deployment choice remains only `mtproxyl` versus `independent`. The independent adapter must choose and validate the compatible MTProxyL backend arrangement. It must not blindly pass `--front haproxy` and then start a second HAProxy. A likely candidate to test is an external HAProxy with MTProxyL Nginx retained as the TLS/site backend (`haproxy-nginx`); a bare external HAProxy (`haproxy`) is another candidate when Server Deployment owns the certificate and TLS termination. Neither is approved for the pinned baseline until the exact version's source and Selfmask/WEB behavior are verified.
+The top-level Server Deployment choice remains only `MTPROXYL_MANAGED` versus `EXTERNAL_HAPROXY`. The independent adapter must choose and validate the compatible MTProxyL backend arrangement. It must not blindly pass `--front haproxy` and then start a second HAProxy. A likely candidate to test is an external HAProxy with MTProxyL Nginx retained as the TLS/site backend (`haproxy-nginx`); a bare external HAProxy (`haproxy`) is another candidate when Server Deployment owns the certificate and TLS termination. Neither is approved for the pinned baseline until the exact version's source and Selfmask/WEB behavior are verified.
 
 ### 6.2 Source-verified Variant B contract: MTProxyL 1.9.7 / 1.9.9
 
@@ -158,7 +158,7 @@ The exact v1.9.7 source contains a supported `external-nginx` path. Its implemen
 6. MTProxyL source explicitly requires TCP/80 to be available for its ACME flow when Let's Encrypt is used. It also checks the backend/listener layout before enabling WEB.
 7. The predicate for `haproxy-nginx` requires `FRONT_SERVER=nginx`; it is not equivalent to selecting MTProxyL's own `FRONT_SERVER=haproxy`.
 
-Therefore **Variant B is a real, upstream-supported topology in v1.9.7 and v1.9.9**. It is the preferred first implementation target for Server Deployment's `independent` mode, with an important ownership boundary: Server Deployment owns the external HAProxy config/unit; MTProxyL owns its nginx config, certificate lifecycle, Telemt and the internal backend listeners.
+Therefore **Variant B is a real, upstream-supported topology in v1.9.7 and v1.9.9**. It is the preferred first implementation target for Server Deployment's `EXTERNAL_HAPROXY` mode, with an important ownership boundary: Server Deployment owns the external HAProxy config/unit; MTProxyL owns its nginx config, certificate lifecycle, Telemt and the internal backend listeners.
 
 This is source-level confirmation, not yet end-to-end acceptance of our adapter. In particular, the project must test the exact pinned release's `external-nginx` transition and generated fragment, confirm how the MTProxyL installer/bootstrap handles `--front nginx`, and prove that the MTProxyL HAProxy service is no longer enabled/owning conflicting public listeners after a controlled migration. The existing VPS must not be switched as part of this source audit.
 
@@ -199,8 +199,8 @@ HAProxy deployment mode
 
 - The choice is shown for new installations and saved.
 - The chosen mode controls both the MTProxyL adapter and HAProxy adapter; no stage may independently infer a different mode.
-- In `mtproxyl` mode, the installer may invoke the existing pinned MTProxyL bootstrap and then the existing adapter.
-- In `independent` mode, the installer must first pass the MTProxyL compatibility gate, install/prepare backend services without taking public ports, install the independent HAProxy package/config/unit, validate all backends, then activate the independent service.
+- In `MTPROXYL_MANAGED` mode, the installer may invoke the existing pinned MTProxyL bootstrap and then the existing adapter.
+- In `EXTERNAL_HAPROXY` mode, the installer must first pass the MTProxyL compatibility gate, install/prepare backend services without taking public ports, install the independent HAProxy package/config/unit, validate all backends, then activate the independent service.
 - Existing installations must get a read-only mode inventory and explicit migration workflow. Do not re-run the third-party MTProxyL installer merely because a mode is selected.
 - A mode change is a separate transaction: preview -> verify ownership -> backup all managed configs/units -> prepare candidate -> validate -> explicit confirmation -> controlled cutover -> verify -> commit. On failure, rollback only resources whose live identity/content still matches this operation's recorded before/after image.
 - A normal `install.sh --run --stage haproxy` must not perform an implicit mode migration.
@@ -210,7 +210,7 @@ HAProxy deployment mode
 
 | Area | Responsibility |
 |---|---|
-| `config/services.env` | Persist `HAPROXY_MODE` and separate per-mode paths |
+| `config/services.env` | Persist `INGRESS_PROVIDER` and separate per-mode paths |
 | `lib/haproxy_runtime.py` (new) | Read-only discovery of binary/unit/config/listener ownership; no writes |
 | `lib/haproxy_mode.py` (new) | Mode validation, config resolution and policy contract |
 | `modules/04-mtproxyl.sh` | Mode-aware MTProxyL bootstrap handoff; do not launch upstream installer before mode preflight |
