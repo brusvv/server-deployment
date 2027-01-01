@@ -1,0 +1,217 @@
+# ADR: HAProxy Deployment Modes
+
+- Status: **PROPOSED — architecture contract; implementation not started**
+- Date: 2027-01-01
+- Scope: VPS-2 / `brusvv/server-deployment`
+- Baseline: `work/vps2-extendedplus-final-audit-20261229` at `18c851820a7d9cea1be19d1adbf1d1d35a02760b`
+
+## 1. Decision
+
+Server Deployment will support two explicit HAProxy deployment modes:
+
+1. `mtproxyl` — use the HAProxy instance installed and managed by MTProxyL. This is the default for new installations and the compatibility mode for the currently documented topology.
+2. `independent` — use a separate HAProxy instance installed and managed by Server Deployment. MTProxyL must be adapted to expose its Telemt, Selfmask and WEB functions as local backends without competing for public listener ports.
+
+The installer must show the choice explicitly. The selected mode is persisted in project configuration. No automatic mode switching is allowed.
+
+This ADR does **not** assert that the current pinned MTProxyL release already supports a fully external HAProxy topology. That capability must be established from the exact pinned upstream installer/runtime and tested before the `independent` mode can be marked supported. If MTProxyL cannot operate its required backend services without its embedded HAProxy, the independent mode remains BLOCKED until a supported adapter or upstream configuration is identified. Do not emulate an undocumented upstream option.
+
+## 2. Context and current implementation
+
+The current repository implements only the `mtproxyl` mode:
+
+- `modules/04-mtproxyl.sh` hands off to the pinned MTProxyL bootstrap wrapper. The documented bootstrap expects MTProxyL to install Telemt and its embedded HAProxy/Selfmask stack.
+- `modules/05-haproxy.sh` is an adapter, not an installer. It requires MTProxyL settings `FRONT_SERVER='haproxy'` and `NGINX_CUSTOM_ENABLED='true'`, validates the active MTProxyL WEB + Selfmask layout, verifies that the selected systemd unit references the configured binary and config, patches only managed Remnawave SNI/backend portions, validates the candidate, backs up the config and reloads the matching service.
+- `modules/13-haproxy-bootstrap.sh` adds/removes a temporary SNI bootstrap listener in the MTProxyL custom config.
+- `lib/haproxy_config.py`, `lib/port-discovery.sh` and `checks/mtproxyl-readiness.py` are coupled to the MTProxyL configuration shape and backend names.
+- `config/services.env` currently contains a single set of `HAPROXY_CONFIG`, `HAPROXY_BIN` and `HAPROXY_SERVICE` values. It has no mode selector or separate ownership model.
+- The Extended profile declares one optional `proxy-stack` stage; the direct installer also exposes `mtproxyl` and `haproxy` stages. Existing orchestration must be retained or migrated without silently changing legacy semantics.
+
+The repository README explicitly says that the HAProxy stage is not a standalone installer and expects the MTProxyL-managed custom configuration. Therefore the independent mode is new functionality, not a configuration toggle over the existing adapter.
+
+### 2.1 Observed VPS snapshot (read-only evidence supplied on 2027-01-01)
+
+The reported host state showed:
+
+- `mtproxyl-haproxy.service` active, using `/opt/mtproxyl-haproxy/sbin/haproxy` and `/opt/mtproxyl-haproxy/conf/haproxy.cfg`.
+- Its active config exposed public TCP/80 and loopback TCP/8444; it did not expose a public HAProxy TCP/443 listener in the captured snapshot.
+- Remnawave `rw-core` owned public TCP/443 and loopback TCP/1443. Xray logs showed that the dedicated loopback inbound accepted PROXY protocol after the Config Profile change.
+- A separate distro `haproxy.service` was also active/enabled, using `/usr/sbin/haproxy -f /etc/haproxy/haproxy.cfg`. Its config contained only `global` and `defaults` sections and no frontends/backends in the captured output.
+- The repository's checked-in `config/services.env` points `HAPROXY_CONFIG` at `/opt/mtproxyl/haproxy-custom.cfg`, which differs from the active path reported by the host.
+
+This is evidence of path/configuration drift and two active HAProxy daemons, not evidence that the independent mode is configured. The distro HAProxy process must not be stopped, repurposed or modified as part of this architecture work. Runtime inventory must determine actual ownership on the host before any future mode transition.
+
+## 3. Configuration contract
+
+Add a single explicit selector:
+
+```bash
+HAPROXY_MODE="mtproxyl" # allowed: mtproxyl | independent
+```
+
+Rules:
+
+- New-install default: `mtproxyl`.
+- Existing installations with no `HAPROXY_MODE`: resolve to legacy `mtproxyl` only when existing MTProxyL ownership is positively established. Otherwise report an ambiguous legacy configuration and require operator selection; do not infer `independent`.
+- Invalid values fail closed.
+- Persist the value in the normal project configuration, not in an ephemeral shell variable.
+- Do not use `auto` as a persistent mode. Discovery is a preflight input, not an owner-selection policy.
+- Keep common backend/port settings separate from mode-specific runtime ownership settings.
+
+Mode-specific settings should be explicit and independently validated. Proposed names (final names may be refined during implementation):
+
+```bash
+# MTProxyL-managed mode
+MTPROXYL_HAPROXY_CONFIG="/path/discovered/from/active/unit"
+MTPROXYL_HAPROXY_BIN="/path/discovered/from/active/unit"
+MTPROXYL_HAPROXY_SERVICE="mtproxyl-haproxy.service"
+
+# Independent mode
+INDEPENDENT_HAPROXY_CONFIG="/etc/server-deployment/haproxy/haproxy.cfg"
+INDEPENDENT_HAPROXY_BIN="/usr/sbin/haproxy"
+INDEPENDENT_HAPROXY_SERVICE="server-deployment-haproxy.service"
+```
+
+The proposed independent config path is project-owned and must not overwrite `/etc/haproxy/haproxy.cfg` or any pre-existing administrator config. The proposed independent systemd unit must be project-owned and distinct from the distro `haproxy.service` and MTProxyL's unit.
+
+## 4. Ownership invariants
+
+The implementation must enforce these invariants before any write, service action or port migration:
+
+1. Every public TCP listener endpoint (address + port) has exactly one declared owner.
+2. A mode cannot start or reload while another HAProxy instance owns any of its target bind endpoints.
+3. No stage may stop, disable, mask, overwrite or reload an unowned service.
+4. The MTProxyL mode owns only the MTProxyL HAProxy config, binary and service. Server Deployment may patch only its documented managed sections.
+5. The independent mode owns only its dedicated config, binary/package provenance and `server-deployment-haproxy.service`. It must not edit MTProxyL's config or the distro `/etc/haproxy/haproxy.cfg`.
+6. MTProxyL backend processes and their data/config remain owned by MTProxyL. Server Deployment may change only settings proven necessary to make them local backends, with an explicit compatibility contract and backups.
+7. Port checks must use address-family-aware listener inventory (IPv4/IPv6, wildcard/specific binds, TCP/UDP as applicable), not only a textual grep of one config.
+8. The systemd unit's effective `ExecStart`, `ExecStartPre`, `ExecReload`, `EnvironmentFile` and config arguments must agree with the selected mode. A configured path alone is not proof of the active runtime.
+9. Candidate config must pass syntax validation using the exact binary that the selected unit executes.
+10. A successful reload/start must be followed by read-only verification of process identity, unit state, config path and expected listeners.
+
+## 5. Mode topology
+
+### 5.1 `mtproxyl`
+
+- MTProxyL's embedded HAProxy remains the single owner of the public HTTP/HTTPS ingress endpoints assigned to this stack.
+- Server Deployment validates the MTProxyL settings and active unit, then applies its managed SNI/Remnawave routing changes to the MTProxyL custom config.
+- Telemt, WEB, Selfmask and static backends remain on their existing MTProxyL-defined loopback endpoints.
+- The Xray/Remnawave backend is loopback-only. Sending PROXY protocol is allowed only after the dedicated Xray inbound has `acceptProxyProtocol=true` and the Node has loaded that profile; otherwise it stays disabled.
+- The mode must preserve all non-managed MTProxyL frontends, ACLs, certificates, backends and directives.
+
+### 5.2 `independent`
+
+- Server Deployment's dedicated HAProxy service is the single owner of the public HTTP/HTTPS ingress endpoints assigned to the stack.
+- The MTProxyL HAProxy service must not own those endpoints. Whether it can be disabled entirely or must remain on loopback-only binds is an upstream compatibility question, not an assumption.
+- Telemt, Selfmask, WEB and static content must remain available as explicitly discovered and health-checked loopback backends.
+- The independent config must provide equivalent routing for MTProto, WEB, Selfmask, ACME (when enabled), Remnawave SNI and Xray fallback.
+- TLS certificate material and renewal ownership must be explicit. The independent service must not rely on MTProxyL-private HAProxy certificate aliases such as `@mtproxyl/site` unless a documented, read-only certificate handoff is defined.
+- If MTProxyL's Selfmask or WEB implementation requires its embedded HAProxy for TLS termination, path routing or certificate management, the independent mode must either reproduce that contract through supported configuration or remain BLOCKED. Do not silently drop Selfmask/WEB functionality.
+- MTProxyL must not regenerate or overwrite the independent HAProxy config.
+
+## 6. MTProxyL compatibility gate (blocking)
+
+Before implementation of the independent runtime adapter, inspect the exact pinned MTProxyL release and establish:
+
+- Supported values and behavior for `FRONT_SERVER`.
+- Meaning and lifecycle effects of `NGINX_CUSTOM_ENABLED`.
+- Whether the installer can install Telemt and its auxiliary services without creating/enabling the embedded HAProxy service.
+- Whether Telemt can run independently of the embedded HAProxy.
+- How WEB and Selfmask are served, which processes own their backend ports, and whether their TLS termination requires the embedded HAProxy.
+- Whether an external HAProxy mode exists, how it is configured, and whether it is part of the pinned version (not merely a newer upstream README).
+- Which files and systemd units MTProxyL updates/recreates during install, update and service restart.
+- How certificate issuance/renewal is integrated with the selected frontend.
+- Whether disabling the embedded HAProxy preserves the MTProxyL upgrade path.
+
+Evidence must include pinned source file/commit references, effective unit definitions and fixture/runtime tests. If any critical item is unknown, mark the independent mode BLOCKED rather than inventing an upstream setting.
+
+## 7. Installer UX and lifecycle
+
+The installer selector is part of the proxy-stack setup, before the MTProxyL hand-off:
+
+```text
+HAProxy deployment mode
+1. MTProxyL-managed HAProxy (recommended)
+2. Independent HAProxy (managed by Server Deployment)
+```
+
+- The choice is shown for new installations and saved.
+- The chosen mode controls both the MTProxyL adapter and HAProxy adapter; no stage may independently infer a different mode.
+- In `mtproxyl` mode, the installer may invoke the existing pinned MTProxyL bootstrap and then the existing adapter.
+- In `independent` mode, the installer must first pass the MTProxyL compatibility gate, install/prepare backend services without taking public ports, install the independent HAProxy package/config/unit, validate all backends, then activate the independent service.
+- Existing installations must get a read-only mode inventory and explicit migration workflow. Do not re-run the third-party MTProxyL installer merely because a mode is selected.
+- A mode change is a separate transaction: preview -> verify ownership -> backup all managed configs/units -> prepare candidate -> validate -> explicit confirmation -> controlled cutover -> verify -> commit. On failure, rollback only resources whose live identity/content still matches this operation's recorded before/after image.
+- A normal `install.sh --run --stage haproxy` must not perform an implicit mode migration.
+- Check-only and dry-run must not install packages, create/enable units, stop services, write configs or mutate MTProxyL settings.
+
+## 8. Proposed code ownership
+
+| Area | Responsibility |
+|---|---|
+| `config/services.env` | Persist `HAPROXY_MODE` and separate per-mode paths |
+| `lib/haproxy_runtime.py` (new) | Read-only discovery of binary/unit/config/listener ownership; no writes |
+| `lib/haproxy_mode.py` (new) | Mode validation, config resolution and policy contract |
+| `modules/04-mtproxyl.sh` | Mode-aware MTProxyL bootstrap handoff; do not launch upstream installer before mode preflight |
+| `modules/05-haproxy.sh` | Thin dispatcher to mode-specific adapters |
+| `modules/13-haproxy-bootstrap.sh` | Use selected mode or explicitly refuse unsupported bootstrap in independent mode |
+| `lib/haproxy_config.py` | Keep current MTProxyL-specific editing semantics; do not silently repurpose it as a generic renderer |
+| `lib/haproxy_independent_config.py` (new) | Render/validate the project-owned independent config |
+| `scripts/mtproxyl-bootstrap-wrapper.sh` | Pin and verify upstream behavior; never invent unsupported settings |
+| Installer/profile orchestration | Ask once, persist once, pass the same mode to every child stage |
+
+The exact file split may change after the upstream compatibility audit, but ownership must remain non-overlapping.
+
+## 9. Acceptance contract
+
+### Common tests
+
+- Missing/invalid mode and legacy migration behavior.
+- Effective systemd unit parsing, including drop-ins and environment files.
+- Config path mismatch and binary mismatch fail closed.
+- Wildcard IPv4/IPv6 bind conflict detection.
+- Public port collision between MTProxyL, independent HAProxy, Remnawave and unrelated services.
+- Candidate syntax validation with the selected binary.
+- No write/service action in check-only or dry-run.
+- Backup, failed reload, rollback and concurrent operator-edit preservation.
+- SIGINT/SIGTERM and process death during mode cutover leave a recoverable journal state.
+- Secrets are not written to logs or journal free-text.
+
+### MTProxyL mode tests
+
+- Existing MTProxyL config and all non-managed sections preserved byte-for-byte outside intended managed regions.
+- Active unit/config/binary identity verified before patch and reload.
+- Existing MTProxyL tests remain green.
+
+### Independent mode tests
+
+- No public listener remains owned by the embedded MTProxyL HAProxy after cutover.
+- Telemt, Selfmask, WEB, static, ACME and Remnawave paths have fixture-level routing coverage.
+- Backend services stay available through HAProxy restart and failed candidate activation.
+- No modification to distro-owned `/etc/haproxy/haproxy.cfg` or `haproxy.service`.
+- MTProxyL install/update/restart does not overwrite or re-enable the project-owned independent HAProxy.
+- Reboot persistence and ownership verification on disposable Ubuntu 24.04.
+
+### Runtime acceptance
+
+CI and fixtures are necessary but insufficient. Independent mode remains NOT_ACCEPTED until disposable Ubuntu 24.04 proves:
+- both modes can be provisioned from a clean host;
+- the independent mode preserves Telemt, Selfmask, WEB and ACME behavior;
+- exact public listener ownership is correct after activation and reboot;
+- Remnawave SNI/fallback and PROXY protocol behavior work end-to-end;
+- switching between modes and rollback do not interrupt unrelated services or overwrite administrator-owned config.
+
+## 10. Known gaps and immediate next tasks
+
+1. **P0 research gate:** establish the exact MTProxyL 1.8.21 external-frontend contract from pinned upstream source and its generated units/settings. This decides whether independent mode is feasible without forking MTProxyL.
+2. Capture complete read-only inventory of current VPS unit definitions, process executable paths, config hashes and listener ownership. Do not expose environment variables, command-line tokens or private key material.
+3. Define a machine-readable port ownership plan and parser tests before implementing either adapter.
+4. Implement the mode selector and config contract with legacy-safe behavior.
+5. Keep the existing MTProxyL adapter unchanged while introducing independent mode behind a separate adapter.
+6. Only after fixture and CI acceptance, run disposable-host runtime acceptance. Production VPS migration requires a separate plan and explicit approval.
+
+## 11. Non-goals
+
+- No automatic migration or service restart on the current production VPS.
+- No disabling or modifying either currently installed HAProxy service.
+- No changes to Remnawave Config Profiles, Xray, nftables, DNS, MTProxyL certificates or public listeners as part of this ADR.
+- No claim that MTProxyL supports external HAProxy until verified from the pinned release.
