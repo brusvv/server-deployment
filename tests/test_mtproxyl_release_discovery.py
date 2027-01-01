@@ -308,9 +308,13 @@ class ReleaseDiscoveryTests(unittest.TestCase):
         fetch, _ = self.fetch_payload(payload)
         self.assertEqual(discover(fetch), [])
 
-    def test_shared_registry_contains_only_reviewed_baseline(self):
+    def test_shared_registry_keeps_only_18x_baseline_verified(self):
         registry = load_registry()
-        self.assertEqual(list(registry["versions"]), ["1.8.21", "1.8.22", "1.8.23", "1.8.24"])
+        verified = [version for version, entry in registry["versions"].items()
+                    if entry["status"] == "verified"]
+        self.assertEqual(verified, ["1.8.21", "1.8.22", "1.8.23", "1.8.24"])
+        self.assertEqual(registry["versions"]["1.9.7"]["status"], "blocked")
+        self.assertEqual(registry["versions"]["1.9.9"]["status"], "blocked")
         self.assertEqual(verified_version("1.8.21", registry)["commit"],
                          "10b789b29a079be295a3bf850660832716a8bb83")
         self.assertEqual(verified_version("1.8.24", registry)["commit"],
