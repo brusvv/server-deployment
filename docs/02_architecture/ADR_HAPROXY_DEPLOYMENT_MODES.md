@@ -136,6 +136,38 @@ Do not collapse these settings into one option:
 
 The top-level Server Deployment choice remains only `mtproxyl` versus `independent`. The independent adapter must choose and validate the compatible MTProxyL backend arrangement. It must not blindly pass `--front haproxy` and then start a second HAProxy. A likely candidate to test is an external HAProxy with MTProxyL Nginx retained as the TLS/site backend (`haproxy-nginx`); a bare external HAProxy (`haproxy`) is another candidate when Server Deployment owns the certificate and TLS termination. Neither is approved for the pinned baseline until the exact version's source and Selfmask/WEB behavior are verified.
 
+### 6.2 Source-verified Variant B contract: MTProxyL 1.9.7 / 1.9.9
+
+The earlier compatibility gate was too conservative about the existence of an upstream external-frontend contract. The exact upstream tags were inspected:
+
+- MTProxyL **v1.9.7** resolves to commit `a21b81cfcf6168a920176ffab197b8d7d2effb15`.
+- MTProxyL **v1.9.9** resolves to commit `9d608686ff41e51d4a076afd05fad992b4ecbeb2`.
+- The relevant source blobs are identical in both tags:
+  - `lib/web.sh`: `a029a7df57d365bf940b2b2e739bce4972b9e887`
+  - `lib/front.sh`: `752fa53ba12d2d735a5878b1a3a8c44dd6df81e1`
+  - `lib/selfmask.sh`: `5176f282d899e99a2677b3bb450e9ca42cec502e`
+  - `lib/settings.sh`: `f6a12333a1944b08e0353eef1d11d7912748e970`
+
+The exact v1.9.7 source contains a supported `external-nginx` path. Its implementation is not an undocumented guess:
+
+1. `mtproxyl web frontend external-nginx` selects `WEB_FRONTEND=haproxy-nginx`.
+2. If MTProxyL's own `FRONT_SERVER` is not `nginx`, the command switches it to nginx. When the current holder is in use, `front_switch nginx` prepares the new holder, regenerates the Selfmask configuration, saves settings and rolls back the setting/configuration on failure.
+3. The generated external HAProxy fragment is obtained with `mtproxyl web haproxy-config`.
+4. For the shared MTProto + WEB layout, the generated fragment is TCP mode on public :443, routes WEB SNI to MTProxyL nginx at `127.0.0.1:15444` with `send-proxy`, and sends the default traffic to the Telemt FakeTLS listener at `127.0.0.1:15443` with `send-proxy`.
+5. MTProxyL nginx retains TLS termination, certificate ownership/renewal and the WEB decoy. The external HAProxy does not need a certificate in this mode.
+6. MTProxyL source explicitly requires TCP/80 to be available for its ACME flow when Let's Encrypt is used. It also checks the backend/listener layout before enabling WEB.
+7. The predicate for `haproxy-nginx` requires `FRONT_SERVER=nginx`; it is not equivalent to selecting MTProxyL's own `FRONT_SERVER=haproxy`.
+
+Therefore **Variant B is a real, upstream-supported topology in v1.9.7 and v1.9.9**. It is the preferred first implementation target for Server Deployment's `independent` mode, with an important ownership boundary: Server Deployment owns the external HAProxy config/unit; MTProxyL owns its nginx config, certificate lifecycle, Telemt and the internal backend listeners.
+
+This is source-level confirmation, not yet end-to-end acceptance of our adapter. In particular, the project must test the exact pinned release's `external-nginx` transition and generated fragment, confirm how the MTProxyL installer/bootstrap handles `--front nginx`, and prove that the MTProxyL HAProxy service is no longer enabled/owning conflicting public listeners after a controlled migration. The existing VPS must not be switched as part of this source audit.
+
+Relevant exact upstream source:
+- `https://github.com/Liafanx/MTProxyL/blob/v1.9.7/lib/web.sh` — `web_frontend_is_haproxy_nginx`, `_web_haproxy_nginx_config`, `web_haproxy_config`, `web_set_frontend`, validation and status.
+- `https://github.com/Liafanx/MTProxyL/blob/v1.9.7/lib/front.sh` — `front_switch`, `front_in_use`, service/config lifecycle.
+- `https://github.com/Liafanx/MTProxyL/blob/v1.9.7/lib/settings.sh` — persisted `WEB_FRONTEND` and validation.
+- `https://github.com/Liafanx/MTProxyL/blob/v1.9.7/README.md` — documented “HAProxy перед nginx MTProxyL” topology and commands.
+
 Before implementation of the independent runtime adapter, inspect the exact pinned MTProxyL release and establish:
 
 - Supported values and behavior for `FRONT_SERVER`.
@@ -227,7 +259,7 @@ CI and fixtures are necessary but insufficient. Independent mode remains NOT_ACC
 
 ## 10. Known gaps and immediate next tasks
 
-1. **P0 research gate:** establish the exact MTProxyL 1.8.21 external-frontend contract from pinned upstream source and its generated units/settings. This decides whether independent mode is feasible without forking MTProxyL.
+1. **P0 adapter gate:** implement and test the source-verified MTProxyL 1.9.7/1.9.9 `external-nginx` integration for Variant B. Pin the exact upstream release and source blobs used by the adapter; prove the generated HAProxy fragment and MTProxyL holder transition in fixtures before enabling the independent mode.
 2. Capture complete read-only inventory of current VPS unit definitions, process executable paths, config hashes and listener ownership. Do not expose environment variables, command-line tokens or private key material.
 3. Define a machine-readable port ownership plan and parser tests before implementing either adapter.
 4. Implement the mode selector and config contract with legacy-safe behavior.
