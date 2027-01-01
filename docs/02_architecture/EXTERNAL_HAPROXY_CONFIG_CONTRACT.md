@@ -33,7 +33,15 @@ unexpected frontends/listeners, wrong public port, TLS termination in external
 HAProxy, non-loopback backend endpoints, missing PROXY protocol, and malformed
 input. It returns `READY` only for the expected shared external-nginx topology.
 
-The fixture suite is `tests/external-haproxy-config.py`.
+The same module now has a pure renderer that adds the Server Deployment
+Remnawave SNI ACL and Xray backend to a clean upstream fragment. It places the
+Remnawave route before the WEB route, preserves MTProto as the default backend,
+requires a loopback Xray target, and adds `send-proxy` only when the caller
+explicitly supplies the boolean attestation. It rejects duplicate or
+overlapping domains and refuses to re-apply over an existing managed route.
+
+The fixture suite is `tests/external-haproxy-config.py`; it covers both
+validation and route rendering.
 
 ## Explicitly not implemented
 
