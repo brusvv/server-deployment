@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate the pinned MTProxyL external-nginx HAProxy fragment.
+"""Validate an MTProxyL external-nginx HAProxy fragment.
 
 This module is deliberately read-only. It does not install binaries, write
 configuration, change MTProxyL settings, or start/reload any service.
