@@ -46,7 +46,7 @@ def resolve_ingress_provider(config: Any, runtime: Any = None, *, new_install: b
     value = value.strip() if isinstance(value, str) else ""
     if value:
         if value not in VALID_PROVIDERS:
-            return {"status": "INVALID_CONFIG", "mode": None, "source": "CONFIG"}
+            return {"status": "INVALID_CONFIG", "provider": None, "source": "CONFIG"}
         return {"status": "RESOLVED", "provider": value, "source": "CONFIG"}
     if new_install:
         return {"status": "RESOLVED", "provider": "MTPROXYL_MANAGED", "source": "NEW_INSTALL_DEFAULT"}
