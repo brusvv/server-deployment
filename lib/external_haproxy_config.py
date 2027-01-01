@@ -209,6 +209,11 @@ def render_external_nginx_config(
     are retained verbatim. This function only renders text; it never writes
     files or applies a service change.
     """
+    if isinstance(fragment, str) and (
+        re.search(r"^\\s*acl\\s+remnawave_sni\\b", fragment, re.MULTILINE)
+        or re.search(r"^\\s*backend\\s+remnawave_xray\\s*$", fragment, re.MULTILINE)
+    ):
+        raise ValueError("Remnawave SNI route or backend already exists; refusing ambiguous re-application")
     base = validate_external_nginx_fragment(fragment)
     if base["status"] != "READY":
         raise ValueError("upstream external-nginx fragment failed validation: "
