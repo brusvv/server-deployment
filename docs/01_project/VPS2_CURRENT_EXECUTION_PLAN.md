@@ -3,8 +3,8 @@
 **Checkpoint:** 2027-01-01  
 **Repository:** `brusvv/server-deployment`  
 **Working branch:** `work/vps2-extendedplus-final-audit-20261229`  
-**Code/test baseline:** `8c99e769d00f6adf050b2eee83e9d1ff16e48bfa` (IJ-01 worker-survival fixture and CLI recovery guard).  
-**CI:** GitHub Actions run [#9602](https://github.com/brusvv/server-deployment/actions/runs/53176047290) — both `Fast and static regressions` and `Integration and filesystem regressions` **PASS** on the exact code/test baseline. Subsequent commits in this checkpoint are documentation-only.
+**Code/test baseline:** `88902477a7cb2bd4a901804aa2cead2bbcbe6aa1` (IJ-01 worker-survival fixture, CLI recovery guard and final diagnostics).  
+**CI:** GitHub Actions run [#9608](https://github.com/brusvv/server-deployment/actions/runs/53177325989) — both `Fast and static regressions` and `Integration and filesystem regressions` **PASS** on the exact code/test baseline. F-05 audit commit `9243df2` is documentation-only; exact-head CI #9609 also PASS.
 
 > This is the current execution/status document for the working branch. Older roadmap, acceptance and audit documents remain useful for detailed historical requirements, but their branch names, dates, status tables and release-specific statements must not override this checkpoint.
 
@@ -63,7 +63,7 @@ J-01 through J-06 must not be copied forward as all-open work. J-01/J-02 and the
 
 ### MUP-01 — Final targeted source and integration review
 
-**Status:** bounded independent source review of Installer Journal and Extended+ orchestration PASS with one open P2 recovery-boundary limitation (IJ-01); exact-head CI #9599 PASS. A focused parent/child crash fixture and explicit CLI worker-stop acknowledgement have been added in commit `8c99e769d00f6adf050b2eee83e9d1ff16e48bfa`; both primary CI jobs PASS in run #9602. This acknowledgement is operator attestation, not machine-verified descendant tracking. Disposable-host crash/recovery and full Extended+ runtime acceptance remain NOT_RUN. See [Installer Journal Integration Review](../07_repository_audit/INSTALLER_JOURNAL_INTEGRATION_REVIEW_20270101.md).
+**Status:** bounded independent source review of Installer Journal and Extended+ orchestration PASS with one open P2 recovery-boundary limitation (IJ-01); exact-head CI #9599 PASS. A focused parent/child crash fixture and explicit CLI worker-stop acknowledgement have been added. Final code/test baseline `88902477a7cb2bd4a901804aa2cead2bbcbe6aa1` passed both primary CI jobs in run #9608. This acknowledgement is operator attestation, not machine-verified descendant tracking. Disposable-host crash/recovery and full Extended+ runtime acceptance remain NOT_RUN. See [Installer Journal Integration Review](../07_repository_audit/INSTALLER_JOURNAL_INTEGRATION_REVIEW_20270101.md).
 
 Review only the critical Extended+ execution path:
 - installer entrypoint → run admission → journal begin → stage ownership;
@@ -167,7 +167,7 @@ Use separate evidence levels and never promote a result between levels without t
 | L5 | Real client sessions, traffic, IPv4/IPv6, external reachability | End-to-end product behavior |
 | L6 | Separately approved reboot/recovery and destructive lifecycle acceptance | Operational persistence and recovery |
 
-Current code/test evidence: L3 PASS on `8c99e769d00f6adf050b2eee83e9d1ff16e48bfa`, run #9602. Clean-install companion runbook added in `961bcbb25caeaecd18d659ef680093dcb9e5212a`. L4-L6 remain NOT_RUN. L4-L6 remain NOT_RUN for the full Extended+ MUP and Variant B.
+Current code/test evidence: L3 PASS on `88902477a7cb2bd4a901804aa2cead2bbcbe6aa1`, run #9608; latest documentation-only F-05 audit HEAD `9243df2e0a693f187aadc369fbfbd099e01556f1` passed run #9609. Clean-install companion runbook added in `961bcbb25caeaecd18d659ef680093dcb9e5212a`. L4-L6 remain NOT_RUN for the full Extended+ MUP and Variant B.
 
 ## 6. Release gates and stop conditions
 

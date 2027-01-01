@@ -39,16 +39,19 @@ access or SSH recovery cannot be demonstrated.
 
 ## 3. Pin code and capture clean baseline
 
-Use the reviewed code/test baseline containing IJ-01 hardening:
-`8c99e769d00f6adf050b2eee83e9d1ff16e48bfa`. A later branch HEAD may be used
-only if it contains this commit as an ancestor; record the exact detached SHA.
+Use the reviewed code/test baseline containing the IJ-01 recovery guard, parent/child
+fixture and final CLI recovery diagnostics:
+`88902477a7cb2bd4a901804aa2cead2bbcbe6aa1`. This exact code/test HEAD passed both
+primary GitHub Actions jobs in run [#9608](https://github.com/brusvv/server-deployment/actions/runs/53177325989).
+A later branch HEAD may be used only if it contains this commit as an ancestor; record
+the exact detached SHA.
 
 ~~~bash
 sudo install -d -m 0755 /opt
 sudo git clone --filter=blob:none https://github.com/brusvv/server-deployment.git /opt/server-deployment
-sudo git -C /opt/server-deployment fetch origin 8c99e769d00f6adf050b2eee83e9d1ff16e48bfa
-sudo git -C /opt/server-deployment checkout --detach 8c99e769d00f6adf050b2eee83e9d1ff16e48bfa
-test "$(sudo git -C /opt/server-deployment rev-parse HEAD)" = "8c99e769d00f6adf050b2eee83e9d1ff16e48bfa"
+sudo git -C /opt/server-deployment fetch origin 88902477a7cb2bd4a901804aa2cead2bbcbe6aa1
+sudo git -C /opt/server-deployment checkout --detach 88902477a7cb2bd4a901804aa2cead2bbcbe6aa1
+test "$(sudo git -C /opt/server-deployment rev-parse HEAD)" = "88902477a7cb2bd4a901804aa2cead2bbcbe6aa1"
 test -z "$(sudo git -C /opt/server-deployment status --porcelain)"
 ~~~
 
