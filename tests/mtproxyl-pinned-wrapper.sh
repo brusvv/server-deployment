@@ -122,16 +122,22 @@ expect_failure "External provider bootstrap guard" \
 sed -i '/^INGRESS_PROVIDER=/d' "$fixture/config/services.env"
 
 # Both existing managed stages must fail closed for an external provider.
-for stage in modules/05-haproxy.sh modules/13-haproxy-bootstrap.sh; do
-  grep -Fq "case \"\${INGRESS_PROVIDER:-MTPROXYL_MANAGED}\" in" "$ROOT/$stage" || {
-    echo "$stage has no explicit ingress-provider guard" >&2
+for stage_spec in "modules/05-haproxy.sh:haproxy" "modules/13-haproxy-bootstrap.sh:haproxy-bootstrap"; do
+  stage="${stage_spec%%:*}"
+  stage_id="${stage_spec##*:}"
+  grep -Fq 'source "$SD_ROOT/lib/ingress/provider-stage-guard.sh"' "$ROOT/$stage" || {
+    echo "$stage does not load the shared ingress-provider guard" >&2
     exit 1
   }
-  grep -Fq 'EXTERNAL_HAPROXY is not supported by this MTProxyL-managed stage' "$ROOT/$stage" || {
-    echo "$stage does not reject the external provider" >&2
+  grep -Fq "sd_require_ingress_provider_stage $stage_id" "$ROOT/$stage" || {
+    echo "$stage does not invoke the shared ingress-provider guard for $stage_id" >&2
     exit 1
   }
 done
+grep -Fq 'EXTERNAL_HAPROXY' "$ROOT/lib/ingress/provider-stage-guard.sh" || {
+  echo "Shared ingress-provider guard does not handle EXTERNAL_HAPROXY" >&2
+  exit 1
+}
 run_check "$fixture" SD_LANGUAGE=ru_RU >"$TMP/baseline-ru-regional.out" 2>&1 || {
   cat "$TMP/baseline-ru-regional.out" >&2
   exit 1
