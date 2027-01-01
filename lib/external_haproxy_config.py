@@ -28,7 +28,10 @@ def _sections(text: str) -> list[tuple[str, str, list[str]]]:
         if match:
             if current is not None:
                 sections.append(current)
-            current = (match.group(1), match.group(2) or "", [])
+            if match.group(1):
+                current = (match.group(1), match.group(2) or "", [])
+            else:
+                current = (match.group(3), match.group(4), [])
             continue
         if current is None:
             raise ValueError("directive appears outside a section")
@@ -101,7 +104,10 @@ def validate_external_nginx_fragment(
         return {"status": "INVALID", "errors": [str(exc)]}
 
     frontends = [(name, directives) for kind, name, directives in sections if kind == "frontend"]
-    backends = {name: directives for kind, name, directives in sections if kind == "backend"}
+    backend_sections = [(name, directives) for kind, name, directives in sections if kind == "backend"]
+    backends = {name: directives for name, directives in backend_sections}
+    if len(backends) != len(backend_sections):
+        errors.append("duplicate backend section names are not allowed")
     unexpected = [(kind, name) for kind, name, _ in sections
                   if (kind, name) not in {
                       ("frontend", EXPECTED_FRONTEND),
@@ -141,7 +147,14 @@ def validate_external_nginx_fragment(
         errors.append("non-WEB traffic must fall back to the MTProto backend")
 
     backend_summary: dict[str, dict[str, Any]] = {}
-    for name, expected_port in EXPECTED_BACKENDS.items():
+    expected_backends = {
+        "mtproxyl_web_nginx": web_backend_port,
+        "mtproxyl_mtproto": mtproto_backend_port,
+    }
+    for kind, name, directives in sections:
+        if kind != "frontend" and any(line.startswith("bind ") for line in directives):
+            errors.append(f"bind directive is not allowed in {kind} {name}")
+    for name, expected_port in expected_backends.items():
         directives = backends.get(name)
         if directives is None:
             errors.append(f"required backend {name} is missing")
