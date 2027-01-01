@@ -46,7 +46,7 @@ backend mtproxyl_static
 
 def fixture(root: pathlib.Path):
     repo = root / "repo"
-    for directory in ("lib", "modules", "checks", "config"):
+    for directory in ("lib", "lib/ingress", "modules", "checks", "config"):
         (repo / directory).mkdir(parents=True, exist_ok=True)
     (repo / "lib" / "common.sh").write_text(
         """#!/usr/bin/env bash
@@ -69,6 +69,9 @@ confirm() {
         encoding="utf-8",
     )
     (repo / "lib" / "config.sh").write_bytes((ROOT / "lib" / "config.sh").read_bytes())
+    (repo / "lib" / "ingress" / "provider-stage-guard.sh").write_bytes(
+        (ROOT / "lib" / "ingress" / "provider-stage-guard.sh").read_bytes()
+    )
     (repo / "lib" / "haproxy_bootstrap_config.py").write_bytes(HELPER.read_bytes())
     module = repo / "modules" / "13-haproxy-bootstrap.sh"
     module.write_bytes(MODULE.read_bytes())
@@ -162,6 +165,7 @@ esac
     env = os.environ.copy()
     env.update(
         SD_ROOT=str(repo),
+        INGRESS_PROVIDER="MTPROXYL_MANAGED",
         SD_MODE="check",
         SD_DRY_RUN="0",
         HAPROXY_BIN=str(binary),
