@@ -30,6 +30,7 @@ resolve_ingress_mode() {
 import json
 import sys
 from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]).resolve()))
 from lib.haproxy_mode import is_new_install, resolve_ingress_provider
 from lib.haproxy_runtime import DiscoveryError, discover_haproxy_runtime
 
