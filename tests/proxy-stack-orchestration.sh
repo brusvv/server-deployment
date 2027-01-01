@@ -11,7 +11,7 @@ make_common() {
   cp "$ROOT/lib/haproxy_runtime.py" "$repo/lib/haproxy_runtime.py"
   cat > "$repo/bin/systemctl" <<'EOF'
 #!/usr/bin/env bash
-printf 'LoadState=not-found\\n'
+printf 'LoadState=not-found\n'
 EOF
   cat > "$repo/bin/ss" <<'EOF'
 #!/usr/bin/env bash
