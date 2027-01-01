@@ -160,7 +160,7 @@ def main() -> int:
         for item in result["checks"]:
             print(f"[{item['status']}] {item['check']}: {item['detail']}")
         print(f"External-Nginx preflight: {result['status']}")
-    return 1 if result["status"] == "BLOCKED" else 0
+    return 0 if result["status"] == "READY" else 1
 
 
 if __name__ == "__main__":
