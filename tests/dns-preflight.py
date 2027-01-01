@@ -218,7 +218,7 @@ with patch.dict(os.environ, {"SD_DNS_RESOLVERS": "bad, also-not-an-ip"}):
 assert dp.lookup("example.test", resolvers=()).status == "UNVERIFIED"
 with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"SD_DNS_RESOLVERS": ""}):
     conf, uplink = Path(temp) / "resolv.conf", Path(temp) / "uplink.conf"
-    public = ("1.1.1.1", "8.8.8.8")
+    public = ("1.1.1.1", "8.8.8.8", "9.9.9.9")
 
     def discover(main: str | None, resolved: str | None = None):
         for path, servers in ((conf, main), (uplink, resolved)):
@@ -238,10 +238,15 @@ with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"SD_DNS_RESO
     assert discover(None) == public
     assert discover("") == public
     assert discover("junk dns.example.test fe80::1 224.0.0.1") == public
+    # Defaults span three independent public resolver operators, not aliases
+    # of Google Public DNS counted as separate votes.
+    assert {dp._resolver_group(item) for item in public} == {
+        "cloudflare-dns", "google-public-dns", "quad9-dns"
+    }
     assert discover("fe80::1%eth0") == ("fe80::1%eth0", *public)
     # Duplicates and public addresses neither repeat nor take upstream slots.
     assert discover("8.8.8.8 192.0.2.1 ::ffff:192.0.2.1 192.0.2.2 192.0.2.3 192.0.2.4") == (
-        "192.0.2.1", "192.0.2.2", "192.0.2.3", *public)
+        "192.0.2.1", "192.0.2.2", *public)
     # The explicit override wins over both files and keeps explicit choices.
     discover("192.0.2.11", "192.0.2.12")
     for value, expected in (
