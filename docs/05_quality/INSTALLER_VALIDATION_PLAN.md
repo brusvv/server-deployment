@@ -1,4 +1,4 @@
-> **Current checkpoint — 2027-01-01.** The authoritative execution and acceptance status is now maintained in [VPS2_CURRENT_EXECUTION_PLAN.md](../01_project/VPS2_CURRENT_EXECUTION_PLAN.md). Working branch: `work/vps2-extendedplus-final-audit-20261229`; exact HEAD: `0bc3e87660fb2a17579d9faa22bfe424cae4d3da`; GitHub Actions #9594: Fast/static PASS and Integration/filesystem PASS. Runtime acceptance remains NOT_RUN. The historical checkpoints below are not current branch or release-policy statements.
+> **Current checkpoint — 2027-01-01.** The authoritative execution and acceptance status is now maintained in [VPS2_CURRENT_EXECUTION_PLAN.md](../01_project/VPS2_CURRENT_EXECUTION_PLAN.md). Working branch: `work/vps2-extendedplus-final-audit-20261229`; code/test baseline: `0bc3e87660fb2a17579d9faa22bfe424cae4d3da`; GitHub Actions #9594: Fast/static PASS and Integration/filesystem PASS. Subsequent checkpoint commits are documentation-only; verify the live branch ref before further work. Runtime acceptance remains NOT_RUN. The historical checkpoints below are not current branch or release-policy statements.
 
 ---
 

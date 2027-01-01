@@ -3,8 +3,8 @@
 **Checkpoint:** 2027-01-01  
 **Repository:** `brusvv/server-deployment`  
 **Working branch:** `work/vps2-extendedplus-final-audit-20261229`  
-**Exact HEAD:** `0bc3e87660fb2a17579d9faa22bfe424cae4d3da`  
-**CI:** GitHub Actions run [#9594](https://github.com/brusvv/server-deployment/actions/runs/53169863178) — both `Fast and static regressions` and `Integration and filesystem regressions` **PASS** on this exact HEAD.
+**Code/test baseline:** `0bc3e87660fb2a17579d9faa22bfe424cae4d3da`  
+**CI:** GitHub Actions run [#9594](https://github.com/brusvv/server-deployment/actions/runs/53169863178) — both `Fast and static regressions` and `Integration and filesystem regressions` **PASS** on this code/test baseline. Later commits in this documentation checkpoint are docs-only; re-check the live branch ref and exact-head CI before the next code change.
 
 > This is the current execution/status document for the working branch. Older roadmap, acceptance and audit documents remain useful for detailed historical requirements, but their branch names, dates, status tables and release-specific statements must not override this checkpoint.
 
