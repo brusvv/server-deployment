@@ -31,18 +31,6 @@ def fixture_run(
         profile = root / "profiles" / "test" / "profile.sh"
         profile.write_bytes((ROOT / profile_relative).read_bytes())
 
-        state_dir = pathlib.Path("/tmp") / f"sd-installer-fresh-guard-{os.getpid()}-{root.name}"
-        for name in ("common.sh", "config.sh", "durable_fs.py",
-                     "journal_redaction.py", "installer_execution_journal.py",
-                     "installer_execution_journal_cli.py"):
-            shutil.copy(ROOT / "lib" / name, root / "lib" / name)
-        (root / "config" / "ports.env").write_text(
-            'PUBLIC_HTTP_PORT="80"\nPUBLIC_HTTPS_PORT="443"\n'
-            'SS_BRIDGE_ENABLED="0"\nSS_BRIDGE_PORT="9999"\n', encoding="utf-8"
-        )
-        (root / "config" / "services.env").write_text(
-            f'BACKUP_DIR="/tmp/unused-backups"\nSTATE_DIR="{state_dir}"\n', encoding="utf-8"
-        )
         events = root / "events.log"
         domains = root / "config" / "domains.env"
         original_domains = 'PANEL_DOMAIN="preserve-me.example.com"\n'
@@ -99,8 +87,6 @@ exit 0
             "FAKE_BACKUP_STATUS": str(backup_status),
             "FAKE_FAIL_STAGE": fail_stage,
             "FAKE_FAIL_CODE": str(fail_code),
-            "STATE_DIR": str(state_dir),
-            "PYTHONDONTWRITEBYTECODE": "1",
         })
         command = ["bash", str(root / "installer" / "main.sh")]
         if os.geteuid() != 0:
@@ -110,7 +96,7 @@ exit 0
                 f"{key}={env[key]}"
                 for key in (
                     "EVENTS", "PROFILE_FILE", "FAKE_GUARD_STATUS",
-                    "FAKE_BACKUP_STATUS", "FAKE_FAIL_STAGE", "FAKE_FAIL_CODE", "STATE_DIR", "PYTHONDONTWRITEBYTECODE",
+                    "FAKE_BACKUP_STATUS", "FAKE_FAIL_STAGE", "FAKE_FAIL_CODE",
                 )
             ]
             command = ["sudo", "-n", "env", *assignments, *command]
@@ -124,11 +110,6 @@ exit 0
             timeout=15,
         )
         lines = events.read_text(encoding="utf-8").splitlines() if events.exists() else []
-        if os.geteuid() == 0:
-            shutil.rmtree(state_dir, ignore_errors=True)
-        else:
-            subprocess.run(["sudo", "-n", "rm", "-rf", "--", str(state_dir)],
-                           check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return result.returncode, lines, result.stdout + result.stderr, domains.read_text(encoding="utf-8")
 
 

@@ -1901,6 +1901,18 @@
         "python3"
       ],
       "notes": "Validates the pinned MTProxyL external-nginx shared TCP/SNI fragment: one public bind, loopback-only Nginx/MTProto backends, PROXY protocol and TLS pass-through. Does not provision or start HAProxy."
+    },
+    {
+      "id": "mtproxyl-external-nginx-preflight",
+      "path": "tests/mtproxyl-external-nginx-preflight.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Read-only External-Nginx preflight verifies MTProxyL version registry status, six pinned source blobs, .branch commit marker, required haproxy-nginx/shared loopback settings and generated upstream fragment. Does not inspect live Nginx/ACME health or public traffic."
     }
   ],
   "required_coverage": [

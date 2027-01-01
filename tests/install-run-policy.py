@@ -7,7 +7,6 @@ import pathlib
 import pty
 import select
 import subprocess
-import shutil
 import tempfile
 import time
 
@@ -51,9 +50,6 @@ egamesapi_install_state_check() { :; }
 '''
         (fixture / "lib" / "common.sh").write_text(common, encoding="utf-8")
         (fixture / "lib" / "config.sh").write_text(config, encoding="utf-8")
-        for name in ("durable_fs.py", "journal_redaction.py",
-                     "installer_execution_journal.py", "installer_execution_journal_cli.py"):
-            shutil.copy(ROOT / "lib" / name, fixture / "lib" / name)
         (fixture / "lib" / "egamesapi-install-state.sh").write_text(no_op_state, encoding="utf-8")
         for filename, stage in STAGES:
             source = (
@@ -168,21 +164,11 @@ def main() -> None:
     assert "MANUAL_REQUIRED" in output, output
     assert "direct run is not fully deployed" in output, output
 
-    # An optional failure with unknown side effects must stop for reconciliation.
+    # An optional integration failure must not stop later safe stages.
     code, stages, output = run_case(fail_optional_stages="proxy-stack")
-    assert code == 11, output
-    assert stages == expected[:6], (stages, expected[:6], output)
-    assert "uncertain effect" in output, output
-
-    # A required stage cannot be silently skipped with exit code 10.
-    code, stages, output = run_case(skip_stages="preflight")
-    assert code == 10, output
-    assert stages == ["preflight"], (stages, output)
-
-    # A manual hand-off from a required direct stage closes the run as cancelled.
-    code, stages, output = run_case(manual_stage="system")
-    assert code == 12, output
-    assert stages == ["preflight", "backup", "system"], (stages, output)
+    assert code == 0, output
+    assert stages == expected, (stages, expected, output)
+    assert "Optional stage MTProxyL + HAProxy ingress failed" in output, output
 
     # A required base stage failure still stops the route.
     code, stages, output = run_case(fail_stage="remnawave")

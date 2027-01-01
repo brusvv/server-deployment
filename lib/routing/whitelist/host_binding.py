@@ -289,7 +289,6 @@ def apply(
     selectors_file: str | Path = whitelist_api.DEFAULT_SELECTORS_FILE,
     backup_dir: str | Path = whitelist_api.DEFAULT_BACKUP_DIR,
     api_call_fn: Callable | None = None,
-    result_callback: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     if confirmed is not True:
         raise whitelist_api.WhitelistApplyCancelled(
@@ -352,9 +351,6 @@ def apply(
         raise whitelist_api.WhitelistAPIError(
             "Xray Host binding recovery backup read-back differs from the exact before-image"
         )
-    # Persist the backup reference to the caller before the first Panel PATCH.
-    if result_callback is not None:
-        result_callback(str(backup_path))
 
     template_attempted = False
     host_attempted = False
@@ -414,16 +410,10 @@ def apply(
             "; compensation incomplete: " + "; ".join(compensation_errors)
             if compensation_errors else "; before-images restored or unchanged"
         )
-        failure = whitelist_api.WhitelistAPIError(
+        raise whitelist_api.WhitelistAPIError(
             f"Xray Host binding failed; recovery backup retained at {backup_path}: "
             f"{type(exc).__name__}: {exc}{suffix}"
-        )
-        failure.backup_path = str(backup_path)
-        failure.effect_state = (
-            "UNKNOWN" if compensation_errors
-            else ("ROLLED_BACK" if template_attempted or host_attempted else "NO_CHANGE")
-        )
-        raise failure from exc
+        ) from exc
 
     return {
         "mode": "XRAY_HOST_BINDING_APPLIED",

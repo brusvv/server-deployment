@@ -12,6 +12,3 @@ __pycache__/
 
 # Local WARP/MASQUE settings
 config/warp-masque.env
-
-# Optional operator-selected ingress ownership (see config/ingress.env.example)
-config/ingress.env

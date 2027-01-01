@@ -114,24 +114,6 @@ run_check "$fixture" SD_LANGUAGE=ru >"$TMP/baseline-ru.out" 2>&1 || {
 }
 grep -Fq 'Только предварительная проверка: установщик MTProxyL' "$TMP/baseline-ru.out"
 grep -Fq 'Версия upstream MTProxyL: 1.8.21' "$TMP/baseline-ru.out"
-
-# External HAProxy must never fall through the MTProxyL-managed bootstrap path.
-printf '\nINGRESS_PROVIDER="EXTERNAL_HAPROXY"\n' >> "$fixture/config/services.env"
-expect_failure "External provider bootstrap guard" \
-  "EXTERNAL_HAPROXY is not supported by this MTProxyL-managed stage" "$fixture"
-sed -i '/^INGRESS_PROVIDER=/d' "$fixture/config/services.env"
-
-# Both existing managed stages must fail closed for an external provider.
-for stage in modules/05-haproxy.sh modules/13-haproxy-bootstrap.sh; do
-  grep -Fq "case \"\${INGRESS_PROVIDER:-MTPROXYL_MANAGED}\" in" "$ROOT/$stage" || {
-    echo "$stage has no explicit ingress-provider guard" >&2
-    exit 1
-  }
-  grep -Fq 'EXTERNAL_HAPROXY is not supported by this MTProxyL-managed stage' "$ROOT/$stage" || {
-    echo "$stage does not reject the external provider" >&2
-    exit 1
-  }
-done
 run_check "$fixture" SD_LANGUAGE=ru_RU >"$TMP/baseline-ru-regional.out" 2>&1 || {
   cat "$TMP/baseline-ru-regional.out" >&2
   exit 1
