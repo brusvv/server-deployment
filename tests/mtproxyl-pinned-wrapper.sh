@@ -125,7 +125,7 @@ sed -i '/^INGRESS_PROVIDER=/d' "$fixture/config/services.env"
 for stage_spec in "modules/05-haproxy.sh:haproxy" "modules/13-haproxy-bootstrap.sh:haproxy-bootstrap"; do
   stage="${stage_spec%%:*}"
   stage_id="${stage_spec##*:}"
-  grep -Fq 'source "$SD_ROOT/lib/ingress/provider-stage-guard.sh"' "$ROOT/$stage" || {
+  grep -Fq "source \"\$SD_ROOT/lib/ingress/provider-stage-guard.sh\"" "$ROOT/$stage" || {
     echo "$stage does not load the shared ingress-provider guard" >&2
     exit 1
   }
