@@ -113,6 +113,20 @@ The implementation must enforce these invariants before any write, service actio
 
 The current repository wrapper provides two concrete constraints: it invokes the pinned installer with the literal `--front haproxy` argument, and it refuses to run when an MTProxyL installation already exists. Therefore the current wrapper cannot implement an independent mode by changing only `HAPROXY_MODE`; a new-install path and a separate, explicitly reviewed existing-install migration path are required. The exact upstream meaning of the frontend argument and any supported external-frontend option remain unverified.
 
+A read-only review of the repository's `config/mtproxyl-compatibility.json` narrows this further: versions 1.8.21–1.8.24 are marked reviewed only for the topology `remnawave-to-mtproxyl-haproxy; binary; mtproto; selfmask; web-disabled-bootstrap`. The registry pins source blobs for the built-in frontend and WEB code, but does not claim that an external HAProxy topology was reviewed. The current bootstrap wrapper's hard-coded `--front haproxy` therefore selects MTProxyL's embedded frontend, not the independent Server Deployment service.
+
+Current upstream documentation describes a separate WEB frontend setting, `WEB_FRONTEND`, with `haproxy` and `haproxy-nginx` variants. It distinguishes these from the built-in `--front nginx|caddy|haproxy` holder selection:
+- `WEB_FRONTEND=haproxy`: an already installed external HAProxy owns the public WEB frontend; MTProxyL does not edit its config, start its service or manage its certificate.
+- `WEB_FRONTEND=haproxy-nginx`: external HAProxy owns the public listener and forwards TCP with PROXY protocol to MTProxyL Nginx, which continues TLS/site handling.
+- The upstream docs describe `mtproxyl web haproxy-config` as the generated external-HAProxy configuration fragment. This is a useful candidate integration contract, not yet proof that the currently supported pinned releases implement it identically.
+
+Sources for the upstream documentation reviewed on 2027-01-01:
+- `https://github.com/Liafanx/MTProxyL` (current README, WEB frontend and external HAProxy sections)
+- `https://github.com/Liafanx/MTProxyL/blob/main/mtproxyl.sh` (current CLI)
+- `https://githubhelp.com/Liafanx/MTProxyL` (rendered upstream README excerpts describing `WEB_FRONTEND`, `haproxy-nginx` and the generated config fragment)
+
+These current-main sources are newer than the repository's compatibility registry and must not be used to silently upgrade the supported baseline. Before declaring 1.8.21–1.8.24 compatible, compare their exact pinned `lib/web.sh`, `lib/front.sh`, `lib/selfmask.sh`, `lib/settings.sh` and `mtproxyl.sh` blobs against the required external-frontend behavior and test the resulting generated fragment.
+
 Before implementation of the independent runtime adapter, inspect the exact pinned MTProxyL release and establish:
 
 - Supported values and behavior for `FRONT_SERVER`.
