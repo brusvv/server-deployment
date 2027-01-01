@@ -4,7 +4,7 @@ import sys
 import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from lib.ingress.port_ownership import PortPlanError, assess_bind_plan, endpoints_overlap
+from lib.ingress.port_ownership import PortPlanError, assess_bind_plan
 
 
 class HaproxyPortOwnershipTests(unittest.TestCase):
@@ -49,9 +49,11 @@ class HaproxyPortOwnershipTests(unittest.TestCase):
         self.assertEqual(result["status"], "CONFLICT")
 
     def test_ipv4_mapped_ipv6_address_is_compared_to_ipv4(self):
-        left = {"protocol": "tcp", "port": 443, "address": "::ffff:192.0.2.10"}
-        right = {"protocol": "tcp", "port": 443, "address": "192.0.2.10"}
-        self.assertTrue(endpoints_overlap(left, right)[0])
+        result = assess_bind_plan([self.bind("::ffff:192.0.2.10")], [
+            self.bind("192.0.2.10", owner="haproxy.service")
+        ])
+        self.assertEqual(result["status"], "CONFLICT")
+        self.assertEqual(result["conflicts"][0]["reason"], "ipv4_mapped_ipv6_overlap")
 
     def test_unknown_listener_owner_is_a_conflict(self):
         result = assess_bind_plan([self.bind("0.0.0.0")], [
@@ -68,6 +70,18 @@ class HaproxyPortOwnershipTests(unittest.TestCase):
     def test_malformed_endpoint_fails_closed(self):
         with self.assertRaises(PortPlanError):
             assess_bind_plan([{"address": "localhost", "port": 443}], [])
+
+    def test_candidate_plan_internal_overlap_is_rejected(self):
+        result = assess_bind_plan([
+            self.bind("0.0.0.0", owner="candidate-a"),
+            self.bind("192.0.2.10", owner="candidate-b"),
+        ], [])
+        self.assertEqual(result["status"], "CONFLICT")
+        self.assertEqual(result["conflicts"][0]["reason"], "candidate_bind_overlap:wildcard_overlap")
+
+    def test_candidate_owner_is_required(self):
+        with self.assertRaises(PortPlanError):
+            assess_bind_plan([{"address": "0.0.0.0", "port": 443}], [])
 
     def test_empty_candidate_plan_fails_closed(self):
         with self.assertRaises(PortPlanError):

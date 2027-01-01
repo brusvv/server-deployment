@@ -84,9 +84,28 @@ def assess_bind_plan(candidate_binds: Any, listeners: Any, *,
         raise PortPlanError("allow_same_owner must be a boolean")
     candidates = [_parse_endpoint(item, label=f"candidate[{i}]")
                   for i, item in enumerate(candidate_binds)]
+    if any(item.get("owner") is None for item in candidates):
+        raise PortPlanError("every candidate bind must declare its owner")
     observed = [_parse_endpoint(item, label=f"listener[{i}]")
                 for i, item in enumerate(listeners)]
     conflicts: list[dict[str, Any]] = []
+    for i, left in enumerate(candidates):
+        for j in range(i + 1, len(candidates)):
+            right = candidates[j]
+            overlap, reason = endpoints_overlap(left, right, ipv6_v6only=ipv6_v6only)
+            if not overlap:
+                continue
+            if allow_same_owner and left.get("owner") == right.get("owner"):
+                continue
+            conflicts.append({
+                "candidate_index": i, "candidate_pair_index": j,
+                "candidate": left["address_text"] + ":" + str(left["port"]),
+                "listener": right["address_text"] + ":" + str(right["port"]),
+                "candidate_owner": left.get("owner"),
+                "listener_owner": right.get("owner"),
+                "reason": "candidate_bind_overlap:" + reason,
+                "ownership_state": "CANDIDATE_PLAN",
+            })
     for i, candidate in enumerate(candidates):
         for j, existing in enumerate(observed):
             overlap, reason = endpoints_overlap(candidate, existing, ipv6_v6only=ipv6_v6only)
