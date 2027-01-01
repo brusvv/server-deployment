@@ -123,7 +123,7 @@ sed -i '/^INGRESS_PROVIDER=/d' "$fixture/config/services.env"
 
 # Both existing managed stages must fail closed for an external provider.
 for stage in modules/05-haproxy.sh modules/13-haproxy-bootstrap.sh; do
-  grep -Fq 'case "${INGRESS_PROVIDER:-MTPROXYL_MANAGED}" in' "$ROOT/$stage" || {
+  grep -Fq "case \"\${INGRESS_PROVIDER:-MTPROXYL_MANAGED}\" in" "$ROOT/$stage" || {
     echo "$stage has no explicit ingress-provider guard" >&2
     exit 1
   }
