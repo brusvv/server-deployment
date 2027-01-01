@@ -165,7 +165,7 @@ This is source-level confirmation, not yet end-to-end acceptance of our adapter.
 7. The upstream README explicitly states that `haproxy-nginx` can keep Selfmask enabled: HAProxy owns the public port while MTProxyL Nginx continues to handle TLS and the decoy. MTProxyL retains certificate issuance and renewal, and public TCP/80 must remain available to its Nginx ACME path. This differs from bare `WEB_FRONTEND=haproxy`, which the README documents as incompatible with active Selfmask.
 8. The supported upstream transition is `mtproxyl web frontend external-nginx`. In v1.9.7 its implementation switches the MTProxyL holder to Nginx when necessary, then persists `WEB_FRONTEND=haproxy-nginx`. The holder transition uses MTProxyL's own lifecycle: `front_switch` prepares the new holder and regenerates Selfmask config; activation stops other MTProxyL holders. Server Deployment must not reproduce those internal steps by guessing unit names or manipulating MTProxyL files itself.
 9. Exact v1.9.7 and v1.9.9 source trees confirm that `lib/front.sh`, `lib/web.sh`, `lib/selfmask.sh` and `lib/settings.sh` are byte-identical across the two tags. Between those tags, `mtproxyl.sh` and `lib/web_hosts.sh` changed, along with other upstream release files. Thus the external-nginx frontend implementation itself did not materially change, but each release still needs its own immutable commit/archive/source pin.
-10. The Server Deployment compatibility registry currently marks only MTProxyL 1.8.21–1.8.24 as verified, and only for the embedded-HAProxy bootstrap topology. MTProxyL 1.9.7 and 1.9.9 remain `UNREVIEWED` by this repository until their archive digests, all six required source blobs and the independent Variant B fixture/runtime contract are recorded. Upstream source review alone does not grant project compatibility status.
+10. The Server Deployment compatibility registry marks MTProxyL 1.8.21–1.8.24 as verified only for the embedded-HAProxy bootstrap topology. For 1.9.7 and 1.9.9, the immutable release commit, archive SHA-256, installer blob and all six required WEB source blobs are now recorded, but both entries remain `blocked` because the project-level Variant B fixture and disposable-host runtime acceptance are incomplete. Upstream source review alone does not grant project compatibility status.
 
 Relevant exact upstream source:
 - `https://github.com/Liafanx/MTProxyL/blob/v1.9.7/lib/web.sh` — `web_frontend_is_haproxy_nginx`, `_web_haproxy_nginx_config`, `web_haproxy_config`, `web_set_frontend`, validation and status.
@@ -264,7 +264,7 @@ CI and fixtures are necessary but insufficient. Independent mode remains NOT_ACC
 
 ## 10. Known gaps and immediate next tasks
 
-1. **P0 adapter gate:** implement and test the source-verified MTProxyL 1.9.7/1.9.9 `external-nginx` integration for Variant B. Pin the exact upstream release and source blobs used by the adapter; prove the generated HAProxy fragment and MTProxyL holder transition in fixtures before enabling the independent mode.
+1. **P0 adapter gate:** implement and test the source-verified MTProxyL 1.9.7/1.9.9 `external-nginx` integration for Variant B. Exact upstream release, archive, installer and source blob pins are recorded; prove the generated HAProxy fragment and MTProxyL holder transition in fixtures before enabling the independent mode.
 2. Capture complete read-only inventory of current VPS unit definitions, process executable paths, config hashes and listener ownership. Do not expose environment variables, command-line tokens or private key material.
 3. Define a machine-readable port ownership plan and parser tests before implementing either adapter.
 4. Implement the mode selector and config contract with legacy-safe behavior.
@@ -286,4 +286,4 @@ These helpers are not yet wired into installer orchestration or `modules/05-hapr
 - No automatic migration or service restart on the current production VPS.
 - No disabling or modifying either currently installed HAProxy service.
 - No changes to Remnawave Config Profiles, Xray, nftables, DNS, MTProxyL certificates or public listeners as part of this ADR.
-- No claim that MTProxyL supports external HAProxy until verified from the pinned release.
+- No claim of Server Deployment compatibility until the pinned upstream contract passes project fixture and disposable-host runtime acceptance.
