@@ -30,6 +30,7 @@ def parser():
     recovery.add_argument("run_id")
     recovery.add_argument("--decision", action="append", default=[])
     recovery.add_argument("--evidence-note", required=True)
+    recovery.add_argument("--confirm-workers-stopped", action="store_true", help="confirm descendant workers stopped and linked child journals inspected")
     return root
 
 def _uncertain_stages(record):
@@ -108,6 +109,10 @@ def _begin_failure_diagnostics(exc):
                 for stage_id in uncertain
             )
             print(
+                "Before reconciliation, inspect descendant/worker processes from the interrupted stage and every linked child journal; stop or contain survivors and verify their effects.",
+                file=sys.stderr,
+            )
+            print(
                 "Reconcile after verifying each uncertain stage (replace EFFECT_STATE "
                 "with NO_CHANGE, APPLIED or ROLLED_BACK):",
                 file=sys.stderr,
@@ -115,7 +120,7 @@ def _begin_failure_diagnostics(exc):
             print(
                 "python3 lib/installer_execution_journal_cli.py reconcile "
                 + shlex.quote(run_id) + " " + decisions
-                + ' --evidence-note "verified effects on host"',
+                + ' --confirm-workers-stopped --evidence-note "verified effects on host"',
                 file=sys.stderr,
             )
             print(
@@ -131,7 +136,7 @@ def _begin_failure_diagnostics(exc):
             print(
                 "python3 lib/installer_execution_journal_cli.py reconcile "
                 + shlex.quote(run_id)
-                + ' --evidence-note "verified owner stopped and no unfinished stage remains"',
+                + ' --confirm-workers-stopped --evidence-note "verified owner and workers stopped; child journals inspected"',
                 file=sys.stderr,
             )
         if owner_state == "UNVERIFIABLE":
@@ -173,6 +178,8 @@ def main():
         if args.command == "link":
             link_operation(args.run_id, args.stage_id, args.kind, args.operation_id, args.journal_ref); return 0
         if args.command == "reconcile":
+            if not args.confirm_workers_stopped:
+                raise JournalError("reconciliation requires explicit --confirm-workers-stopped after checking descendant workers and linked child journals")
             decisions = []
             for item in args.decision:
                 parts = item.split(":")
