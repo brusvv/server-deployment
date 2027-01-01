@@ -162,6 +162,11 @@ Therefore **Variant B is a real, upstream-supported topology in v1.9.7 and v1.9.
 
 This is source-level confirmation, not yet end-to-end acceptance of our adapter. In particular, the project must test the exact pinned release's `external-nginx` transition and generated fragment, confirm how the MTProxyL installer/bootstrap handles `--front nginx`, and prove that the MTProxyL HAProxy service is no longer enabled/owning conflicting public listeners after a controlled migration. The existing VPS must not be switched as part of this source audit.
 
+7. The upstream README explicitly states that `haproxy-nginx` can keep Selfmask enabled: HAProxy owns the public port while MTProxyL Nginx continues to handle TLS and the decoy. MTProxyL retains certificate issuance and renewal, and public TCP/80 must remain available to its Nginx ACME path. This differs from bare `WEB_FRONTEND=haproxy`, which the README documents as incompatible with active Selfmask.
+8. The supported upstream transition is `mtproxyl web frontend external-nginx`. In v1.9.7 its implementation switches the MTProxyL holder to Nginx when necessary, then persists `WEB_FRONTEND=haproxy-nginx`. The holder transition uses MTProxyL's own lifecycle: `front_switch` prepares the new holder and regenerates Selfmask config; activation stops other MTProxyL holders. Server Deployment must not reproduce those internal steps by guessing unit names or manipulating MTProxyL files itself.
+9. Exact v1.9.7 and v1.9.9 source trees confirm that `lib/front.sh`, `lib/web.sh`, `lib/selfmask.sh` and `lib/settings.sh` are byte-identical across the two tags. Between those tags, `mtproxyl.sh` and `lib/web_hosts.sh` changed, along with other upstream release files. Thus the external-nginx frontend implementation itself did not materially change, but each release still needs its own immutable commit/archive/source pin.
+10. The Server Deployment compatibility registry currently marks only MTProxyL 1.8.21–1.8.24 as verified, and only for the embedded-HAProxy bootstrap topology. MTProxyL 1.9.7 and 1.9.9 remain `UNREVIEWED` by this repository until their archive digests, all six required source blobs and the independent Variant B fixture/runtime contract are recorded. Upstream source review alone does not grant project compatibility status.
+
 Relevant exact upstream source:
 - `https://github.com/Liafanx/MTProxyL/blob/v1.9.7/lib/web.sh` — `web_frontend_is_haproxy_nginx`, `_web_haproxy_nginx_config`, `web_haproxy_config`, `web_set_frontend`, validation and status.
 - `https://github.com/Liafanx/MTProxyL/blob/v1.9.7/lib/front.sh` — `front_switch`, `front_in_use`, service/config lifecycle.
@@ -266,7 +271,17 @@ CI and fixtures are necessary but insufficient. Independent mode remains NOT_ACC
 5. Keep the existing MTProxyL adapter unchanged while introducing independent mode behind a separate adapter.
 6. Only after fixture and CI acceptance, run disposable-host runtime acceptance. Production VPS migration requires a separate plan and explicit approval.
 
-## 11. Non-goals
+## 11.1 Implementation checkpoint (2027-01-01)
+
+The following non-mutating foundations are now implemented on the working branch:
+
+- `lib/haproxy_runtime.py`: read-only inventory of the three known HAProxy systemd units, effective unit command/config references, running process executable and config arguments, and TCP listeners reported by `ss`. It distinguishes unit declarations from running-process evidence and records IPv4/IPv6 listener addresses.
+- `lib/haproxy_mode.py`: pure mode-resolution policy. Explicit `mtproxyl` or `independent` is accepted; a new install defaults to `mtproxyl`; an existing installation without a saved mode is inferred as `mtproxyl` only when the MTProxyL unit, running executable, active process config and listener ownership all match. Ambiguous or conflicting legacy state requires operator selection. Independent mode is never inferred.
+- Fixture tests are registered in the fast CI suite.
+
+These helpers are not yet wired into installer orchestration or `modules/05-haproxy.sh`. There is no independent HAProxy renderer, package/unit installer, migration/cutover transaction or runtime acceptance yet. The current legacy adapter remains MTProxyL-specific and must not be repurposed as the independent adapter.
+
+## 12. Non-goals
 
 - No automatic migration or service restart on the current production VPS.
 - No disabling or modifying either currently installed HAProxy service.
