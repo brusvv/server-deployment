@@ -37,6 +37,11 @@ exit "${HANDOFF_EXIT_CODE:-0}"
     discovery.write_text(
         "print('1.8.21')" + chr(10), encoding="utf-8"
     )
+    (root / "lib" / "config.sh").write_bytes((ROOT / "lib" / "config.sh").read_bytes())
+    (root / "lib" / "ingress").mkdir()
+    (root / "lib" / "ingress" / "provider-stage-guard.sh").write_bytes(
+        (ROOT / "lib" / "ingress" / "provider-stage-guard.sh").read_bytes()
+    )
     (root / "lib" / "common.sh").write_text(
         """#!/usr/bin/env bash
 set -Eeuo pipefail
