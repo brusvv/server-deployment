@@ -56,6 +56,11 @@ class IngressProviderModeTests(unittest.TestCase):
         runtime["units"][0]["config_binding"] = "UNIT_PROCESS_MISMATCH"
         self.assertEqual(resolve_ingress_provider({}, runtime)["status"], "AMBIGUOUS_LEGACY")
 
+    def test_unit_process_config_path_mismatch_blocks_legacy_inference(self):
+        runtime = legacy()
+        runtime["units"][0]["unit_config_paths"] = ["/opt/mtproxyl-haproxy/conf/other.cfg"]
+        self.assertEqual(resolve_ingress_provider({}, runtime)["status"], "AMBIGUOUS_LEGACY")
+
     def test_second_active_listener_owner_blocks_legacy_inference(self):
         runtime = legacy()
         runtime["units"].append({"unit": "haproxy.service", "status": "ACTIVE",

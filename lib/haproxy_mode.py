@@ -28,6 +28,9 @@ def _legacy_proven(runtime: Any) -> tuple[bool, str]:
     if (not isinstance(paths, list) or len(paths) != 1 or not isinstance(paths[0], str)
             or not paths[0].startswith(("/opt/mtproxyl/", "/opt/mtproxyl-haproxy/"))):
         return False, "running configuration is not in an MTProxyL-owned directory"
+    unit_paths = unit.get("unit_config_paths")
+    if not isinstance(unit_paths, list) or unit_paths != paths:
+        return False, "systemd unit and running process config paths do not match"
     if not isinstance(unit.get("listeners"), list) or not unit["listeners"]:
         return False, "no listener is attributed to the MTProxyL unit"
     if any(isinstance(u, Mapping) and u is not unit and u.get("status") == "ACTIVE"

@@ -276,10 +276,10 @@ CI and fixtures are necessary but insufficient. Independent mode remains NOT_ACC
 The following non-mutating foundations are now implemented on the working branch:
 
 - `lib/haproxy_runtime.py`: read-only inventory of the three known HAProxy systemd units, effective unit command/config references, running process executable and config arguments, and TCP listeners reported by `ss`. It distinguishes unit declarations from running-process evidence and records IPv4/IPv6 listener addresses.
-- `lib/haproxy_mode.py`: pure mode-resolution policy. Explicit `mtproxyl` or `independent` is accepted; a new install defaults to `mtproxyl`; an existing installation without a saved mode is inferred as `mtproxyl` only when the MTProxyL unit, running executable, active process config and listener ownership all match. Ambiguous or conflicting legacy state requires operator selection. Independent mode is never inferred.
+- `lib/haproxy_mode.py`: pure policy for the canonical `INGRESS_PROVIDER` selector (`MTPROXYL_MANAGED` or `EXTERNAL_HAPROXY`). A new install defaults to `MTPROXYL_MANAGED`; an existing installation without a saved provider is inferred as MTProxyL-managed only when the active MTProxyL unit, executable, matching unit/process config paths and listener ownership all match. Ambiguous or conflicting legacy state requires operator selection. `EXTERNAL_HAPROXY` is never inferred.
 - Fixture tests are registered in the fast CI suite.
 
-These helpers are not yet wired into installer orchestration or `modules/05-haproxy.sh`. There is no independent HAProxy renderer, package/unit installer, migration/cutover transaction or runtime acceptance yet. The current legacy adapter remains MTProxyL-specific and must not be repurposed as the independent adapter.
+These helpers are not yet wired into installer orchestration or `modules/05-haproxy.sh`; `lib/haproxy_mode.py` is a policy primitive and does not change the read-only discovery command's `NOT_ADOPTED` behavior. There is no independent HAProxy renderer, package/unit installer, migration/cutover transaction or runtime acceptance yet. The current legacy adapter remains MTProxyL-specific and must not be repurposed as the independent adapter.
 
 ## 11. Non-goals
 
