@@ -137,6 +137,13 @@ class ExternalHaproxyConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must not overlap"):
             render_external_nginx_config(wildcard, "api.example.test")
 
+    def test_renderer_rejects_arbitrary_upstream_regex(self):
+        malicious = VALID.replace(
+            "^web[.]example[.]test$ ^www[.]example[.]test$",
+            "^(a+)+$")
+        with self.assertRaisesRegex(ValueError, "unsupported regex pattern"):
+            render_external_nginx_config(malicious, "api.example.test")
+
     def test_renderer_allows_unrelated_domain_with_multiple_upstream_patterns(self):
         rendered = render_external_nginx_config(VALID, "api.other.example.test")
         self.assertIn("acl remnawave_sni req.ssl_sni -i api.other.example.test", rendered)
