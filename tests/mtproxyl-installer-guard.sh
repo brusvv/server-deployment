@@ -4,8 +4,18 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
 fixture="$tmp/fixture"
-mkdir -p "$fixture/lib" "$fixture/scripts"
+mkdir -p "$fixture/lib" "$fixture/scripts" "$fixture/config" "$fixture/lib/ingress"
 cp "$ROOT/modules/04-mtproxyl.sh" "$fixture/mtproxyl.sh"
+cp "$ROOT/lib/config.sh" "$fixture/lib/config.sh"
+cp "$ROOT/lib/ingress/provider-stage-guard.sh" "$fixture/lib/ingress/provider-stage-guard.sh"
+cat > "$fixture/config/ports.env" <<\x27EOF\x27
+PUBLIC_HTTP_PORT="80"
+PUBLIC_HTTPS_PORT="443"
+EOF
+cat > "$fixture/config/services.env" <<\x27EOF\x27
+STATE_DIR="/tmp/mtproxyl-guard-test"
+BACKUP_DIR="/tmp/mtproxyl-guard-test/backups"
+EOF
 cat > "$fixture/lib/common.sh" <<'EOF'
 #!/usr/bin/env bash
 set -Eeuo pipefail
@@ -65,7 +75,7 @@ expect_failure "Symlink installer" "$symlink"
 expect_failure "Invalid Bash installer" "$invalid"
 
 set +e
-PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" MTPROXYL_INSTALLER_LOCAL="$valid" bash "$fixture/mtproxyl.sh" >"$tmp/valid.out" 2>&1
+PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" INGRESS_PROVIDER="MTPROXYL_MANAGED" MTPROXYL_INSTALLER_LOCAL="$valid" bash "$fixture/mtproxyl.sh" >"$tmp/valid.out" 2>&1
 status=$?
 set -e
 [[ "$status" -eq 10 ]] || { echo "Valid but declined installer should return optional-skip 10, got $status" >&2; exit 1; }
@@ -76,7 +86,7 @@ occupied_installer="$valid"
 printf '#!/usr/bin/env bash\ntouch "%s"\n' "$occupied_marker" > "$occupied_installer"
 chmod 0700 "$occupied_installer"
 set +e
-PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" MTPROXYL_BOOTSTRAP_PORT="24443" \
+PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" INGRESS_PROVIDER="MTPROXYL_MANAGED" MTPROXYL_BOOTSTRAP_PORT="24443" \
  MTPROXYL_INSTALLER_LOCAL="$occupied_installer" bash "$fixture/mtproxyl.sh" >"$tmp/occupied443.out" 2>&1
 status=$?
 set -e
@@ -131,7 +141,7 @@ touch "$INSTALLER_MARKER"
 EOF
 chmod 0700 "$check_installer"
 WRAPPER_CHECK_MARKER="$marker" INSTALLER_MARKER="$installer_marker" \
- SD_ROOT="$fixture" SD_MODE=check SD_DRY_RUN=0 \
+ SD_ROOT="$fixture" INGRESS_PROVIDER="MTPROXYL_MANAGED" SD_MODE=check SD_DRY_RUN=0 \
  MTPROXYL_INSTALLER_LOCAL="$check_installer" bash "$fixture/mtproxyl.sh" >"$tmp/check.out" 2>&1
 [[ -f "$marker" ]] || { echo "Pinned wrapper --check was not invoked in check-only mode" >&2; cat "$tmp/check.out" >&2; exit 1; }
 grep -Fq -- '--check' "$marker" || { echo "Wrapper was not called with --check" >&2; exit 1; }
@@ -146,7 +156,7 @@ for mode in run check; do
   printf '#!/usr/bin/env bash\ntouch "%s"\n' "$marker" > "$arbitrary"
   chmod 0700 "$arbitrary"
   set +e
-  PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" SD_MODE="$mode" SD_DRY_RUN=0 \
+  PATH="$fixture/bin:$PATH" SD_ROOT="$fixture" INGRESS_PROVIDER="MTPROXYL_MANAGED" SD_MODE="$mode" SD_DRY_RUN=0 \
     MTPROXYL_BOOTSTRAP_PORT=24443 MTPROXYL_INSTALLER_LOCAL="$arbitrary" \
     bash "$fixture/mtproxyl.sh" >"$tmp/unreviewed-$mode.out" 2>&1
   status=$?
