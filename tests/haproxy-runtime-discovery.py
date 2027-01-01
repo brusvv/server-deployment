@@ -4,7 +4,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
-from lib.haproxy_runtime import DiscoveryError, _config_paths, _listeners, discover_haproxy_runtime
+from lib.haproxy_runtime import DiscoveryError, _argv_from_execstart, _config_paths, _listeners, discover_haproxy_runtime
 
 
 class Runner:
@@ -24,6 +24,13 @@ class HaproxyRuntimeTests(unittest.TestCase):
     def test_config_argument_forms(self):
         self.assertEqual(_config_paths(["haproxy", "-f", "/a.cfg", "-f/b.cfg", "--config=/c.cfg"]),
                          ["/a.cfg", "/b.cfg", "/c.cfg"])
+
+    def test_systemd_execstart_config_is_read_when_process_is_not_running(self):
+        argv = _argv_from_execstart(
+            "{ path=/usr/sbin/haproxy ; argv[]=/usr/sbin/haproxy -Ws -f /etc/haproxy/haproxy.cfg ; "
+            "ignore_errors=no ; start_time=[n/a] ; }"
+        )
+        self.assertEqual(_config_paths(argv), ["/etc/haproxy/haproxy.cfg"])
 
     def test_listener_parser_keeps_address_family_and_pid(self):
         rows = _listeners(

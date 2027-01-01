@@ -14,7 +14,7 @@ PROPERTIES = ("LoadState", "ActiveState", "SubState", "FragmentPath", "DropInPat
               "ExecStart", "ExecStartPre", "ExecReload", "EnvironmentFiles", "MainPID")
 PID_RE = re.compile(r"\bpid=(\d+)\b")
 PROCESS_RE = re.compile(r'users:\(\("([^"]+)"')
-ARGV_RE = re.compile(r"argv\[\]=(.*?)(?:\s*;\s*[a-z_]+=[^;}]*)?\s*}")
+ARGV_RE = re.compile(r"argv\\[\\]=(.*?)(?=\\s*;\\s*(?:ignore_errors|start_time|stop_time|pid|code|status)=|\\s*})")
 FLAGS = ("-f", "--config")
 
 
@@ -155,7 +155,8 @@ def discover_haproxy_runtime(*, units: Iterable[str] = DEFAULT_UNITS,
                          "no service or configuration mutation was attempted"],
         })
     return {
-        "schema_version": 1, "read_only": True, "listener_inventory_complete": True,
+        "schema_version": 1, "read_only": True, "listener_inventory_status": "OBSERVED",
+        "known_units_only": True,
         "listeners": listeners, "units": records,
         "limitations": [
             "unit declarations do not prove the running process command line",
