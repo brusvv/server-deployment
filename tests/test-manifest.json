@@ -1924,7 +1924,7 @@
       "requires": [
         "python3"
       ],
-      "notes": "Read-only External-Nginx preflight verifies MTProxyL version registry status, six pinned source blobs, .branch commit marker, required haproxy-nginx/shared loopback settings and generated upstream fragment. Does not inspect live Nginx/ACME health or public traffic."
+      "notes": "Read-only External-Nginx preflight uses dynamic SemVer plus installed source capability checks, configured private backend ports and the generated upstream fragment. No fixed MTProxyL version allowlist, exact release blob pins or commit marker; release provenance/integrity is handled by dynamic release discovery/bootstrap. Does not inspect live Nginx/ACME health or public traffic."
     }
   ],
   "required_coverage": [

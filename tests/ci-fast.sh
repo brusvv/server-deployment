@@ -111,6 +111,7 @@ python3 -m py_compile \
   tests/test_ingress_provider_contract.py \
   tests/test_ingress_runtime_evidence.py \
   checks/mtproxyl-web-preflight.py \
+  checks/mtproxyl_external_nginx_preflight.py \
   checks/egamesapi-local-exit-compat.py \
   checks/egamesapi-bridge-integration.py \
   checks/mtproxyl-readiness.py \
