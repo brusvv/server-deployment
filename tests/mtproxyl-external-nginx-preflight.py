@@ -17,7 +17,7 @@ FRAGMENT = """frontend mtproxyl_public
     timeout client 65s
     tcp-request inspect-delay 5s
     tcp-request content accept if { req.ssl_hello_type 1 }
-    acl mtproxyl_web_sni req.ssl_sni -i web.example.test
+    acl mtproxyl_web_sni req.ssl_sni -m reg -i ^web[.]example[.]test$
     use_backend mtproxyl_web_nginx if mtproxyl_web_sni
     default_backend mtproxyl_mtproto
 
