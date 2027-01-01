@@ -12,6 +12,9 @@ make_common() {
   cat > "$repo/lib/common.sh" <<'EOF'
 #!/usr/bin/env bash
 set -Eeuo pipefail
+# This fixture explicitly exercises the MTProxyL-managed branch; the real
+# installer loads the operator's choice from config/ingress.env.
+export INGRESS_PROVIDER="${INGRESS_PROVIDER:-MTPROXYL_MANAGED}"
 require_root() { :; }
 info() { printf 'INFO: %s\n' "$*"; }
 warn() { printf 'WARN: %s\n' "$*"; }

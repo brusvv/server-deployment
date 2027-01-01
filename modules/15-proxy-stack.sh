@@ -66,7 +66,7 @@ case "$ingress_status" in
   RESOLVED) ;;
   *)
     warn "$(sd_msg "HAProxy ingress ownership is ambiguous or runtime discovery failed. No proxy component was started." "Владелец HAProxy ingress не определён или runtime discovery завершился ошибкой. Компоненты прокси не запускались.")"
-    printf '%s\\n' "$ingress_resolution" >&2
+    printf '%s\n' "$ingress_resolution" >&2
     warn "$(sd_msg "For an existing host, copy config/ingress.env.example to config/ingress.env and set INGRESS_PROVIDER explicitly after reviewing current listeners and services." "Для существующего сервера скопируй config/ingress.env.example в config/ingress.env и явно задай INGRESS_PROVIDER после проверки действующих listener и служб.")"
     exit 11
     ;;
