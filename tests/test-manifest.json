@@ -1831,6 +1831,16 @@
       "notes": "Verifies the Host Binding CLI private result-file contract for applied, no-change, cancelled, compensated and uncertain outcomes. No live Panel calls."
     },
     {
+      "id": "haproxy-runtime-discovery",
+      "path": "tests/haproxy-runtime-discovery.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": ["python3"],
+      "notes": "Read-only systemd/process/config/listener inventory with IPv4/IPv6 parsing and fail-closed handling; no host mutation."
+    },
+    {
       "id": "installer-execution-journal",
       "path": "tests/installer-execution-journal.py",
       "area": "installer",
