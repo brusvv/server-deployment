@@ -116,7 +116,7 @@ grep -Fq 'Только предварительная проверка: уста
 grep -Fq 'Версия upstream MTProxyL: 1.8.21' "$TMP/baseline-ru.out"
 
 # External HAProxy must never fall through the MTProxyL-managed bootstrap path.
-printf '\\nINGRESS_PROVIDER="EXTERNAL_HAPROXY"\\n' >> "$fixture/config/services.env"
+printf '\nINGRESS_PROVIDER="EXTERNAL_HAPROXY"\n' >> "$fixture/config/services.env"
 expect_failure "External provider bootstrap guard" \
   "EXTERNAL_HAPROXY is not supported by this MTProxyL-managed stage" "$fixture"
 sed -i '/^INGRESS_PROVIDER=/d' "$fixture/config/services.env"
