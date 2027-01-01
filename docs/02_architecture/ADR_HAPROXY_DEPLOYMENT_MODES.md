@@ -271,7 +271,7 @@ CI and fixtures are necessary but insufficient. Independent mode remains NOT_ACC
 5. Keep the existing MTProxyL adapter unchanged while introducing independent mode behind a separate adapter.
 6. Only after fixture and CI acceptance, run disposable-host runtime acceptance. Production VPS migration requires a separate plan and explicit approval.
 
-## 11.1 Implementation checkpoint (2027-01-01)
+### 10.1 Implementation checkpoint (2027-01-01)
 
 The following non-mutating foundations are now implemented on the working branch:
 
@@ -281,7 +281,7 @@ The following non-mutating foundations are now implemented on the working branch
 
 These helpers are not yet wired into installer orchestration or `modules/05-haproxy.sh`. There is no independent HAProxy renderer, package/unit installer, migration/cutover transaction or runtime acceptance yet. The current legacy adapter remains MTProxyL-specific and must not be repurposed as the independent adapter.
 
-## 12. Non-goals
+## 11. Non-goals
 
 - No automatic migration or service restart on the current production VPS.
 - No disabling or modifying either currently installed HAProxy service.
