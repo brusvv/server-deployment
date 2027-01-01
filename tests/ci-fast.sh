@@ -46,6 +46,7 @@ python3 -m py_compile \
   tests/configuration-contract.py \
   lib/backup_archive.py \
   lib/haproxy_config.py \
+  lib/haproxy_runtime.py \
   lib/haproxy_bootstrap_config.py \
   tests/haproxy-config-i18n.py \
   lib/haproxy_bootstrap_manager.py \
@@ -223,6 +224,7 @@ bash tests/egamesapi-install-state.sh
 python3 tests/remnanode-secret.py
 python3 tests/haproxy-optional-sni.py
 python3 tests/haproxy-bootstrap-sni.py
+python3 tests/haproxy-runtime-discovery.py
 python3 tests/haproxy-config-i18n.py
 python3 tests/haproxy-bootstrap-manager-ux.py
 python3 tests/mtproxyl-readiness.py
