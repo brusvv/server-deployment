@@ -77,6 +77,13 @@ def _process(pid: int, proc_root: Path) -> dict[str, Any]:
             "config_paths": _config_paths(argv), "cgroups": cgroups}
 
 
+def _command_summary(value: str) -> dict[str, Any] | None:
+    argv = _argv_from_execstart(value)
+    if not argv:
+        return None
+    return {"executable": argv[0], "config_paths": _config_paths(argv)}
+
+
 def _listeners(output: str) -> list[dict[str, Any]]:
     result = []
     for line in output.splitlines():
@@ -137,19 +144,40 @@ def discover_haproxy_runtime(*, units: Iterable[str] = DEFAULT_UNITS,
         pid_text = props.get("MainPID", "0")
         pid = int(pid_text) if pid_text.isdigit() else 0
         process = _process(pid, root) if pid else {"available": False, "reason": "unit has no MainPID"}
-        unit_paths = _config_paths(_argv_from_execstart(props.get("ExecStart", "")))
+        unit_argv = _argv_from_execstart(props.get("ExecStart", ""))
+        unit_paths = _config_paths(unit_argv)
         process_paths = process.get("config_paths", [])
+        unit_binary = unit_argv[0] if unit_argv else ""
+        process_binary = process.get("executable", "")
         binding = ("UNIT_PROCESS_MISMATCH" if process_paths and unit_paths and process_paths != unit_paths
                    else "PROCESS" if process_paths else "UNIT_DECLARATION_ONLY" if unit_paths else "UNKNOWN")
-        owned = [x for x in listeners if _owned_by(unit, pid, x, process_map)]
+        binary_binding = ("UNIT_PROCESS_MISMATCH" if process_binary and unit_binary and process_binary != unit_binary
+                          else "MATCH" if process_binary and unit_binary else
+                          "UNIT_DECLARATION_ONLY" if unit_binary else "UNKNOWN")
+        owned = []
+        for listener in listeners:
+            if _owned_by(unit, pid, listener, process_map):
+                owned.append({
+                    **listener,
+                    "processes": [
+                        {"pid": process_pid,
+                         "executable": process_map.get(process_pid, {}).get("executable"),
+                         "cgroups": process_map.get(process_pid, {}).get("cgroups", [])}
+                        for process_pid in listener["pids"]
+                    ],
+                })
         active = props.get("ActiveState", "unknown")
         records.append({
             "unit": unit, "status": "ACTIVE" if active == "active" else active.upper(),
             "load_state": load, "active_state": active, "sub_state": props.get("SubState", "unknown"),
             "fragment_path": props.get("FragmentPath", ""), "drop_in_paths": props.get("DropInPaths", ""),
             "environment_files": props.get("EnvironmentFiles", ""), "main_pid": pid,
-            "process": process, "unit_config_paths": unit_paths,
+            "process": process, "unit_binary": unit_binary,
+            "process_binary": process_binary, "binary_binding": binary_binding,
+            "unit_config_paths": unit_paths,
             "effective_config_paths": process_paths or unit_paths, "config_binding": binding,
+            "exec_start_pre": _command_summary(props.get("ExecStartPre", "")),
+            "exec_reload": _command_summary(props.get("ExecReload", "")),
             "listeners": owned,
             "evidence": ["systemd properties and /proc identity are read-only observations",
                          "no service or configuration mutation was attempted"],

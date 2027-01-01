@@ -65,6 +65,8 @@ class HaproxyRuntimeTests(unittest.TestCase):
         self.assertEqual(unit["config_binding"], "PROCESS")
         self.assertEqual(unit["effective_config_paths"], ["/opt/custom.cfg"])
         self.assertEqual(unit["process"]["executable"], "/usr/sbin/haproxy")
+        self.assertEqual(unit["binary_binding"], "UNIT_PROCESS_MISMATCH")
+        self.assertEqual(unit["listeners"][0]["processes"][0]["pid"], 321)
         self.assertEqual([x["port"] for x in unit["listeners"]], [443])
 
     def test_unit_process_config_mismatch_is_visible(self):
@@ -80,6 +82,7 @@ class HaproxyRuntimeTests(unittest.TestCase):
             unit = discover_haproxy_runtime(units=["haproxy.service"],
                 runner=runner, proc_root=temp)["units"][0]
         self.assertEqual(unit["config_binding"], "UNIT_PROCESS_MISMATCH")
+        self.assertEqual(unit["binary_binding"], "MATCH")
         self.assertEqual(unit["effective_config_paths"], ["/run/actual.cfg"])
 
     def test_inactive_unit_is_not_active(self):
