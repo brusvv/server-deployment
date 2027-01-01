@@ -4,8 +4,8 @@ load_config(){
  local file allexport_was_enabled=0
  case "$-" in *a*) allexport_was_enabled=1;; esac
  set -a
- for file in "$SD_ROOT/config/ports.env" "$SD_ROOT/config/services.env" "$SD_ROOT/config/domains.env"; do
-  [[ -f "$file" ]] || { [[ "$file" == */domains.env ]] && continue; die "$(sd_msg "Missing config: $file" "Не найден файл конфигурации: $file")"; }
+ for file in "$SD_ROOT/config/ports.env" "$SD_ROOT/config/services.env" "$SD_ROOT/config/ingress.env" "$SD_ROOT/config/domains.env"; do
+  [[ -f "$file" ]] || { [[ "$file" == */domains.env || "$file" == */ingress.env ]] && continue; die "$(sd_msg "Missing config: $file" "Не найден файл конфигурации: $file")"; }
   # shellcheck disable=SC1090
   source "$file"
  done
@@ -15,6 +15,9 @@ load_config(){
 
  # Additional Xray SNI names are independent from Panel, subscription,
  # Selfsteal and WEB hostnames. Empty is a supported configuration.
+ # Optional HAProxy ingress provider is deliberately not defaulted here: a missing
+ # value on an existing host must be resolved from verified runtime or operator input.
+ INGRESS_PROVIDER="${INGRESS_PROVIDER:-}"
  REMNAWAVE_SNI_DOMAINS="${REMNAWAVE_SNI_DOMAINS:-}"
  SELFMASK_DOMAIN="${SELFMASK_DOMAIN:-}"
  # HTTP redirects are opt-in to preserve the existing strict behavior.

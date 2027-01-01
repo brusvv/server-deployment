@@ -58,3 +58,19 @@ def resolve_ingress_provider(config: Any, runtime: Any = None, *, new_install: b
         return {"status": "RESOLVED", "provider": "MTPROXYL_MANAGED", "source": "VERIFIED_LEGACY_RUNTIME",
                 "reason": reason}
     return {"status": "AMBIGUOUS_LEGACY", "provider": None, "source": "RUNTIME", "reason": reason}
+
+
+
+def is_new_install(runtime: Any, *, mtproxyl_footprint: bool) -> bool:
+    """Only treat a host as new when discovery succeeded and no known HAProxy unit exists."""
+    if mtproxyl_footprint or not isinstance(runtime, Mapping):
+        return False
+    if runtime.get("read_only") is not True or runtime.get("listener_inventory_status") != "OBSERVED":
+        return False
+    units = runtime.get("units")
+    if not isinstance(units, list) or not units:
+        return False
+    return all(
+        isinstance(unit, Mapping) and unit.get("status") == "NOT_FOUND"
+        for unit in units
+    )

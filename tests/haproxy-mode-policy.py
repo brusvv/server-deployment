@@ -4,7 +4,7 @@ import sys
 import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from lib.haproxy_mode import resolve_ingress_provider
+from lib.haproxy_mode import is_new_install, resolve_ingress_provider
 
 
 def legacy():
@@ -43,6 +43,22 @@ class IngressProviderModeTests(unittest.TestCase):
     def test_existing_unverified_install_is_ambiguous(self):
         result = resolve_ingress_provider({}, {"units": []})
         self.assertEqual((result["status"], result["provider"]), ("AMBIGUOUS_LEGACY", None))
+
+
+    def test_new_install_requires_successful_inventory_and_no_footprint(self):
+        runtime = {"read_only": True, "listener_inventory_status": "OBSERVED",
+                   "units": [{"status": "NOT_FOUND"}, {"status": "NOT_FOUND"}]}
+        self.assertTrue(is_new_install(runtime, mtproxyl_footprint=False))
+        self.assertFalse(is_new_install(runtime, mtproxyl_footprint=True))
+
+    def test_unknown_or_existing_units_are_not_new_install(self):
+        self.assertFalse(is_new_install({"status": "UNKNOWN"}, mtproxyl_footprint=False))
+        self.assertFalse(is_new_install(
+            {"read_only": True, "listener_inventory_status": "OBSERVED",
+             "units": [{"status": "ACTIVE"}]}, mtproxyl_footprint=False))
+        self.assertFalse(is_new_install(
+            {"read_only": True, "listener_inventory_status": "OBSERVED", "units": []},
+            mtproxyl_footprint=False))
 
     def test_legacy_mtproxyl_requires_full_runtime_identity(self):
         result = resolve_ingress_provider({}, legacy())
