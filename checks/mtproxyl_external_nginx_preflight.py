@@ -37,7 +37,10 @@ def read_assignments(path: pathlib.Path) -> dict[str, str]:
             continue
         match = SETTING_RE.fullmatch(line)
         if match:
-            values[match.group(1)] = match.group(2) if match.group(2) is not None else match.group(3)
+            key = match.group(1)
+            if key in values:
+                raise ValueError(f"duplicate setting key: {key}")
+            values[key] = match.group(2) if match.group(2) is not None else match.group(3)
     return values
 
 
@@ -57,7 +60,7 @@ def inspect_external_nginx(
 
     try:
         settings = read_assignments(settings_path)
-    except (OSError, UnicodeError) as exc:
+    except (OSError, UnicodeError, ValueError) as exc:
         add("BLOCK", "MTProxyL settings", str(exc))
         return {"status": "BLOCKED", "checks": checks}
 

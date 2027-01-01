@@ -91,6 +91,13 @@ class ExternalNginxPreflightTests(unittest.TestCase):
         self.assertTrue(any(x["check"] == "Source blob integrity" and x["status"] == "PASS"
                             for x in result["checks"]))
 
+    def test_blocks_duplicate_settings_key(self):
+        self.settings.write_text(SETTINGS + 'WEB_FRONTEND="haproxy"\\n')
+        result = self.run_check()
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("duplicate setting key: WEB_FRONTEND",
+                      result["checks"][0]["detail"])
+
     def test_blocks_registry_status_blocked(self):
         data = json.loads(self.registry.read_text())
         data["versions"]["1.9.7"]["status"] = "blocked"
