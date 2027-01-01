@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 source "$SD_ROOT/lib/common.sh"
+source "$SD_ROOT/lib/config.sh"
+source "$SD_ROOT/lib/ingress/provider-stage-guard.sh"
+load_config
+sd_require_ingress_provider_stage mtproxyl
 require_root
 
 assert_bootstrap_ports_safe() {
