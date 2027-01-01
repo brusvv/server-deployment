@@ -14,7 +14,7 @@ PROPERTIES = ("LoadState", "ActiveState", "SubState", "FragmentPath", "DropInPat
               "ExecStart", "ExecStartPre", "ExecReload", "EnvironmentFiles", "MainPID")
 PID_RE = re.compile(r"\bpid=(\d+)\b")
 PROCESS_RE = re.compile(r'users:\(\("([^"]+)"')
-ARGV_RE = re.compile(r"argv\\[\\]=(.*?)(?=\\s*;\\s*(?:ignore_errors|start_time|stop_time|pid|code|status)=|\\s*})")
+ARGV_RE = re.compile(r"argv\[\]=(.*?)(?=\s*;\s*(?:ignore_errors|start_time|stop_time|pid|code|status)=|\s*})")
 FLAGS = ("-f", "--config")
 
 
