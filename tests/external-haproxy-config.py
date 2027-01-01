@@ -86,5 +86,28 @@ class ExternalHaproxyConfigTests(unittest.TestCase):
         self.assertEqual(validate_external_nginx_fragment(VALID, public_port=True)["status"], "INVALID")
 
 
+    def test_accepts_explicit_backend_ports(self):
+        fragment = VALID.replace("127.0.0.1:15444", "127.0.0.1:15544")
+        fragment = fragment.replace("127.0.0.1:15443", "127.0.0.1:15543")
+        result = validate_external_nginx_fragment(
+            fragment, web_backend_port=15544, mtproto_backend_port=15543)
+        self.assertEqual(result["status"], "READY")
+
+    def test_rejects_duplicate_backend_sections(self):
+        result = validate_external_nginx_fragment(
+            VALID + "\\nbackend mtproxyl_web_nginx\\n    mode tcp\\n")
+        self.assertEqual(result["status"], "INVALID")
+        self.assertTrue(any("duplicate backend" in item for item in result["errors"]))
+
+    def test_rejects_bind_in_backend(self):
+        result = validate_external_nginx_fragment(
+            VALID.replace("backend mtproxyl_web_nginx", "backend mtproxyl_web_nginx\\n    bind :8080"))
+        self.assertEqual(result["status"], "INVALID")
+        self.assertTrue(any("bind directive is not allowed" in item for item in result["errors"]))
+
+    def test_rejects_invalid_unicode(self):
+        self.assertEqual(validate_external_nginx_fragment("\\ud800")["status"], "INVALID")
+
+
 if __name__ == "__main__":
     unittest.main()
