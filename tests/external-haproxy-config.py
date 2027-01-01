@@ -13,7 +13,7 @@ VALID = """frontend mtproxyl_public
     mode tcp
     tcp-request inspect-delay 5s
     tcp-request content accept if { req.ssl_hello_type 1 }
-    acl mtproxyl_web_sni req.ssl_sni -m reg -i ^web[.]example[.]test$
+    acl mtproxyl_web_sni req.ssl_sni -m reg -i ^web[.]example[.]test$ ^www[.]example[.]test$
     use_backend mtproxyl_web_nginx if mtproxyl_web_sni
     default_backend mtproxyl_mtproto
 
@@ -126,6 +126,17 @@ class ExternalHaproxyConfigTests(unittest.TestCase):
     def test_renderer_rejects_web_domain_overlap(self):
         with self.assertRaisesRegex(ValueError, "must not overlap"):
             render_external_nginx_config(VALID, "web.example.test")
+
+    def test_renderer_rejects_domain_matching_upstream_wildcard_regex(self):
+        wildcard = VALID.replace(
+            "^web[.]example[.]test$ ^www[.]example[.]test$",
+            "^.+[.]example[.]test$")
+        with self.assertRaisesRegex(ValueError, "must not overlap"):
+            render_external_nginx_config(wildcard, "api.example.test")
+
+    def test_renderer_allows_unrelated_domain_with_multiple_upstream_patterns(self):
+        rendered = render_external_nginx_config(VALID, "api.other.example.test")
+        self.assertIn("acl remnawave_sni req.ssl_sni -i api.other.example.test", rendered)
 
     def test_renderer_rejects_non_loopback_xray(self):
         with self.assertRaisesRegex(ValueError, "127.0.0.1"):
