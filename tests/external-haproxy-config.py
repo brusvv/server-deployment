@@ -95,18 +95,18 @@ class ExternalHaproxyConfigTests(unittest.TestCase):
 
     def test_rejects_duplicate_backend_sections(self):
         result = validate_external_nginx_fragment(
-            VALID + "\\nbackend mtproxyl_web_nginx\\n    mode tcp\\n")
+            VALID + "\nbackend mtproxyl_web_nginx\n    mode tcp\n")
         self.assertEqual(result["status"], "INVALID")
         self.assertTrue(any("duplicate backend" in item for item in result["errors"]))
 
     def test_rejects_bind_in_backend(self):
         result = validate_external_nginx_fragment(
-            VALID.replace("backend mtproxyl_web_nginx", "backend mtproxyl_web_nginx\\n    bind :8080"))
+            VALID.replace("backend mtproxyl_web_nginx", "backend mtproxyl_web_nginx\n    bind :8080"))
         self.assertEqual(result["status"], "INVALID")
         self.assertTrue(any("bind directive is not allowed" in item for item in result["errors"]))
 
     def test_rejects_invalid_unicode(self):
-        self.assertEqual(validate_external_nginx_fragment("\\ud800")["status"], "INVALID")
+        self.assertEqual(validate_external_nginx_fragment("\ud800")["status"], "INVALID")
 
 
 if __name__ == "__main__":
