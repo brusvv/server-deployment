@@ -228,6 +228,7 @@ python3 tests/haproxy-optional-sni.py
 python3 tests/haproxy-bootstrap-sni.py
 python3 tests/haproxy-runtime-discovery.py
 python3 tests/haproxy-mode-policy.py
+bash tests/haproxy-provider-stage-guard.sh
 python3 tests/haproxy-port-ownership.py
 python3 tests/external-haproxy-config.py
 python3 tests/mtproxyl-external-nginx-preflight.py
