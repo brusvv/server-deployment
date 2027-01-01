@@ -3,15 +3,8 @@ set -Eeuo pipefail
 source "$SD_ROOT/lib/common.sh"
 source "$SD_ROOT/lib/config.sh"
 load_config
-case "${INGRESS_PROVIDER:-MTPROXYL_MANAGED}" in
-  MTPROXYL_MANAGED) ;;
-  EXTERNAL_HAPROXY)
-    die "$(sd_msg "EXTERNAL_HAPROXY is not supported by this MTProxyL-managed stage; refusing to change the embedded HAProxy topology." "Режим EXTERNAL_HAPROXY не поддерживается этим этапом MTProxyL; изменение встроенной топологии HAProxy запрещено.")"
-    ;;
-  *)
-    die "Unsupported INGRESS_PROVIDER: ${INGRESS_PROVIDER}"
-    ;;
-esac
+source "$SD_ROOT/lib/ingress/provider-stage-guard.sh"
+sd_require_ingress_provider_stage haproxy-bootstrap
 
 require_root
 
