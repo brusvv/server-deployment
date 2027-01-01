@@ -1831,6 +1831,16 @@
       "notes": "Verifies the Host Binding CLI private result-file contract for applied, no-change, cancelled, compensated and uncertain outcomes. No live Panel calls."
     },
     {
+      "id": "haproxy-mode-policy",
+      "path": "tests/haproxy-mode-policy.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": ["python3"],
+      "notes": "Explicit modes, new-install default and fail-closed legacy runtime inference."
+    },
+    {
       "id": "haproxy-runtime-discovery",
       "path": "tests/haproxy-runtime-discovery.py",
       "area": "haproxy",
@@ -2005,7 +2015,14 @@
       "priority": "P1",
       "evidence_level": "disposable_vm",
       "description": "Resolve every selected Compose image for the target platform, rewrite/render all image references as repository@sha256 digest before pull/up, reject unlisted images, and verify post-install container Image IDs against locked RepoDigests."
-    }    ,{
+    }    ,    {
+      "id": "acceptance-haproxy-mode-policy",
+      "area": "haproxy",
+      "priority": "P1",
+      "evidence_level": "local_fixture",
+      "description": "Explicit mtproxyl/independent selection and conservative legacy inference; no mode migration or runtime cutover."
+    },
+{
       "id": "acceptance-haproxy-runtime-discovery",
       "area": "haproxy",
       "priority": "P1",

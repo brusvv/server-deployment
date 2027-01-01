@@ -151,8 +151,10 @@ def discover_haproxy_runtime(*, units: Iterable[str] = DEFAULT_UNITS,
         process_binary = process.get("executable", "")
         binding = ("UNIT_PROCESS_MISMATCH" if process_paths and unit_paths and process_paths != unit_paths
                    else "PROCESS" if process_paths else "UNIT_DECLARATION_ONLY" if unit_paths else "UNKNOWN")
-        binary_binding = ("UNIT_PROCESS_MISMATCH" if process_binary and unit_binary and process_binary != unit_binary
-                          else "MATCH" if process_binary and unit_binary else
+        canonical_unit_binary = os.path.realpath(unit_binary) if unit_binary.startswith("/") else unit_binary
+        binary_binding = ("UNIT_PROCESS_MISMATCH" if process_binary and canonical_unit_binary
+                          and process_binary != canonical_unit_binary
+                          else "MATCH" if process_binary and canonical_unit_binary else
                           "UNIT_DECLARATION_ONLY" if unit_binary else "UNKNOWN")
         owned = []
         for listener in listeners:

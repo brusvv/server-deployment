@@ -1,0 +1,57 @@
+"""Fail-closed HAProxy mode resolution; this module never changes host state."""
+from collections.abc import Mapping
+from typing import Any
+
+VALID_MODES = frozenset({"mtproxyl", "independent"})
+LEGACY_UNIT = "mtproxyl-haproxy.service"
+
+
+def _legacy_proven(runtime: Any) -> tuple[bool, str]:
+    if not isinstance(runtime, Mapping) or not isinstance(runtime.get("units"), list):
+        return False, "runtime inventory is missing or malformed"
+    units = runtime["units"]
+    matches = [u for u in units if isinstance(u, Mapping) and u.get("unit") == LEGACY_UNIT]
+    if len(matches) != 1:
+        return False, "MTProxyL HAProxy unit is not uniquely identified"
+    unit = matches[0]
+    if unit.get("status") != "ACTIVE" or unit.get("binary_binding") != "MATCH":
+        return False, "MTProxyL unit or executable identity is not verified"
+    if unit.get("config_binding") != "PROCESS":
+        return False, "running process configuration is not verified"
+    process = unit.get("process")
+    if not isinstance(process, Mapping) or process.get("available") is not True:
+        return False, "active MTProxyL process identity is unavailable"
+    executable = process.get("executable")
+    if not isinstance(executable, str) or not executable.startswith("/opt/mtproxyl-haproxy/"):
+        return False, "running executable is not in the MTProxyL-owned directory"
+    paths = unit.get("effective_config_paths")
+    if (not isinstance(paths, list) or len(paths) != 1 or not isinstance(paths[0], str)
+            or not paths[0].startswith(("/opt/mtproxyl/", "/opt/mtproxyl-haproxy/"))):
+        return False, "running configuration is not in an MTProxyL-owned directory"
+    if not isinstance(unit.get("listeners"), list) or not unit["listeners"]:
+        return False, "no listener is attributed to the MTProxyL unit"
+    if any(isinstance(u, Mapping) and u is not unit and u.get("status") == "ACTIVE"
+           and u.get("listeners") for u in units):
+        return False, "another active HAProxy unit also owns listeners"
+    return True, "MTProxyL unit, process, config and listener ownership verified"
+
+
+def resolve_haproxy_mode(config: Any, runtime: Any = None, *, new_install: bool = False) -> dict[str, Any]:
+    """Resolve explicit config; default only for new installs; never guess independent."""
+    if not isinstance(config, Mapping):
+        return {"status": "INVALID_CONFIG", "mode": None, "source": "CONFIG"}
+    value = config.get("HAPROXY_MODE", "")
+    if value is not None and not isinstance(value, str):
+        return {"status": "INVALID_CONFIG", "mode": None, "source": "CONFIG"}
+    value = value.strip() if isinstance(value, str) else ""
+    if value:
+        if value not in VALID_MODES:
+            return {"status": "INVALID_CONFIG", "mode": None, "source": "CONFIG"}
+        return {"status": "RESOLVED", "mode": value, "source": "CONFIG"}
+    if new_install:
+        return {"status": "RESOLVED", "mode": "mtproxyl", "source": "NEW_INSTALL_DEFAULT"}
+    proven, reason = _legacy_proven(runtime)
+    if proven:
+        return {"status": "RESOLVED", "mode": "mtproxyl", "source": "VERIFIED_LEGACY_RUNTIME",
+                "reason": reason}
+    return {"status": "AMBIGUOUS_LEGACY", "mode": None, "source": "RUNTIME", "reason": reason}
