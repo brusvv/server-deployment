@@ -1,3 +1,7 @@
+> **Current checkpoint — 2027-01-01.** This detailed acceptance history is supplemented by [VPS2_CURRENT_EXECUTION_PLAN.md](../01_project/VPS2_CURRENT_EXECUTION_PLAN.md). Current working HEAD is `0bc3e87660fb2a17579d9faa22bfe424cae4d3da`; exact-head CI #9594 passed both primary jobs. The old VM/listener snapshots and dates below are historical evidence only. MTProxyL release discovery is dynamic; no fixed version allowlist is used. Runtime acceptance for the independent Variant B provider remains NOT_RUN.
+
+---
+
 # HAProxy + MTProxyL: план установки и приёмки
 
 **Ветка:** `feature/mtproxyl-runtime-inspector`  
