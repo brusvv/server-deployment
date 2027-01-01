@@ -8,11 +8,11 @@ mkdir -p "$fixture/lib" "$fixture/scripts" "$fixture/config" "$fixture/lib/ingre
 cp "$ROOT/modules/04-mtproxyl.sh" "$fixture/mtproxyl.sh"
 cp "$ROOT/lib/config.sh" "$fixture/lib/config.sh"
 cp "$ROOT/lib/ingress/provider-stage-guard.sh" "$fixture/lib/ingress/provider-stage-guard.sh"
-cat > "$fixture/config/ports.env" <<\x27EOF\x27
+cat > "$fixture/config/ports.env" <<'EOF'
 PUBLIC_HTTP_PORT="80"
 PUBLIC_HTTPS_PORT="443"
 EOF
-cat > "$fixture/config/services.env" <<\x27EOF\x27
+cat > "$fixture/config/services.env" <<'EOF'
 STATE_DIR="/tmp/mtproxyl-guard-test"
 BACKUP_DIR="/tmp/mtproxyl-guard-test/backups"
 EOF
