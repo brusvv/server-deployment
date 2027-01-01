@@ -266,7 +266,8 @@ def render_external_nginx_config(
     normalized: list[str] = []
     seen: set[str] = set()
     domain_re = re.compile(
-        r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$"
+        r"^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+"
+        r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"
     )
     for item in raw_domains:
         if not isinstance(item, str):
