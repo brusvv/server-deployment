@@ -38,6 +38,16 @@ exit "${HANDOFF_EXIT_CODE:-0}"
         "print('1.8.21')" + chr(10), encoding="utf-8"
     )
     (root / "lib" / "config.sh").write_bytes((ROOT / "lib" / "config.sh").read_bytes())
+    (root / "config").mkdir()
+    (root / "config" / "ports.env").write_text(
+        'PUBLIC_HTTP_PORT="80"\nPUBLIC_HTTPS_PORT="443"\n', encoding="utf-8"
+    )
+    (root / "config" / "services.env").write_text(
+        'MTPROXYL_BOOTSTRAP_PORT="24443"\n', encoding="utf-8"
+    )
+    (root / "config" / "ingress.env").write_text(
+        'INGRESS_PROVIDER="MTPROXYL_MANAGED"\n', encoding="utf-8"
+    )
     (root / "lib" / "ingress").mkdir()
     (root / "lib" / "ingress" / "provider-stage-guard.sh").write_bytes(
         (ROOT / "lib" / "ingress" / "provider-stage-guard.sh").read_bytes()
