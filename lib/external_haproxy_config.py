@@ -143,7 +143,7 @@ def validate_external_nginx_fragment(
 
     if not any(line.startswith("mode tcp") for line in frontend):
         errors.append("public frontend must use TCP mode")
-    if not any(line.startswith("acl mtproxyl_web_sni ") and "req.ssl_sni" in line for line in frontend):
+    if not any(line.startswith("acl mtproxyl_web_sni ") and "req.ssl_sni -m reg -i " in line for line in frontend):
         errors.append("public frontend must route the WEB hostname by TLS SNI")
     if "use_backend mtproxyl_web_nginx if mtproxyl_web_sni" not in frontend:
         errors.append("WEB SNI must select the MTProxyL Nginx backend")
@@ -270,12 +270,26 @@ def render_external_nginx_config(
 
     web_acl = [
         line.strip() for line in frontend
-        if re.match(r"^\s*acl\s+mtproxyl_web_sni\s+req\.ssl_sni\s+-i\s+", line)
+        if re.match(r"^\s*acl\s+mtproxyl_web_sni\s+req\.ssl_sni\s+-m\s+reg\s+-i\s+", line)
     ]
     if len(web_acl) != 1:
         raise ValueError("expected exactly one parseable MTProxyL WEB SNI ACL")
-    web_domains = {item.lower() for item in web_acl[0].split()[4:]}
-    if not web_domains or any(domain in web_domains for domain in normalized):
+    web_match = re.fullmatch(
+        r"acl\s+mtproxyl_web_sni\s+req\.ssl_sni\s+-m\s+reg\s+-i\s+(.+)",
+        web_acl[0],
+    )
+    patterns = web_match.group(1).split() if web_match else []
+    if not patterns:
+        raise ValueError("MTProxyL WEB SNI ACL has no hostname patterns")
+    try:
+        compiled_patterns = []
+        for pattern in patterns:
+            if len(pattern) > 512 or not pattern.startswith("^") or not pattern.endswith("$"):
+                raise ValueError("MTProxyL WEB SNI ACL contains an unsafe hostname pattern")
+            compiled_patterns.append(re.compile(pattern, re.IGNORECASE))
+    except re.error as exc:
+        raise ValueError(f"MTProxyL WEB SNI ACL contains an invalid regex: {exc}") from exc
+    if any(any(pattern.fullmatch(domain) for pattern in compiled_patterns) for domain in normalized):
         raise ValueError("Remnawave SNI domains must not overlap the MTProxyL WEB SNI domain list")
 
     route_indexes = [
