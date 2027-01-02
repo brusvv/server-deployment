@@ -94,3 +94,40 @@ grandchild, daemon or process spawned by a module. The explicit
 unregistered descendants and linked child journals. Disposable Ubuntu 24.04
 runtime acceptance is still NOT_RUN; do not perform fault injection on the
 production VPS.
+
+## Follow-up — Ubuntu 24.04 real profile-owner crash acceptance (2027-01-02)
+
+Runtime evidence is now available from GitHub-hosted **Ubuntu 24.04**:
+
+- The test runs the real `installer/main.sh` profile menu using an isolated
+  Cascade Entry profile fixture and the real `install.sh --run --stage`
+  stage wrapper. External modules are inert fixture scripts; no Panel, Docker,
+  firewall, systemd service or production configuration is touched.
+- The system stage worker registers its PID, process start ticks and boot ID
+  before the module begins.
+- The test sends SIGKILL to the actual outer `installer/main.sh` owner while
+  the stage worker remains alive.
+- Read-only journal status reports `RECOVERY_REQUIRED` and the registered
+  worker as `ALIVE`.
+- Reconciliation is rejected even when the explicit
+  `--confirm-workers-stopped` flag is supplied.
+- After the fixture worker and stage runner are stopped, the worker is observed
+  as `DEAD`; evidence-gated reconciliation succeeds and closes the run as
+  `FAILED`. No stage is automatically resumed.
+
+Test: `tests/installer-stage-worker-runtime.py`.
+
+GitHub Actions run [#9653](https://github.com/brusvv/server-deployment/actions/runs/53315724138)
+for exact HEAD `3920c745604be7fa09610c4dad8abc2b046a71e4`: Fast/static PASS,
+Integration/filesystem PASS, and Ubuntu 24.04 worker crash acceptance PASS.
+
+**IJ-01 status: PARTIALLY MITIGATED; direct stage-worker crash acceptance PASS.**
+The registered direct module worker is machine-checked. The journal does not
+claim to discover every descendant, detached daemon or process independently
+spawned by a module; explicit operator evidence for those unregistered
+processes and linked child journals remains required.
+
+This is process-lifecycle acceptance, not full Standard/Extended/Extended+
+deployment acceptance. Real Remnawave API, Docker/Node, firewall, Xray traffic,
+systemd reboot persistence and production runtime acceptance remain NOT_RUN.
+No production VPS fault injection was performed.
