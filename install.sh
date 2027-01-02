@@ -173,6 +173,8 @@ fi
 MODE=check STAGE=all DRY_RUN=0 CONFIGURE_BRIDGE=0
 usage(){
  printf '%s\n' "$(sd_msg "Usage: sudo ./install.sh [--check|--run] [--dry-run] [--configure-bridge] [--stage preflight|system|remnawave|api|adapter|proxy-stack|mtproxyl|haproxy|haproxy-bootstrap|haproxy-bootstrap-disable|validate|backup|warp-masque|routing-protection]" "Использование: sudo ./install.sh [--check|--run] [--dry-run] [--configure-bridge] [--stage preflight|system|remnawave|api|adapter|proxy-stack|mtproxyl|haproxy|haproxy-bootstrap|haproxy-bootstrap-disable|validate|backup|warp-masque|routing-protection]")"
+ printf '%s\n' "$(sd_msg "       sudo ./install.sh --audit-allowlist [--json]" "       sudo ./install.sh --audit-allowlist [--json]")"
+ printf '%s\n' "$(sd_msg "       sudo ./install.sh --allowlist-status" "       sudo ./install.sh --allowlist-status")"
  printf '%s\n' "$(sd_msg "       sudo ./install.sh backup [create|list|restore /path/to/archive.tar.gz]" "       sudo ./install.sh backup [create|list|restore /путь/к/архиву.tar.gz]")"
 }
 persist_bridge_settings(){

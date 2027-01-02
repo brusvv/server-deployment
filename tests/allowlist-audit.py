@@ -135,6 +135,22 @@ def run() -> None:
             state_file, manifest_sha, ["alpha.example"]
         ) == ("alpha.example",)
 
+        # The Server Guard loader applies only decisions bound to its default
+        # source manifest; custom fixture manifests remain independently testable.
+        from routing import server_guard
+        previous_source = server_guard.DEFAULT_SOURCE_FILE
+        previous_state_dir = server_guard.remnawave_api.DEFAULT_STATE_DIR
+        try:
+            server_guard.DEFAULT_SOURCE_FILE = source
+            server_guard.remnawave_api.DEFAULT_STATE_DIR = root / "state"
+            effective = server_guard.load_guard_source(source)
+            complete = server_guard.load_guard_source(source, include_removed=True)
+            assert complete.allow_domains == ("alpha.example",)
+            assert effective.allow_domains == ()
+        finally:
+            server_guard.DEFAULT_SOURCE_FILE = previous_source
+            server_guard.remnawave_api.DEFAULT_STATE_DIR = previous_state_dir
+
     print("ALLOWLIST AUDIT TESTS PASSED")
 
 
