@@ -32,6 +32,7 @@ def _source(path: Path) -> None:
     lines.extend([
         "  allow_domains:",
         "    - alpha.example",
+        "    - beta.example",
         "  block_ip_tags:",
         "    - geoip:ru",
         "  legacy_runbook_only_rules:",
@@ -127,9 +128,13 @@ def run() -> None:
             "alpha.example", dns_preflight.NXDOMAIN, dns_preflight.NXDOMAIN,
             (), (), dns_preflight.NXDOMAIN, (),
         )
+        healthy = dns_preflight.DomainReport(
+            "beta.example", dns_preflight.RESOLVED, dns_preflight.NODATA,
+            ("192.0.2.20",), (), dns_preflight.RESOLVED, (),
+        )
         answers = iter(["2", "REMOVE"])
         with patch.object(allowlist_audit.dns_preflight, "lookup_many",
-                          return_value={"alpha.example": report}), patch.object(
+                          return_value={"alpha.example": report, "beta.example": healthy}), patch.object(
             allowlist_audit, "_print_report"
         ):
             result = allowlist_audit.audit(
@@ -139,7 +144,7 @@ def run() -> None:
         assert result["removed_domains"] == ["alpha.example"]
         manifest_sha = allowlist_audit.load_guard_source(source, include_removed=True).manifest_sha256
         assert allowlist_decisions.load_removed_domains(
-            state_file, manifest_sha, ["alpha.example"]
+            state_file, manifest_sha, ["alpha.example", "beta.example"]
         ) == ("alpha.example",)
 
         # The Server Guard loader applies only decisions bound to its default
@@ -152,8 +157,8 @@ def run() -> None:
             server_guard.remnawave_api.DEFAULT_STATE_DIR = root / "state"
             effective = server_guard.load_guard_source(source)
             complete = server_guard.load_guard_source(source, include_removed=True)
-            assert complete.allow_domains == ("alpha.example",)
-            assert effective.allow_domains == ()
+            assert complete.allow_domains == ("alpha.example", "beta.example")
+            assert effective.allow_domains == ("beta.example",)
         finally:
             server_guard.DEFAULT_SOURCE_FILE = previous_source
             server_guard.remnawave_api.DEFAULT_STATE_DIR = previous_state_dir
