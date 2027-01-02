@@ -179,8 +179,9 @@ A child `install.sh` process receiving `SD_INSTALL_RUN_ID` must pass
 `assert-running RUN_ID STAGE_ID` before executing the module. This verifies
 that the parent-owned run is live and that the parent already marked the exact
 stage RUNNING; the environment variable alone is never treated as authority.
-The module worker is launched in a stopped state, registered durably with its
-process identity, and only then continued. After the worker exits and is reaped,
+The module worker registers its own PID + start ticks + boot ID before
+`exec`-ing the module. If the parent-owned run is already dead, registration
+fails and the module is never executed. After the worker exits and is reaped,
 the parent unregisters it before recording the stage result. If the profile
 owner dies while the module worker remains alive, reconciliation is blocked
 until that registered worker is proven dead. Schema-v1 records created before
