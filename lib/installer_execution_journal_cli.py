@@ -2,7 +2,10 @@
 """Small, fail-closed CLI for the universal installer execution journal."""
 from __future__ import annotations
 import argparse, json, shlex, sys
-from installer_execution_journal import JournalError, begin_run, finish_run, finish_stage, link_operation, reconcile, start_stage, status
+from installer_execution_journal import (
+    JournalError, begin_run, finish_run, finish_stage, link_operation, reconcile,
+    register_worker, start_stage, status, unregister_worker,
+)
 
 def _stage(value):
     parts = value.split(":")
@@ -18,6 +21,12 @@ def parser():
     begin.add_argument("--owner-pid", required=True, type=int); begin.add_argument("--source-revision")
     begin.add_argument("--stage", action="append", required=True, type=_stage)
     start = commands.add_parser("start"); start.add_argument("run_id"); start.add_argument("stage_id")
+    worker_start = commands.add_parser("worker-start")
+    worker_start.add_argument("run_id"); worker_start.add_argument("stage_id")
+    worker_start.add_argument("--pid", required=True, type=int)
+    worker_finish = commands.add_parser("worker-finish")
+    worker_finish.add_argument("run_id"); worker_finish.add_argument("stage_id")
+    worker_finish.add_argument("--pid", required=True, type=int)
     check = commands.add_parser("assert-running"); check.add_argument("run_id"); check.add_argument("stage_id")
     finish = commands.add_parser("finish"); finish.add_argument("run_id"); finish.add_argument("stage_id")
     finish.add_argument("--outcome", required=True); finish.add_argument("--exit-code", required=True, type=int)
@@ -162,6 +171,10 @@ def main():
         if args.command == "begin":
             print(begin_run(args.profile, args.stage, args.entrypoint, args.owner_pid, args.source_revision)); return 0
         if args.command == "start": start_stage(args.run_id, args.stage_id); return 0
+        if args.command == "worker-start":
+            register_worker(args.run_id, args.stage_id, args.pid); return 0
+        if args.command == "worker-finish":
+            unregister_worker(args.run_id, args.stage_id, args.pid); return 0
         if args.command == "assert-running":
             record = status(args.run_id)
             if record["status"] != "IN_PROGRESS" or record["owner_state"] != "ALIVE":

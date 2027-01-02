@@ -17,7 +17,9 @@ Every function takes a keyword-only `state_dir` (default `$STATE_DIR`).
 |---|---|---|
 | `begin_run(profile_id, stages, entrypoint, owner_pid, source_revision=None)` | run id | stage: `id`, `mutating` (required), `optional` |
 | `start_stage(run_id, stage_id)` | `"RUNNING"` | declared order; never repeatable |
-| `finish_stage(run_id, stage_id, outcome, exit_code, effect_state, detail=None)` | record | identical repeat rewrites the record |
+| `register_worker(run_id, stage_id, pid)` | `None` | records PID + start ticks + boot ID before stage work |
+| `unregister_worker(run_id, stage_id, pid)` | `None` | only after that exact process is dead |
+| `finish_stage(run_id, stage_id, outcome, exit_code, effect_state, detail=None)` | record | refuses while registered workers remain |
 | `link_operation(run_id, stage_id, kind, operation_id, journal_ref)` | `None` | |
 | `finish_run(run_id, *, cancelled=False)` | record | **check `status` in the result** |
 | `status(run_id=None)` | view | effective state plus `invalid` files |
@@ -60,16 +62,22 @@ PARTIAL or UNKNOWN, or it FAILED with APPLIED.
 The owner is PID + start ticks + boot id. Another boot, a different start time,
 a zombie or a missing process means dead. If `/proc` or the boot id cannot be
 read, the owner is *unverifiable*: status reports RECOVERY_REQUIRED and nothing
-is written. `begin_run` is refused while any run is active, unresolved or
-unreadable, so a new run cannot be used to retry uncertain work.
+is written. Each stage also records the direct module worker launched by the
+installer, using PID + start ticks + boot ID. `status` reports each registered
+worker as ALIVE, DEAD or UNVERIFIABLE. `finish_stage` and `finish_run` refuse
+while registered workers remain; a worker can be unregistered only after its exact
+process identity is dead. `reconcile` refuses while any registered worker is
+ALIVE or UNVERIFIABLE, even if the operator supplies the acknowledgement flag.
 
-`reconcile` needs a note and a decision for exactly the uncertain stages. It
-closes the run, keeps the previous values under `reconciliation`, and resumes
-nothing. The journal cannot see child processes that outlived their owner. The CLI
-therefore requires the explicit `--confirm-workers-stopped` acknowledgement before
-manual reconciliation. This reduces accidental recovery but does not prove worker
-termination programmatically; operator evidence must cover descendant processes and
-linked child journals.
+`begin_run` is refused while any run is active, unresolved or unreadable, so a
+new run cannot be used to retry uncertain work. `reconcile` needs a note and a
+decision for exactly the uncertain stages. It closes the run, keeps the previous
+values under `reconciliation`, and resumes nothing. Direct stage workers are
+tracked, but the journal cannot prove that every descendant or worker spawned by
+a module has stopped. The CLI therefore still requires the explicit
+`--confirm-workers-stopped` acknowledgement before manual reconciliation.
+Operator evidence must cover the full process tree, any unregistered descendants,
+linked child journals and live effects.
 
 ## Guarantees and limits
 - A returned success means the record and its directory entry were fsynced.
@@ -103,8 +111,9 @@ identity makes the run recoverable as RECOVERY_REQUIRED.
 ## Installer CLI integration
 
 `lib/installer_execution_journal_cli.py` is the narrow command-line adapter
-used by Bash. It exposes `begin`, `start`, `assert-running`, `finish`, `finish-run`,
-`status`, `link`, and evidence-gated `reconcile`; it does not add a second persistence implementation.
+used by Bash. It exposes `begin`, `start`, `worker-start`, `worker-finish`,
+`assert-running`, `finish`, `finish-run`, `status`, `link`, and evidence-gated
+`reconcile`; it does not add a second persistence implementation.
 
 Direct `install.sh --run` and `install.sh --run --stage NAME` create a
 standalone run. `--check` and `--dry-run` do not create a journal. The
@@ -170,3 +179,10 @@ A child `install.sh` process receiving `SD_INSTALL_RUN_ID` must pass
 `assert-running RUN_ID STAGE_ID` before executing the module. This verifies
 that the parent-owned run is live and that the parent already marked the exact
 stage RUNNING; the environment variable alone is never treated as authority.
+The module worker is launched in a stopped state, registered durably with its
+process identity, and only then continued. After the worker exits and is reaped,
+the parent unregisters it before recording the stage result. If the profile
+owner dies while the module worker remains alive, reconciliation is blocked
+until that registered worker is proven dead. Schema-v1 records created before
+worker tracking are read as having an empty worker list; no specialized journal
+is migrated or replaced.

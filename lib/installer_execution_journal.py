@@ -77,8 +77,9 @@ _RUN_KEYS = {
 }
 _STAGE_KEYS = {
     "id", "mutating", "optional", "status", "effect_state", "exit_code",
-    "detail", "started_at", "finished_at", "reconciled", "operations",
+    "detail", "started_at", "finished_at", "reconciled", "operations", "workers",
 }
+MAX_WORKERS = 16
 
 
 class JournalError(RuntimeError):
@@ -206,6 +207,12 @@ def _read_record(path: Path) -> dict:
 
     try:
         record = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+        # Backward-compatible read of schema-v1 records written before worker
+        # identity tracking was added. The next successful write persists [].
+        if isinstance(record, dict) and isinstance(record.get("stages"), list):
+            for stage in record["stages"]:
+                if isinstance(stage, dict):
+                    stage.setdefault("workers", [])
         _validate(record, path.stem)
         _sanitize_record_text(record)
     except JournalError:
@@ -269,6 +276,18 @@ def _validate(record: object, run_id: str) -> None:
             _require(link["kind"] in OPERATION_KINDS
                      and _OPERATION_ID.fullmatch(link["operation_id"])
                      and _JOURNAL_REF.fullmatch(link["journal_ref"]), "operation values")
+        workers = stage["workers"]
+        _require(isinstance(workers, list) and len(workers) <= MAX_WORKERS, "workers")
+        worker_ids = set()
+        for worker in workers:
+            _require(isinstance(worker, dict)
+                     and set(worker) == {"pid", "start_ticks", "boot_id"}, "worker identity")
+            _require(type(worker["pid"]) is int and worker["pid"] > 0, "worker pid")
+            _require(all(isinstance(worker[k], str) and worker[k]
+                         for k in ("start_ticks", "boot_id")), "worker identity values")
+            identity = (worker["pid"], worker["start_ticks"], worker["boot_id"])
+            _require(identity not in worker_ids, "duplicate worker identity")
+            worker_ids.add(identity)
     _require(len({s["id"] for s in stages}) == len(stages), "duplicate stage id")
     _require(sum(s["status"] == "RUNNING" for s in stages) <= 1, "several running stages")
     if record["status"] not in {"IN_PROGRESS", "RECOVERY_REQUIRED"}:
@@ -379,6 +398,11 @@ def _effective(record: dict) -> dict:
                 if stage["status"] == "RUNNING":
                     stage.update(status="UNKNOWN", effect_state="UNKNOWN")
     view["owner_state"] = owner
+    for stage in view["stages"]:
+        stage["worker_states"] = [
+            {"pid": worker["pid"], "state": owner_state(worker)}
+            for worker in stage["workers"]
+        ]
     return view
 
 
@@ -425,7 +449,7 @@ def begin_run(profile_id: str, stages: list[dict], entrypoint: str, owner_pid: i
             "optional": item.get("optional", False), "status": "PENDING",
             "effect_state": None, "exit_code": None, "detail": None,
             "started_at": None, "finished_at": None, "reconciled": False,
-            "operations": [],
+            "operations": [], "workers": [],
         })
     if len({s["id"] for s in declared}) != len(declared):
         raise JournalError("duplicate stage id")
@@ -482,6 +506,55 @@ def start_stage(run_id: str, stage_id: str, *, state_dir=None) -> str:
     return "RUNNING"
 
 
+def register_worker(run_id: str, stage_id: str, pid: int, *, state_dir=None) -> None:
+    """Record a stage child process before it is allowed to perform work."""
+    _match(_SLUG, stage_id, "stage id")
+    if type(pid) is not int or pid <= 0:
+        raise JournalError("worker pid must be a positive integer")
+    boot = _boot_id()
+    if boot is None:
+        raise JournalError("cannot identify the worker boot")
+    try:
+        state, ticks = _process_stat(pid)
+    except (OSError, ValueError, IndexError) as exc:
+        raise JournalError("cannot identify the worker process") from exc
+    if state in {"Z", "X"}:
+        raise JournalError("worker process is not alive")
+    worker = {"pid": pid, "start_ticks": ticks, "boot_id": boot}
+    with _locked(state_dir) as runs:
+        record = _load(runs, run_id)
+        _active(runs, record)
+        _, stage = _stage(record, stage_id)
+        if stage["status"] != "RUNNING":
+            raise JournalError("worker can only be registered for a RUNNING stage")
+        if any(item["pid"] == pid for item in stage["workers"]):
+            raise JournalError("worker pid is already registered for this stage")
+        if len(stage["workers"]) >= MAX_WORKERS:
+            raise JournalError("too many registered stage workers")
+        stage["workers"].append(worker)
+        _write(runs, record)
+
+
+def unregister_worker(run_id: str, stage_id: str, pid: int, *, state_dir=None) -> None:
+    """Remove a registered worker only after its exact process identity is dead."""
+    _match(_SLUG, stage_id, "stage id")
+    if type(pid) is not int or pid <= 0:
+        raise JournalError("worker pid must be a positive integer")
+    with _locked(state_dir) as runs:
+        record = _load(runs, run_id)
+        _active(runs, record)
+        _, stage = _stage(record, stage_id)
+        if stage["status"] != "RUNNING":
+            raise JournalError("worker can only be unregistered from a RUNNING stage")
+        matches = [worker for worker in stage["workers"] if worker["pid"] == pid]
+        if len(matches) != 1:
+            raise JournalError("worker pid is not registered exactly once")
+        if owner_state(matches[0]) != "DEAD":
+            raise JournalError("worker is still alive or its state cannot be verified")
+        stage["workers"].remove(matches[0])
+        _write(runs, record)
+
+
 def finish_stage(run_id: str, stage_id: str, outcome: str, exit_code: int,
                  effect_state: str, detail: str | None = None, *, state_dir=None) -> dict:
     """Record a stage result. An identical repeat rewrites the record durably."""
@@ -507,6 +580,8 @@ def finish_stage(run_id: str, stage_id: str, outcome: str, exit_code: int,
         if (stage["mutating"] and outcome == "FAILED"
                 and effect_state in SAFE_EFFECTS and not detail):
             raise JournalError(f"a failed mutating stage needs evidence in detail for {effect_state}")
+        if stage["workers"]:
+            raise JournalError("registered stage workers must be stopped and unregistered before finish")
         result = (outcome, exit_code, effect_state, detail)
         if result == tuple(stage[k] for k in ("status", "exit_code", "effect_state", "detail")):
             _write(runs, record)  # a previous write may not have reached the disk
@@ -571,6 +646,8 @@ def finish_run(run_id: str, *, cancelled: bool = False, state_dir=None) -> dict:
         stages = record["stages"]
         if any(s["status"] == "RUNNING" for s in stages):
             raise JournalError("a stage is still RUNNING")
+        if any(s["workers"] for s in stages):
+            raise JournalError("registered stage workers must be stopped and unregistered before finish-run")
         required_failure = any(s["status"] == "FAILED" and not s["optional"] for s in stages)
         if cancelled:
             status = "FAILED" if required_failure else "CANCELLED"
@@ -636,6 +713,17 @@ def reconcile(run_id: str, decisions: list[dict], evidence_note: str, *,
             _mark_stale(record)
         if record["status"] != "RECOVERY_REQUIRED":
             raise JournalError(f"run is {record['status']}; nothing to reconcile")
+        live_workers = [
+            (stage["id"], worker["pid"], owner_state(worker))
+            for stage in record["stages"] for worker in stage["workers"]
+            if owner_state(worker) != "DEAD"
+        ]
+        if live_workers:
+            raise JournalError(
+                "cannot reconcile while registered stage workers are alive or unverifiable: "
+                + ", ".join(f"{stage_id} PID {pid} ({state})"
+                            for stage_id, pid, state in live_workers)
+            )
         pending = {s["id"] for s in record["stages"] if _uncertain(s)}
         if set(chosen) != pending:
             raise JournalError(f"decisions must cover exactly: {sorted(pending)}")

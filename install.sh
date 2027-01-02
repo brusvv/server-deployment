@@ -314,7 +314,8 @@ _installer_journal_begin_direct() {
  _installer_journal_cli begin --profile "${SD_INSTALL_PROFILE:-legacy-direct}" --entrypoint legacy-direct --owner-pid "$$" "${args[@]}"
 }
 run_stage() {
- local name="$1" file="$2" result=0 journal_id="" outcome effect optional=0
+ local name="$1" file="$2" result=0 journal_id="" worker_run_id="" module_pid=0 outcome effect optional=0
+ local module_stat="" module_state="" module_stopped=0 attempt
  local -a detail_args=()
  case "$name" in backup|api|proxy-stack|warp-masque) optional=1;; esac
  info "===== $(stage_title "$name") ====="
@@ -326,10 +327,51 @@ run_stage() {
  fi
  # Propagate the verified outer run identity to the child module.
  if [[ -n "$journal_id" ]]; then export SD_INSTALL_RUN_ID="$journal_id"; fi
- if [[ -n "$_log_file" ]]; then
-  if SD_FORCE_COLOR_LOGS=1 bash "$ROOT_DIR/modules/$file" 2>&1 | tee >(sed -u 's/\x1B\[[0-9;]*m//g' >> "$_log_file"); then result=0; else result=$?; fi
+ worker_run_id="${journal_id:-${SD_INSTALL_RUN_ID:-}}"
+ if [[ -n "$worker_run_id" ]]; then
+  # The worker stops before executing the module. Register its PID + start
+  # ticks + boot ID durably, then release it. If the profile owner dies while
+  # this child survives, recovery can prove that the known stage worker is
+  # still alive and refuse reconciliation until it exits.
+  if [[ -n "$_log_file" ]]; then
+   SD_FORCE_COLOR_LOGS=1 bash -c 'kill -STOP "$BASHPID"; exec bash "$1"' _ "$ROOT_DIR/modules/$file" \
+     > >(tee >(sed -u 's/\x1B\[[0-9;]*m//g' >> "$_log_file")) 2>&1 &
+  else
+   bash -c 'kill -STOP "$BASHPID"; exec bash "$1"' _ "$ROOT_DIR/modules/$file" &
+  fi
+  module_pid=$!
+  for ((attempt = 0; attempt < 100; attempt++)); do
+   if [[ ! -r "/proc/$module_pid/stat" ]]; then break; fi
+   module_stat="$(< "/proc/$module_pid/stat")"
+   module_state="${module_stat##*) }"
+   module_state="${module_state%% *}"
+   [[ "$module_state" == T || "$module_state" == t ]] && { module_stopped=1; break; }
+   sleep 0.01
+  done
+  if (( module_stopped == 0 )); then
+   kill -KILL "$module_pid" 2>/dev/null || true
+   wait "$module_pid" 2>/dev/null || true
+   die "Could not establish the stage worker before execution; stage was not started."
+  fi
+  _installer_journal_cli worker-start "$worker_run_id" "$name" --pid "$module_pid" >/dev/null || {
+   kill -KILL "$module_pid" 2>/dev/null || true
+   wait "$module_pid" 2>/dev/null || true
+   die "Could not durably register the stage worker; module was not executed."
+  }
+  if ! kill -CONT "$module_pid" 2>/dev/null; then
+   wait "$module_pid" 2>/dev/null || true
+   _installer_journal_cli worker-finish "$worker_run_id" "$name" --pid "$module_pid" >/dev/null || true
+   die "Could not release the registered stage worker; inspect the installer journal."
+  fi
+  if wait "$module_pid"; then result=0; else result=$?; fi
+  _installer_journal_cli worker-finish "$worker_run_id" "$name" --pid "$module_pid" >/dev/null || \
+   die "Could not durably clear the completed stage worker; inspect the installer journal."
  else
-  if bash "$ROOT_DIR/modules/$file"; then result=0; else result=$?; fi
+  if [[ -n "$_log_file" ]]; then
+   if SD_FORCE_COLOR_LOGS=1 bash "$ROOT_DIR/modules/$file" 2>&1 | tee >(sed -u 's/\x1B\[[0-9;]*m//g' >> "$_log_file"); then result=0; else result=$?; fi
+  else
+   if bash "$ROOT_DIR/modules/$file"; then result=0; else result=$?; fi
+  fi
  fi
  if [[ -n "$journal_id" ]]; then unset SD_INSTALL_RUN_ID; fi
  if [[ -n "$journal_id" ]]; then

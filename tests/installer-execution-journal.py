@@ -118,6 +118,26 @@ class LifecycleTests(Base):
         self.refused(self.start, "00000000-0000-4000-8000-000000000000", "system")
         self.refused(self.start, "../../etc/passwd", "system")
 
+    def test_registered_worker_must_stop_before_stage_finish(self):
+        run = self.begin([{"id": "system", "mutating": True}])
+        self.start(run, "system")
+        worker = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            journal.register_worker(run, "system", worker.pid, state_dir=self.state)
+            view = self.view(run)
+            self.assertEqual(view["stages"][0]["worker_states"],
+                             [{"pid": worker.pid, "state": "ALIVE"}])
+            self.refused(self.finish, run, "system")
+            worker.kill()
+            worker.wait(timeout=5)
+            journal.unregister_worker(run, "system", worker.pid, state_dir=self.state)
+            self.finish(run, "system")
+            self.assertEqual(self.close(run)["status"], "COMPLETED")
+        finally:
+            if worker.poll() is None:
+                worker.kill()
+                worker.wait(timeout=5)
+
     def test_malformed_declarations_and_results_are_refused(self):
         for plan in ([], [PLAN[0], PLAN[0]], [{"id": "a"}], [{"id": "a", "mutating": 1}],
                      [{"id": "A/..", "mutating": True}], [{"id": "a", "mutating": True, "x": 1}]):

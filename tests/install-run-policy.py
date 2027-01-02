@@ -2,6 +2,7 @@
 """Exercise the documented legacy direct --run stage and manual hand-off policy."""
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import pty
@@ -131,6 +132,11 @@ egamesapi_install_state_check() { :; }
             return_code = result.returncode
             rendered = result.stdout + result.stderr
         stages = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        journal_dir = fixture / "state" / "installer" / "runs"
+        journal_files = sorted(journal_dir.glob("*.json")) if journal_dir.exists() else []
+        assert len(journal_files) == 1, (journal_files, rendered)
+        journal = json.loads(journal_files[0].read_text(encoding="utf-8"))
+        assert all(stage["workers"] == [] for stage in journal["stages"]), journal
         return return_code, stages, rendered
 
 

@@ -25,6 +25,19 @@ class JournalCliTests(unittest.TestCase):
         self.call_cli("start", run, "preflight")
         self.call_cli("finish", run, "preflight", "--outcome", "SUCCEEDED", "--exit-code", "0", "--effect-state", "NO_CHANGE")
         self.call_cli("start", run, "system")
+        worker = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            self.call_cli("worker-start", run, "system", "--pid", str(worker.pid))
+            state = json.loads(self.call_cli("status", run).stdout)
+            self.assertEqual(state["stages"][2]["worker_states"],
+                             [{"pid": worker.pid, "state": "ALIVE"}])
+            worker.kill()
+            worker.wait(timeout=5)
+            self.call_cli("worker-finish", run, "system", "--pid", str(worker.pid))
+        finally:
+            if worker.poll() is None:
+                worker.kill()
+                worker.wait(timeout=5)
         self.call_cli("finish", run, "system", "--outcome", "SUCCEEDED", "--exit-code", "0", "--effect-state", "APPLIED")
         self.assertEqual(self.call_cli("finish-run", run).stdout.strip(), "COMPLETED")
         state = json.loads(self.call_cli("status", run).stdout)
