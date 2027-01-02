@@ -131,20 +131,20 @@ def audit(source_path: Path, state_file: Path, *, input_fn=input, interactive: b
     pending_removed = set(removed)
     pending_changes = False
     decisions = {"kept": 0, "excluded": 0, "restored": 0, "skipped": 0}
-    for index, domain in enumerate(source.allow_domains, start=1):
+    # Hide healthy active domains; review uncertain results and excluded domains.
+    candidates = [domain for domain in source.allow_domains if reports[domain].status != dns_preflight.RESOLVED or domain in pending_removed]
+    decisions["kept"] = sum(1 for domain in source.allow_domains if reports[domain].status == dns_preflight.RESOLVED and domain not in pending_removed)
+    if not candidates:
+        print(_message("No suspicious domains found; all active domains resolve.", "Подозрительных доменов нет: все активные домены разрешаются."))
+    else:
+        print(_message(f"Review queue: {len(candidates)}; healthy active domains hidden: {decisions['kept']}.", f"На проверку: {len(candidates)}; исправные активные домены скрыты: {decisions['kept']}."))
+    for index, domain in enumerate(candidates, start=1):
         report = reports[domain]
         print()
-        print(_message(
-            f"[{index:02d}/{total:02d} | {(index * 100) // total:3d}%] Checking {domain}",
-            f"[{index:02d}/{total:02d} | {(index * 100) // total:3d}%] Проверка {domain}",
-        ))
+        print(_message(f"[Review {index:02d}/{len(candidates):02d} | {(index * 100) // len(candidates):3d}%] {domain}", f"[Проверка {index:02d}/{len(candidates):02d} | {(index * 100) // len(candidates):3d}%] {domain}"))
         _print_report(report, domain in pending_removed)
-        if report.status == dns_preflight.RESOLVED and domain not in pending_removed:
-            decisions["kept"] += 1
-            _print_progress(index, total, decisions)
-            continue
         if not interactive:
-            _print_progress(index, total, decisions)
+            _print_progress(index, len(candidates), decisions)
             continue
         while True:
             try:
@@ -155,12 +155,10 @@ def audit(source_path: Path, state_file: Path, *, input_fn=input, interactive: b
             if choice == "3":
                 print(_message("Retrying DNS lookup...", "Повторная DNS-проверка..."))
                 report = dns_preflight.lookup(domain)
+                reports[domain] = report
                 _print_report(report, domain in pending_removed)
-                if report.status == dns_preflight.RESOLVED:
-                    if domain in pending_removed:
-                        decisions["excluded"] += 1
-                    else:
-                        decisions["kept"] += 1
+                if report.status == dns_preflight.RESOLVED and domain not in pending_removed:
+                    decisions["kept"] += 1
                     break
                 continue
             if choice == "4":
@@ -177,10 +175,7 @@ def audit(source_path: Path, state_file: Path, *, input_fn=input, interactive: b
                     print(_message("Domain will be restored to ALLOW.", "Домен будет возвращён в ALLOW."))
                 else:
                     try:
-                        confirmation = input_fn(_message(
-                            "Type REMOVE to exclude this domain: ",
-                            "Введи REMOVE, чтобы исключить домен: ",
-                        )).strip()
+                        confirmation = input_fn(_message("Type REMOVE to exclude this domain: ", "Введи REMOVE, чтобы исключить домен: ")).strip()
                     except KeyboardInterrupt:
                         print(_message("Cancelled; no decisions were saved.", "Отменено; решения не сохранены."))
                         return {"cancelled": True, "saved": False}
@@ -191,10 +186,9 @@ def audit(source_path: Path, state_file: Path, *, input_fn=input, interactive: b
                         print(_message("Domain will be removed from ALLOW.", "Домен будет исключён из ALLOW."))
                     else:
                         decisions["kept"] += 1
-                        print(_message("Removal not confirmed; domain remains in ALLOW.",
-                                       "Удаление не подтверждено; домен остаётся в ALLOW."))
+                        print(_message("Removal not confirmed; domain remains in ALLOW.", "Удаление не подтверждено; домен остаётся в ALLOW."))
                 break
-        _print_progress(index, total, decisions)
+        _print_progress(index, len(candidates), decisions)
     if pending_changes:
         try:
             saved = allowlist_decisions.save_removed_domains(
@@ -205,12 +199,23 @@ def audit(source_path: Path, state_file: Path, *, input_fn=input, interactive: b
             return {"cancelled": False, "saved": False, "error": str(exc)}
     else:
         saved = tuple(sorted(removed))
+    final_status_counts = {"OK": 0, "NO_ADDRESS": 0, "NXDOMAIN": 0, "UNVERIFIED": 0}
+    for report in reports.values():
+        final_status_counts[_classify(report)] += 1
+    print()
+    print(_message("Final DNS summary:", "Итог по DNS:"))
+    print(_message(
+        f"Resolved: {final_status_counts['OK']}; no A/AAAA: {final_status_counts['NO_ADDRESS']}; NXDOMAIN: {final_status_counts['NXDOMAIN']}; unverified: {final_status_counts['UNVERIFIED']}.",
+        f"Разрешаются: {final_status_counts['OK']}; нет A/AAAA: {final_status_counts['NO_ADDRESS']}; NXDOMAIN: {final_status_counts['NXDOMAIN']}; не подтверждены: {final_status_counts['UNVERIFIED']}.",
+    ))
     return {
         "cancelled": False,
         "saved": pending_changes,
         "active_domains": [item for item in source.allow_domains if item not in set(saved)],
         "removed_domains": list(saved),
         "checked": len(reports),
+        "dns_status_counts": final_status_counts,
+        "reviewed": len(candidates),
         "panel_changed": False,
         "firewall_changed": False,
     }
