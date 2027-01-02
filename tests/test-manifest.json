@@ -241,18 +241,6 @@
   },
   "tests": [
     {
-      "id": "architecture-rules",
-      "path": "tests/architecture-rules.py",
-      "area": "architecture",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "static_and_source_contract",
-      "requires": [
-        "python3"
-      ],
-      "notes": "Acyclic module-level imports in lib/, frozen list of lazy cycle edges, network adapter allowlist, and directory fsync for every rename/link publisher."
-    },
-    {
       "id": "backup-archive-validation",
       "path": "tests/backup-archive-validation.py",
       "area": "backup",
@@ -447,20 +435,6 @@
       "notes": "Runs the real preflight module in a disposable fixture without domains.env: Entry host-preparation must pass without WEB_DOMAIN, while Standard must still fail closed. Port checks use a fake ss command."
     },
     {
-      "id": "client-whitelist-artifact-pair-transaction",
-      "path": "tests/client-whitelist-transaction.py",
-      "area": "routing",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "local_fixture_and_fault_injection",
-      "requires": [
-        "python3",
-        "PyYAML",
-        "symlink_support"
-      ],
-      "notes": "Tests immutable Client Whitelist candidate preview/apply, source and lifecycle fingerprint drift, artifact/sidecar publication and retry, Panel partial/recovery outcomes, and journal recovery for APPLYING, COMMITTED and ROLLED_BACK phases. Injects operator drift into either artifact-pair member and proves recovery preserves both live files and the journal instead of overwriting foreign bytes. Uses private temporary directories and fake Panel collaborators; does not prove live Panel, VM or production acceptance."
-    },
-    {
       "id": "client-whitelist-domain-sources",
       "path": "tests/domain-sources.py",
       "area": "routing",
@@ -473,18 +447,6 @@
         "symlink_support"
       ],
       "notes": "Validates private runtime source overrides for pinned DLC tags, Client Whitelist domain and IPv4 CIDR lists; tests dynamic counts, generated-artifact provenance invalidation after edits, private file/backup permissions, pinned-tag checks and fail-closed invalid edits. Uses local fixtures and mocks; no live Panel or firewall is modified."
-    },
-    {
-      "id": "client-whitelist-immutable-candidate",
-      "path": "tests/client-whitelist-candidate.py",
-      "area": "routing",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "local_fixture",
-      "requires": [
-        "python3"
-      ],
-      "notes": "Exercises immutable Client Whitelist candidate serialization, exact input fingerprints, ordered lock lease validation, stale observation rejection, digest-bound candidate content and symlink rejection using private temporary filesystem fixtures."
     },
     {
       "id": "common-logging",
@@ -550,20 +512,6 @@
       "notes": "Aggregates already-resolved OCI/Git/archive/APT records into one canonical lock. Tests duplicate/invalid input, path and link boundaries, create-only and SHA-256 CAS, flock serialization, partial-write/ENOSPC preservation of the prior lock, failed-rename cleanup and post-rename directory-fsync uncertainty. Fixture-only; no upstream resolution, Compose rewrite or host mutation."
     },
     {
-      "id": "dns-preflight",
-      "path": "tests/dns-preflight.py",
-      "area": "routing",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "unit",
-      "requires": [
-        "python3",
-        "PyYAML",
-        "dnspython"
-      ],
-      "notes": "Offline rcode classification over real DNS wire messages with an injected transport: NXDOMAIN, NODATA, SERVFAIL, REFUSED, timeout, network, malformed, truncated, referral, conflicts, bounded retries, ALLOW preservation and UNVERIFIED reporting. No live DNS."
-    },
-    {
       "id": "domain-route-inspector-mvp",
       "path": "tests/domain-route-inspector.py",
       "area": "routing",
@@ -586,19 +534,6 @@
         "bash"
       ],
       "notes": "Positive/negative domain syntax and duplicate checks."
-    },
-    {
-      "id": "durable-publication",
-      "path": "tests/durable-publication.py",
-      "area": "persistence",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "local_fixture_and_fault_injection",
-      "requires": [
-        "python3",
-        "PyYAML"
-      ],
-      "notes": "Recorded fsync/publish ordering for recovery state and backups. Does not simulate real power loss."
     },
     {
       "id": "egamesapi-bridge-adapters",
@@ -704,18 +639,6 @@
       "notes": "Descriptor-relative, no-follow Extended+ execution journal. Covers symlink/FIFO/hardlink rejection, pinned-parent replacement, revision CAS, atomic publication/read-back, run lifecycle and interrupted-run recovery. Installer marks apply failures with uncertain rollback as RECOVERY_REQUIRED and blocks a new run until manual reconciliation. Fixture-only; no Panel, VPS, systemd or firewall mutation."
     },
     {
-      "id": "external-haproxy-config",
-      "path": "tests/external-haproxy-config.py",
-      "area": "haproxy",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "local_fixture",
-      "requires": [
-        "python3"
-      ],
-      "notes": "Validates the pinned MTProxyL external-nginx shared TCP/SNI fragment: one public bind, loopback-only Nginx/MTProto backends, PROXY protocol and TLS pass-through. Does not provision or start HAProxy."
-    },
-    {
       "id": "haproxy-backend-readiness",
       "path": "tests/haproxy-backend-readiness.sh",
       "area": "haproxy",
@@ -805,30 +728,6 @@
       "notes": "Verifies Panel, subscription and Selfsteal domains remain independent; empty additional Xray SNI removes stale ACL/route, while non-empty extras still route to Xray."
     },
     {
-      "id": "haproxy-port-ownership",
-      "path": "tests/haproxy-port-ownership.py",
-      "area": "haproxy",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "local_fixture",
-      "requires": [
-        "python3"
-      ],
-      "notes": "Address-family-aware TCP/UDP bind overlap, IPv4/IPv6 wildcard semantics, conservative dual-stack handling and unknown owner conflicts. Pure fixture tests."
-    },
-    {
-      "id": "haproxy-provider-stage-guard",
-      "path": "tests/haproxy-provider-stage-guard.sh",
-      "area": "haproxy",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "local_fixture",
-      "requires": [
-        "bash"
-      ],
-      "notes": "Verifies direct MTProxyL/HAProxy stages are gated by an explicit resolved provider: managed mode is allowed; EXTERNAL_HAPROXY, missing and invalid selections fail closed. No services or configurations are changed."
-    },
-    {
       "id": "haproxy-proxy-protocol-wire",
       "path": "tests/haproxy-proxy-protocol-wire.py",
       "area": "haproxy",
@@ -840,18 +739,6 @@
         "haproxy"
       ],
       "notes": "Runs the installed HAProxy binary against isolated strict TCP fixtures. Verifies emitted PROXY v1/v2 preambles, original source/destination tuple recovery, and unchanged plain-backend bytes. This proves HAProxy sender wire behavior only; it does not prove Xray/MTProxyL production receiver compatibility or client traffic acceptance."
-    },
-    {
-      "id": "haproxy-runtime-discovery",
-      "path": "tests/haproxy-runtime-discovery.py",
-      "area": "haproxy",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "local_fixture",
-      "requires": [
-        "python3"
-      ],
-      "notes": "Read-only systemd/process/config/listener inventory with IPv4/IPv6 parsing and fail-closed handling; no host mutation."
     },
     {
       "id": "haproxy-stage-readiness",
@@ -894,18 +781,6 @@
       "notes": "Runs the latest official Xray release after verifying its published SHA2-256 archive digest, with real HAProxy send-proxy/send-proxy-v2 frontends and an isolated Xray dokodemo-door receiver forwarding to a local TCP echo fixture. Proves Xray PROXY v1/v2 parsing and forwarding plus rejection of direct payload without a preamble. Does not prove VLESS/REALITY, fallback, Nginx client-IP preservation or production Node acceptance."
     },
     {
-      "id": "host-binding-journal-result",
-      "path": "tests/host-binding-journal-result.py",
-      "area": "routing",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "local_fixture",
-      "requires": [
-        "python3"
-      ],
-      "notes": "Verifies the Host Binding CLI private result-file contract for applied, no-change, cancelled, compensated and uncertain outcomes. No live Panel calls."
-    },
-    {
       "id": "ingress-provider-contract",
       "path": "tests/test_ingress_provider_contract.py",
       "area": "haproxy",
@@ -928,18 +803,6 @@
         "python3"
       ],
       "notes": "Exercises provider candidate classification, explicit selection, listener/cgroup ownership, strict saved MTProxyL report loading and provider-scoped evidence propagation. When a report is supplied, current config binding is derived only from one unambiguous MTProxyL candidate with exactly one regular config path; path and SHA-256 must match. Mismatch/unverified evidence is never applied. Read-only fixtures."
-    },
-    {
-      "id": "ingress-provider-mode-policy",
-      "path": "tests/haproxy-mode-policy.py",
-      "area": "haproxy",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "local_fixture",
-      "requires": [
-        "python3"
-      ],
-      "notes": "Canonical INGRESS_PROVIDER selection, new-install default and fail-closed legacy MTProxyL ownership inference."
     },
     {
       "id": "ingress-runtime-evidence",
@@ -967,19 +830,6 @@
         "git"
       ],
       "notes": "Runs the real install.sh --configure-bridge CLI in isolated PTYs with saved RU/EN language. Also runs the early bootstrap path against an existing non-checkout directory to verify saved-language diagnostics without cloning or changing any live service or project files. Enter retains disabled bridge settings."
-    },
-    {
-      "id": "install-resume",
-      "path": "tests/install-resume.py",
-      "area": "installer",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "local_fixture",
-      "requires": [
-        "python3",
-        "bash"
-      ],
-      "notes": "Entrypoint mode, resume commands and Extended+ strict validation with a stubbed container audit."
     },
     {
       "id": "installer-check-only",
@@ -1021,30 +871,6 @@
         "bash"
       ],
       "notes": "Runs the actual domain wizard in a PTY. Covers required hostname collection, invalid input retry, full Remnawave SNI allowlist generation, comma-separated redirect selection, all-host redirect, disabled redirects, preserved defaults, secure mode 0600 and timestamped backup."
-    },
-    {
-      "id": "installer-execution-journal",
-      "path": "tests/installer-execution-journal.py",
-      "area": "installer",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "local_fixture_and_fault_injection",
-      "requires": [
-        "python3"
-      ],
-      "notes": "Journal states, stale owner recovery, locking, persistence faults and redaction. Core only; no installer integration."
-    },
-    {
-      "id": "installer-execution-journal-cli",
-      "path": "tests/installer-execution-journal-cli.py",
-      "area": "installer",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "local_fixture_and_subprocess",
-      "requires": [
-        "python3"
-      ],
-      "notes": "Exercises the shell-facing CLI, ordered stage transitions, terminal run status and fail-closed recovery status using isolated STATE_DIR."
     },
     {
       "id": "installer-fresh-install-guard",
@@ -1109,20 +935,6 @@
       "notes": "Checks cross-file installer safety ordering and ownership of profile/manual gates, including the proxy-stack state check before any MTProxyL resume start and the SNI manager's READY → optional upstream start → flags → preflight → apply order."
     },
     {
-      "id": "installer-stage-worker-runtime",
-      "path": "tests/installer-stage-worker-runtime.py",
-      "area": "installer",
-      "lifecycle": "active",
-      "suite": "integration",
-      "evidence_level": "real_linux_process_runtime",
-      "requires": [
-        "python3",
-        "Linux /proc process identity",
-        "subprocess"
-      ],
-      "notes": "Runs the actual install.sh stage wrapper against an isolated fixture. Kills the outer profile owner while the module worker survives, proves reconciliation is blocked while the worker is alive, then stops the worker and verifies evidence-gated reconciliation. No host service, firewall, Panel or production state is touched."
-    },
-    {
       "id": "installer-system-guard",
       "path": "tests/installer-system-guard.py",
       "area": "installer",
@@ -1136,19 +948,6 @@
         "sudo"
       ],
       "notes": "Runs the real mandatory system-stage confirmation in a PTY with fake apt-get/install commands; declining must stop before mutation. Also runs check and dry-run with a fake dpkg-query and asserts that apt-get/install/mkdir are not invoked and no state/backup/log directories are created."
-    },
-    {
-      "id": "ipv6-zone-prepare",
-      "path": "tests/ipv6-zone-prepare.py",
-      "area": "routing",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "unit",
-      "requires": [
-        "python3",
-        "PyYAML"
-      ],
-      "notes": "ru6.zone candidate validation, private backup, atomic promotion, read-back restore, foreign target and symlink refusal with a fake curl. No network or firewall."
     },
     {
       "id": "management-action-contracts",
@@ -1210,18 +1009,6 @@
         "python3"
       ],
       "notes": "Tests the read-only overview schema, bounded probe timeout semantics, Remnawave Compose topology/health classification, HAProxy bootstrap status mapping, protection readiness-versus-enforcement distinction, ownership ledger missing/untrusted/valid semantics, UNKNOWN aggregation and timezone-aware timestamps using injected fixtures; no host services or APIs are queried."
-    },
-    {
-      "id": "mtproxyl-external-nginx-preflight",
-      "path": "tests/mtproxyl-external-nginx-preflight.py",
-      "area": "haproxy",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "local_fixture",
-      "requires": [
-        "python3"
-      ],
-      "notes": "Read-only External-Nginx preflight uses dynamic SemVer plus installed source capability checks, configured private backend ports and the generated upstream fragment. No fixed MTProxyL version allowlist, exact release blob pins or commit marker; release provenance/integrity is handled by dynamic release discovery/bootstrap. Does not inspect live Nginx/ACME health or public traffic."
     },
     {
       "id": "mtproxyl-installer-guard",
@@ -1394,57 +1181,6 @@
       "notes": "Tests root-owner policy through an isolated owner-UID seam, no-follow directory/file/lock handling, hard-link and permission rejection, strict JSON loading, create-only and compare-and-swap writes, atomic replace failure cleanup and missing-ledger behavior. Uses temporary directories only."
     },
     {
-      "id": "ownership-vm-acceptance-runner",
-      "path": "tests/ownership-vm-acceptance.py",
-      "area": "lifecycle",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "static_and_source_contract",
-      "requires": [
-        "python3",
-        "systemd_only_for_live_run"
-      ],
-      "notes": "Separate VM-01..VM-08 runner calling real Ownership source entrypoints through a fixed allowlisted systemctl adapter. Fast CI invokes only list, static validate and plan; `run --case` remains disabled until separate user authorization on a disposable VM."
-    },
-    {
-      "id": "ownership-vm-acceptance-support",
-      "path": "tests/ownership_vm_acceptance_support.py",
-      "area": "lifecycle",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "local_fixture",
-      "requires": [
-        "python3"
-      ],
-      "notes": "Shared no-follow filesystem, command allowlist, environment/VM checks, cgroup resource checks, evidence store and verifier primitives. Exercised by ownership-vm-runner-tests.py; contains no lifecycle implementation."
-    },
-    {
-      "id": "ownership-vm-preflight-collector",
-      "path": "tests/ownership-vm-preflight.py",
-      "area": "lifecycle",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "local_validation",
-      "requires": [
-        "python3",
-        "root_only_on_isolated_vm"
-      ],
-      "notes": "Read-only disposable-VM preflight and observation collector. CI compiles it through the runner source-contract validation but does not execute preflight or snapshot commands; those require a user-provisioned disposable Ubuntu Server VM."
-    },
-    {
-      "id": "ownership-vm-runner-adversarial",
-      "path": "tests/ownership-vm-runner-tests.py",
-      "area": "lifecycle",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "local_fixture_and_subprocess",
-      "requires": [
-        "python3",
-        "symlink_support"
-      ],
-      "notes": "Adversarial tests for baseline identity, fake PID1/container/systemd gates, cgroup resource boundaries, symlink/evidence integrity, no-overwrite publication, digest interruption, secret sanitization, command failures/timeouts, verifier completeness, recovery barriers and explicit live-run opt-in. The separately installed root-owned launcher verifies the exact clean harness commit/tree, canonical origin, entrypoint and support bytes before compiling/executing the entrypoint. Tests reject dirty/copy substitutions and wrong pins. A timestamp-valid poisoned support-module __pycache__ fixture proves the normal import loader executes untrusted bytecode, while the pinned bootstrap replaces preloaded support and compiles verified bytes. A separate source-under-test fixture poisons timestamp-valid caches for source_auto_update.py and routing/ownership dependencies, preloads an ownership package, and proves the custom importer purges those modules and compiles only source bytes from the pinned Git commit. No real systemctl or VM acceptance operations."
-    },
-    {
       "id": "port-discovery",
       "path": "tests/port-discovery.sh",
       "area": "haproxy",
@@ -1480,19 +1216,6 @@
         "python3"
       ],
       "notes": "Tests profile-aware read-only acceptance: optional proxy stack is SKIPPED only when no footprint exists; partial footprint or inactive SNI is NOT_READY; PASS requires persisted SNI ACTIVE, both PROXY flags, HAProxy systemd/listener identity and the live 127.0.0.1 Xray listener. Extended+ additionally requires local protection state and an APPLIED journal; Cascade Entry checks host tools only. No configuration, service, firewall, Panel or subscription state is changed."
-    },
-    {
-      "id": "profile-selector",
-      "path": "tests/profile-selector.py",
-      "area": "routing",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "unit",
-      "requires": [
-        "python3",
-        "PyYAML"
-      ],
-      "notes": "Panel-shaped GET-only fixtures for local Node to Config Profile selection: duplicate names, format rejection, ambiguity, disabled Node, stale revalidation and apply ordering. No live Panel."
     },
     {
       "id": "proxy-stack-orchestration",
@@ -1632,22 +1355,6 @@
       "notes": "Tests active Response Rules to five-format scope resolution, conservative widening for accessible extra paths, base JSON and overrides, read-only template preview, selective apply, delivery-fingerprint concurrency checks, safe synchronization, and drift reconciliation that strips only reserved Client Whitelist rules while preserving original disable baselines. Uses fake Panel APIs; does not prove live client traffic or Panel precedence."
     },
     {
-      "id": "routing-client-whitelist-crash-recovery",
-      "path": "tests/client-whitelist-crash-recovery.py",
-      "area": "routing",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "local_fixture_and_subprocess",
-      "requires": [
-        "python3",
-        "PyYAML",
-        "symlink_support",
-        "subprocess",
-        "signal"
-      ],
-      "notes": "Final exact-head Run #9081 at 662fe050d98c3ea7c5f445baae428bf3f18e302a passed. Covers Agent 8 descriptor snapshot/Sidecar adversarial matrix; Agent 9 directory-inode, deterministic multi-directory, SIGKILL terminal persistence and pre-publication staging; Agent 11 C-01..C-14; Claude N-1..N-7 including every DISABLE committed Panel PATCH timeout, Sidecar exchange timeout, idempotent terminal archive retry/R2 repeated Recovery, APPLY terminal write/fsync/replace fault injection, bidirectional state/Sidecar registry and legacy migration, exact journal Sidecar path, non-mutating existing directory permissions, R7c fork child exit/PID ownership and R8 supported-writer rename/recreate serialization. Uses GitHub Linux subprocess/file-backed Panel fixtures; no live Panel/VPS acceptance."
-    },
-    {
       "id": "routing-core",
       "path": "tests/routing-core.py",
       "area": "routing",
@@ -1700,6 +1407,46 @@
       "notes": "Tests read-only Node, active Config Profile, Inbound and user catalog extraction. Panel API responses are mocked; no live Panel token or Node is contacted."
     },
     {
+      "id": "dns-preflight",
+      "path": "tests/dns-preflight.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3",
+        "PyYAML",
+        "dnspython"
+      ],
+      "notes": "Offline rcode classification over real DNS wire messages with an injected transport: NXDOMAIN, NODATA, SERVFAIL, REFUSED, timeout, network, malformed, truncated, referral, conflicts, bounded retries, ALLOW preservation and UNVERIFIED reporting. No live DNS."
+    },
+    {
+      "id": "profile-selector",
+      "path": "tests/profile-selector.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3",
+        "PyYAML"
+      ],
+      "notes": "Panel-shaped GET-only fixtures for local Node to Config Profile selection: duplicate names, format rejection, ambiguity, disabled Node, stale revalidation and apply ordering. No live Panel."
+    },
+    {
+      "id": "ipv6-zone-prepare",
+      "path": "tests/ipv6-zone-prepare.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "unit",
+      "requires": [
+        "python3",
+        "PyYAML"
+      ],
+      "notes": "ru6.zone candidate validation, private backup, atomic promotion, read-back restore, foreign target and symlink refusal with a fake curl. No network or firewall."
+    },
+    {
       "id": "routing-protection-manager",
       "path": "tests/routing-protection-manager.py",
       "area": "routing",
@@ -1740,20 +1487,6 @@
       "notes": "Tests GitHub repository/ref validation, remote commit pinning, private provider configuration, checkout path isolation, RoscomVPN category allowlisting, two-file provider/override CAS, manifest/path/candidate digest binding, no-op reruns, custom provider publication, durable journal phases, rollback, first-time setup and interrupted-transaction recovery."
     },
     {
-      "id": "routing-source-updates-menu-contract",
-      "path": "tests/routing-source-updates-menu.py",
-      "area": "routing",
-      "lifecycle": "active",
-      "suite": "integration",
-      "evidence_level": "pseudo_terminal_and_fake_commands",
-      "requires": [
-        "python3",
-        "bash",
-        "pty"
-      ],
-      "notes": "PTY regressions verify Routing Sources menu action mapping for ACTIVE/OFF/UNKNOWN states and prohibit legacy schedule mutation from invalid or stale menu choices; command execution is captured in a fixture."
-    },
-    {
       "id": "routing-whitelist-api",
       "path": "tests/whitelist-api.py",
       "area": "routing",
@@ -1781,20 +1514,6 @@
         "PyYAML"
       ],
       "notes": "Tests pure Xray, sing-box, Mihomo, Stash and Clash renderers, preservation of unowned rules/outbounds, exact managed-block replacement, default-direct ordering, sing-box sidecar ownership and idempotence. Does not call Panel API or apply templates."
-    },
-    {
-      "id": "server-guard-allowlist-audit",
-      "path": "tests/allowlist-audit.py",
-      "area": "routing",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "local_fixture_and_subprocess",
-      "requires": [
-        "python3",
-        "PyYAML",
-        "fcntl"
-      ],
-      "notes": "Tests private operator ALLOW exclusions, stale-manifest rejection, symlink/mode checks, read-only status, interactive remove/restore confirmation and DNS report handling using temporary state and mocked resolver results. No Panel, firewall or live service changes."
     },
     {
       "id": "server-xray-ru-guard",
@@ -1835,48 +1554,6 @@
         "PyYAML"
       ],
       "notes": "Offline unit regressions for strict manifest parsing, duplicate/control-character validation, bounded IP/CIDR/range inventory parsing, SHA-256 provenance, source revision checks, stale/future/empty/malformed quality states, baseline growth/drop drift, UNKNOWN without trusted baseline, and deterministic snapshot rendering. Does not fetch, schedule, persist or publish source feeds."
-    },
-    {
-      "id": "source-update-recovery-lock",
-      "path": "tests/source-update-recovery-lock.py",
-      "area": "routing",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "local_fixture_and_subprocess",
-      "requires": [
-        "python3",
-        "git",
-        "PyYAML",
-        "root_for_flock_acceptance"
-      ],
-      "notes": "Bounded subprocess fixture exercises sealed source-bundle recovery, rejects active payload and immutable lifecycle-baseline drift, recovers a crash after a durable post-sync ACTIVE checkpoint without repeating Panel mutation after read-only template verification, preserves PANEL_RECOVERY_REQUIRED when live template read-back conflicts, and proves approve/rollback recovery paths can reacquire the shared resource flock set without nested-flock deadlock. Panel and systemd collaborators are fixtures; no live Panel, systemd or network calls."
-    },
-    {
-      "id": "source-updater-admission-lock",
-      "path": "tests/updater-admission-lock.py",
-      "area": "lifecycle",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "local_fixture_and_subprocess",
-      "requires": [
-        "python3",
-        "root_for_flock_acceptance"
-      ],
-      "notes": "Real cross-process flock tests for updater/Ownership admission, queued-disable serialization, stale scheduled invocations, crash release and public approval/rollback entrypoints. Includes a scheduled-run subprocess proving `verify_active()` must succeed before source-journal recovery; manual Ownership recovery remains a separate typed-TTY entrypoint. Uses temporary state and fake systemd/Panel collaborators only."
-    },
-    {
-      "id": "source-updater-config-admission-race",
-      "path": "tests/updater-config-admission-race.py",
-      "area": "lifecycle",
-      "lifecycle": "active",
-      "suite": "fast",
-      "evidence_level": "local_fixture_and_subprocess",
-      "requires": [
-        "python3",
-        "fcntl",
-        "root_for_updater_root_only_api"
-      ],
-      "notes": "Runs the root-only scheduled updater entrypoint under real root credentials. Holds the shared updater flock in one process while a scheduled worker is queued, disables auto-update under the lease, then proves the worker reads disabled config only after admission and never enters source recovery. Uses private temporary state and a child process; it does not invoke systemd."
     },
     {
       "id": "stage-logging",
@@ -1943,6 +1620,193 @@
       "notes": "Covers outbound/routing, safe opt-in/skip handling, local Panel API URL/header policy, secure credential storage and secret-safe read-only Config Profile inspection. Live Cloudflare registration and actual egress are not covered."
     },
     {
+      "id": "client-whitelist-artifact-pair-transaction",
+      "path": "tests/client-whitelist-transaction.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3",
+        "PyYAML",
+        "symlink_support"
+      ],
+      "notes": "Tests immutable Client Whitelist candidate preview/apply, source and lifecycle fingerprint drift, artifact/sidecar publication and retry, Panel partial/recovery outcomes, and journal recovery for APPLYING, COMMITTED and ROLLED_BACK phases. Injects operator drift into either artifact-pair member and proves recovery preserves both live files and the journal instead of overwriting foreign bytes. Uses private temporary directories and fake Panel collaborators; does not prove live Panel, VM or production acceptance."
+    },
+    {
+      "id": "ownership-vm-acceptance-runner",
+      "path": "tests/ownership-vm-acceptance.py",
+      "area": "lifecycle",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "static_and_source_contract",
+      "requires": [
+        "python3",
+        "systemd_only_for_live_run"
+      ],
+      "notes": "Separate VM-01..VM-08 runner calling real Ownership source entrypoints through a fixed allowlisted systemctl adapter. Fast CI invokes only list, static validate and plan; `run --case` remains disabled until separate user authorization on a disposable VM."
+    },
+    {
+      "id": "ownership-vm-acceptance-support",
+      "path": "tests/ownership_vm_acceptance_support.py",
+      "area": "lifecycle",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Shared no-follow filesystem, command allowlist, environment/VM checks, cgroup resource checks, evidence store and verifier primitives. Exercised by ownership-vm-runner-tests.py; contains no lifecycle implementation."
+    },
+    {
+      "id": "ownership-vm-preflight-collector",
+      "path": "tests/ownership-vm-preflight.py",
+      "area": "lifecycle",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_validation",
+      "requires": [
+        "python3",
+        "root_only_on_isolated_vm"
+      ],
+      "notes": "Read-only disposable-VM preflight and observation collector. CI compiles it through the runner source-contract validation but does not execute preflight or snapshot commands; those require a user-provisioned disposable Ubuntu Server VM."
+    },
+    {
+      "id": "ownership-vm-runner-adversarial",
+      "path": "tests/ownership-vm-runner-tests.py",
+      "area": "lifecycle",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3",
+        "symlink_support"
+      ],
+      "notes": "Adversarial tests for baseline identity, fake PID1/container/systemd gates, cgroup resource boundaries, symlink/evidence integrity, no-overwrite publication, digest interruption, secret sanitization, command failures/timeouts, verifier completeness, recovery barriers and explicit live-run opt-in. The separately installed root-owned launcher verifies the exact clean harness commit/tree, canonical origin, entrypoint and support bytes before compiling/executing the entrypoint. Tests reject dirty/copy substitutions and wrong pins. A timestamp-valid poisoned support-module __pycache__ fixture proves the normal import loader executes untrusted bytecode, while the pinned bootstrap replaces preloaded support and compiles verified bytes. A separate source-under-test fixture poisons timestamp-valid caches for source_auto_update.py and routing/ownership dependencies, preloads an ownership package, and proves the custom importer purges those modules and compiles only source bytes from the pinned Git commit. No real systemctl or VM acceptance operations."
+    },
+    {
+      "id": "source-update-recovery-lock",
+      "path": "tests/source-update-recovery-lock.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3",
+        "git",
+        "PyYAML",
+        "root_for_flock_acceptance"
+      ],
+      "notes": "Bounded subprocess fixture exercises sealed source-bundle recovery, rejects active payload and immutable lifecycle-baseline drift, recovers a crash after a durable post-sync ACTIVE checkpoint without repeating Panel mutation after read-only template verification, preserves PANEL_RECOVERY_REQUIRED when live template read-back conflicts, and proves approve/rollback recovery paths can reacquire the shared resource flock set without nested-flock deadlock. Panel and systemd collaborators are fixtures; no live Panel, systemd or network calls."
+    },
+    {
+      "id": "source-updater-admission-lock",
+      "path": "tests/updater-admission-lock.py",
+      "area": "lifecycle",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3",
+        "root_for_flock_acceptance"
+      ],
+      "notes": "Real cross-process flock tests for updater/Ownership admission, queued-disable serialization, stale scheduled invocations, crash release and public approval/rollback entrypoints. Includes a scheduled-run subprocess proving `verify_active()` must succeed before source-journal recovery; manual Ownership recovery remains a separate typed-TTY entrypoint. Uses temporary state and fake systemd/Panel collaborators only."
+    },
+    {
+      "id": "client-whitelist-immutable-candidate",
+      "path": "tests/client-whitelist-candidate.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Exercises immutable Client Whitelist candidate serialization, exact input fingerprints, ordered lock lease validation, stale observation rejection, digest-bound candidate content and symlink rejection using private temporary filesystem fixtures."
+    },
+    {
+      "id": "source-updater-config-admission-race",
+      "path": "tests/updater-config-admission-race.py",
+      "area": "lifecycle",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3",
+        "fcntl",
+        "root_for_updater_root_only_api"
+      ],
+      "notes": "Runs the root-only scheduled updater entrypoint under real root credentials. Holds the shared updater flock in one process while a scheduled worker is queued, disables auto-update under the lease, then proves the worker reads disabled config only after admission and never enters source recovery. Uses private temporary state and a child process; it does not invoke systemd."
+    },
+    {
+      "id": "routing-source-updates-menu-contract",
+      "path": "tests/routing-source-updates-menu.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "pseudo_terminal_and_fake_commands",
+      "requires": [
+        "python3",
+        "bash",
+        "pty"
+      ],
+      "notes": "PTY regressions verify Routing Sources menu action mapping for ACTIVE/OFF/UNKNOWN states and prohibit legacy schedule mutation from invalid or stale menu choices; command execution is captured in a fixture."
+    },
+    {
+      "id": "routing-client-whitelist-crash-recovery",
+      "path": "tests/client-whitelist-crash-recovery.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3",
+        "PyYAML",
+        "symlink_support",
+        "subprocess",
+        "signal"
+      ],
+      "notes": "Final exact-head Run #9081 at 662fe050d98c3ea7c5f445baae428bf3f18e302a passed. Covers Agent 8 descriptor snapshot/Sidecar adversarial matrix; Agent 9 directory-inode, deterministic multi-directory, SIGKILL terminal persistence and pre-publication staging; Agent 11 C-01..C-14; Claude N-1..N-7 including every DISABLE committed Panel PATCH timeout, Sidecar exchange timeout, idempotent terminal archive retry/R2 repeated Recovery, APPLY terminal write/fsync/replace fault injection, bidirectional state/Sidecar registry and legacy migration, exact journal Sidecar path, non-mutating existing directory permissions, R7c fork child exit/PID ownership and R8 supported-writer rename/recreate serialization. Uses GitHub Linux subprocess/file-backed Panel fixtures; no live Panel/VPS acceptance."
+    },
+    {
+      "id": "architecture-rules",
+      "path": "tests/architecture-rules.py",
+      "area": "architecture",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "static_and_source_contract",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Acyclic module-level imports in lib/, frozen list of lazy cycle edges, network adapter allowlist, and directory fsync for every rename/link publisher."
+    },
+    {
+      "id": "durable-publication",
+      "path": "tests/durable-publication.py",
+      "area": "persistence",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3",
+        "PyYAML"
+      ],
+      "notes": "Recorded fsync/publish ordering for recovery state and backups. Does not simulate real power loss."
+    },
+    {
+      "id": "install-resume",
+      "path": "tests/install-resume.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3",
+        "bash"
+      ],
+      "notes": "Entrypoint mode, resume commands and Extended+ strict validation with a stubbed container audit."
+    },
+    {
       "id": "xray-host-binding",
       "path": "tests/xray-host-binding.py",
       "area": "routing",
@@ -1953,6 +1817,142 @@
         "python3"
       ],
       "notes": "Tests standalone CLI bootstrap, automatic Host discovery by selected Config Profile, fail-closed zero/multiple/ineligible Host handling, preservation of existing Xray template directives, static-proxy no-op and injectHosts tag collision, explicit plan fingerprint, private before-image backup/read-back, Host and Subscription Template PATCH/read-back, immediate compensation, manual idempotent CAS rollback after interruption, and preservation of concurrent operator edits. Uses mocked Panel API; does not prove compatibility with the deployed live Panel."
+    },
+    {
+      "id": "host-binding-journal-result",
+      "path": "tests/host-binding-journal-result.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Verifies the Host Binding CLI private result-file contract for applied, no-change, cancelled, compensated and uncertain outcomes. No live Panel calls."
+    },
+    {
+      "id": "ingress-provider-mode-policy",
+      "path": "tests/haproxy-mode-policy.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Canonical INGRESS_PROVIDER selection, new-install default and fail-closed legacy MTProxyL ownership inference."
+    },
+    {
+      "id": "haproxy-provider-stage-guard",
+      "path": "tests/haproxy-provider-stage-guard.sh",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "bash"
+      ],
+      "notes": "Verifies direct MTProxyL/HAProxy stages are gated by an explicit resolved provider: managed mode is allowed; EXTERNAL_HAPROXY, missing and invalid selections fail closed. No services or configurations are changed."
+    },
+    {
+      "id": "haproxy-runtime-discovery",
+      "path": "tests/haproxy-runtime-discovery.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Read-only systemd/process/config/listener inventory with IPv4/IPv6 parsing and fail-closed handling; no host mutation."
+    },
+    {
+      "id": "installer-execution-journal",
+      "path": "tests/installer-execution-journal.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_fault_injection",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Journal states, stale owner recovery, locking, persistence faults and redaction. Core only; no installer integration."
+    },
+    {
+      "id": "installer-execution-journal-cli",
+      "path": "tests/installer-execution-journal-cli.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Exercises the shell-facing CLI, ordered stage transitions, terminal run status and fail-closed recovery status using isolated STATE_DIR."
+    },
+    {
+      "id": "haproxy-port-ownership",
+      "path": "tests/haproxy-port-ownership.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Address-family-aware TCP/UDP bind overlap, IPv4/IPv6 wildcard semantics, conservative dual-stack handling and unknown owner conflicts. Pure fixture tests."
+    },
+    {
+      "id": "external-haproxy-config",
+      "path": "tests/external-haproxy-config.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Validates the pinned MTProxyL external-nginx shared TCP/SNI fragment: one public bind, loopback-only Nginx/MTProto backends, PROXY protocol and TLS pass-through. Does not provision or start HAProxy."
+    },
+    {
+      "id": "mtproxyl-external-nginx-preflight",
+      "path": "tests/mtproxyl-external-nginx-preflight.py",
+      "area": "haproxy",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture",
+      "requires": [
+        "python3"
+      ],
+      "notes": "Read-only External-Nginx preflight uses dynamic SemVer plus installed source capability checks, configured private backend ports and the generated upstream fragment. No fixed MTProxyL version allowlist, exact release blob pins or commit marker; release provenance/integrity is handled by dynamic release discovery/bootstrap. Does not inspect live Nginx/ACME health or public traffic."
+    },
+    {
+      "id": "server-guard-allowlist-audit",
+      "path": "tests/allowlist-audit.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3",
+        "PyYAML",
+        "fcntl"
+      ],
+      "notes": "Tests private operator ALLOW exclusions, stale-manifest rejection, symlink/mode checks, read-only status, interactive remove/restore confirmation and DNS report handling using temporary state and mocked resolver results. No Panel, firewall or live service changes."
+    },
+    {
+      "id": "installer-stage-worker-runtime",
+      "path": "tests/installer-stage-worker-runtime.py",
+      "area": "installer",
+      "lifecycle": "active",
+      "suite": "integration",
+      "evidence_level": "real_linux_process_runtime",
+      "requires": [
+        "python3",
+        "Linux /proc process identity",
+        "subprocess"
+      ],
+      "notes": "Runs the actual install.sh stage wrapper against an isolated fixture. Kills the outer profile owner while the module worker survives, proves reconciliation is blocked while the worker is alive, then stops the worker and verifies evidence-gated reconciliation. No host service, firewall, Panel or production state is touched."
     }
   ],
   "required_coverage": [
