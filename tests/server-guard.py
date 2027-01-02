@@ -720,7 +720,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert preview["allow_dns_preflight"]["ipv6_addresses"] == 0
     assert preview["preserved_ipv6_zone"]["available"] is False
     assert preview["allow_dns_preflight"]["scope"] == (
-        "the 16 listed apex names only; arbitrary subdomain DNS is not exhaustively enumerable"
+        "the listed active apex names only; arbitrary subdomain DNS is not exhaustively enumerable"
     )
     assert preview["allow_match"]["mode"] == "domain suffix"
     assert preview["manual_allow_routing_policy"]["priority"] == 1
