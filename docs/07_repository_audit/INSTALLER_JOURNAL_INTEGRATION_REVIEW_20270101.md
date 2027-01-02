@@ -64,3 +64,33 @@ The bounded hardening package is implemented in code/test commit `8c99e769d00f6a
 - GitHub Actions run [#9602](https://github.com/brusvv/server-deployment/actions/runs/53176047290): Fast/static PASS and Integration/filesystem PASS.
 
 The flag is an explicit operator attestation. It does **not** make descendant tracking machine-verifiable and does not close IJ-01 by itself. IJ-01 remains OPEN pending disposable Ubuntu 24.04 acceptance and a decision, based on runtime evidence, whether worker-identity hand-off is necessary. No production fault injection is permitted.
+
+## Follow-up — registered stage-worker identity (2027-01-02)
+
+The direct-stage worker tracking hardening is implemented in commit
+`23ecfda8f714efd780d4f41d9c776ecc05122627`:
+
+- Added `register_worker` / `unregister_worker` to the generic Installer Journal.
+  Each registered process is identified by PID, process start ticks and boot ID.
+- The child stage wrapper registers its own process identity before `exec`-ing
+  the module. If the outer profile owner has already died, registration fails
+  and the module is not started.
+- `status` exposes ALIVE / DEAD / UNVERIFIABLE state for registered workers.
+  Stage/run completion refuses while worker records remain; reconciliation
+  refuses while a registered worker is alive or unverifiable.
+- Existing schema-v1 records without worker fields remain readable as empty
+  worker lists. Specialized journals and their transaction semantics are unchanged.
+- Added lifecycle, CLI and direct-installer regressions, including the case
+  where the profile owner dies while a registered stage worker survives.
+
+GitHub Actions run [#9637](https://github.com/brusvv/server-deployment/actions/runs/53310229714)
+for exact HEAD `23ecfda8f714efd780d4f41d9c776ecc05122627`: Fast/static PASS;
+Integration/filesystem PASS.
+
+**IJ-01 remains OPEN but narrowed.** The journal now machine-checks the direct
+module worker demonstrated by the fixture. It does not claim to track every
+grandchild, daemon or process spawned by a module. The explicit
+`--confirm-workers-stopped` acknowledgement remains necessary for those
+unregistered descendants and linked child journals. Disposable Ubuntu 24.04
+runtime acceptance is still NOT_RUN; do not perform fault injection on the
+production VPS.
