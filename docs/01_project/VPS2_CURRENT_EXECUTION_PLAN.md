@@ -3,8 +3,9 @@
 **Checkpoint:** 2027-01-02  
 **Repository:** `brusvv/server-deployment`  
 **Working branch:** `work/vps2-extendedplus-final-audit-20261229`  
-**Code/test baseline:** `88902477a7cb2bd4a901804aa2cead2bbcbe6aa1` (IJ-01 worker-survival fixture, CLI recovery guard and final diagnostics).  
-**CI:** GitHub Actions run [#9608](https://github.com/brusvv/server-deployment/actions/runs/53177325989) — both primary jobs **PASS** on the exact code/test baseline. F-05 audit commit `9243df2` is documentation-only; exact-head runs [#9609](https://github.com/brusvv/server-deployment/actions/runs/53196401265) and [#9610](https://github.com/brusvv/server-deployment/actions/runs/53196950069) also **PASS**.
+**Current branch HEAD:** `16c59df06a3394dc853cbe731ed01e58f262a33d`.  
+**Code/test acceptance HEAD:** `3920c745604be7fa09610c4dad8abc2b046a71e4`.  
+**Exact-head CI:** run [#9653](https://github.com/brusvv/server-deployment/actions/runs/53315724138) on the code/test HEAD — Fast/static **PASS**, Integration/filesystem **PASS**, Ubuntu 24.04 worker crash acceptance **PASS**. Documentation-only HEAD `16c59df06a3394dc853cbe731ed01e58f262a33d` passed all three jobs in run [#9654](https://github.com/brusvv/server-deployment/actions/runs/53316332018).
 
 > This is the current execution/status document for the working branch. Older roadmap, acceptance and audit documents remain useful for detailed historical requirements, but their branch names, dates, status tables and release-specific statements must not override this checkpoint.
 
@@ -25,8 +26,8 @@ Do not infer runtime readiness from source presence, documentation, unit tests o
 
 | Area | Source / integration | Exact-head CI | Runtime / end-to-end | Current disposition |
 |---|---|---|---|---|
-| Universal Installer Journal core | Implemented | PASS | NOT_RUN | Integrated source path; runtime recovery matrix remains |
-| Direct CLI and profile orchestration | Implemented | PASS | NOT_RUN | Journal lifecycle is wired into both entry paths |
+| Universal Installer Journal core | Implemented | PASS | Partial L4 PASS; full matrix NOT_RUN | Real Ubuntu 24.04 profile-owner/worker crash fixture passed; clean-VM installation and full recovery matrix remain |
+| Direct CLI and profile orchestration | Implemented | PASS | Focused L4 PASS; full install NOT_RUN | Real `installer/main.sh` + `install.sh` fixture verifies owner SIGKILL, live worker detection and guarded reconciliation |
 | Extended+ journal linkage | Implemented; Host Binding is included in the routing-protection lifecycle | PASS | NOT_RUN | J-03/J-04 changes are in the current branch; runtime crash/recovery acceptance remains |
 | Journal redaction and CLI recovery diagnostics | Implemented | PASS | NOT_RUN | J-05/J-06 source/test changes present; independent review/runtime evidence remain separate |
 | Client Whitelist | Implementation and adversarial regression coverage present | PASS | NOT_RUN | F-05 server-side Panel CAS remains a separate unresolved limitation |
@@ -63,7 +64,7 @@ J-01 through J-06 must not be copied forward as all-open work. J-01/J-02 and the
 
 ### MUP-01 — Final targeted source and integration review
 
-**Status:** bounded independent source review of Installer Journal and Extended+ orchestration PASS with one open P2 recovery-boundary limitation (IJ-01); exact-head CI #9599 PASS. A focused parent/child crash fixture and explicit CLI worker-stop acknowledgement have been added. Final code/test baseline `88902477a7cb2bd4a901804aa2cead2bbcbe6aa1` passed both primary CI jobs in run #9608. This acknowledgement is operator attestation, not machine-verified descendant tracking. Disposable-host crash/recovery and full Extended+ runtime acceptance remain NOT_RUN. See [Installer Journal Integration Review](../07_repository_audit/INSTALLER_JOURNAL_INTEGRATION_REVIEW_20270101.md).
+**Status:** bounded source/integration review PASS; the direct stage-worker recovery boundary is partially mitigated and now has focused real-process acceptance on GitHub-hosted Ubuntu 24.04. Code/test HEAD `3920c745604be7fa09610c4dad8abc2b046a71e4` passed run #9653 (Fast/static, Integration/filesystem and Installer worker crash acceptance); documentation-only HEAD `16c59df06a3394dc853cbe731ed01e58f262a33d` passed run #9654. The fixture runs the real `installer/main.sh` and `install.sh` wrappers with inert modules, kills the outer profile owner while a registered worker is alive, verifies reconciliation is refused, then stops the worker and reconciles without resuming. This is focused process-lifecycle evidence, not clean-install or full Extended+ runtime acceptance. IJ-01 remains PARTIALLY MITIGATED because detached descendants and module-spawned daemons are not comprehensively tracked; explicit operator evidence is still required. See [Installer Journal Integration Review](../07_repository_audit/INSTALLER_JOURNAL_INTEGRATION_REVIEW_20270101.md).
 
 Review only the critical Extended+ execution path:
 - installer entrypoint → run admission → journal begin → stage ownership;

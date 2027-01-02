@@ -39,12 +39,13 @@ access or SSH recovery cannot be demonstrated.
 
 ## 3. Pin code and capture clean baseline
 
-Use the reviewed code/test baseline containing the IJ-01 recovery guard, parent/child
-fixture and final CLI recovery diagnostics:
-`88902477a7cb2bd4a901804aa2cead2bbcbe6aa1`. This exact code/test HEAD passed both
-primary GitHub Actions jobs in run [#9608](https://github.com/brusvv/server-deployment/actions/runs/53177325989).
-A later branch HEAD may be used only if it contains this commit as an ancestor; record
-the exact detached SHA.
+Use the current reviewed branch HEAD `16c59df06a3394dc853cbe731ed01e58f262a33d`.
+Its code/test parent `3920c745604be7fa09610c4dad8abc2b046a71e4` passed Fast/static,
+Integration/filesystem and the Ubuntu 24.04 worker crash acceptance in run
+[#9653](https://github.com/brusvv/server-deployment/actions/runs/53315724138).
+The documentation-only current HEAD passed all three jobs in run
+[#9654](https://github.com/brusvv/server-deployment/actions/runs/53316332018).
+Pin the exact detached SHA and record a clean Git status before beginning.
 
 ~~~bash
 sudo install -d -m 0755 /opt
