@@ -144,7 +144,6 @@ class AllowResolution:
     # (domain, DNS status, resolved addresses, addresses overlapping the RU-zone)
     domain_diagnostics: tuple[tuple[str, str, tuple[str, ...], tuple[str, ...]], ...]
     dns_reports: tuple[dns_preflight.DomainReport, ...] = ()
-    manifest_sha256: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,6 +152,7 @@ class GuardSource:
     ru_domain_rules: tuple[str, ...]
     allow_domains: tuple[str, ...]
     block_ip_tags: tuple[str, ...]
+    manifest_sha256: str = ""
 
 
 @dataclass(frozen=True, slots=True)
