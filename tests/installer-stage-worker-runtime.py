@@ -255,7 +255,7 @@ def run_real_profile_orchestrator_crash() -> None:
                     fixture / "profiles" / "remnawave-cascade" / "entry.sh")
         shutil.copy2(ROOT / "install.sh", fixture / "install.sh")
 
-        state_dir = fixture / "state"
+        state_dir = pathlib.Path("/tmp") / f"sd-installer-profile-worker-{os.getpid()}-{fixture.name}"
         log_dir = fixture / "logs"
         worker_info = fixture / "worker.info"
         (fixture / "config" / "ports.env").write_text(
@@ -321,7 +321,10 @@ def run_real_profile_orchestrator_crash() -> None:
         def root_cli(*args: str, check: bool = True):
             command = [sys.executable, str(cli), *args]
             if os.geteuid() != 0:
-                command = ["sudo", "-n", "env", f"STATE_DIR={state_dir}", *command]
+                command = [
+                    "sudo", "-n", "env", f"STATE_DIR={state_dir}",
+                    "PYTHONDONTWRITEBYTECODE=1", *command,
+                ]
             result = subprocess.run(
                 command, text=True, capture_output=True, check=False, timeout=10,
                 env=env if os.geteuid() == 0 else None,
