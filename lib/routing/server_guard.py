@@ -279,7 +279,9 @@ def _mapping(value: Any, label: str, required: set[str]) -> dict[str, Any]:
     return value
 
 
-def load_guard_source(\n    path: str | Path = DEFAULT_SOURCE_FILE, *, include_removed: bool = False\n) -> GuardSource:
+def load_guard_source(
+    path: str | Path = DEFAULT_SOURCE_FILE, *, include_removed: bool = False
+) -> GuardSource:
     """Load the migrated server_bh.py source manifest, validating all entries."""
     source_path = Path(path)
     for component in (source_path, *source_path.parents):

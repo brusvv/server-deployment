@@ -157,11 +157,11 @@ resolve_saved_language() {
 }
 resolve_saved_language
 source "$SD_ROOT/lib/config.sh"
-if [[ "\${1:-}" == "--audit-allowlist" ]]; then
+if [[ "${1:-}" == "--audit-allowlist" ]]; then
   shift
   exec python3 "$ROOT_DIR/lib/routing/allowlist_audit.py" audit "$@"
 fi
-if [[ "\${1:-}" == "--allowlist-status" ]]; then
+if [[ "${1:-}" == "--allowlist-status" ]]; then
   shift
   exec python3 "$ROOT_DIR/lib/routing/allowlist_audit.py" status "$@"
 fi

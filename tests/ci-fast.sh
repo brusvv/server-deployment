@@ -82,8 +82,8 @@ python3 -m py_compile \
   lib/routing/subscription_settings.py \
   lib/routing/client_protection.py \
   lib/routing/client_whitelist_lifecycle.py \
-  lib/routing/server_guard.py \\
-  lib/routing/allowlist_decisions.py \\
+  lib/routing/server_guard.py \
+  lib/routing/allowlist_decisions.py \
   lib/routing/allowlist_audit.py \
   lib/routing/dns_preflight.py \
   lib/routing/profile_selector.py \
