@@ -2,11 +2,13 @@
 """Local fixtures for the Server Guard ALLOW audit and decision store."""
 from __future__ import annotations
 
+import io
 import os
 from pathlib import Path
 import stat
 import sys
 import tempfile
+from contextlib import redirect_stdout
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -133,13 +135,18 @@ def run() -> None:
             ("192.0.2.20",), (), dns_preflight.RESOLVED, (),
         )
         answers = iter(["2", "REMOVE"])
+        output = io.StringIO()
         with patch.object(allowlist_audit.dns_preflight, "lookup_many",
                           return_value={"alpha.example": report, "beta.example": healthy}), patch.object(
             allowlist_audit, "_print_report"
-        ):
+        ), redirect_stdout(output):
             result = allowlist_audit.audit(
                 source, state_file, input_fn=lambda _prompt: next(answers)
             )
+        rendered = output.getvalue()
+        assert "[01/02" in rendered and "[02/02" in rendered
+        assert "Прогресс" in rendered and "2/2 (100%)" in rendered
+        assert "исключено: 1" in rendered and "оставлено: 1" in rendered
         assert result["saved"] is True
         assert result["removed_domains"] == ["alpha.example"]
         manifest_sha = allowlist_audit.load_guard_source(source, include_removed=True).manifest_sha256
