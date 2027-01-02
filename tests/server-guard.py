@@ -1106,6 +1106,35 @@ with tempfile.TemporaryDirectory() as temp:
     assert second["reason"] == "already_current"
     assert patches_after == patches_before
 
+# Manual edits made in Remnawave after installation are the base for a later Guard apply.
+# Preserve user-owned fields, outbounds and custom routing rules instead of restoring an old snapshot.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    zone_path = root / "ru.zone"
+    write_zone(zone_path)
+    state = setup_state(root)
+    fake = FakePanel()
+    manual_inbound = {"tag": "operator-inbound", "protocol": "dokodemo-door", "settings": {"network": "tcp"}}
+    manual_outbound = {"tag": "operator-egress", "protocol": "freedom", "settings": {"domainStrategy": "UseIPv4"}}
+    manual_rule = {"type": "field", "domain": ["domain:operator-added.example"], "outboundTag": "operator-egress"}
+    fake.config["log"]["loglevel"] = "debug"
+    fake.config["inbounds"].append(copy.deepcopy(manual_inbound))
+    fake.config["outbounds"].append(copy.deepcopy(manual_outbound))
+    fake.config["routing"]["rules"].insert(0, copy.deepcopy(manual_rule))
+    panel_edit_before_apply = copy.deepcopy(fake.config)
+    result = approved_apply(
+        fake.profile_name, zone_path, confirmed=True, state_file=state,
+        backup_dir=root / "backups", resolver=fake_resolver, api_call_fn=fake,
+    )
+    assert result["applied"] is True
+    assert fake.config["log"] == panel_edit_before_apply["log"]
+    assert manual_inbound in fake.config["inbounds"]
+    assert manual_outbound in fake.config["outbounds"]
+    assert manual_rule in fake.config["routing"]["rules"]
+    saved = json.loads(Path(result["backup"]).read_text(encoding="utf-8"))
+    assert saved["config"] == panel_edit_before_apply
+    assert sum(call[0] == "PATCH" for call in fake.calls) == 1
+
 # If another operator changes the profile after preview, do not overwrite or rollback them.
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
