@@ -237,6 +237,7 @@ def main() -> None:
 def run_real_profile_orchestrator_crash() -> None:
     """Kill the real installer/main.sh owner while its system stage worker survives."""
     import pty
+    import select
 
     with tempfile.TemporaryDirectory(prefix="installer-profile-worker-runtime-") as temp:
         fixture = pathlib.Path(temp)
@@ -336,7 +337,18 @@ def run_real_profile_orchestrator_crash() -> None:
                 )
             return result
 
+        def drain_pty():
+            try:
+                while select.select([fd], [], [], 0)[0]:
+                    chunk = os.read(fd, 8192)
+                    if not chunk:
+                        break
+                    output.extend(chunk)
+            except OSError:
+                pass
+
         def status_snapshot():
+            drain_pty()
             return json.loads(root_cli("status").stdout)
 
         def active_system_run():
@@ -356,7 +368,13 @@ def run_real_profile_orchestrator_crash() -> None:
             return record
 
         try:
-            record = wait_for(active_system_run, "real profile system worker registration", timeout=20)
+            try:
+                record = wait_for(active_system_run, "real profile system worker registration", timeout=20)
+            except AssertionError as exc:
+                drain_pty()
+                raise AssertionError(
+                    f"{exc}\nprofile PTY output:\n{output.decode(errors='replace')}"
+                ) from exc
             run_id = record["run_id"]
             owner_pid = record["owner"]["pid"]
             info = wait_for(
