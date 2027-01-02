@@ -63,10 +63,10 @@ egamesapi_install_state_check() { :; }
                 "#!/usr/bin/env bash\n"
                 "set -Eeuo pipefail\n"
                 f"printf '%s\\n' '{stage_name}' >> \"$STAGE_LOG\"\n"
-                f"[[ \"$FAIL_STAGE\" != '{stage}' ]] || exit 42\n"
-                f"[[ \"$MANUAL_STAGE\" != '{stage}' ]] || exit 12\n"
-                f"case \" $FAIL_OPTIONAL_STAGES \" in *\" {stage} \"*) exit 11 ;; esac\n"
-                f"case \" $SKIP_STAGES \" in *\" {stage} \"*) exit 10 ;; esac\n"
+                f"[[ \"$FAIL_STAGE\" != '{stage_name}' ]] || exit 42\n"
+                f"[[ \"$MANUAL_STAGE\" != '{stage_name}' ]] || exit 12\n"
+                f"case \" $FAIL_OPTIONAL_STAGES \" in *\" {stage_name} \"*) exit 11 ;; esac\n"
+                f"case \" $SKIP_STAGES \" in *\" {stage_name} \"*) exit 10 ;; esac\n"
                 "exit 0\n"
             )
             path = fixture / "modules" / filename
