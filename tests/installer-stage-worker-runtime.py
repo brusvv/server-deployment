@@ -426,11 +426,23 @@ def run_real_profile_orchestrator_crash() -> None:
                 os.kill(pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+            for target in (worker_pid, runner_pid, owner_pid):
+                if target is None:
+                    continue
+                try:
+                    if os.geteuid() == 0:
+                        os.kill(target, signal.SIGKILL)
+                    else:
+                        subprocess.run(["sudo", "-n", "kill", "-KILL", str(target)],
+                                       check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except ProcessLookupError:
+                    pass
             if os.geteuid() != 0:
-                subprocess.run(["sudo", "-n", "rm", "-rf", "--", str(state_dir)],
+                subprocess.run(["sudo", "-n", "rm", "-rf", "--", str(state_dir), str(log_dir)],
                                check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             else:
                 shutil.rmtree(state_dir, ignore_errors=True)
+                shutil.rmtree(log_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":
