@@ -36,6 +36,8 @@ def _normalize_set(values: Iterable[str], base_domains: Iterable[str]) -> list[s
     unknown = sorted(set(supplied) - set(base))
     if unknown:
         raise AllowlistDecisionError("decision state references domains absent from the source: " + ", ".join(unknown))
+    if base and len(supplied) == len(base):
+        raise AllowlistDecisionError("at least one ALLOW domain must remain active")
     return sorted(supplied)
 
 

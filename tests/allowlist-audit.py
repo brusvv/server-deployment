@@ -74,6 +74,13 @@ def run() -> None:
         else:
             raise AssertionError("unknown domain decision must be rejected")
 
+        try:
+            allowlist_decisions.save_removed_domains(state_file, digest, base, base)
+        except allowlist_decisions.AllowlistDecisionError as exc:
+            assert "at least one ALLOW domain" in str(exc)
+        else:
+            raise AssertionError("removing every ALLOW domain must be rejected")
+
         symlink_target = root / "target.json"
         symlink_target.write_text("{}", encoding="utf-8")
         symlink_path = root / "symlink.json"
