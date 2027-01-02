@@ -105,7 +105,8 @@ def save_removed_domains(
     """Atomically save an exact operator-reviewed exclusion set under an exclusive lock."""
     target = Path(path)
     _check_path(target)
-    removed = _normalize_set(removed_domains, base_domains)
+    base = list(base_domains)
+    removed = _normalize_set(removed_domains, base)
     if not isinstance(manifest_sha256, str) or len(manifest_sha256) != 64:
         raise AllowlistDecisionError("manifest_sha256 must be a SHA-256 hex digest")
     if any(ch not in "0123456789abcdef" for ch in manifest_sha256):
@@ -140,7 +141,7 @@ def save_removed_domains(
         if lock_info.st_uid != os.geteuid():
             raise AllowlistDecisionError("ALLOW decision lock has an unexpected owner")
         fcntl.flock(descriptor, fcntl.LOCK_EX)
-        _read(target, manifest_sha256, list(base_domains))
+        _read(target, manifest_sha256, base)
         document = {
             "schema_version": 1,
             "manifest_sha256": manifest_sha256,
