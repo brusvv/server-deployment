@@ -144,9 +144,11 @@ def run() -> None:
                 source, state_file, input_fn=lambda _prompt: next(answers)
             )
         rendered = output.getvalue()
-        assert "[01/02" in rendered and "[02/02" in rendered
-        assert "Прогресс" in rendered and "2/2 (100%)" in rendered
+        assert "[Проверка 01/01" in rendered and "[Проверка 02/02" not in rendered
+        assert "Прогресс" in rendered and "1/1 (100%)" in rendered
         assert "исключено: 1" in rendered and "оставлено: 1" in rendered
+        assert "beta.example" not in rendered  # healthy active domain is hidden from the review queue
+        assert "Итог по DNS:" in rendered and "Разрешаются: 1" in rendered
         assert result["saved"] is True
         assert result["removed_domains"] == ["alpha.example"]
         manifest_sha = allowlist_audit.load_guard_source(source, include_removed=True).manifest_sha256
