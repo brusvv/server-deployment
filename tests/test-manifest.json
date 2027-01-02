@@ -1925,6 +1925,20 @@
         "python3"
       ],
       "notes": "Read-only External-Nginx preflight uses dynamic SemVer plus installed source capability checks, configured private backend ports and the generated upstream fragment. No fixed MTProxyL version allowlist, exact release blob pins or commit marker; release provenance/integrity is handled by dynamic release discovery/bootstrap. Does not inspect live Nginx/ACME health or public traffic."
+    },
+    {
+      "id": "server-guard-allowlist-audit",
+      "path": "tests/allowlist-audit.py",
+      "area": "routing",
+      "lifecycle": "active",
+      "suite": "fast",
+      "evidence_level": "local_fixture_and_subprocess",
+      "requires": [
+        "python3",
+        "PyYAML",
+        "fcntl"
+      ],
+      "notes": "Tests private operator ALLOW exclusions, stale-manifest rejection, symlink/mode checks, read-only status, interactive remove/restore confirmation and DNS report handling using temporary state and mocked resolver results. No Panel, firewall or live service changes."
     }
   ],
   "required_coverage": [

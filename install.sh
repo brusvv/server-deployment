@@ -157,6 +157,14 @@ resolve_saved_language() {
 }
 resolve_saved_language
 source "$SD_ROOT/lib/config.sh"
+if [[ "\${1:-}" == "--audit-allowlist" ]]; then
+  shift
+  exec python3 "$ROOT_DIR/lib/routing/allowlist_audit.py" audit "$@"
+fi
+if [[ "\${1:-}" == "--allowlist-status" ]]; then
+  shift
+  exec python3 "$ROOT_DIR/lib/routing/allowlist_audit.py" status "$@"
+fi
 if [[ "${1:-}" == "backup" ]]; then
   shift
   export SD_MODE="${SD_MODE:-run}" SD_DRY_RUN="${SD_DRY_RUN:-0}"

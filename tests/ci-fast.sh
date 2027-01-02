@@ -82,7 +82,9 @@ python3 -m py_compile \
   lib/routing/subscription_settings.py \
   lib/routing/client_protection.py \
   lib/routing/client_whitelist_lifecycle.py \
-  lib/routing/server_guard.py \
+  lib/routing/server_guard.py \\
+  lib/routing/allowlist_decisions.py \\
+  lib/routing/allowlist_audit.py \
   lib/routing/dns_preflight.py \
   lib/routing/profile_selector.py \
   lib/routing/nft_guard.py \
@@ -298,6 +300,7 @@ python3 tests/client-whitelist-transaction.py
 python3 tests/subscription-settings.py
 python3 tests/routing-source-data.py
 python3 tests/server-guard.py
+python3 tests/allowlist-audit.py
 python3 tests/dns-preflight.py
 python3 tests/profile-selector.py
 python3 tests/ipv6-zone-prepare.py

@@ -37,6 +37,7 @@ import durable_fs  # noqa: E402
 import remnawave_api  # noqa: E402
 import remnawave_config_inspector  # noqa: E402
 from routing import dns_preflight  # noqa: E402
+from routing import allowlist_decisions  # noqa: E402
 from routing.common.models import normalize_domain  # noqa: E402
 
 DEFAULT_SOURCE_FILE = _ROOT / "config/routing/sources/server-guard.yaml"
@@ -143,6 +144,7 @@ class AllowResolution:
     # (domain, DNS status, resolved addresses, addresses overlapping the RU-zone)
     domain_diagnostics: tuple[tuple[str, str, tuple[str, ...], tuple[str, ...]], ...]
     dns_reports: tuple[dns_preflight.DomainReport, ...] = ()
+    manifest_sha256: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -237,7 +239,7 @@ class GuardPlan:
             "manual_allow_routing_policy": _manual_allow_routing_policy(),
             "allow_match": {
                 "mode": "domain suffix",
-                "scope": "each of the 16 apex names and all of their subdomains",
+                "scope": "each active apex name and all of its subdomains",
             },
             "allow_dns_preflight": {
                 "domains": self.allow_resolution.domain_count,
@@ -248,7 +250,7 @@ class GuardPlan:
                 "sha256": self.allow_resolution.dns_sha256,
                 "result": _dns_result(self.allow_resolution),
                 **_dns_report_fields(self.allow_resolution),
-                "scope": "the 16 listed apex names only; arbitrary subdomain DNS is not exhaustively enumerable",
+                "scope": "the listed active apex names only; arbitrary subdomain DNS is not exhaustively enumerable",
                 "apex_without_addresses": list(self.allow_resolution.apex_without_addresses),
                 "apex_without_addresses_count": len(self.allow_resolution.apex_without_addresses),
                 "apex_not_found": list(self.allow_resolution.apex_not_found),
@@ -277,7 +279,7 @@ def _mapping(value: Any, label: str, required: set[str]) -> dict[str, Any]:
     return value
 
 
-def load_guard_source(path: str | Path = DEFAULT_SOURCE_FILE) -> GuardSource:
+def load_guard_source(\n    path: str | Path = DEFAULT_SOURCE_FILE, *, include_removed: bool = False\n) -> GuardSource:
     """Load the migrated server_bh.py source manifest, validating all entries."""
     source_path = Path(path)
     for component in (source_path, *source_path.parents):
@@ -286,7 +288,8 @@ def load_guard_source(path: str | Path = DEFAULT_SOURCE_FILE) -> GuardSource:
     try:
         if source_path.stat().st_size > 256 * 1024:
             raise ServerGuardError("Server Guard source manifest exceeds 256 KiB")
-        document = yaml.safe_load(source_path.read_text(encoding="utf-8"))
+        raw_source = source_path.read_bytes()
+        document = yaml.safe_load(raw_source.decode("utf-8"))
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
         raise ServerGuardError(f"cannot read Server Guard source manifest: {exc}") from exc
 
@@ -322,11 +325,21 @@ def load_guard_source(path: str | Path = DEFAULT_SOURCE_FILE) -> GuardSource:
         ru_rules.append("domain:" + domain)
 
     allow_values = policy["allow_domains"]
-    if not isinstance(allow_values, list) or len(allow_values) != 16:
-        raise ServerGuardError("Server Guard source must contain exactly 16 ALLOW domains")
+    if not isinstance(allow_values, list) or len(allow_values) > 512:
+        raise ServerGuardError("Server Guard ALLOW domains must be an array of at most 512 entries")
     allow_domains = [normalize_domain(value) for value in allow_values]
     if len(allow_domains) != len(set(allow_domains)):
         raise ServerGuardError("Server Guard ALLOW list contains duplicate domains")
+    manifest_sha256 = hashlib.sha256(raw_source).hexdigest()
+    if not include_removed and source_path.resolve() == DEFAULT_SOURCE_FILE.resolve():
+        decision_path = remnawave_api.DEFAULT_STATE_DIR / "routing" / "allowlist-decisions.json"
+        try:
+            removed = set(allowlist_decisions.load_removed_domains(
+                decision_path, manifest_sha256, allow_domains
+            ))
+        except allowlist_decisions.AllowlistDecisionError as exc:
+            raise ServerGuardError(str(exc)) from exc
+        allow_domains = [domain for domain in allow_domains if domain not in removed]
 
     block_tags = policy["block_ip_tags"]
     if block_tags != ["geoip:ru"]:
@@ -343,6 +356,7 @@ def load_guard_source(path: str | Path = DEFAULT_SOURCE_FILE) -> GuardSource:
         ru_domain_rules=tuple(ru_rules),
         allow_domains=tuple(allow_domains),
         block_ip_tags=tuple(block_tags),
+        manifest_sha256=manifest_sha256,
     )
 
 
