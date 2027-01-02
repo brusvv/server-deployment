@@ -49,6 +49,8 @@ def _read(path: Path, manifest_sha256: str, base_domains: Iterable[str]) -> list
         raise AllowlistDecisionError(f"cannot inspect ALLOW decision state: {exc}") from exc
     if not stat.S_ISREG(info.st_mode):
         raise AllowlistDecisionError("ALLOW decision state must be a regular file")
+    if info.st_uid != os.geteuid():
+        raise AllowlistDecisionError("ALLOW decision state has an unexpected owner")
     if stat.S_IMODE(info.st_mode) != 0o600:
         raise AllowlistDecisionError("ALLOW decision state must have mode 0600")
     if info.st_size <= 0 or info.st_size > 64 * 1024:
@@ -94,10 +96,22 @@ def save_removed_domains(
         raise AllowlistDecisionError("manifest_sha256 must be a SHA-256 hex digest")
     if any(ch not in "0123456789abcdef" for ch in manifest_sha256):
         raise AllowlistDecisionError("manifest_sha256 must be lowercase hexadecimal")
+    durable_fs.ensure_directory(target.parent.parent, 0o700)
+    state_root_info = target.parent.parent.stat()
+    if (
+        not stat.S_ISDIR(state_root_info.st_mode)
+        or stat.S_IMODE(state_root_info.st_mode) & 0o077
+        or state_root_info.st_uid != os.geteuid()
+    ):
+        raise AllowlistDecisionError("ALLOW state root must be owned by the current user and private (0700)")
     durable_fs.ensure_directory(target.parent, 0o700)
     directory_info = target.parent.stat()
-    if not stat.S_ISDIR(directory_info.st_mode) or stat.S_IMODE(directory_info.st_mode) & 0o077:
-        raise AllowlistDecisionError("ALLOW decision directory must be private (0700)")
+    if (
+        not stat.S_ISDIR(directory_info.st_mode)
+        or stat.S_IMODE(directory_info.st_mode) & 0o077
+        or directory_info.st_uid != os.geteuid()
+    ):
+        raise AllowlistDecisionError("ALLOW decision directory must be owned by the current user and private (0700)")
     lock_path = target.with_name(target.name + ".lock")
     _check_path(lock_path)
     flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)

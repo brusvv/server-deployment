@@ -75,6 +75,8 @@ def _print_report(report: dns_preflight.DomainReport, removed: bool) -> None:
         print("       IPv4: " + ", ".join(report.ipv4))
     if report.ipv6:
         print("       IPv6: " + ", ".join(report.ipv6))
+    for item in report.resolver_results:
+        print(f"       {item.resolver} {item.qtype}: {item.status} (attempts={item.attempts})")
     print("       " + _describe(report))
 
 
@@ -110,7 +112,7 @@ def audit(source_path: Path, state_file: Path, *, input_fn=input, interactive: b
     for domain in source.allow_domains:
         report = reports[domain]
         _print_report(report, domain in pending_removed)
-        if report.status == dns_preflight.RESOLVED:
+        if report.status == dns_preflight.RESOLVED and domain not in pending_removed:
             continue
         if not interactive:
             continue
