@@ -31,6 +31,7 @@ EVIDENCE_LEVELS = {
     "local_git_fixture",
     "real_haproxy_wire_protocol",
     "real_xray_proxy_protocol_receiver",
+    "real_linux_process_runtime",
 }
 
 
