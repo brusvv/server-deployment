@@ -159,6 +159,12 @@ def run() -> None:
             complete = server_guard.load_guard_source(source, include_removed=True)
             assert complete.allow_domains == ("alpha.example", "beta.example")
             assert effective.allow_domains == ("beta.example",)
+            legacy_allow = {
+                "type": "field",
+                "domain": ["alpha.example", "beta.example"],
+                "outboundTag": "DIRECT",
+            }
+            assert server_guard.is_legacy_or_managed_guard_rule(legacy_allow, effective)
         finally:
             server_guard.DEFAULT_SOURCE_FILE = previous_source
             server_guard.remnawave_api.DEFAULT_STATE_DIR = previous_state_dir

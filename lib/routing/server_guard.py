@@ -153,6 +153,7 @@ class GuardSource:
     allow_domains: tuple[str, ...]
     block_ip_tags: tuple[str, ...]
     manifest_sha256: str = ""
+    base_allow_domains: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -332,6 +333,7 @@ def load_guard_source(
     allow_domains = [normalize_domain(value) for value in allow_values]
     if len(allow_domains) != len(set(allow_domains)):
         raise ServerGuardError("Server Guard ALLOW list contains duplicate domains")
+    base_allow_domains = tuple(allow_domains)
     manifest_sha256 = hashlib.sha256(raw_source).hexdigest()
     if not include_removed and source_path.resolve() == DEFAULT_SOURCE_FILE.resolve():
         decision_path = remnawave_api.DEFAULT_STATE_DIR / "routing" / "allowlist-decisions.json"
@@ -359,6 +361,7 @@ def load_guard_source(
         allow_domains=tuple(allow_domains),
         block_ip_tags=tuple(block_tags),
         manifest_sha256=manifest_sha256,
+        base_allow_domains=base_allow_domains,
     )
 
 
@@ -783,9 +786,13 @@ def is_legacy_or_managed_guard_rule(rule: dict[str, Any], source: GuardSource) -
     domains = _rule_domains(rule)
     ips = _rule_ips(rule)
 
-    allow_raw = set(source.allow_domains)
-    allow_suffix = {"domain:" + item for item in source.allow_domains}
-    if outbound == "DIRECT" and domains in (allow_raw, allow_suffix):
+    allow_sets = (
+        set(source.allow_domains),
+        set(source.base_allow_domains),
+        {"domain:" + item for item in source.allow_domains},
+        {"domain:" + item for item in source.base_allow_domains},
+    )
+    if outbound == "DIRECT" and domains in allow_sets:
         return True
     if outbound == "BLOCK" and domains == set(source.ru_domain_rules):
         return True
