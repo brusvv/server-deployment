@@ -88,7 +88,7 @@ def run() -> None:
         try:
             allowlist_decisions.load_removed_domains(symlink_path, digest, base)
         except allowlist_decisions.AllowlistDecisionError as exc:
-            assert "symlink" in str(exc)
+            assert "without following links" in str(exc) or "symlink" in str(exc)
         else:
             raise AssertionError("symlink state must be rejected")
 

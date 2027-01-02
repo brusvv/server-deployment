@@ -136,10 +136,14 @@ def audit(source_path: Path, state_file: Path, *, input_fn=input, interactive: b
                     pending_changes = True
                     print(_message("Domain will be restored to ALLOW.", "Домен будет возвращён в ALLOW."))
                 else:
-                    confirmation = input_fn(_message(
-                        "Type REMOVE to exclude this domain: ",
-                        "Введи REMOVE, чтобы исключить домен: ",
-                    )).strip()
+                    try:
+                        confirmation = input_fn(_message(
+                            "Type REMOVE to exclude this domain: ",
+                            "Введи REMOVE, чтобы исключить домен: ",
+                        )).strip()
+                    except KeyboardInterrupt:
+                        print(_message("Cancelled; no decisions were saved.", "Отменено; решения не сохранены."))
+                        return {"cancelled": True, "saved": False}
                     if confirmation == "REMOVE":
                         pending_removed.add(domain)
                         pending_changes = True

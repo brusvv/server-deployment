@@ -43,24 +43,36 @@ def _normalize_set(values: Iterable[str], base_domains: Iterable[str]) -> list[s
 
 def _read(path: Path, manifest_sha256: str, base_domains: Iterable[str]) -> list[str]:
     _check_path(path)
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
-        info = path.lstat()
+        descriptor = os.open(path, flags)
     except FileNotFoundError:
         return []
     except OSError as exc:
-        raise AllowlistDecisionError(f"cannot inspect ALLOW decision state: {exc}") from exc
-    if not stat.S_ISREG(info.st_mode):
-        raise AllowlistDecisionError("ALLOW decision state must be a regular file")
-    if info.st_uid != os.geteuid():
-        raise AllowlistDecisionError("ALLOW decision state has an unexpected owner")
-    if stat.S_IMODE(info.st_mode) != 0o600:
-        raise AllowlistDecisionError("ALLOW decision state must have mode 0600")
-    if info.st_size <= 0 or info.st_size > 64 * 1024:
-        raise AllowlistDecisionError("ALLOW decision state is empty or exceeds 64 KiB")
+        raise AllowlistDecisionError(f"cannot open ALLOW decision state without following links: {exc}") from exc
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
+            raise AllowlistDecisionError("ALLOW decision state must be a regular file")
+        if info.st_uid != os.geteuid():
+            raise AllowlistDecisionError("ALLOW decision state has an unexpected owner")
+        if stat.S_IMODE(info.st_mode) != 0o600:
+            raise AllowlistDecisionError("ALLOW decision state must have mode 0600")
+        if info.st_size <= 0 or info.st_size > 64 * 1024:
+            raise AllowlistDecisionError("ALLOW decision state is empty or exceeds 64 KiB")
+        with os.fdopen(descriptor, "rb") as stream:
+            descriptor = -1
+            raw = stream.read(64 * 1024 + 1)
+        if len(raw) > 64 * 1024:
+            raise AllowlistDecisionError("ALLOW decision state exceeds 64 KiB")
+        document = json.loads(raw.decode("utf-8"))
+    except AllowlistDecisionError:
+        raise
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise AllowlistDecisionError(f"cannot read ALLOW decision state: {exc}") from exc
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
     required = {"schema_version", "manifest_sha256", "removed_domains", "updated_at"}
     if not isinstance(document, dict) or set(document) != required:
         raise AllowlistDecisionError("ALLOW decision state has unknown or missing fields")
@@ -138,7 +150,7 @@ def save_removed_domains(
         payload = (json.dumps(document, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8")
         durable_fs.replace_bytes(target, payload, mode=0o600)
     except OSError as exc:
-        raise AllowlistDecisionError(f"cannot persist ALLOW decisions: {exc}") from exc
+        raise AllowlistDecisionError(f"cannot persist ALLOW decisions (publication may already be visible; run --allowlist-status before retrying): {exc}") from exc
     finally:
         os.close(descriptor)
     return tuple(removed)
