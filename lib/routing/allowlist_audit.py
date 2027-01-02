@@ -135,8 +135,8 @@ def audit(source_path: Path, state_file: Path, *, input_fn=input, interactive: b
         report = reports[domain]
         print()
         print(_message(
-            f"[{index:02d}/{total:02d} | {round(index * 100 / total):3d}%] Checking {domain}",
-            f"[{index:02d}/{total:02d} | {round(index * 100 / total):3d}%] Проверка {domain}",
+            f"[{index:02d}/{total:02d} | {(index * 100) // total:3d}%] Checking {domain}",
+            f"[{index:02d}/{total:02d} | {(index * 100) // total:3d}%] Проверка {domain}",
         ))
         _print_report(report, domain in pending_removed)
         if report.status == dns_preflight.RESOLVED and domain not in pending_removed:
