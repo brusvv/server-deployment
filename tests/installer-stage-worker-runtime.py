@@ -278,7 +278,7 @@ def run_real_profile_orchestrator_crash() -> None:
 
         stages = {
             "00-preflight.sh": "exit 0\n",
-            "07-backup.sh": "exit 10\n",
+            "07-backup.sh": "exit 0\n",
             "01-system.sh": (
                 f"printf '%s %s\\n' \"$\" \"$PPID\" > {str(worker_info)!r}\n"
                 "exec python3 -c 'import time; time.sleep(120)'\n"
