@@ -58,11 +58,11 @@ egamesapi_install_state_check() { :; }
                      "installer_execution_journal.py", "installer_execution_journal_cli.py"):
             shutil.copy(ROOT / "lib" / name, fixture / "lib" / name)
         (fixture / "lib" / "egamesapi-install-state.sh").write_text(no_op_state, encoding="utf-8")
-        for filename, stage in STAGES:
+        for filename, stage_name in STAGES:
             source = (
                 "#!/usr/bin/env bash\n"
                 "set -Eeuo pipefail\n"
-                f"printf '%s\\n' '{stage}' >> \"$STAGE_LOG\"\n"
+                f"printf '%s\\n' '{stage_name}' >> \"$STAGE_LOG\"\n"
                 f"[[ \"$FAIL_STAGE\" != '{stage}' ]] || exit 42\n"
                 f"[[ \"$MANUAL_STAGE\" != '{stage}' ]] || exit 12\n"
                 f"case \" $FAIL_OPTIONAL_STAGES \" in *\" {stage} \"*) exit 11 ;; esac\n"
