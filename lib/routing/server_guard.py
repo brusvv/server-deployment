@@ -2422,6 +2422,14 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(_operator_text("Single-server mode: no VPS-A/upstream outbound is required.", "Режим одиночного сервера: исходящий VPS-A/upstream не требуется."))
             print(_operator_text("A private full-config backup, optimistic concurrency check and read-back will run.", "Будут выполнены закрытое резервное копирование полной конфигурации, проверка конкурентных изменений и чтение результата обратно."))
+            print(_operator_text(
+                "The plan starts from the latest Config Profile read from Panel. Non-Guard fields and custom routing rules are preserved; only exact Server Guard-owned rules are replaced.",
+                "План строится на основе последней версии Config Profile из Panel. Поля и пользовательские routing rules сохраняются; заменяются только точные правила, принадлежащие Server Guard."
+            ))
+            print(_operator_text(
+                "Server Guard ALLOW/RU-block rules are placed before custom rules by design; custom rules keep their relative order.",
+                "Правила ALLOW/RU-block Server Guard намеренно размещаются перед пользовательскими правилами; взаимный порядок пользовательских правил сохраняется."
+            ))
             print(_operator_text("ALLOW uses domain: suffix matching: apex names and all of their subdomains are allowed.", "ALLOW использует сопоставление domain: по суффиксу: разрешены apex-домены и все их поддомены."))
             print(_operator_text("DNS preflight checks the 16 listed apex names only; arbitrary subdomain DNS is not exhaustively enumerable.", "DNS preflight проверяет только 16 перечисленных apex-доменов; полный перебор произвольных поддоменов невозможен."))
             print(
