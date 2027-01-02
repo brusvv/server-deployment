@@ -280,7 +280,7 @@ def run_real_profile_orchestrator_crash() -> None:
             "00-preflight.sh": "exit 0\n",
             "07-backup.sh": "exit 0\n",
             "01-system.sh": (
-                f"printf '%s %s\\n' \"\${BASHPID}\" \"$PPID\" > {str(worker_info)!r}\n"
+                f"printf '%s %s\\n' \"${BASHPID}\" \"$PPID\" > {str(worker_info)!r}\n"
                 "exec python3 -c 'import time; time.sleep(120)'\n"
             ),
             "06-validation.sh": "exit 0\n",
