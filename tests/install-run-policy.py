@@ -27,7 +27,8 @@ STAGES = (
 
 def run_case(*, fail_stage: str = "", skip_stages: str = "",
              fail_optional_stages: str = "", manual_stage: str = "",
-             interactive: bool = False) -> tuple[int, list[str], str]:
+             interactive: bool = False, external_journal: bool = False,
+             stage: str = "all") -> tuple[int, list[str], str]:
     with tempfile.TemporaryDirectory(prefix="installer-run-policy-") as temp:
         fixture = pathlib.Path(temp)
         for name in ("lib", "config", "modules"):
@@ -85,7 +86,28 @@ egamesapi_install_state_check() { :; }
             SKIP_STAGES=skip_stages,
             SD_LANGUAGE="en",
         )
+        external_run_id = ""
+        cli_env = {**env, "STATE_DIR": str(fixture / "state")}
+        if external_journal:
+            cli = fixture / "lib" / "installer_execution_journal_cli.py"
+            begun = subprocess.run(
+                [sys.executable, str(cli), "begin", "--profile", "test-profile",
+                 "--entrypoint", "profile-menu", "--owner-pid", str(os.getpid()),
+                 "--stage", f"{stage}:1:0"],
+                env=cli_env, text=True, capture_output=True, check=False,
+            )
+            if begun.returncode != 0:
+                raise AssertionError(begun.stderr + begun.stdout)
+            external_run_id = begun.stdout.strip()
+            subprocess.run(
+                [sys.executable, str(cli), "start", external_run_id, stage],
+                env=cli_env, text=True, capture_output=True, check=True,
+            )
+            env["SD_INSTALL_RUN_ID"] = external_run_id
+
         command = ["bash", str(runner), "--run"]
+        if external_journal:
+            command += ["--stage", stage]
         if interactive:
             master_fd, slave_fd = pty.openpty()
             process = subprocess.Popen(
@@ -132,6 +154,17 @@ egamesapi_install_state_check() { :; }
             return_code = result.returncode
             rendered = result.stdout + result.stderr
         stages = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        if external_run_id:
+            cli = fixture / "lib" / "installer_execution_journal_cli.py"
+            subprocess.run(
+                [sys.executable, str(cli), "finish", external_run_id, stage,
+                 "--outcome", "SUCCEEDED", "--exit-code", "0", "--effect-state", "APPLIED"],
+                env=cli_env, text=True, capture_output=True, check=True,
+            )
+            subprocess.run(
+                [sys.executable, str(cli), "finish-run", external_run_id],
+                env=cli_env, text=True, capture_output=True, check=True,
+            )
         journal_dir = fixture / "state" / "installer" / "runs"
         journal_files = sorted(journal_dir.glob("*.json")) if journal_dir.exists() else []
         assert len(journal_files) == 1, (journal_files, rendered)
@@ -189,6 +222,13 @@ def main() -> None:
     code, stages, output = run_case(manual_stage="system")
     assert code == 12, output
     assert stages == ["preflight", "backup", "system"], (stages, output)
+
+    # Profile orchestration owns the run; direct install.sh must verify that
+    # exact RUNNING stage, register its module worker, and leave the outer
+    # journal ready for the profile owner to finish.
+    code, stages, output = run_case(external_journal=True, stage="system")
+    assert code == 0, output
+    assert stages == ["system"], (stages, output)
 
     # A required base stage failure still stops the route.
     code, stages, output = run_case(fail_stage="remnawave")
