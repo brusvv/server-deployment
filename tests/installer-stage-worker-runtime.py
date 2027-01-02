@@ -240,7 +240,7 @@ def run_real_profile_orchestrator_crash() -> None:
 
     with tempfile.TemporaryDirectory(prefix="installer-profile-worker-runtime-") as temp:
         fixture = pathlib.Path(temp)
-        for directory in ("lib", "modules", "config", "installer", "profiles/remnawave-cascade"):
+        for directory in ("lib", "modules", "config", "installer/lang", "profiles/remnawave-cascade"):
             (fixture / directory).mkdir(parents=True, exist_ok=True)
 
         for name in (
